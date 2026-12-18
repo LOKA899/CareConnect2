@@ -4,6 +4,8 @@
  * Falls back to en if the requested language is missing a key.
  */
 
+import { localizeMedicalTermServer } from "./i18n-medical-catalog";
+
 export type Lang = "en" | "hu" | "fa";
 
 type Dict = Record<string, string>;
@@ -69,6 +71,13 @@ const STRINGS: Bundle = {
     "invoice.platform_footer": "Healthcare booking platform",
     "invoice.healthcare_service": "Healthcare service",
     "invoice.provider_fallback": "Provider",
+    "invoice.default_tagline": "Quality healthcare delivered.",
+    "invoice.default_payment_instructions": "Please complete payment by the due date shown above.",
+    "invoice.default_footer_text": "Thank you for choosing {{companyName}}. For questions about this invoice, contact {{email}}.",
+    "invoice.default_terms_text": "Payment is due within 7 days of the invoice date unless otherwise agreed.",
+    "invoice.tax_id": "Tax ID",
+    "invoice.email_details_heading": "Invoice summary",
+    "invoice.view_in_dashboard": "View invoice in your member dashboard.",
     "medical.category.clinical_nutrition": "Clinical & Medical Nutrition",
     "medical.category.rehabilitation": "Physical Therapy & Rehabilitation",
     "medical.service.cardiac_nutrition_counseling": "Cardiac Nutrition Counseling",
@@ -355,6 +364,13 @@ const STRINGS: Bundle = {
     "invoice.platform_footer": "Egészségügyi foglalási platform",
     "invoice.healthcare_service": "Egészségügyi szolgáltatás",
     "invoice.provider_fallback": "Szolgáltató",
+    "invoice.default_tagline": "Minőségi egészségügyi ellátás.",
+    "invoice.default_payment_instructions": "Kérjük, a fenti fizetési határidőig egyenlítse ki a számlát.",
+    "invoice.default_footer_text": "Köszönjük, hogy a(z) {{companyName}} szolgáltatását választotta. A számlával kapcsolatos kérdések esetén írjon a(z) {{email}} címre.",
+    "invoice.default_terms_text": "Eltérő megállapodás hiányában a fizetési határidő a számla keltétől számított 7 nap.",
+    "invoice.tax_id": "Adószám",
+    "invoice.email_details_heading": "Számla összefoglaló",
+    "invoice.view_in_dashboard": "A számlát a tagi irányítópultján tekintheti meg.",
     "medical.category.clinical_nutrition": "Klinikai és orvosi táplálkozás",
     "medical.category.rehabilitation": "Gyógytorna és rehabilitáció",
     "medical.service.cardiac_nutrition_counseling": "Kardiológiai táplálkozási tanácsadás",
@@ -639,6 +655,13 @@ const STRINGS: Bundle = {
     "invoice.platform_footer": "پلتفرم رزرو خدمات سلامت",
     "invoice.healthcare_service": "خدمات سلامت",
     "invoice.provider_fallback": "ارائه‌دهنده",
+    "invoice.default_tagline": "ارائه خدمات سلامت باکیفیت.",
+    "invoice.default_payment_instructions": "لطفاً پرداخت را تا تاریخ سررسید درج‌شده در بالا تکمیل کنید.",
+    "invoice.default_footer_text": "از انتخاب {{companyName}} سپاسگزاریم. برای پرسش‌های مربوط به این صورتحساب با {{email}} تماس بگیرید.",
+    "invoice.default_terms_text": "در صورت عدم توافق دیگر، مهلت پرداخت ۷ روز از تاریخ صدور صورتحساب است.",
+    "invoice.tax_id": "شناسه مالیاتی",
+    "invoice.email_details_heading": "خلاصه صورتحساب",
+    "invoice.view_in_dashboard": "می‌توانید صورتحساب خود را در داشبورد اعضا مشاهده کنید.",
     "medical.category.clinical_nutrition": "تغذیه بالینی و پزشکی",
     "medical.category.rehabilitation": "فیزیوتراپی و توان‌بخشی",
     "medical.service.cardiac_nutrition_counseling": "مشاوره تغذیه قلب",
@@ -897,7 +920,10 @@ export function localizeInvoiceMedicalTerm(
 ): string {
   const original = String(value ?? "").trim();
   if (!original) return "";
+  const targetLang = normalizeLang(lang);
+  const catalogMatch = localizeMedicalTermServer(original, targetLang);
+  if (catalogMatch !== original) return catalogMatch;
   const normalized = original.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim();
   const key = INVOICE_MEDICAL_TERM_KEYS[normalized];
-  return key ? t(key, normalizeLang(lang)) : original;
+  return key ? t(key, targetLang) : original;
 }

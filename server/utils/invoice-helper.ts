@@ -1,18 +1,129 @@
 import { storage } from "../storage";
+import { pool } from "../db";
 import { generateInvoicePDF } from "./invoice-gen";
 import { loadInvoiceTemplate } from "./invoice-template";
 import { Resend } from "resend";
-import { roundCurrencyAmount } from "@shared/currency";
-import { localizeInvoiceMedicalTerm, normalizeLang, t } from "../services/i18n";
+import { formatCurrencyAmount, roundCurrencyAmount } from "@shared/currency";
+import { localizeInvoiceMedicalTerm, normalizeLang, t, type Lang } from "../services/i18n";
+import { renderEvent } from "../services/email/templates";
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
-const FROM_EMAIL = "GoldenLife <no-reply@goldenlife.health>";
+const FROM_EMAIL = process.env.GOLDENLIFE_FROM_EMAIL || "GoldenLife <no-reply@goldenlife.health>";
 
 export interface CreateInvoiceResult {
   created: boolean;
   invoiceId?: string;
   invoiceNumber?: string;
   reason?: string;
+}
+
+export async function resolveLocalizedServiceDescription(
+  service: { name?: string | null; subServiceId?: string | null } | undefined,
+  lang: Lang,
+): Promise<string> {
+  const rawName = (service?.name || "").trim();
+  if (service?.subServiceId) {
+    try {
+      const { rows } = await pool.query<{
+        name_en: string | null;
+        name_hu: string | null;
+        name_fa: string | null;
+        sub_name: string | null;
+      }>(
+        `SELECT cs.name_en, cs.name_hu, cs.name_fa, ss.name AS sub_name
+           FROM sub_services ss
+           LEFT JOIN catalog_services cs ON cs.id = ss.catalog_service_id
+          WHERE ss.id = $1
+          LIMIT 1`,
+        [service.subServiceId],
+      );
+      const row = rows[0];
+      if (row) {
+        const direct = lang === "hu" ? row.name_hu : lang === "fa" ? row.name_fa : row.name_en;
+        if (direct?.trim()) return direct.trim();
+        const candidate = rawName || row.sub_name || "";
+        if (candidate) return localizeInvoiceMedicalTerm(candidate, lang);
+      }
+    } catch {
+      // Fall back to static/dictionary localization when catalog lookup is unavailable.
+    }
+  }
+  return rawName
+    ? localizeInvoiceMedicalTerm(rawName, lang)
+    : t("invoice.healthcare_service", lang);
+}
+
+export function buildInvoiceEmailPayload(params: {
+  lang: Lang;
+  invoiceNumber: string;
+  appointmentNumber?: string | null;
+  patientFirstName?: string | null;
+  providerName: string;
+  serviceDescription: string;
+  issueDate: Date | string;
+  dueDate: Date | string;
+  formattedTotal: string;
+  invoiceStatus: string;
+}) {
+  const { lang, invoiceNumber, appointmentNumber, patientFirstName, providerName, serviceDescription, issueDate, dueDate, formattedTotal, invoiceStatus } = params;
+  const dateLocale = lang === "fa" ? "fa-IR" : lang === "hu" ? "hu-HU" : "en-US";
+  const fmtDate = (d: Date | string) => {
+    try {
+      return new Date(d).toLocaleDateString(dateLocale, { year: "numeric", month: "short", day: "numeric" });
+    } catch {
+      return String(d);
+    }
+  };
+  const appointmentRef = appointmentNumber ? ` (${appointmentNumber})` : "";
+  const greeting = t("email.greeting", lang, { name: patientFirstName || t("label.member", lang) });
+  const introBody = t("invoice.email_intro", lang, { appointmentRef, providerName });
+  const normalizedStatus = (invoiceStatus || "due").toLowerCase();
+  const statusKey =
+    normalizedStatus === "paid" || normalizedStatus === "overdue" || normalizedStatus === "refunded" || normalizedStatus === "cancelled" || normalizedStatus === "void"
+      ? normalizedStatus
+      : "due";
+  const statusLine = normalizedStatus === "paid"
+    ? t("invoice.payment_received", lang)
+    : t("invoice.payment_due_by", lang, { date: fmtDate(dueDate) });
+
+  const subject = `${t("invoice.title", lang)} ${invoiceNumber}${appointmentRef} — GoldenLife`;
+  const heading = `${t("invoice.title", lang)} #${invoiceNumber}`;
+  const html = renderEvent({
+    lang,
+    headingKey: "invoice.title",
+    heading,
+    intro: `${greeting} ${introBody}`,
+    details: [
+      { label: t("label.invoice_number", lang), value: invoiceNumber },
+      ...(appointmentNumber ? [{ label: t("label.appointment_reference", lang), value: appointmentNumber }] : []),
+      { label: t("label.provider", lang), value: providerName },
+      { label: t("label.service", lang), value: serviceDescription },
+      { label: t("label.issue_date", lang), value: fmtDate(issueDate) },
+      { label: t("label.due_date", lang), value: fmtDate(dueDate) },
+      { label: t("label.total_amount", lang), value: formattedTotal },
+      { label: t("label.status", lang), value: t(`invoice.status.${statusKey}`, lang) },
+    ],
+    notes: [statusLine, t("invoice.view_in_dashboard", lang)],
+  });
+  const text = [
+    greeting,
+    "",
+    introBody,
+    "",
+    `${t("label.invoice_number", lang)}: ${invoiceNumber}`,
+    ...(appointmentNumber ? [`${t("label.appointment_reference", lang)}: ${appointmentNumber}`] : []),
+    `${t("label.provider", lang)}: ${providerName}`,
+    `${t("label.service", lang)}: ${serviceDescription}`,
+    `${t("label.total_amount", lang)}: ${formattedTotal}`,
+    `${t("label.status", lang)}: ${t(`invoice.status.${statusKey}`, lang)}`,
+    "",
+    statusLine,
+    t("invoice.view_in_dashboard", lang),
+    "",
+    t("footer.signature", lang),
+  ].join("\n");
+
+  return { subject, html, text };
 }
 
 export async function createInvoiceForAppointment(appointmentId: string): Promise<CreateInvoiceResult> {
@@ -45,7 +156,15 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     || payment?.currency
     || "USD";
   const patientProfile = await storage.getUser(booking.patientId).catch(() => undefined);
-  const invoiceLang = normalizeLang(patientProfile?.languagePreference || appointment.patient?.languagePreference);
+  const invoiceLang = normalizeLang(
+    patientProfile?.languagePreference
+      || appointment.patient?.languagePreference
+      || (appointment.patient as any)?.language_preference,
+  );
+  const localizedServiceDescription = await resolveLocalizedServiceDescription(
+    appointment.service as any,
+    invoiceLang,
+  );
 
   // `totalAmount`, `taxAmount`, and pricingBreakdown are booking-time values.
   // Never load the current service, tax settings, or pricing rules here.
@@ -92,10 +211,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
       [
         {
           invoiceId: "",
-          description: localizeInvoiceMedicalTerm(
-            appointment.service?.name || t("invoice.healthcare_service", invoiceLang),
-            invoiceLang,
-          ),
+          description: localizedServiceDescription,
           quantity: 1,
           unitPrice: invoiceDisplayTotal,
           totalPrice: invoiceDisplayTotal,
@@ -155,41 +271,38 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
       };
       const pdfBuffer = await generateInvoicePDF(enrichedInvoiceRef, appointment.patient, appointment.provider, [
         {
-          description: localizeInvoiceMedicalTerm(
-            appointment.service?.name || t("invoice.healthcare_service", lang),
-            lang,
-          ),
+          description: localizedServiceDescription,
           quantity: 1,
           unitPrice: invoiceDisplayTotal,
           totalPrice: invoiceDisplayTotal,
         },
       ], { template, lang });
 
-      const appointmentRef = (booking as any).appointmentNumber
-        ? ` (${(booking as any).appointmentNumber})`
-        : "";
-      const providerName = appointment.provider?.user?.firstName || t("invoice.provider_fallback", lang);
-      const statusLine = invoiceStatus === "paid"
-        ? t("invoice.payment_received", lang)
-        : t("invoice.payment_due_by", lang, {
-            date: new Date(invoice.dueDate).toLocaleDateString(
-              lang === "fa" ? "fa-IR" : lang === "hu" ? "hu-HU" : "en-US",
-            ),
-          });
+      const providerName =
+        (appointment.provider as any)?.businessName
+        || (appointment.provider as any)?.clinicName
+        || [appointment.provider?.user?.firstName, appointment.provider?.user?.lastName].filter(Boolean).join(" ").trim()
+        || t("invoice.provider_fallback", lang);
+
+      const emailPayload = buildInvoiceEmailPayload({
+        lang,
+        invoiceNumber,
+        appointmentNumber: (booking as any).appointmentNumber || null,
+        patientFirstName: appointment.patient.firstName,
+        providerName,
+        serviceDescription: localizedServiceDescription,
+        issueDate: invoice.issueDate || new Date(),
+        dueDate: invoice.dueDate,
+        formattedTotal: formatCurrencyAmount(Number(invoiceDisplayTotal), invoiceCurrency),
+        invoiceStatus,
+      });
 
       await resend.emails.send({
         from: FROM_EMAIL,
         to: appointment.patient.email,
-        subject: `${t("invoice.title", lang)} ${invoiceNumber}${appointmentRef} — GoldenLife`,
-        text: [
-          t("email.greeting", lang, { name: appointment.patient.firstName }),
-          "",
-          t("invoice.email_intro", lang, { appointmentRef, providerName }),
-          "",
-          statusLine,
-          "",
-          t("footer.signature", lang),
-        ].join("\n"),
+        subject: emailPayload.subject,
+        html: emailPayload.html,
+        text: emailPayload.text,
         attachments: [
           {
             filename: `invoice-${invoiceNumber}.pdf`,

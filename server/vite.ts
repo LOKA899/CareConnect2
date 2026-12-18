@@ -32,8 +32,9 @@ export async function setupVite(server: Server, app: Express) {
   app.use(vite.middlewares);
 
   app.use("*", async (req, res, next) => {
-    // Only serve the SPA shell for GET requests; let non-GET reach the error handler.
-    if (req.method !== "GET") return next();
+    // Only serve the SPA shell for GET/HEAD requests; let other methods reach the error handler.
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    if (req.method === "HEAD") return res.status(200).set({ "Content-Type": "text/html" }).end();
 
     const url = req.originalUrl;
 

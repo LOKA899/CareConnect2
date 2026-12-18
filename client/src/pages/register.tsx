@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "react-i18next";
+import { GoogleAuthButton } from "@/components/google-auth-button";
 
 function getPasswordStrength(pw: string): { level: 0 | 1 | 2 | 3; key: string } {
   if (pw.length < 6) return { level: 0, key: "strength_weak" };
@@ -472,6 +473,80 @@ export default function Register() {
                   <Button type="submit" className="w-full font-semibold" disabled={isLoading} data-testid="button-register">
                     {isLoading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />{t("auth.creating_account", "Creating account…")}</> : t("common.create_account")}
                   </Button>
+
+                  <div className="relative my-2">
+                    <div className="absolute inset-0 flex items-center">
+                      <span className="w-full border-t border-border" />
+                    </div>
+                    <div className="relative flex justify-center text-xs uppercase">
+                      <span className="bg-card px-2.5 text-muted-foreground">
+                        {t("auth.or_continue_with", "or")}
+                      </span>
+                    </div>
+                  </div>
+
+                  <GoogleAuthButton
+                    mode="register"
+                    variant="light"
+                    role={selectedRole}
+                    countryCode={form.watch("countryCode")}
+                    referralCode={referralCode || undefined}
+                    consentsAccepted={
+                      selectedRole === "patient"
+                        ? Boolean(
+                            form.watch("treatmentConsent") &&
+                              form.watch("privacyConsent") &&
+                              form.watch("telemedicineConsent") &&
+                              form.watch("termsConsent") &&
+                              form.watch("declarationConsent"),
+                          )
+                        : true
+                    }
+                    redirectTo={selectedRole === "provider" ? "/provider-dashboard" : "/"}
+                    disabled={isLoading}
+                    onBeforeStart={() => {
+                      if (selectedRole !== "patient") return true;
+                      const values = form.getValues();
+                      const allAccepted =
+                        values.treatmentConsent &&
+                        values.privacyConsent &&
+                        values.telemedicineConsent &&
+                        values.termsConsent &&
+                        values.declarationConsent;
+                      if (!allAccepted) {
+                        form.setError("declarationConsent", {
+                          type: "manual",
+                          message: t("auth.consent_required_error"),
+                        });
+                        toast({
+                          title: t("auth.consents_authorizations"),
+                          description: t(
+                            "auth.google_accept_consents",
+                            "Please accept the required consents before continuing with Google.",
+                          ),
+                          variant: "destructive",
+                        });
+                        return false;
+                      }
+                      return true;
+                    }}
+                    onSuccess={({ isNewUser, redirectTo }) => {
+                      toast({
+                        title: isNewUser ? t("common.account_created") : t("common.welcome_back"),
+                        description: isNewUser
+                          ? t("auth.google_account_created", "Your account has been created and signed in with Google.")
+                          : t("auth.login_success"),
+                      });
+                      navigate(redirectTo || "/");
+                    }}
+                    onError={(message) =>
+                      showErrorModal({
+                        title: t("auth.login_failed"),
+                        description: message || t("auth.invalid_credentials"),
+                        context: "register.googleAuth",
+                      })
+                    }
+                  />
 
                   <p className="text-center text-xs text-muted-foreground">
                     {t("common.already_account", "Already have an account?")}{" "}

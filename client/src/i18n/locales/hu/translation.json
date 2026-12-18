@@ -2014,7 +2014,14 @@
     "provider_workspace_approved": "Jóváhagyás után elkezdheti fogadni a páciensek foglalásait",
     "show_password": "Jelszó megjelenítése",
     "hide_password": "Jelszó elrejtése",
-    "referred_by": "{{name}} ajánlotta – pénztári bónusz az első időpontjára"
+    "referred_by": "{{name}} ajánlotta – pénztári bónusz az első időpontjára",
+    "continue_with_google": "Folytatás Google-fiókkal",
+    "or_continue_with": "vagy",
+    "google_connecting": "Csatlakozás a Google-hoz…",
+    "google_not_configured": "A Google bejelentkezés még nincs konfigurálva. A használathoz adja meg a Google OAuth-hitelesítő adatokat.",
+    "google_popup_blocked": "A felugró ablak le lett tiltva. Engedélyezze a felugró ablakokat a Google-bejelentkezéshez.",
+    "google_account_created": "Fiókja létrejött, és sikeresen bejelentkezett a Google-fiókjával.",
+    "google_accept_consents": "Kérjük, fogadja el a kötelező nyilatkozatokat, mielőtt Google-fiókkal folytatja."
   },
   "setup": {
     "title": "Szolgáltatói profil beállítása",

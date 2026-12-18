@@ -42,7 +42,7 @@ function statusBadge(raw: string, t: any) {
   if (s === "expired")           return <Badge className="bg-muted text-muted-foreground border-border gap-1 text-xs"><Clock className="h-3 w-3" />{t("provider_dashboard.expired", "Expired")}</Badge>;
   if (s === "expiring_soon")     return <Badge className="bg-amber-100 text-amber-700 border-amber-200 gap-1 text-xs"><AlertTriangle className="h-3 w-3" />{t("provider_dashboard.expiring_soon", "Expiring soon")}</Badge>;
   if (s === "under_review")      return <Badge className="bg-blue-100 text-blue-700 border-blue-200 gap-1 text-xs"><Clock className="h-3 w-3" />{t("provider_dashboard.status_under_review", "Under review")}</Badge>;
-  if (s === "missing")           return <Badge className="bg-red-100 text-red-700 border-red-200 gap-1 text-xs"><AlertTriangle className="h-3 w-3" />{t("provider_dashboard.required", "Required")}</Badge>;
+  if (s === "missing")           return <Badge className="bg-red-100 text-red-700 border-red-200 gap-1 text-xs"><AlertTriangle className="h-3 w-3" />{t("provider_dashboard.status_not_uploaded", "Not uploaded")}</Badge>;
   return <Badge className="bg-yellow-100 text-yellow-700 border-yellow-200 gap-1 text-xs"><Clock className="h-3 w-3" />{t("provider_dashboard.pending", "Pending")}</Badge>;
 }
 

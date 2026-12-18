@@ -20,6 +20,24 @@ export function hashRefreshToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+export function getAuthCookieOptions() {
+  const isHttps =
+    process.env.NODE_ENV === "production" ||
+    (process.env.APP_URL || "").trim().startsWith("https://");
+  return {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: (isHttps ? "none" : "lax") as "none" | "lax",
+    path: "/",
+  };
+}
+
+export function clearAuthCookies(res: Response): void {
+  const opts = getAuthCookieOptions();
+  res.clearCookie("accessToken", opts);
+  res.clearCookie("refreshToken", opts);
+}
+
 /**
  * The only access/refresh token issuance path. MFA completion and password
  * login both use this so cookie flags, claims, and refresh-token persistence
@@ -48,11 +66,7 @@ export async function issueAuthTokens(
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_EXPIRES_IN),
   });
 
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
-  };
+  const cookieOptions = getAuthCookieOptions();
   res.cookie("accessToken", accessToken, {
     ...cookieOptions,
     maxAge: ACCESS_TOKEN_COOKIE_MAX_AGE,

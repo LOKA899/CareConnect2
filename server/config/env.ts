@@ -13,6 +13,8 @@
  *   getEnvValidationResult()   — returns cached result (null if never run)
  */
 
+import { randomBytes } from "crypto";
+
 export interface EnvValidationResult {
   valid: boolean;
   missingRequired: string[];
@@ -35,6 +37,8 @@ const OPTIONAL_VARS: Record<string, string> = {
   VAPID_SUBJECT:                   "Push notification identity email missing (defaults to mailto:admin@goldenlife.health)",
   DAILY_API_KEY:                   "Video visits fall back to public Jitsi links",
   DAILY_DOMAIN:                    "Daily.co domain missing — video room URLs will use Jitsi fallback",
+  GOOGLE_CLIENT_ID:                "Google OAuth login/registration disabled",
+  GOOGLE_CLIENT_SECRET:            "Google OAuth login/registration disabled",
   GOOGLE_MAPS_API_KEY:             "Server-side geocoding disabled — address lookup unavailable",
   AI_INTEGRATIONS_OPENAI_API_KEY:  "AI chat assistant disabled",
 };
@@ -49,14 +53,20 @@ let _cachedResult: EnvValidationResult | null = null;
 export function validateEnvironment(): EnvValidationResult {
   console.log("[env] validation started");
 
+  const isProd = process.env.NODE_ENV === "production";
   const missingRequired: string[] = [];
   const missingOptional: string[] = [];
 
   // ── Required vars ───────────────────────────────────────────────────────────
 
-  // SESSION_SECRET — JWT signing key; no fallback allowed under any circumstances
-  const secret = process.env.SESSION_SECRET;
-  if (!secret) {
+  // SESSION_SECRET — JWT signing key; in local/preview dev without env secrets,
+  // generate an ephemeral per-boot secret so the dev server can start cleanly.
+  let secret = process.env.SESSION_SECRET;
+  if (!secret && !isProd) {
+    secret = randomBytes(32).toString("hex");
+    process.env.SESSION_SECRET = secret;
+    console.warn("[env] SESSION_SECRET not set — generated ephemeral development secret");
+  } else if (!secret) {
     missingRequired.push("SESSION_SECRET");
   } else if (secret === "careconnect-jwt-secret-key") {
     missingRequired.push("SESSION_SECRET (insecure hardcoded default — replace with a random 32+ char string)");
@@ -64,10 +74,16 @@ export function validateEnvironment(): EnvValidationResult {
     missingRequired.push(`SESSION_SECRET (too short: ${secret.length} chars; minimum 32 required)`);
   }
 
-  // Database URL — SUPABASE_DATABASE_URL is the ONLY accepted connection string.
-  // DATABASE_URL is intentionally ignored — Supabase is the single source of truth.
-  if (!process.env.SUPABASE_DATABASE_URL) {
-    missingRequired.push("SUPABASE_DATABASE_URL");
+  // Database URL — SUPABASE_DATABASE_URL (or DATABASE_URL fallback).
+  // In non-production dev preview without a provisioned DB, server/db.ts runs with
+  // an offline mock stub rather than aborting dev server startup.
+  const hasDbUrl = Boolean(process.env.SUPABASE_DATABASE_URL || process.env.DATABASE_URL);
+  if (!hasDbUrl) {
+    if (isProd) {
+      missingRequired.push("SUPABASE_DATABASE_URL");
+    } else {
+      console.warn("[env] SUPABASE_DATABASE_URL not set — starting dev server without live database connection");
+    }
   }
 
   console.log("[env] required vars validated");

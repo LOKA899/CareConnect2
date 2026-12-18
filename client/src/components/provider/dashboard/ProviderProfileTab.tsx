@@ -1561,7 +1561,7 @@ export function ProviderProfileTab({
         <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20 p-4 space-y-3">
           <div className="flex items-center gap-2">
             <Banknote className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-             <p className="text-sm font-semibold">{t("provider_dashboard.practice_currency", "Practice Currency")} <span className="text-red-500 ml-0.5">*</span></p>
+             <p className="text-sm font-semibold">{t("provider_dashboard.practice_currency", "Practice Currency")}</p>
              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/40 dark:text-red-400 dark:border-red-800">{t("provider_dashboard.required_for_approval", "Required for approval")}</span>
           </div>
           <p className="text-xs text-muted-foreground">

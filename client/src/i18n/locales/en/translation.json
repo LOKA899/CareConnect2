@@ -2018,7 +2018,14 @@
     "provider_workspace_approved": "Get approved and start accepting member bookings",
     "show_password": "Show password",
     "hide_password": "Hide password",
-    "referred_by": "Referred by {{name}} — wallet bonus on your first appointment"
+    "referred_by": "Referred by {{name}} — wallet bonus on your first appointment",
+    "continue_with_google": "Continue with Google",
+    "or_continue_with": "or",
+    "google_connecting": "Connecting to Google…",
+    "google_not_configured": "Google Sign-In is not configured yet. Add your Google OAuth credentials to enable it.",
+    "google_popup_blocked": "Popup was blocked. Please allow popups for this site to continue with Google.",
+    "google_account_created": "Your account has been created and signed in with Google.",
+    "google_accept_consents": "Please accept the required consents before continuing with Google."
   },
   "setup": {
     "title": "Set Up Your Provider Profile",

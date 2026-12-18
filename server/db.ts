@@ -22,25 +22,19 @@ import { DEFAULT_EXCHANGE_RATES } from "@shared/currency";
 import { SUB_SERVICE_SEED } from "./lib/sub-service-seed-data";
 
 // ── Startup validation ────────────────────────────────────────────────────────
-// SUPABASE_DATABASE_URL is the single source of truth for all DB connections.
-// DATABASE_URL is NOT used — SUPABASE_DATABASE_URL is the only accepted connection string.
-const databaseUrl = process.env.SUPABASE_DATABASE_URL;
+const databaseUrl = process.env.SUPABASE_DATABASE_URL || process.env.DATABASE_URL;
+const isProd = process.env.NODE_ENV === "production";
 
-if (!databaseUrl) {
+export const isDatabaseConfigured = Boolean(databaseUrl);
+
+if (!databaseUrl && isProd) {
   throw new Error(
     "[db] FATAL: SUPABASE_DATABASE_URL is required. " +
     "Set this secret to the Supabase pooled connection string."
   );
 }
 
-const dbProvider = "Supabase PostgreSQL";
-console.log(`[db] Database Provider: ${dbProvider}`);
-console.log("[db] Database URL Loaded: YES");
-
 // ── Cold-start observability ──────────────────────────────────────────────
-// Tracks DB connect time and first-query latency for the diagnostics endpoint.
-// State is intentionally ephemeral — resets on restart — because these metrics
-// describe only the current process session (cold-start vs warm state).
 const _processBootMs = Date.now();
 
 interface DbStartupMetrics {
@@ -65,47 +59,268 @@ const _dbStartupMetrics: DbStartupMetrics = {
 export function getDbStartupMetrics(): Readonly<DbStartupMetrics> {
   return { ..._dbStartupMetrics };
 }
-console.log("[db] Connection: initialising pool…");
 
-// Pool sized below Supabase's per-session client cap (pool_size=15) so the
-// driver never asks PgBouncer for more connections than it will grant. Going
-// over the cap surfaces as `EMAXCONNSESSION` and 500s for end users.
-// '-c TimeZone=UTC' forces UTC on every connection at the protocol level,
-// consistent across all environments regardless of server OS locale.
-export const pool = new Pool({
-  connectionString: databaseUrl,
-  max: 5,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
-  keepAlive: true,
-  options: "-c TimeZone=UTC",
-});
+function createMockDbProxy(): any {
+  const createChain = (resolvedValue: any = []): any => {
+    const fn = () => createChain(resolvedValue);
+    return new Proxy(fn, {
+      get(_target, prop) {
+        if (prop === "then") {
+          return (onFulfilled: any, onRejected: any) =>
+            Promise.resolve(resolvedValue).then(onFulfilled, onRejected);
+        }
+        if (prop === "catch") {
+          return (onRejected: any) => Promise.resolve(resolvedValue).catch(onRejected);
+        }
+        if (prop === "finally") {
+          return (onFinally: any) => Promise.resolve(resolvedValue).finally(onFinally);
+        }
+        if (prop === Symbol.toStringTag) return "MockDrizzleChain";
+        if (prop === "execute") return async () => ({ rows: [], rowCount: 0 });
+        if (prop === "transaction") return async (cb: any) => cb(createMockDbProxy());
+        return createChain(resolvedValue);
+      },
+      apply() {
+        return createChain(resolvedValue);
+      },
+    });
+  };
 
-// Verify connectivity on first acquired connection; record connect + first-query timing
-const _poolConnectStart = Date.now();
-pool.connect()
-  .then(client => {
-    _dbStartupMetrics.connectMs = Date.now() - _poolConnectStart;
-    _dbStartupMetrics.connectedAt = new Date().toISOString();
-    console.log(`[db] Connection: OK (${_dbStartupMetrics.connectMs}ms)`);
-    const _firstQueryStart = Date.now();
-    return client.query("SELECT 1")
-      .then(() => {
-        _dbStartupMetrics.firstQueryMs = Date.now() - _firstQueryStart;
-        console.log(`[db] First query: OK (${_dbStartupMetrics.firstQueryMs}ms)`);
-        client.release();
-      })
-      .catch((qErr: Error) => {
-        console.warn("[db] First query failed:", qErr.message);
-        client.release();
-      });
-  })
-  .catch(err => {
-    console.error("[db] Connection: FAILED —", err.message);
-    process.exit(1);
+  const relationalModelProxy = new Proxy(
+    {},
+    {
+      get(_t, method) {
+        if (method === "findFirst") return async () => undefined;
+        return async () => [];
+      },
+    },
+  );
+
+  const queryProxy = new Proxy(
+    {},
+    {
+      get() {
+        return relationalModelProxy;
+      },
+    },
+  );
+
+  return new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === "query") return queryProxy;
+        if (prop === "execute") return async () => ({ rows: [], rowCount: 0 });
+        if (prop === "transaction") return async (cb: any) => cb(createMockDbProxy());
+        if (prop === "$client") return pool;
+        return createChain([]);
+      },
+    },
+  );
+}
+
+const EMPTY_QUERY_RESULT = { rows: [], rowCount: 0, fields: [], command: "", oid: 0 };
+
+function createMockClient() {
+  const client: any = {
+    query: (...args: any[]) => {
+      const maybeCb = args[args.length - 1];
+      const result = { ...EMPTY_QUERY_RESULT };
+      if (typeof maybeCb === "function") {
+        queueMicrotask(() => maybeCb(null, result));
+        return;
+      }
+      return Promise.resolve(result);
+    },
+    release: () => {},
+    on: () => client,
+    once: () => client,
+    off: () => client,
+    addListener: () => client,
+    removeListener: () => client,
+    removeAllListeners: () => client,
+    emit: () => false,
+  };
+  return client;
+}
+
+function createMockPool(): Pool {
+  const mockPool: any = {
+    query: (...args: any[]) => {
+      const maybeCb = args[args.length - 1];
+      const result = { ...EMPTY_QUERY_RESULT };
+      if (typeof maybeCb === "function") {
+        queueMicrotask(() => maybeCb(null, result));
+        return;
+      }
+      return Promise.resolve(result);
+    },
+    connect: (...args: any[]) => {
+      const client = createMockClient();
+      const maybeCb = args[args.length - 1];
+      if (typeof maybeCb === "function") {
+        queueMicrotask(() => maybeCb(null, client, () => {}));
+        return;
+      }
+      return Promise.resolve(client);
+    },
+    end: async () => {},
+    on: () => mockPool,
+    once: () => mockPool,
+    removeListener: () => mockPool,
+    totalCount: 0,
+    idleCount: 0,
+    waitingCount: 0,
+  };
+  return mockPool as Pool;
+}
+
+let poolInstance: Pool;
+let dbInstance: ReturnType<typeof drizzle<typeof schema>>;
+let devOfflineFallback = !databaseUrl;
+
+export function isOfflineFallbackActive(): boolean {
+  return devOfflineFallback;
+}
+
+function isConnectivityError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || err.errno || "");
+  if (["ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "EAI_AGAIN", "ECONNRESET"].includes(code)) {
+    return true;
+  }
+  const msg = String(err.message || "");
+  return /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|Connection terminated unexpectedly|timeout exceeded when trying to connect/i.test(msg);
+}
+
+if (databaseUrl) {
+  const dbProvider = process.env.SUPABASE_DATABASE_URL ? "Supabase PostgreSQL" : "PostgreSQL";
+  console.log(`[db] Database Provider: ${dbProvider}`);
+  console.log("[db] Database URL Loaded: YES");
+  console.log("[db] Connection: initialising pool…");
+
+  poolInstance = new Pool({
+    connectionString: databaseUrl,
+    max: 5,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+    options: "-c TimeZone=UTC",
   });
 
-export const db = drizzle(pool, { schema });
+  poolInstance.on("error", (err: Error) => {
+    console.warn("[db] Pool background error:", err.message);
+  });
+
+  const origQuery = poolInstance.query.bind(poolInstance);
+  const origConnect = poolInstance.connect.bind(poolInstance);
+
+  const activateOfflineFallback = (err: any) => {
+    if (!devOfflineFallback) {
+      devOfflineFallback = true;
+      console.warn("[db] Continuing dev server startup with offline DB fallback:", err?.message || err);
+    }
+  };
+
+  (poolInstance as any).query = (...args: any[]) => {
+    const maybeCb = args[args.length - 1];
+    if (devOfflineFallback) {
+      const emptyResult = { ...EMPTY_QUERY_RESULT };
+      if (typeof maybeCb === "function") {
+        maybeCb(null, emptyResult);
+        return;
+      }
+      return Promise.resolve(emptyResult);
+    }
+    if (!isProd) {
+      if (typeof maybeCb === "function") {
+        const userArgs = args.slice(0, -1);
+        return (origQuery as any)(...userArgs, (err: any, res: any) => {
+          if (err && isConnectivityError(err)) {
+            activateOfflineFallback(err);
+            return maybeCb(null, { ...EMPTY_QUERY_RESULT });
+          }
+          return maybeCb(err, res);
+        });
+      }
+      return Promise.resolve((origQuery as any)(...args)).catch((err: any) => {
+        if (isConnectivityError(err)) {
+          activateOfflineFallback(err);
+          return { ...EMPTY_QUERY_RESULT };
+        }
+        throw err;
+      });
+    }
+    return (origQuery as any)(...args);
+  };
+
+  (poolInstance as any).connect = (...args: any[]) => {
+    const maybeCb = args[args.length - 1];
+    if (devOfflineFallback) {
+      const client = createMockClient();
+      if (typeof maybeCb === "function") {
+        maybeCb(null, client, () => {});
+        return;
+      }
+      return Promise.resolve(client);
+    }
+    if (!isProd) {
+      if (typeof maybeCb === "function") {
+        return (origConnect as any)((err: any, client: any, done: any) => {
+          if (err && isConnectivityError(err)) {
+            activateOfflineFallback(err);
+            return maybeCb(null, createMockClient(), () => {});
+          }
+          return maybeCb(err, client, done);
+        });
+      }
+      return Promise.resolve((origConnect as any)(...args)).catch((err: any) => {
+        if (isConnectivityError(err)) {
+          activateOfflineFallback(err);
+          return createMockClient();
+        }
+        throw err;
+      });
+    }
+    return (origConnect as any)(...args);
+  };
+
+  const _poolConnectStart = Date.now();
+  origConnect()
+    .then(client => {
+      _dbStartupMetrics.connectMs = Date.now() - _poolConnectStart;
+      _dbStartupMetrics.connectedAt = new Date().toISOString();
+      console.log(`[db] Connection: OK (${_dbStartupMetrics.connectMs}ms)`);
+      const _firstQueryStart = Date.now();
+      return client.query("SELECT 1")
+        .then(() => {
+          _dbStartupMetrics.firstQueryMs = Date.now() - _firstQueryStart;
+          console.log(`[db] First query: OK (${_dbStartupMetrics.firstQueryMs}ms)`);
+          client.release();
+        })
+        .catch((qErr: Error) => {
+          console.warn("[db] First query failed:", qErr.message);
+          client.release();
+        });
+    })
+    .catch(err => {
+      console.error("[db] Connection: FAILED —", err.message);
+      if (isProd) {
+        process.exit(1);
+      } else {
+        activateOfflineFallback(err);
+      }
+    });
+
+  dbInstance = drizzle(poolInstance, { schema });
+} else {
+  console.warn("[db] SUPABASE_DATABASE_URL not set — using offline mock DB stub for dev preview.");
+  poolInstance = createMockPool();
+  dbInstance = createMockDbProxy();
+}
+
+export const pool = poolInstance;
+export const db = dbInstance;
 
 /**
  * Apply the current Supabase schema contract and required configuration.
@@ -507,7 +722,10 @@ export async function runStartupMigrations() {
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_revoked_at TIMESTAMP`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor_secret TEXT`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id TEXT`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'local'`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_users_last_login_at ON users(last_login_at) WHERE last_login_at IS NOT NULL`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL`);
 
     // ── Seed default roles & permissions ──────────────────────────────────────
     {

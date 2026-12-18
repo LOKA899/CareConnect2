@@ -283,6 +283,7 @@ export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
+  getUserByGoogleId(googleId: string): Promise<User | undefined>;
   getAllUsers(opts?: { limit?: number }): Promise<User[]>;
   getUsersByIds(ids: string[]): Promise<User[]>;
   getUserListPaginated(opts?: {
@@ -1010,6 +1011,14 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       .select()
       .from(users)
       .where(and(eq(users.email, email), eq(users.isDeleted, false)));
+    return user || undefined;
+  }
+
+  async getUserByGoogleId(googleId: string): Promise<User | undefined> {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.googleId, googleId), eq(users.isDeleted, false)));
     return user || undefined;
   }
 

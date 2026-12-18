@@ -12,6 +12,7 @@ export type UsersDomain = Pick<
   IStorage,
   | "getUser"
   | "getUserByEmail"
+  | "getUserByGoogleId"
   | "getAllUsers"
   | "getUsersByIds"
   | "getUserListPaginated"

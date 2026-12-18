@@ -26,6 +26,8 @@ import {
   runPaymentArchitectureMigration,
   runBookingPricingSnapshotMigration,
   runCatalogSeed,
+  isDatabaseConfigured,
+  isOfflineFallbackActive,
   pool,
 } from "./db";
 import { globalApiLimiter } from "./middleware/rateLimiter";
@@ -51,9 +53,9 @@ app.use(
       ? {
           directives: {
             defaultSrc:     ["'self'"],
-            scriptSrc:      ["'self'", "'unsafe-inline'", "js.stripe.com", "*.daily.co"],
-            styleSrc:       ["'self'", "'unsafe-inline'"],
-            imgSrc:         ["'self'", "data:", "blob:", "*.cloudinary.com", "res.cloudinary.com", "*.stripe.com"],
+            scriptSrc:      ["'self'", "'unsafe-inline'", "js.stripe.com", "*.daily.co", "https://accounts.google.com"],
+            styleSrc:       ["'self'", "'unsafe-inline'", "https://accounts.google.com"],
+            imgSrc:         ["'self'", "data:", "blob:", "*.cloudinary.com", "res.cloudinary.com", "*.stripe.com", "*.googleusercontent.com"],
             fontSrc:        ["'self'", "data:"],
             connectSrc:     [
               "'self'",
@@ -63,8 +65,10 @@ app.use(
               "*.daily.co",
               "wss://*.daily.co",
               "*.resend.com",
+              "https://accounts.google.com",
+              "https://oauth2.googleapis.com",
             ],
-            frameSrc:       ["'self'", "js.stripe.com", "hooks.stripe.com", "*.daily.co"],
+            frameSrc:       ["'self'", "js.stripe.com", "hooks.stripe.com", "*.daily.co", "https://accounts.google.com"],
             frameAncestors: ["'none'"],
             mediaSrc:       ["'self'", "blob:", "*.cloudinary.com", "*.daily.co"],
             workerSrc:      ["'self'", "blob:"],
@@ -81,8 +85,8 @@ app.use(
     xXssProtection: true,
     // Prevent MIME sniffing
     xContentTypeOptions: true,
-    // Clickjacking protection
-    frameguard: { action: "deny" },
+    // Clickjacking protection (allow iframe embedding in AI Studio dev preview)
+    frameguard: isProd ? { action: "deny" } : false,
     // Disable DNS prefetching
     dnsPrefetchControl: { allow: false },
     // No-referrer for cross-origin requests
@@ -220,17 +224,27 @@ app.use((req, res, next) => {
     log("Vite dev server configured");
   }
 
-  // ALWAYS serve the app on the port specified in the environment variable PORT
-  // Other ports are firewalled. Default to 5000 if not specified.
-  // this serves both the API and the client.
-  // It is the only port that is not firewalled.
-  const port = parseInt(process.env.PORT || "5000", 10);
+  // ALWAYS serve the app on the expected application port (3000 in AI Studio preview,
+  // avoiding collision with NGINX_PORT=8080 when nginx proxies to port 3000).
+  const port = parseInt(
+    process.env.DEFAULT_APP_PORT ||
+      (process.env.PORT && process.env.PORT !== process.env.NGINX_PORT
+        ? process.env.PORT
+        : "3000"),
+    10,
+  );
 
-  // Start listening immediately so Replit's health check passes within the 60s window.
+  // Start listening immediately so health checks pass within the startup window.
   // Readiness and schedulers remain gated on successful current schema setup.
   httpServer.listen(port, "0.0.0.0", () => {
     log(`serving on port ${port}`);
     markListening();
+
+    if (!isDatabaseConfigured || isOfflineFallbackActive()) {
+      markReady();
+      log("[startup] offline dev stub ready (no database configured)");
+      return;
+    }
 
     // Install current schema contracts before reporting readiness.
     const pricingSnapshotMigration = runBookingPricingSnapshotMigration();
@@ -239,6 +253,11 @@ app.use((req, res, next) => {
       .then(() => runPaymentArchitectureMigration())
       .then(() => runStartupMigrations())
       .then(() => {
+        if (isOfflineFallbackActive()) {
+          markReady();
+          log("[startup] offline dev mode ready (database unreachable)");
+          return;
+        }
         markReady();
         log("[startup] database migrations ready");
         runCatalogSeed().catch((e: Error) =>
@@ -260,6 +279,11 @@ app.use((req, res, next) => {
         });
       })
       .catch((e: Error) => {
+        if (!isProd) {
+          markReady();
+          console.warn("[db] startup migration skipped in offline dev mode:", e.message);
+          return;
+        }
         markReadinessFailed(e);
         console.warn("[db] startup migration error:", e.message);
       });

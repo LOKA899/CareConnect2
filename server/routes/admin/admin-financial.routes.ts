@@ -36,6 +36,7 @@ import { refundAppointmentPayment } from "../../services/payment.service";
 
 import { round2, roundToCents, roundBookingAmount } from "../../lib/math";
 import { currencyFractionDigits } from "@shared/currency";
+import { normalizeLang, t } from "../../services/i18n";
 
 function toCsv(rows: any[], cols: string[]): string {
   const header = cols.join(",");
@@ -1365,19 +1366,39 @@ export function registerAdminFinancialRoutes(app: Express): void {
         Number((inv as any).totalAmount ?? (inv as any).amount ?? 0),
         (inv as any).currency || countryCurrency((inv as any).countryCode) || "USD",
       );
+      const formattedDueDate = (inv as any).dueDate
+        ? new Date((inv as any).dueDate).toLocaleDateString(
+            reminderLang === "fa" ? "fa-IR" : reminderLang === "hu" ? "hu-HU" : "en-US",
+            { year: "numeric", month: "short", day: "numeric" },
+          )
+        : "";
+      const localizedSubject = t("notify.invoice_overdue.subject", reminderLang, {
+        invoiceNumber: (inv as any).invoiceNumber,
+      });
+      const localizedBody = t("notify.invoice_overdue.body", reminderLang, {
+        invoiceNumber: (inv as any).invoiceNumber,
+        formattedAmount: reminderAmount,
+        dueDate: formattedDueDate,
+      });
       await storage.createNotification({
         userId: (inv as any).patientId,
         type: "payment_reminder",
-        subject: t("notify.invoice_overdue.subject", reminderLang, { invoiceNumber: (inv as any).invoiceNumber }),
-        body: t("notify.invoice_overdue.body", reminderLang, {
+        subject: localizedSubject,
+        body: localizedBody,
+      });
+      const { dispatchNotification } = await import("../../services/notification-dispatcher");
+      await dispatchNotification({
+        userId: (inv as any).patientId,
+        eventKey: "invoice.overdue",
+        title: t("notify.invoice_overdue.title", reminderLang),
+        body: localizedBody,
+        data: {
+          invoiceId: (inv as any).id,
           invoiceNumber: (inv as any).invoiceNumber,
+          dueDate: formattedDueDate,
           formattedAmount: reminderAmount,
-          dueDate: (inv as any).dueDate
-            ? new Date((inv as any).dueDate).toLocaleDateString(
-                reminderLang === "fa" ? "fa-IR" : reminderLang === "hu" ? "hu-HU" : "en-US",
-              )
-            : "",
-        }),
+        },
+        urgent: true,
       });
       await pool.query(
         `UPDATE invoices SET last_reminder_at = NOW(), reminder_count = COALESCE(reminder_count, 0) + 1 WHERE id = $1`,

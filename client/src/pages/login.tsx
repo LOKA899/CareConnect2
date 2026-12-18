@@ -25,6 +25,7 @@ import { useAuth } from "@/lib/auth";
 import { Loader2, Stethoscope, Eye, EyeOff, ShieldCheck, ArrowLeft, Mail } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AccountStatusModal, type AccountStatusKind } from "@/components/account-status-modal";
+import { GoogleAuthButton } from "@/components/google-auth-button";
 
 export default function Login() {
   const { t } = useTranslation();
@@ -361,6 +362,45 @@ export default function Login() {
                       </Button>
                     </form>
                   </Form>
+
+                  <div className="relative my-5">
+                    <div className="absolute inset-0 flex items-center">
+                      <span className="w-full border-t border-zinc-800" />
+                    </div>
+                    <div className="relative flex justify-center text-xs uppercase">
+                      <span className="bg-zinc-900/90 px-2.5 text-zinc-500">
+                        {t("auth.or_continue_with", "or")}
+                      </span>
+                    </div>
+                  </div>
+
+                  <GoogleAuthButton
+                    mode="login"
+                    variant="dark"
+                    redirectTo={redirectUrl}
+                    disabled={isLoading}
+                    onMfaRequired={(mfaToken) =>
+                      setMfaState((s) => ({ ...s, required: true, mfaToken, error: null }))
+                    }
+                    onBlockedStatus={({ code, reason }) =>
+                      setStatusModal({
+                        open: true,
+                        kind: code as AccountStatusKind,
+                        reason: reason ?? null,
+                      })
+                    }
+                    onSuccess={({ redirectTo }) => {
+                      toast({ title: t("common.welcome_back"), description: t("auth.login_success") });
+                      navigate(redirectTo || redirectUrl);
+                    }}
+                    onError={(message) =>
+                      showErrorModal({
+                        title: t("auth.login_failed"),
+                        description: message || t("auth.invalid_credentials"),
+                        context: "login.googleAuth",
+                      })
+                    }
+                  />
 
                   <p className="mt-6 text-center text-sm text-zinc-400">
                     {t("common.no_account")}{" "}
