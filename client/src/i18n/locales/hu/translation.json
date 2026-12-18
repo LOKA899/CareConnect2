@@ -2004,7 +2004,17 @@
     "email_recovery_desc": "Adja meg e-mail-címét a függőben lévő ellenőrző kód lekéréséhez.",
     "email_recovery_submit": "Fiók keresése",
     "account_not_found_pending": "Ehhez az e-mail-címhez nem található függőben lévő ellenőrzés. Kérjük, először regisztráljon.",
-    "verification_resent": "Az ellenőrző kód sikeresen újraküldve."
+    "verification_resent": "Az ellenőrző kód sikeresen újraküldve.",
+    "registration_role_member": "Páciens",
+    "registration_role_provider": "Egészségügyi szolgáltató",
+    "provider_workspace_title": "Erősítse meg e-mail-címét a klinikai munkaterület feloldásához",
+    "provider_workspace_description": "Teljes szakmai profilját a bejelentkezés után tölti ki",
+    "provider_workspace_credentials": "Adja meg szakmai képesítéseit és engedélyének adatait",
+    "provider_workspace_review": "Nyújtsa be megfelelőségi felülvizsgálatra – jellemzően 1–3 munkanap",
+    "provider_workspace_approved": "Jóváhagyás után elkezdheti fogadni a páciensek foglalásait",
+    "show_password": "Jelszó megjelenítése",
+    "hide_password": "Jelszó elrejtése",
+    "referred_by": "{{name}} ajánlotta – pénztári bónusz az első időpontjára"
   },
   "setup": {
     "title": "Szolgáltatói profil beállítása",

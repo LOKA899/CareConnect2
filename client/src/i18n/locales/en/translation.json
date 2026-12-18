@@ -2008,7 +2008,17 @@
     "email_recovery_desc": "Enter your email address to retrieve your pending verification code.",
     "email_recovery_submit": "Look Up Account",
     "account_not_found_pending": "No pending verification found for this email. Please register first.",
-    "verification_resent": "Verification code resent successfully."
+    "verification_resent": "Verification code resent successfully.",
+    "registration_role_member": "Member",
+    "registration_role_provider": "Healthcare Provider",
+    "provider_workspace_title": "Verify your email to unlock your clinical workspace",
+    "provider_workspace_description": "You'll complete your full professional profile after signing in",
+    "provider_workspace_credentials": "Set your professional credentials & license details",
+    "provider_workspace_review": "Submit for compliance review — typically 1–3 business days",
+    "provider_workspace_approved": "Get approved and start accepting member bookings",
+    "show_password": "Show password",
+    "hide_password": "Hide password",
+    "referred_by": "Referred by {{name}} — wallet bonus on your first appointment"
   },
   "setup": {
     "title": "Set Up Your Provider Profile",

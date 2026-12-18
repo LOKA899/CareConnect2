@@ -87,7 +87,7 @@ export default function Register() {
       return d.treatmentConsent && d.privacyConsent && d.telemedicineConsent && d.termsConsent && d.declarationConsent;
     }
     return true;
-  }, { message: "Required", path: ["declarationConsent"] });
+  }, { message: t("auth.consent_required_error"), path: ["declarationConsent"] });
 
   type RegisterFormData = z.infer<typeof registerSchema>;
 
@@ -191,7 +191,7 @@ export default function Register() {
                   data-testid="badge-referred-by"
                 >
                   <span>🎉</span>
-                  <span>Referred by {referrerName} — wallet bonus on your first appointment</span>
+                  <span>{t("auth.referred_by", { name: referrerName })}</span>
                 </div>
               )}
             </CardHeader>
@@ -325,7 +325,7 @@ export default function Register() {
                               />
                               <button
                                 type="button" tabIndex={-1}
-                                aria-label={showPassword ? "Hide password" : "Show password"}
+                                aria-label={showPassword ? t("auth.hide_password") : t("auth.show_password")}
                                 className="absolute end-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
                                 onClick={() => setShowPassword(!showPassword)}
                                 data-testid="button-toggle-password"
@@ -372,7 +372,7 @@ export default function Register() {
                             />
                             <button
                               type="button" tabIndex={-1}
-                              aria-label={showConfirmPassword ? "Hide" : "Show"}
+                              aria-label={showConfirmPassword ? t("auth.hide_password") : t("auth.show_password")}
                               className="absolute end-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
                               onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                               data-testid="button-toggle-confirm-password"

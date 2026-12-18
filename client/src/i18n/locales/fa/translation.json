@@ -2004,7 +2004,17 @@
     "email_recovery_desc": "برای دریافت کد تأیید در انتظار، ایمیل خود را وارد کنید.",
     "email_recovery_submit": "جستجوی حساب",
     "account_not_found_pending": "برای این ایمیل هیچ تأییدیه در انتظاری یافت نشد. لطفاً ابتدا ثبت‌نام کنید.",
-    "verification_resent": "کد تأیید با موفقیت مجدداً ارسال شد."
+    "verification_resent": "کد تأیید با موفقیت مجدداً ارسال شد.",
+    "registration_role_member": "بیمار",
+    "registration_role_provider": "ارائه‌دهنده خدمات درمانی",
+    "provider_workspace_title": "برای دسترسی به محیط کاری بالینی، ایمیل خود را تأیید کنید",
+    "provider_workspace_description": "پروفایل حرفه‌ای کامل خود را پس از ورود تکمیل خواهید کرد",
+    "provider_workspace_credentials": "مدارک حرفه‌ای و جزئیات پروانه خود را وارد کنید",
+    "provider_workspace_review": "برای بررسی انطباق ارسال کنید – معمولاً ۱ تا ۳ روز کاری",
+    "provider_workspace_approved": "پس از تأیید، می‌توانید پذیرش نوبت بیماران را آغاز کنید",
+    "show_password": "نمایش رمز عبور",
+    "hide_password": "پنهان کردن رمز عبور",
+    "referred_by": "معرفی‌شده توسط {{name}} – پاداش کیف پول برای اولین نوبت شما"
   },
   "setup": {
     "title": "تنظیم پروفایل ارائه دهنده",
