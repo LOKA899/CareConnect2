@@ -18,9 +18,9 @@
 
 - Translation structure: per-language locale files with an `auth` block; keys shared across en/hu/fa. Email-format placeholders (e.g., `@`) are intentionally left untranslated.
 - Fix pattern established: audit pages for hardcoded strings → replace with translation keys → add keys to all locale files in matching placement → validate with build.
-- All onboarding pages (registration, verify-email) are currently fully covered for en/hu/fa; verify-email needed no changes.
+- All onboarding pages (registration, verify-email, login, forgot-password) are fully covered for en/hu/fa; user confirmed translation work is acceptable.
+- Consent records save the language the user was actually viewing during registration (previously hardcoded to `"en"`); change implemented and confirmed.
 
 ## Open questions & assumptions
 
-- Consent records are saved with `language: "en"` regardless of the locale the user actually viewed; flagged to user, awaiting decision on whether to record the actual consent-text language/version.
-- Possible remaining untranslated strings on login/forgot-password pages were checked and none found; assumption is audit coverage is complete.
+- Assumption: translation audit coverage is complete across all onboarding pages; no unresolved translation issues flagged.
