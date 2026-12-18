@@ -1359,14 +1359,25 @@ export function registerAdminFinancialRoutes(app: Express): void {
       if (!canAccessCountry(req.user!, (inv as any).countryCode)) {
         return res.status(403).json({ message: "Cross-country access denied" });
       }
+      const reminderPatient = await storage.getUser((inv as any).patientId).catch(() => undefined);
+      const reminderLang = normalizeLang(reminderPatient?.languagePreference);
+      const reminderAmount = formatLocal(
+        Number((inv as any).totalAmount ?? (inv as any).amount ?? 0),
+        (inv as any).currency || countryCurrency((inv as any).countryCode) || "USD",
+      );
       await storage.createNotification({
         userId: (inv as any).patientId,
         type: "payment_reminder",
-        subject: `Payment reminder: Invoice ${(inv as any).invoiceNumber}`,
-        body: `Your invoice ${(inv as any).invoiceNumber} for ${formatLocal(
-          Number((inv as any).totalAmount ?? (inv as any).amount ?? 0),
-          (inv as any).currency || countryCurrency((inv as any).countryCode) || "USD",
-        )} is overdue. Please settle it to avoid service disruption.`,
+        subject: t("notify.invoice_overdue.subject", reminderLang, { invoiceNumber: (inv as any).invoiceNumber }),
+        body: t("notify.invoice_overdue.body", reminderLang, {
+          invoiceNumber: (inv as any).invoiceNumber,
+          formattedAmount: reminderAmount,
+          dueDate: (inv as any).dueDate
+            ? new Date((inv as any).dueDate).toLocaleDateString(
+                reminderLang === "fa" ? "fa-IR" : reminderLang === "hu" ? "hu-HU" : "en-US",
+              )
+            : "",
+        }),
       });
       await pool.query(
         `UPDATE invoices SET last_reminder_at = NOW(), reminder_count = COALESCE(reminder_count, 0) + 1 WHERE id = $1`,

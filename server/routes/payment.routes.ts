@@ -16,6 +16,7 @@ import { giftCardLimiter } from "../middleware/rateLimiter";
 import { sendAppointmentEmail } from "./shared/helpers";
 import { formatLocal } from "../services/currency";
 import { round2 } from "../lib/math";
+import { normalizeLang, t } from "../services/i18n";
 
 function generateGiftCardCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -357,11 +358,18 @@ export function registerPaymentRoutes(app: Express): void {
             totalPrice: i.totalPrice,
           }))
         : [{
-            description: (appointment as any).service?.name || "Healthcare Service",
+            description: (appointment as any).service?.name || t("invoice.healthcare_service", lang),
             quantity: 1,
             unitPrice: appointment.totalAmount,
             totalPrice: appointment.totalAmount,
           }];
+      const lang = normalizeLang(
+        (appointment as any).patient?.languagePreference
+        || (appointment as any).patient?.language_preference
+      );
+      const membershipLabel = (appointment as any).packageIdUsed
+        ? t("invoice.member_discount", lang)
+        : null;
       const enrichedInvoice = {
         ...invoice,
         // Ensure currency is always set — DB rows created before the currency
@@ -378,7 +386,7 @@ export function registerPaymentRoutes(app: Express): void {
         promoDiscount: (appointment as any).promoDiscount ?? "0.00",
         promoCode: (appointment as any).promoCode ?? null,
         packageDiscountAmount: (appointment as any).packageDiscountAmount ?? "0.00",
-        membershipLabel: (appointment as any).packageIdUsed ? "Member discount" : null,
+        membershipLabel,
         appointmentNumber: (appointment as any).appointmentNumber ?? null,
         appointmentDate: appointment.date ?? null,
         visitType: appointment.visitType ?? null,
@@ -388,7 +396,8 @@ export function registerPaymentRoutes(app: Express): void {
         enrichedInvoice,
         (appointment as any).patient,
         (appointment as any).provider,
-        items
+        items,
+        { lang }
       );
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `attachment; filename=invoice-${invoice.invoiceNumber}.pdf`);
