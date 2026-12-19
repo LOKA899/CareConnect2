@@ -55,7 +55,15 @@ function classifyBidi(ch: string): BidiType {
   if (ch === "%" || ch === "\u066a" || ch === "$" || ch === "€" || ch === "£" || ch === "¥" || ch === "#") {
     return "ET";
   }
-  if (ch === "," || ch === "." || ch === ":" || ch === "/" || ch === "\u060c") {
+  if (
+    ch === "," ||
+    ch === "." ||
+    ch === ":" ||
+    ch === "/" ||
+    ch === "\u060c" ||
+    ch === "\u066b" ||
+    ch === "\u066c"
+  ) {
     return "CS";
   }
 

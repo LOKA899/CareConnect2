@@ -2,10 +2,12 @@ import { Link } from "wouter";
 import { Mail, Phone, MapPin, CalendarPlus, Stethoscope, UserPlus, Activity, HeartHandshake } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/auth";
+import { useSiteBranding } from "@/hooks/use-site-branding";
 
 export function Footer() {
   const { t } = useTranslation();
   const { user } = useAuth();
+  const { data: branding } = useSiteBranding();
 
   return (
     <footer className="mt-16 md:mt-24 border-t bg-card">
@@ -14,6 +16,13 @@ export function Footer() {
           {/* Brand */}
           <div className="space-y-4 lg:col-span-1">
             <Link href="/" className="flex items-center gap-3">
+              {branding?.logoUrl ? (
+                <img
+                  src={branding.logoUrl}
+                  alt="Golden Life"
+                  className="h-9 max-w-[160px] w-auto object-contain"
+                />
+              ) : null}
               <span className="text-xl font-semibold">Golden Life</span>
             </Link>
             <p className="text-sm text-muted-foreground">

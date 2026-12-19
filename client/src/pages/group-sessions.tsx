@@ -85,7 +85,7 @@ export default function GroupSessionsPage() {
 function BrowseList() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const { format: fmtMoney } = useCurrency();
+  const { formatConverted } = useCurrency();
   const list = useQuery<GroupSession[]>({ queryKey: QK.groupSessions() });
   const book = useMutation({
     mutationFn: async (id: string) => {
@@ -146,7 +146,7 @@ function BrowseList() {
               </div>
               <div className="flex items-center justify-between">
                 <div className="text-lg font-semibold">
-                  {formatInCurrency(Number(s.pricePerUser), getCurrencyConfigForCountry(s.countryCode).code)}
+                  {formatConverted(Number(s.pricePerUser), getCurrencyConfigForCountry(s.countryCode).code)}
                 </div>
                 <Button
                   data-testid={`button-book-group-${s.id}`}

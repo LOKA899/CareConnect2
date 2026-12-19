@@ -930,8 +930,17 @@ export function ProviderProfileTab({
 
   // Display currency — users.preferredCurrency is the single authority
   const updateCurrencyMutation = useMutation({
-    mutationFn: async (preferredCurrency: string) => apiRequest("PATCH", "/api/auth/profile", { preferredCurrency }),
-    onSuccess: async () => {
+    mutationFn: async (preferredCurrency: string) => {
+      await apiRequest("PATCH", "/api/auth/profile", { preferredCurrency });
+      return preferredCurrency;
+    },
+    onSuccess: async (preferredCurrency: string) => {
+      try {
+        window.localStorage.setItem("preferredCurrency", preferredCurrency);
+        window.dispatchEvent(new Event("goldenlife:currency-change"));
+      } catch {
+        // ignore storage errors
+      }
       await refreshUser();
       toast({ title: t("provider_dashboard.currency_updated", "Display currency updated") });
     },

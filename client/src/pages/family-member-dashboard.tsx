@@ -106,7 +106,7 @@ export default function FamilyMemberDashboard() {
       <div className="flex items-center gap-3">
         <Button variant="ghost" size="sm" asChild className="-ml-2">
           <Link href="/family-members">
-            <ArrowLeft className="h-4 w-4 mr-1" />{t("patient_sweep.family_back", "Back")}
+            <ArrowLeft className="h-4 w-4 me-1 rtl:rotate-180" />{t("patient_sweep.family_back", "Back")}
           </Link>
         </Button>
       </div>
@@ -225,7 +225,7 @@ export default function FamilyMemberDashboard() {
                 {d.fileUrl && (
                   <a href={d.fileUrl} target="_blank" rel="noopener noreferrer">
                     <Button variant="ghost" size="sm" className="shrink-0">
-                       {t("patient_sweep.family_view", "View")} <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                       {t("patient_sweep.family_view", "View")} <ChevronRight className="h-3.5 w-3.5 ms-1 rtl:rotate-180" />
                     </Button>
                   </a>
                 )}

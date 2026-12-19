@@ -461,7 +461,7 @@ function DocumentsTab() {
                        <p className="text-sm font-medium">{p.medication ?? t("patient_reporting.prescription", "Prescription")}</p>
                       <p className="text-xs text-muted-foreground">{p.createdAt ? formatDate(p.createdAt) : ""}</p>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0 rtl:rotate-180" />
                   </div>
                 ))}
               </div>
@@ -479,7 +479,7 @@ function DocumentsTab() {
             <p className="text-sm text-muted-foreground">{t("patient_reporting.invoices_desc", "Download invoices from your appointment history in the main dashboard.")}</p>
             <Button variant="outline" size="sm" className="mt-3 gap-1.5" asChild>
               <a href="/patient-dashboard">
-                {t("patient_reporting.go_appointments", "Go to My Appointments")} <ChevronRight className="h-3.5 w-3.5" />
+                {t("patient_reporting.go_appointments", "Go to My Appointments")} <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
               </a>
             </Button>
           </CardContent>

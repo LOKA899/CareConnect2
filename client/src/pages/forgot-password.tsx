@@ -182,7 +182,7 @@ export default function ForgotPassword() {
                 className="absolute left-4 top-4" 
                 onClick={() => navigate("/login")}
               >
-                <ArrowLeft className="h-4 w-4 mr-2" />
+                <ArrowLeft className="h-4 w-4 me-2 rtl:rotate-180" />
                 {t("public_pages.forgot_back_login")}
               </Button>
               <motion.div 

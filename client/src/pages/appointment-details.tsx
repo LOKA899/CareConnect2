@@ -159,7 +159,7 @@ export default function AppointmentDetails() {
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   const { isAuthenticated, isLoading: authLoading, user } = useAuth();
   const { toast } = useToast();
-  const { format: fmtMoney } = useCurrency();
+  const { format: fmtMoney, formatConverted } = useCurrency();
   const [actionTarget, setActionTarget] = useState<AppointmentAction | null>(null);
   const [copied, setCopied] = useState(false);
   const [disputeOpen, setDisputeOpen] = useState(false);
@@ -263,7 +263,7 @@ export default function AppointmentDetails() {
   // All amounts on appointments are in booking currency (HUF/IRR/USD), NOT USD.
   // Use formatInCurrency so we never double-multiply by the exchange rate.
   const bookingCurrency = appt?.displayCurrency ?? (appt as any)?.payment?.displayCurrency ?? "USD";
-  const fmtAmt = (n: number) => formatInCurrency(n, bookingCurrency);
+  const fmtAmt = (n: number) => formatConverted(n, bookingCurrency);
   const visitFee = (() => {
     const s = appt?.service;
     if (!s) return 0;

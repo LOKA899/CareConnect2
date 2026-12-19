@@ -435,7 +435,7 @@ export function InvoiceManagement() {
                         <td className="p-4">
                           {formatDate(invoice.issueDate)}
                         </td>
-                        <td className="p-4">{formatInCurrency(Number(invoice.totalAmount || 0), invoice.countryCode === "IR" ? "IRR" : invoice.countryCode === "HU" ? "HUF" : "USD")}</td>
+                        <td className="p-4">{formatInCurrency(Number(invoice.totalAmount || 0), invoice.currency || (invoice.countryCode === "IR" ? "IRR" : invoice.countryCode === "HU" ? "HUF" : "USD"))}</td>
                         <td className="p-4">
                           <Badge
                             variant={

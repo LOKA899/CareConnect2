@@ -200,7 +200,7 @@ function ProfileCompletenessCard({
                 <span>{section.icon}</span>
                   <span className="font-medium">{t(section.labelKey, section.labelFallback)}</span>
                 <Badge variant="secondary" className="text-[10px] h-4 px-1.5">{missing.length}</Badge>
-                <ChevronRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity" />
+                <ChevronRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity rtl:rotate-180" />
               </button>
             );
           })}

@@ -389,7 +389,7 @@ export function ChatBox() {
   const otherOnline = activeConversation ? presence?.[activeConversation.other.id] : false;
 
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex flex-col items-start gap-2">
+    <div className="fixed bottom-4 start-4 z-50 flex flex-col items-start gap-2">
       {!isOpen ? (
         <div className="relative">
           <Button
@@ -423,7 +423,7 @@ export function ChatBox() {
                     onClick={() => setActiveConversation(null)}
                     data-testid="button-chat-back"
                   >
-                    <ArrowLeft className="h-4 w-4" />
+                    <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
                   </Button>
                   <div className="relative">
                     <Avatar className="h-8 w-8 ring-2 ring-primary-foreground/30">

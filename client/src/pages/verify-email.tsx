@@ -166,7 +166,7 @@ export default function VerifyEmail() {
                 {t("auth.email_recovery_submit")}
               </Button>
               <Button type="button" variant="ghost" className="w-full" onClick={() => setLocation("/login")}>
-                <ArrowLeft className="h-4 w-4 mr-2" />
+                <ArrowLeft className="h-4 w-4 me-2 rtl:rotate-180" />
                 {t("auth.back_to_login")}
               </Button>
             </CardFooter>
@@ -243,7 +243,7 @@ export default function VerifyEmail() {
                 className="flex-1 text-sm"
                 onClick={() => setLocation("/login")}
               >
-                <ArrowLeft className="h-4 w-4 mr-1" />
+                <ArrowLeft className="h-4 w-4 me-1 rtl:rotate-180" />
                 {t("auth.back_to_login")}
               </Button>
             </div>

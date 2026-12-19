@@ -32,7 +32,7 @@ import {
   Wallet as WalletIcon, Banknote, Gift, TrendingUp, Lock,
   Globe, Percent, Clock, ChevronRight, Wallet, Zap, BookOpen, MapPin, Layers,
   AlertTriangle, CreditCard, Database, Sprout, RotateCcw,
-  Star,
+  Star, Palette,
   PanelLeftClose, PanelLeftOpen, Menu, X,
 } from "lucide-react";
 import { RefundManagementPanel, RefundRulesPanel } from "@/components/admin/refund-management";
@@ -97,6 +97,9 @@ const ReviewModerationPanel = lazy(() => import("@/components/admin/dashboard/re
 const PlatformRevenueReport = lazy(() => import("@/components/admin/dashboard/platform-revenue-report"));
 const CustomReportsBuilder = lazy(() =>
   import("@/components/admin/dashboard/custom-reports-builder").then(m => ({ default: m.CustomReportsBuilder }))
+);
+const BrandingSettingsPanel = lazy(() =>
+  import("@/components/admin/dashboard/branding-settings-panel").then(m => ({ default: m.BrandingSettingsPanel }))
 );
 
 // ── Suspense fallback ─────────────────────────────────────────────────────────
@@ -225,6 +228,7 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
       label: t("admin.nav_config", "Config"),
       icon: Settings,
       items: [
+        { value: "branding", label: t("admin.site_branding", "Site Branding"), icon: Palette },
         { value: "legal-compliance", label: t("admin.legal_compliance", "Legal & Compliance"), icon: BookOpen },
         { value: "circuit-breaker", label: t("admin.circuit_breaker", "Circuit Breaker"), icon: Zap },
         { value: "admin-access", label: t("admin.admin_access", "Admin Access"), icon: Shield },
@@ -731,6 +735,14 @@ export default function AdminDashboard() {
             {activeTab === "payment-providers" && <PaymentProvidersPanel />}
 
             {activeTab === "currency-rates" && <CurrencyRatesPanel />}
+
+            {activeTab === "branding" && (
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelSkeleton />}>
+                  <BrandingSettingsPanel />
+                </Suspense>
+              </PanelErrorBoundary>
+            )}
 
             {activeTab === "legal-compliance" && (
               <PanelErrorBoundary>

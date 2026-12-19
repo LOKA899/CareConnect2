@@ -99,7 +99,11 @@ export default function Settings() {
   const updateCurrency = useMutation({
     mutationFn: async (preferredCurrency: string) =>
       apiRequest("PATCH", "/api/auth/profile", { preferredCurrency }),
-    onSuccess: async () => {
+    onSuccess: async (_res, preferredCurrency) => {
+      try {
+        window.localStorage.setItem("preferredCurrency", preferredCurrency);
+        window.dispatchEvent(new CustomEvent("goldenlife:currency-change"));
+      } catch {}
       await refreshUser();
       toast({ title: t("settings_page.currency_updated"), description: t("settings_page.currency_updated_desc") });
     },

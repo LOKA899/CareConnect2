@@ -26,7 +26,7 @@ export function ScrollToTop() {
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.6, y: 20 }}
           transition={{ type: "spring", stiffness: 260, damping: 22 }}
-          className="fixed bottom-24 right-6 z-40"
+          className="fixed bottom-24 start-6 z-40"
         >
           <Button
             size="icon"

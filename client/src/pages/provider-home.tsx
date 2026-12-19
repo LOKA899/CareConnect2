@@ -195,7 +195,7 @@ function AlertItem({ icon: Icon, color, label, desc, href }: {
       </div>
       {href && (
         <Link href={href}>
-          <ChevronRight className="w-4 h-4 flex-shrink-0 mt-0.5 opacity-60" />
+          <ChevronRight className="w-4 h-4 flex-shrink-0 mt-0.5 opacity-60 rtl:rotate-180" />
         </Link>
       )}
     </div>
@@ -239,7 +239,7 @@ function AppointmentRow({ appt }: { appt: Appointment }) {
           </Button>
         )}
         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs rounded-lg" onClick={() => navigate(`/appointments/${appt.id}`)} data-testid={`button-open-appt-${appt.id}`}>
-          <ChevronRight className="w-3.5 h-3.5" />
+          <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
         </Button>
       </div>
     </div>
@@ -543,7 +543,7 @@ export default function ProviderHome() {
                 )}
                 <Button variant="outline" className="w-full rounded-xl gap-2 text-sm" asChild data-testid="button-view-all-appointments">
                   <Link href="/provider/dashboard">
-                     {t("provider_dashboard.view_all_appointments", "View all appointments")} <ChevronRight className="w-4 h-4" />
+                     {t("provider_dashboard.view_all_appointments", "View all appointments")} <ChevronRight className="w-4 h-4 rtl:rotate-180" />
                   </Link>
                 </Button>
               </div>
@@ -604,7 +604,7 @@ export default function ProviderHome() {
               ))}
               <Button variant="outline" className="w-full rounded-xl gap-2 text-sm" asChild data-testid="button-view-reviews">
                 <Link href="/provider/dashboard">
-                   {t("provider_dashboard.manage_reviews", "Manage reviews")} <ChevronRight className="w-4 h-4" />
+                   {t("provider_dashboard.manage_reviews", "Manage reviews")} <ChevronRight className="w-4 h-4 rtl:rotate-180" />
                 </Link>
               </Button>
             </div>
@@ -620,7 +620,7 @@ export default function ProviderHome() {
             </div>
             <Button variant="ghost" size="sm" className="text-xs h-7 rounded-xl gap-1" asChild>
               <Link href="/provider/earnings">
-                 {t("provider_dashboard.view_earnings", "View earnings")} <ArrowRight className="w-3 h-3" />
+                 {t("provider_dashboard.view_earnings", "View earnings")} <ArrowRight className="w-3 h-3 rtl:rotate-180" />
               </Link>
             </Button>
           </div>
@@ -689,7 +689,7 @@ export default function ProviderHome() {
               })}
               <Button variant="outline" className="w-full rounded-xl gap-2 text-sm mt-1" asChild data-testid="button-manage-docs">
                 <Link href="/provider/dashboard">
-                   {t("provider_dashboard.manage_documents", "Manage documents")} <ChevronRight className="w-4 h-4" />
+                   {t("provider_dashboard.manage_documents", "Manage documents")} <ChevronRight className="w-4 h-4 rtl:rotate-180" />
                 </Link>
               </Button>
             </div>
@@ -755,7 +755,7 @@ export default function ProviderHome() {
           </div>
           <Button className="rounded-xl gap-2 flex-shrink-0" asChild data-testid="button-open-full-workspace">
             <Link href="/provider/dashboard">
-               {t("provider_dashboard.open", "Open")} <ArrowRight className="w-4 h-4" />
+               {t("provider_dashboard.open", "Open")} <ArrowRight className="w-4 h-4 rtl:rotate-180" />
             </Link>
           </Button>
         </div>

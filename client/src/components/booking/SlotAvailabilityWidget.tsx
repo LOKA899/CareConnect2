@@ -137,12 +137,10 @@ export function SlotAvailabilityWidget({
   currency,
 }: SlotAvailabilityWidgetProps) {
   const { t } = useTranslation();
-  // Keep useCurrency as USD fallback only. When booking currency is non-USD
-  // (HUF, IRR) use formatInCurrency so we never multiply by exchange rate again.
-  const { format: formatPriceUSD } = useCurrency();
+  const { format: formatPriceUSD, formatConverted } = useCurrency();
   const fmtSlotPrice = (n: number) =>
     currency && currency !== "USD"
-      ? formatInCurrency(n, currency)
+      ? formatConverted(n, currency)
       : formatPriceUSD(n);
   const holdCountdown = useCountdown(holdExpiresAt);
   const now = useNow();

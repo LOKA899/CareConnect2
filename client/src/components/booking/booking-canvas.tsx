@@ -67,6 +67,7 @@ import { SavedAddressesPicker, type SavedAddress } from "@/components/location/S
 import { WalletTopUpModal } from "@/components/patient/WalletTopUpModal";
 import { useToast } from "@/hooks/use-toast";
 import { QK } from "@/lib/query-keys";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
 
 /* ── Types ───────────────────────────────────────────────────────── */
 export interface BookingCanvasSlot {
@@ -246,9 +247,15 @@ function localizeBookingLine(label: string, t: BookingTranslate): string {
     return String(t(key, fallback));
   }
   const serviceTax = trimmed.match(/^service tax\s*\((.+)\)$/i);
-  if (serviceTax) return String(t("patient_sweep.booking_service_tax", "Service tax ({{rate}}%)", { rate: serviceTax[1] }));
+  if (serviceTax) {
+    const cleanRate = serviceTax[1].replace(/\s*[%٪]\s*$/g, "").trim();
+    return String(t("patient_sweep.booking_service_tax", "Service tax ({{rate}}%)", { rate: cleanRate }));
+  }
   const platformTax = trimmed.match(/^platform tax\s*\((.+)\)$/i);
-  if (platformTax) return String(t("patient_sweep.booking_platform_tax", "Platform tax ({{rate}}%)", { rate: platformTax[1] }));
+  if (platformTax) {
+    const cleanRate = platformTax[1].replace(/\s*[%٪]\s*$/g, "").trim();
+    return String(t("patient_sweep.booking_platform_tax", "Platform tax ({{rate}}%)", { rate: cleanRate }));
+  }
   const promo = trimmed.match(/^promo\s*\((.+)\)$/i);
   if (promo) return `${t("patient_sweep.booking_promo_discount", "Promo discount")} (${promo[1]})`;
   return trimmed;
@@ -312,10 +319,11 @@ export function BookingCanvas({
   serviceLocationMode,
 }: Props) {
   const { t } = useTranslation();
-  const { format: formatPrice, convert: convertToLocal } = useCurrency();
-  // PRICE-DRIFT-FIX: when breakdown carries a non-USD bookingCurrency, all amounts
-  // (base, fees, total) are already in that native currency — use formatInCurrency
-  // to display them directly without an exchange-rate multiplication.
+  const localize = (value: unknown) => localizeMedicalTerm(value, t);
+  const { format: formatPrice, formatConverted, convert: convertToLocal } = useCurrency();
+  // PRICE-DRIFT-FIX: breakdown amounts are denominated in bookingCurrency when
+  // non-USD; formatConverted converts from that native currency into the user's
+  // preferred display currency without double-multiplying by exchange rates.
   const isNativePricing = !!(breakdown?.bookingCurrency && breakdown.bookingCurrency !== "USD");
   const nativeCurrency = breakdown?.bookingCurrency ?? breakdown?.currency ?? currency;
 
@@ -692,7 +700,7 @@ export function BookingCanvas({
         <div className="min-w-0">
           <p className="text-sm font-semibold truncate">{provider?.displayName ?? "—"}</p>
           {provider?.specialization && (
-            <p className="text-xs text-muted-foreground truncate">{provider.specialization}</p>
+            <p className="text-xs text-muted-foreground truncate">{localize(provider.specialization)}</p>
           )}
         </div>
       </div>
@@ -1354,8 +1362,8 @@ export function BookingCanvas({
     // Wallet balance is always in USD — always use formatPrice (USD→local) for it.
     const fmt = (n: number) =>
       isNativePricing
-        ? formatInCurrency(n, nativeCurrency)
-        : (formatPrice ? formatPrice(n) : formatInCurrency(n, nativeCurrency || currency));
+        ? formatConverted(n, nativeCurrency)
+        : (formatPrice ? formatPrice(n) : formatConverted(n, nativeCurrency || currency));
     const quoteLines = Array.isArray(breakdown?.lines)
       ? breakdown.lines.filter(line => line?.label?.trim())
       : [];
@@ -1834,7 +1842,7 @@ export function BookingCanvas({
             disabled={isSubmitting}
             data-testid="btn-booking-back"
           >
-            <ChevronLeft className="h-4 w-4 mr-1" />
+            <ChevronLeft className="h-4 w-4 me-1 rtl:rotate-180" />
             {step === 0
               ? t("patient_sweep.booking_cancel", "Cancel")
               : t("patient_sweep.booking_back", "Back")}
@@ -1848,7 +1856,7 @@ export function BookingCanvas({
               data-testid="btn-booking-next"
             >
               {t("patient_sweep.booking_continue", "Continue")}
-              <ChevronRight className="h-4 w-4 ml-1" />
+              <ChevronRight className="h-4 w-4 ms-1 rtl:rotate-180" />
             </Button>
           ) : (
             <Button

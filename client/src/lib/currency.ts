@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/auth";
 import {
@@ -90,6 +90,15 @@ function getRateFromUSD(cfg: CurrencyConfig): number {
   return cfg.rateFromUSD;
 }
 
+// ── Currency preference change event bus ──────────────────────────────────────
+const CURRENCY_CHANGE_EVENT = "goldenlife:currency-change";
+
+export function notifyCurrencyChange() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(CURRENCY_CHANGE_EVENT));
+  }
+}
+
 /** Fetch live rates from the server once per session and cache them. */
 let _ratesFetchStarted = false;
 export function useLiveRates() {
@@ -101,6 +110,7 @@ export function useLiveRates() {
       .then((data: { rates?: Record<string, number> } | null) => {
         if (data?.rates && data.rates["USD"] && data.rates["HUF"] && data.rates["IRR"]) {
           setLiveRates(data.rates);
+          notifyCurrencyChange();
         }
       })
       .catch(() => {});
@@ -209,6 +219,19 @@ export function getCurrencyConfig(language: string | undefined): CurrencyConfig 
 export function useCurrency() {
   const { i18n } = useTranslation();
   const lang = i18n.language;
+  const [, setVersion] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onChange = () => setVersion((v) => v + 1);
+    window.addEventListener(CURRENCY_CHANGE_EVENT, onChange);
+    window.addEventListener("storage", onChange);
+    return () => {
+      window.removeEventListener(CURRENCY_CHANGE_EVENT, onChange);
+      window.removeEventListener("storage", onChange);
+    };
+  }, []);
+
   let userPreferred: string | null = null;
   let userCountry: "HU" | "IR" | null = null;
   try {
@@ -237,16 +260,39 @@ export function useCurrency() {
   // Fetch and cache live rates once per session
   useLiveRates();
 
+  const formatConverted = (
+    amount: number | string | null | undefined,
+    sourceCurrency: string | null | undefined,
+  ): string => {
+    const numeric = Number(amount ?? 0);
+    const safe = Number.isFinite(numeric) ? numeric : 0;
+    const src = normalizeCurrencyCode(sourceCurrency || "USD");
+    const target = config.code;
+    if (src === target) return formatCurrencyAmount(safe, target);
+    const converted = convertBetweenCurrencies(safe, src, target);
+    return formatCurrencyAmount(converted, target);
+  };
+
   return {
     config,
     code: config.code,
     symbol: config.symbol,
     locale: config.locale,
+    language: lang,
+    hasExplicitPreference: Boolean(resolveByCode(overrideCode)),
     format: (amountInUSD: number | string | null | undefined) => formatWith(config, amountInUSD),
+    formatConverted,
     convert: (amountInUSD: number | string | null | undefined) => {
       const numeric = Number(amountInUSD ?? 0);
       const safe = Number.isFinite(numeric) ? numeric : 0;
       return safe * getRateFromUSD(config);
+    },
+    convertFrom: (amount: number | string | null | undefined, sourceCurrency: string | null | undefined) => {
+      const numeric = Number(amount ?? 0);
+      const safe = Number.isFinite(numeric) ? numeric : 0;
+      const src = normalizeCurrencyCode(sourceCurrency || "USD");
+      if (src === config.code) return safe;
+      return convertBetweenCurrencies(safe, src, config.code);
     },
   };
 }

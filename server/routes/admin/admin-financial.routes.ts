@@ -1341,11 +1341,13 @@ export function registerAdminFinancialRoutes(app: Express): void {
       let where = "WHERE i.status NOT IN ('paid','cancelled') AND i.due_date < $1";
       if (countryFilter) { params.push(countryFilter); where += ` AND i.country_code = $${params.length}`; }
       const { rows } = await pool.query(`
-        SELECT i.id, i.invoice_number, i.due_date, i.total_amount AS amount, 'USD' AS currency, i.status,
-               i.country_code, i.created_at,
+        SELECT i.id, i.invoice_number, i.due_date, i.total_amount AS amount,
+               COALESCE(NULLIF(a.display_currency, ''), CASE WHEN i.country_code = 'IR' THEN 'IRR' WHEN i.country_code = 'HU' THEN 'HUF' ELSE 'USD' END) AS currency,
+               i.status, i.country_code, i.created_at,
                u.first_name, u.last_name, u.email
         FROM invoices i
         JOIN users u ON u.id = i.patient_id
+        LEFT JOIN appointments a ON a.id = i.appointment_id
         ${where}
         ORDER BY i.due_date ASC LIMIT 200
       `, params);

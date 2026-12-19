@@ -1,0 +1,176 @@
+import type { Express, Response } from "express";
+import { z } from "zod";
+import { authenticateToken, requireAdmin, type AuthRequest } from "../../middleware/auth";
+import {
+  DEFAULT_FAVICON_SVG,
+  getEffectiveInvoiceLogo,
+  isValidHttpsImageUrl,
+  loadSiteBranding,
+  parseDataUrlToBuffer,
+  saveSiteBranding,
+  toPublicSiteBranding,
+  validateBrandingAsset,
+} from "../../utils/site-branding";
+
+function sendBrandingAsset(
+  res: Response,
+  rawUrl: string,
+  fallback: { kind: "svg"; body: string } | { kind: "not-found" },
+) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "public, max-age=300");
+
+  if (!rawUrl) {
+    if (fallback.kind === "svg") {
+      res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
+      res.status(200).send(fallback.body);
+      return;
+    }
+    res.status(404).end();
+    return;
+  }
+
+  if (rawUrl.startsWith("data:")) {
+    const parsed = parseDataUrlToBuffer(rawUrl);
+    if (!parsed) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader("Content-Type", parsed.mime);
+    res.status(200).send(parsed.buffer);
+    return;
+  }
+
+  if (isValidHttpsImageUrl(rawUrl)) {
+    res.redirect(302, rawUrl);
+    return;
+  }
+
+  if (fallback.kind === "svg") {
+    res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
+    res.status(200).send(fallback.body);
+    return;
+  }
+  res.status(404).end();
+}
+
+export function registerAdminBrandingRoutes(app: Express): void {
+  // ── Public endpoints (browser tab favicon, header/footer logo, invoice logo) ──
+  app.get("/api/branding", async (_req, res: Response) => {
+    try {
+      const branding = await loadSiteBranding();
+      res.setHeader("Cache-Control", "no-store");
+      res.json(toPublicSiteBranding(branding));
+    } catch (err: any) {
+      res.status(500).json({ message: err?.message || "Failed to load site branding" });
+    }
+  });
+
+  app.get("/api/branding/favicon", async (_req, res: Response) => {
+    try {
+      const branding = await loadSiteBranding();
+      sendBrandingAsset(res, branding.faviconUrl, { kind: "svg", body: DEFAULT_FAVICON_SVG });
+    } catch {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
+      res.status(200).send(DEFAULT_FAVICON_SVG);
+    }
+  });
+
+  app.get("/api/branding/logo", async (_req, res: Response) => {
+    try {
+      const branding = await loadSiteBranding();
+      sendBrandingAsset(res, branding.logoUrl, { kind: "not-found" });
+    } catch {
+      res.status(404).end();
+    }
+  });
+
+  app.get("/api/branding/invoice-logo", async (_req, res: Response) => {
+    try {
+      const branding = await loadSiteBranding();
+      sendBrandingAsset(res, getEffectiveInvoiceLogo(branding), { kind: "not-found" });
+    } catch {
+      res.status(404).end();
+    }
+  });
+
+  // ── Admin endpoints (protected by authenticateToken + requireAdmin) ──
+  app.get(
+    "/api/admin/branding",
+    authenticateToken,
+    requireAdmin,
+    async (_req: AuthRequest, res: Response) => {
+      try {
+        const branding = await loadSiteBranding();
+        res.json({
+          ...branding,
+          effectiveInvoiceLogoUrl: getEffectiveInvoiceLogo(branding),
+          public: toPublicSiteBranding(branding),
+        });
+      } catch (err: any) {
+        res.status(500).json({ message: err?.message || "Failed to load branding settings" });
+      }
+    },
+  );
+
+  app.put(
+    "/api/admin/branding",
+    authenticateToken,
+    requireAdmin,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const schema = z.object({
+          faviconUrl: z.string().nullable().optional(),
+          logoUrl: z.string().nullable().optional(),
+          invoiceLogoUrl: z.string().nullable().optional(),
+          useSiteLogoForInvoices: z.boolean().optional(),
+        });
+        const parsed = schema.safeParse(req.body);
+        if (!parsed.success) {
+          return res.status(400).json({
+            message: parsed.error.errors?.[0]?.message || "Invalid branding payload",
+          });
+        }
+
+        const patch: {
+          faviconUrl?: string;
+          logoUrl?: string;
+          invoiceLogoUrl?: string;
+          useSiteLogoForInvoices?: boolean;
+        } = {};
+
+        if (parsed.data.faviconUrl !== undefined) {
+          const check = validateBrandingAsset(parsed.data.faviconUrl, "favicon");
+          if (!check.ok) return res.status(400).json({ message: check.message });
+          patch.faviconUrl = check.value;
+        }
+
+        if (parsed.data.logoUrl !== undefined) {
+          const check = validateBrandingAsset(parsed.data.logoUrl, "logo");
+          if (!check.ok) return res.status(400).json({ message: check.message });
+          patch.logoUrl = check.value;
+        }
+
+        if (parsed.data.invoiceLogoUrl !== undefined) {
+          const check = validateBrandingAsset(parsed.data.invoiceLogoUrl, "invoiceLogo");
+          if (!check.ok) return res.status(400).json({ message: check.message });
+          patch.invoiceLogoUrl = check.value;
+        }
+
+        if (parsed.data.useSiteLogoForInvoices !== undefined) {
+          patch.useSiteLogoForInvoices = parsed.data.useSiteLogoForInvoices;
+        }
+
+        const saved = await saveSiteBranding(patch);
+        res.json({
+          ...saved,
+          effectiveInvoiceLogoUrl: getEffectiveInvoiceLogo(saved),
+          public: toPublicSiteBranding(saved),
+        });
+      } catch (err: any) {
+        res.status(500).json({ message: err?.message || "Failed to save branding settings" });
+      }
+    },
+  );
+}

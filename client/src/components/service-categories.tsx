@@ -141,7 +141,7 @@ export function ServiceCategories() {
                         initial={{ x: 0 }}
                         whileHover={{ x: 5 }}
                       >
-                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1 rtl:rotate-180 rtl:group-hover:-translate-x-1" />
                       </motion.div>
                     </div>
                   </CardContent>

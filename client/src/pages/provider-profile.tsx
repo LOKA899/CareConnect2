@@ -19,7 +19,7 @@ import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { useToast } from "@/hooks/use-toast";
 import type { ProviderWithServices, Service, ReviewWithPatient, ServicePackageWithServices } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
-import { getProviderDisplayPrice, formatInCurrency, convertBetweenCurrencies } from "@/lib/currency";
+import { useCurrency, convertBetweenCurrencies } from "@/lib/currency";
 import type { SupportedCurrency } from "@/lib/currency";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 
@@ -135,6 +135,7 @@ function VerifiedCredentialsSection({ providerId }: { providerId: string }) {
 
 export default function ProviderProfile() {
   const { t } = useTranslation();
+  const { format: formatUsd, formatConverted } = useCurrency();
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   const { id } = useParams<{ id: string }>();
   const [, navigate] = useLocation();
@@ -602,7 +603,7 @@ export default function ProviderProfile() {
                                     {pkg.name}
                                     {savings > 0 && (
                                       <Badge className="bg-green-600 hover:bg-green-600 text-white text-[10px] uppercase">
-                                        {t("profile.save", "Save")} {formatInCurrency(savings, providerNativeCur)}
+                                        {t("profile.save", "Save")} {formatConverted(savings, providerNativeCur)}
                                       </Badge>
                                     )}
                                   </h4>
@@ -612,11 +613,11 @@ export default function ProviderProfile() {
                                 </div>
                                 <div className="text-right shrink-0">
                                   <p className="text-xl font-bold text-primary" data-testid={`text-profile-package-price-${pkg.id}`}>
-                                    {formatInCurrency(pkgPriceNative, providerNativeCur)}
+                                    {formatConverted(pkgPriceNative, providerNativeCur)}
                                   </p>
                                   {savings > 0 && (
                                     <p className="text-xs text-muted-foreground line-through">
-                                      {formatInCurrency(fullPriceNative, providerNativeCur)}
+                                      {formatConverted(fullPriceNative, providerNativeCur)}
                                     </p>
                                   )}
                                 </div>
@@ -678,7 +679,7 @@ export default function ProviderProfile() {
                               <div className="flex-1">
                                 <h4 className="font-medium">{localize(service.name)}</h4>
                                 <p className="text-sm text-muted-foreground mt-1">
-                                  {service.description}
+                                  {localize(service.description)}
                                 </p>
                                 <div className="flex items-center gap-4 mt-2 text-sm text-muted-foreground">
                                   <span className="flex items-center gap-1">
@@ -687,9 +688,9 @@ export default function ProviderProfile() {
                                   </span>
                                 </div>
                               </div>
-                              <div className="text-right">
+                              <div className="text-end">
                                 <p className="text-lg font-semibold">
-                                  {formatInCurrency(Number(service.adminPriceOverride ?? service.price), service.currency ?? providerNativeCur)}
+                                  {formatConverted(Number(service.adminPriceOverride ?? service.price), service.currency ?? providerNativeCur)}
                                 </p>
                                 {service.adminPriceOverride && (
                                   <Badge variant="secondary" className="text-[10px] uppercase">{t("profile.special_offer")}</Badge>
@@ -702,12 +703,8 @@ export default function ProviderProfile() {
                         <div className="text-center py-8 text-muted-foreground">
                           <p>{t("profile.no_services")}</p>
                           {(() => {
-                            const dp = getProviderDisplayPrice(
-                              (provider as any).minServicePrice,
-                              null,
-                              (provider as any).countryCode,
-                            );
-                            if (dp.kind === "contact") return (
+                            const fee = Number((provider as any).minServicePrice ?? 0);
+                            if (!Number.isFinite(fee) || (provider as any).minServicePrice == null) return (
                               <div className="mt-4 p-4 bg-muted rounded-lg">
                                 <p className="font-medium text-foreground">{t("profile.contact_for_pricing", "Contact for pricing")}</p>
                               </div>
@@ -716,7 +713,7 @@ export default function ProviderProfile() {
                               <div className="mt-4 p-4 bg-muted rounded-lg">
                                 <p className="font-medium text-foreground">{t("profile.starting_price", "Starting price")}</p>
                                 <p className="text-2xl font-semibold text-foreground mt-1">
-                                  {dp.kind === "free" ? t("profile.free", "Free") : dp.text}
+                                  {fee <= 0 ? t("profile.free", "Free") : formatConverted(fee, providerNativeCur)}
                                 </p>
                               </div>
                             );
@@ -795,22 +792,36 @@ export default function ProviderProfile() {
                 <CardContent className="space-y-5 pt-5">
                   <div className="rounded-lg border bg-muted/30 p-4 space-y-3">
                     {(() => {
-                      const dp = getProviderDisplayPrice(
-                        (provider as any).minServicePrice,
-                        provider.services as any,
-                        (provider as any).countryCode,
+                      const bookable = ((provider.services as any[]) ?? []).filter(
+                        (s) => s.isActive !== false && s.pendingChangeStatus !== "pending",
                       );
+                      let minVal: number | null = null;
+                      let minCur = providerNativeCur;
+                      if (bookable.length > 0) {
+                        let best = Number.POSITIVE_INFINITY;
+                        for (const s of bookable) {
+                          const p = Number(s.price ?? 0);
+                          if (Number.isFinite(p) && p < best) {
+                            best = p;
+                            minCur = s.currency ?? providerNativeCur;
+                          }
+                        }
+                        if (Number.isFinite(best)) minVal = best;
+                      }
+                      const legacyFee = minVal == null ? Number((provider as any).minServicePrice ?? 0) : null;
+                      const label =
+                        minVal != null
+                          ? (minVal <= 0 ? t("profile.free", "Free") : formatConverted(minVal, minCur))
+                          : (legacyFee && Number.isFinite(legacyFee) && legacyFee > 0
+                              ? formatUsd(legacyFee)
+                              : t("profile.contact_for_pricing", "Contact for pricing"));
                       return (
                         <div className="flex items-center justify-between">
                           <span className="text-sm text-muted-foreground">
                             {t("profile.from_price", "Starting at")}
                           </span>
                           <span className="text-xl font-bold text-primary">
-                            {dp.kind === "from"
-                              ? dp.text
-                              : dp.kind === "free"
-                              ? t("profile.free", "Free")
-                              : t("profile.contact_for_pricing", "Contact for pricing")}
+                            {label}
                           </span>
                         </div>
                       );
@@ -850,7 +861,7 @@ export default function ProviderProfile() {
                     data-testid="button-book-appointment"
                   >
                     {t("profile.book_now")}
-                    <ChevronRight className="h-4 w-4 ml-2" />
+                    <ChevronRight className="h-4 w-4 ms-2 rtl:rotate-180" />
                   </Button>
                   <p className="text-center text-[11px] text-muted-foreground -mt-2">
                     {t("profile.next_step_hint", "You'll choose date, time and visit type next")}

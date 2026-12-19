@@ -18,6 +18,7 @@ import { isAdminRole } from "@/lib/roles";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { changeAppLanguage } from "@/lib/i18n";
+import { useSiteBranding } from "@/hooks/use-site-branding";
 
 function WalletBadge() {
   const [, navigate] = useLocation();
@@ -80,6 +81,7 @@ export function Header() {
   const [, navigate] = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { t, i18n } = useTranslation();
+  const { data: branding } = useSiteBranding();
 
   const handleLogout = async () => {
     await logout();
@@ -114,10 +116,18 @@ export function Header() {
     <header className="sticky top-0 z-50 w-full border-b border-primary/10 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/70 shadow-sm">
       <div className="container mx-auto flex h-16 items-center justify-between gap-4 px-4">
         <Link href="/" className="flex items-center gap-2.5 group flex-shrink-0" data-testid="link-home">
-          <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 shadow-lg shadow-indigo-500/30 transition-transform group-hover:scale-105">
-            <HeartPulse className="h-5 w-5 text-white" strokeWidth={2.5} />
-            <Sparkles className="absolute -top-1 -right-1 h-3 w-3 text-amber-300 drop-shadow" strokeWidth={3} />
-          </span>
+          {branding?.logoUrl ? (
+            <img
+              src={branding.logoUrl}
+              alt="Golden Life"
+              className="h-9 max-w-[160px] w-auto object-contain transition-transform group-hover:scale-105"
+            />
+          ) : (
+            <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 shadow-lg shadow-indigo-500/30 transition-transform group-hover:scale-105">
+              <HeartPulse className="h-5 w-5 text-white" strokeWidth={2.5} />
+              <Sparkles className="absolute -top-1 -right-1 h-3 w-3 text-amber-300 drop-shadow" strokeWidth={3} />
+            </span>
+          )}
           <span className="text-xl font-extrabold tracking-tight bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent dark:from-blue-400 dark:via-indigo-400 dark:to-purple-400">
             Golden Life
           </span>

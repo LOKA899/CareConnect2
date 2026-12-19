@@ -288,7 +288,7 @@ function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWit
           <Button asChild size="sm" className="rounded-xl gap-1.5 flex-1 sm:flex-none" data-testid="btn-view-appointment">
             <Link href={`/appointments/${next.id}`}>
                {t("patient_home.view_details", "View Details")}
-              <ArrowRight className="h-3.5 w-3.5" />
+              <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
             </Link>
           </Button>
           {isVideo && (next as any).videoRoomUrl && (
@@ -446,7 +446,7 @@ function AttentionRequired({
             </div>
             {a.href && (
               <Button asChild size="sm" variant="ghost" className="flex-shrink-0 rounded-lg h-7 text-xs px-3" data-testid={`alert-action-${a.id}`}>
-                <Link href={a.href}>{a.actionLabel || t("patient_home.alert_view_fallback", "View")} <ChevronRight className="h-3 w-3 ml-0.5" /></Link>
+                <Link href={a.href}>{a.actionLabel || t("patient_home.alert_view_fallback", "View")} <ChevronRight className="h-3 w-3 ms-0.5 rtl:rotate-180" /></Link>
               </Button>
             )}
           </div>
@@ -559,7 +559,7 @@ function ActivePrescriptions({ patientId }: { patientId?: string }) {
         </h2>
         <Button asChild variant="ghost" size="sm" className="text-xs text-muted-foreground h-7 rounded-lg" data-testid="btn-view-all-prescriptions">
           <Link href="/health-records">
-            {t("patient_sweep.home_view_all", "View all")} <ChevronRight className="h-3 w-3 ml-0.5" />
+            {t("patient_sweep.home_view_all", "View all")} <ChevronRight className="h-3 w-3 ms-0.5 rtl:rotate-180" />
           </Link>
         </Button>
       </div>
@@ -607,7 +607,7 @@ function FamilyHealth({ familyMembers, isLoading }: { familyMembers?: any[]; isL
           Family Health
         </h2>
         <Button asChild variant="ghost" size="sm" className="text-xs text-muted-foreground h-7 rounded-lg" data-testid="btn-view-all-family">
-          <Link href="/family-members">{t("home_view_all")} <ChevronRight className="h-3 w-3 ml-0.5" /></Link>
+          <Link href="/family-members">{t("home_view_all")} <ChevronRight className="h-3 w-3 ms-0.5 rtl:rotate-180" /></Link>
         </Button>
       </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -735,7 +735,7 @@ function BenefitsCenter({
                   <p className="font-bold text-sm text-foreground mt-0.5">{b.value}</p>
                 </div>
                 <span className="text-xs text-primary font-medium flex items-center gap-1">
-                  {b.action} <ArrowRight className="h-3 w-3" />
+                  {b.action} <ArrowRight className="h-3 w-3 rtl:rotate-180" />
                 </span>
               </CardContent>
             </Card>
@@ -903,7 +903,7 @@ function ManageSection() {
         </div>
         <Button asChild variant="outline" size="sm" className="rounded-xl flex-shrink-0 border-border/60" data-testid="btn-full-dashboard">
           <Link href="/patient/dashboard">
-            {t("patient_sweep.home_open", "Open")} <ArrowRight className="h-3.5 w-3.5 ml-1" />
+            {t("patient_sweep.home_open", "Open")} <ArrowRight className="h-3.5 w-3.5 ms-1 rtl:rotate-180" />
           </Link>
         </Button>
       </CardContent>

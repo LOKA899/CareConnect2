@@ -1,0 +1,311 @@
+import { storage } from "../storage";
+import { loadInvoiceTemplate, saveInvoiceTemplate } from "./invoice-template";
+
+export interface SiteBranding {
+  faviconUrl: string;
+  logoUrl: string;
+  invoiceLogoUrl: string;
+  useSiteLogoForInvoices: boolean;
+  updatedAt: string;
+}
+
+export interface SiteBrandingPublic {
+  faviconUrl: string;
+  logoUrl: string | null;
+  invoiceLogoUrl: string | null;
+  useSiteLogoForInvoices: boolean;
+  updatedAt: string;
+}
+
+export const DEFAULT_SITE_BRANDING: SiteBranding = {
+  faviconUrl: "",
+  logoUrl: "",
+  invoiceLogoUrl: "",
+  useSiteLogoForInvoices: true,
+  updatedAt: "",
+};
+
+const CATEGORY = "site_branding";
+const KEY_PREFIX = "site_branding.";
+
+const MAX_FAVICON_BYTES = 512 * 1024; // 512 KB
+const MAX_LOGO_BYTES = 1024 * 1024; // 1 MB
+
+const FAVICON_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
+]);
+
+const SITE_LOGO_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const INVOICE_LOGO_MIMES = new Set(["image/png", "image/jpeg"]);
+
+// Simple in-memory cache so public asset endpoints respond fast and keep working
+// cleanly if the database is temporarily unavailable (e.g., offline dev preview).
+let memoryCache: SiteBranding | null = null;
+
+function isPrivateOrLoopbackHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "::" ||
+    host === "0.0.0.0" ||
+    host.startsWith("::ffff:") ||
+    host.startsWith("0:0:0:0:0:ffff:") ||
+    host.startsWith("fe80:") ||
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  return false;
+}
+
+function matchesMagicBytes(buf: Buffer, mime: string): boolean {
+  if (buf.length < 4) return false;
+  if (mime === "image/png") {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (mime === "image/jpeg") {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === "image/webp") {
+    return (
+      buf.length >= 12 &&
+      buf.toString("ascii", 0, 4) === "RIFF" &&
+      buf.toString("ascii", 8, 12) === "WEBP"
+    );
+  }
+  if (mime === "image/x-icon" || mime === "image/vnd.microsoft.icon") {
+    // ICO header: 00 00 01 00 (or CUR 00 00 02 00)
+    return buf[0] === 0x00 && buf[1] === 0x00 && (buf[2] === 0x01 || buf[2] === 0x02) && buf[3] === 0x00;
+  }
+  return false;
+}
+
+export function isValidHttpsImageUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    if (!parsed.hostname || isPrivateOrLoopbackHostname(parsed.hostname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function parseDataUrlToBuffer(
+  raw: string,
+): { buffer: Buffer; mime: string } | null {
+  const m = raw.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!m) return null;
+  const mime = m[1].toLowerCase();
+  const base64 = m[2];
+  const buffer = Buffer.from(base64, "base64");
+  if (!buffer.length) return null;
+  return { buffer, mime };
+}
+
+export function validateBrandingAsset(
+  rawInput: unknown,
+  kind: "favicon" | "logo" | "invoiceLogo",
+): { ok: true; value: string } | { ok: false; message: string } {
+  if (rawInput == null) return { ok: true, value: "" };
+  if (typeof rawInput !== "string") {
+    return { ok: false, message: `Invalid ${kind} value.` };
+  }
+  const value = rawInput.trim();
+  if (!value) return { ok: true, value: "" };
+
+  const allowedMimes =
+    kind === "favicon"
+      ? FAVICON_MIMES
+      : kind === "logo"
+        ? SITE_LOGO_MIMES
+        : INVOICE_LOGO_MIMES;
+  const maxBytes = kind === "favicon" ? MAX_FAVICON_BYTES : MAX_LOGO_BYTES;
+  const label =
+    kind === "favicon" ? "Favicon" : kind === "logo" ? "Site logo" : "Invoice logo";
+  const formatHint =
+    kind === "favicon"
+      ? "PNG, ICO, JPEG, or WebP"
+      : kind === "logo"
+        ? "PNG, JPEG, or WebP"
+        : "PNG or JPEG";
+
+  if (value.startsWith("data:")) {
+    const parsed = parseDataUrlToBuffer(value);
+    if (!parsed) {
+      return { ok: false, message: `${label} must be a valid base64 image (${formatHint}).` };
+    }
+    const normalizedMime =
+      parsed.mime === "image/jpg" ? "image/jpeg" : parsed.mime;
+    if (!allowedMimes.has(normalizedMime)) {
+      return { ok: false, message: `${label} supports ${formatHint} only.` };
+    }
+    if (parsed.buffer.byteLength > maxBytes) {
+      const limitLabel = maxBytes >= 1024 * 1024 ? "1 MB" : `${Math.round(maxBytes / 1024)} KB`;
+      return { ok: false, message: `${label} must be ${limitLabel} or smaller.` };
+    }
+    if (!matchesMagicBytes(parsed.buffer, normalizedMime)) {
+      return { ok: false, message: `${label} file contents do not match its image type.` };
+    }
+    return {
+      ok: true,
+      value: `data:${normalizedMime};base64,${parsed.buffer.toString("base64")}`,
+    };
+  }
+
+  if (value.length > 2048 || !isValidHttpsImageUrl(value)) {
+    return {
+      ok: false,
+      message: `${label} URL must be a valid public https:// link.`,
+    };
+  }
+
+  return { ok: true, value };
+}
+
+export async function loadSiteBranding(): Promise<SiteBranding> {
+  if (memoryCache) return { ...memoryCache };
+  try {
+    const rows = await storage.getPlatformSettingsByCategory(CATEGORY);
+    const out: SiteBranding = { ...DEFAULT_SITE_BRANDING };
+    for (const row of rows) {
+      if (!row.key.startsWith(KEY_PREFIX)) continue;
+      const field = row.key.slice(KEY_PREFIX.length);
+      const val = row.value ?? "";
+      if (field === "faviconUrl") out.faviconUrl = val;
+      else if (field === "logoUrl") out.logoUrl = val;
+      else if (field === "invoiceLogoUrl") out.invoiceLogoUrl = val;
+      else if (field === "useSiteLogoForInvoices") out.useSiteLogoForInvoices = val !== "false";
+      else if (field === "updatedAt") out.updatedAt = val;
+    }
+
+    // Seed initial invoice logo from existing invoice template setting if unset
+    if (!out.invoiceLogoUrl) {
+      const invTpl = await loadInvoiceTemplate();
+      if (invTpl.logoUrl) {
+        out.invoiceLogoUrl = invTpl.logoUrl;
+        out.useSiteLogoForInvoices = false;
+      }
+    }
+
+    memoryCache = { ...out };
+    return out;
+  } catch (err) {
+    console.warn("[site-branding] load failed, using defaults:", err);
+    return { ...DEFAULT_SITE_BRANDING };
+  }
+}
+
+export function getEffectiveInvoiceLogo(branding: SiteBranding): string {
+  if (branding.useSiteLogoForInvoices && branding.logoUrl) {
+    return branding.logoUrl;
+  }
+  return branding.invoiceLogoUrl || "";
+}
+
+export function toPublicSiteBranding(branding: SiteBranding): SiteBrandingPublic {
+  const version = branding.updatedAt ? `?v=${encodeURIComponent(branding.updatedAt)}` : "";
+  const effectiveInvLogo = getEffectiveInvoiceLogo(branding);
+  return {
+    faviconUrl: `/api/branding/favicon${version}`,
+    logoUrl: branding.logoUrl ? `/api/branding/logo${version}` : null,
+    invoiceLogoUrl: effectiveInvLogo ? `/api/branding/invoice-logo${version}` : null,
+    useSiteLogoForInvoices: branding.useSiteLogoForInvoices,
+    updatedAt: branding.updatedAt,
+  };
+}
+
+async function upsertSetting(key: string, value: string): Promise<void> {
+  const existing = await storage.getPlatformSetting(key);
+  if (existing) {
+    await storage.updatePlatformSetting(key, value);
+  } else {
+    await storage.createPlatformSetting({
+      key,
+      value,
+      category: CATEGORY,
+    } as any);
+  }
+}
+
+export async function saveSiteBranding(
+  patch: Partial<Pick<SiteBranding, "faviconUrl" | "logoUrl" | "invoiceLogoUrl" | "useSiteLogoForInvoices">>,
+): Promise<SiteBranding> {
+  const current = await loadSiteBranding();
+  const next: SiteBranding = {
+    faviconUrl: patch.faviconUrl !== undefined ? patch.faviconUrl : current.faviconUrl,
+    logoUrl: patch.logoUrl !== undefined ? patch.logoUrl : current.logoUrl,
+    invoiceLogoUrl:
+      patch.invoiceLogoUrl !== undefined ? patch.invoiceLogoUrl : current.invoiceLogoUrl,
+    useSiteLogoForInvoices:
+      patch.useSiteLogoForInvoices !== undefined
+        ? patch.useSiteLogoForInvoices
+        : current.useSiteLogoForInvoices,
+    updatedAt: new Date().toISOString(),
+  };
+
+  memoryCache = { ...next };
+
+  // Persist to platform_settings when database is reachable
+  try {
+    await Promise.all([
+      upsertSetting(`${KEY_PREFIX}faviconUrl`, next.faviconUrl),
+      upsertSetting(`${KEY_PREFIX}logoUrl`, next.logoUrl),
+      upsertSetting(`${KEY_PREFIX}invoiceLogoUrl`, next.invoiceLogoUrl),
+      upsertSetting(`${KEY_PREFIX}useSiteLogoForInvoices`, next.useSiteLogoForInvoices ? "true" : "false"),
+      upsertSetting(`${KEY_PREFIX}updatedAt`, next.updatedAt),
+    ]);
+  } catch (err) {
+    console.warn("[site-branding] DB save failed; kept in memory cache:", err);
+  }
+
+  // Keep invoice PDF template logo in sync automatically
+  try {
+    const effectiveInvoiceLogo = getEffectiveInvoiceLogo(next);
+    await saveInvoiceTemplate({ logoUrl: effectiveInvoiceLogo });
+  } catch (err) {
+    console.warn("[site-branding] failed to sync invoice_template.logoUrl:", err);
+  }
+
+  return next;
+}
+
+// Built-in default favicon SVG served when admins haven't uploaded a custom one.
+export const DEFAULT_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="50%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#9333ea"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#g)"/>
+  <path d="M12 34h10l5-12 8 22 6-14 4 4h7" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;

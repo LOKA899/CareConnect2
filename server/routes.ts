@@ -51,6 +51,7 @@ import { registerAdminLegalRoutes } from "./routes/admin/legal.routes";
 import { registerLegalPublicRoutes } from "./routes/legal-public.routes";
 import { registerAdminCurrencyRatesRoutes } from "./routes/admin/admin-currency-rates.routes";
 import { registerAdminCustomReportsRoutes } from "./routes/admin/admin-custom-reports.routes";
+import { registerAdminBrandingRoutes } from "./routes/admin/admin-branding.routes";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -156,6 +157,7 @@ export async function registerRoutes(
   registerLegalPublicRoutes(app);
   registerAdminCurrencyRatesRoutes(app);
   registerAdminCustomReportsRoutes(app);
+  registerAdminBrandingRoutes(app);
 
   return httpServer;
 }

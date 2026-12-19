@@ -145,8 +145,13 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     ? "paid"
     : "due";
 
-  // Resolve currency from the immutable appointment snapshot. Invoice
-  // generation is a read-only consumer of the booking financial contract.
+  // Resolve currency from the immutable appointment snapshot, then country/provider
+  // fallback so Hungarian/Iranian invoices never default to USD ($).
+  const _countryForCurrency = String(
+    (booking as any).countryCode
+      || (appointment.provider as any)?.countryCode
+      || "",
+  ).toUpperCase();
   const invoiceCurrency =
     (booking as any).bookingCurrency
     || (booking as any).booking_currency
@@ -154,7 +159,8 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     || (booking as any).display_currency
     || payment?.displayCurrency
     || payment?.currency
-    || "USD";
+    || (appointment.provider as any)?.currency
+    || (_countryForCurrency === "IR" ? "IRR" : _countryForCurrency === "HU" ? "HUF" : "USD");
   const patientProfile = await storage.getUser(booking.patientId).catch(() => undefined);
   const invoiceLang = normalizeLang(
     patientProfile?.languagePreference

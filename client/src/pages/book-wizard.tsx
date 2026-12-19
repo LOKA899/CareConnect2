@@ -180,7 +180,7 @@ function StepBar({ step, t }: { step: number; t: (key: string, fallback: string)
             {label}
           </span>
           {i < stepLabels.length - 1 && (
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground mx-1" />
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground mx-1 rtl:rotate-180" />
           )}
         </div>
       ))}
@@ -197,7 +197,7 @@ export default function BookWizard() {
   const search = useSearch();
   const queryParams = useMemo(() => new URLSearchParams(search), [search]);
   const { toast } = useToast();
-  const { format: fmtMoney, convert: convertToLocal, code: preferredCurrencyCode } = useCurrency();
+  const { format: fmtMoney, formatConverted, convert: convertToLocal, code: preferredCurrencyCode } = useCurrency();
   const { user, isAuthenticated, isLoading: authLoading, refreshUser } = useAuth();
 
   const initialProviderId = queryParams.get("providerId");
@@ -709,7 +709,8 @@ export default function BookWizard() {
     ? {
         id: selectedProvider.id,
         displayName: providerDisplayName(selectedProvider),
-        title: selectedProvider.professionalTitle ?? undefined,
+        title: selectedProvider.professionalTitle ? localize(selectedProvider.professionalTitle) : undefined,
+        specialization: selectedProvider.specialization ? localize(selectedProvider.specialization) : undefined,
         rating: selectedProvider.rating ?? undefined,
         reviewCount: selectedProvider.totalReviews ?? undefined,
         providerType: selectedProvider.providerType ?? undefined,
@@ -785,7 +786,7 @@ export default function BookWizard() {
                     const avatar = providerAvatarUrl(p);
                     const feeVal = Number((p as any).minServicePrice ?? 0);
                     const provCurrCode = getCurrencyConfigForCountry((p as any).countryCode)?.code ?? "USD";
-                    const fee    = feeVal > 0 ? formatInCurrency(feeVal, provCurrCode) : null;
+                    const fee    = feeVal > 0 ? formatConverted(feeVal, provCurrCode) : null;
                     return (
                       <button
                         key={p.id}
@@ -798,7 +799,7 @@ export default function BookWizard() {
                         }}
                         data-testid={`provider-card-${p.id}`}
                         className={cn(
-                          "w-full text-left rounded-xl border p-4 flex items-center gap-4 transition-all hover:shadow-md focus-visible:ring-2 focus-visible:ring-primary",
+                          "w-full text-start rounded-xl border p-4 flex items-center gap-4 transition-all hover:shadow-md focus-visible:ring-2 focus-visible:ring-primary",
                           isSelected
                             ? "border-primary bg-primary/5 shadow-sm"
                             : "border-border hover:border-primary/40 bg-card",
@@ -831,17 +832,17 @@ export default function BookWizard() {
                             <span className="font-semibold text-sm truncate">{name}</span>
                             {p.professionalTitle && (
                               <Badge variant="secondary" className="text-xs shrink-0">
-                                {p.professionalTitle}
+                                {localize(p.professionalTitle)}
                               </Badge>
                             )}
                           </div>
                           {(p.displayTitle || p.display_title || p.specialization || p.providerSubcategory || p.provider_subcategory) && (
                             <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                              <Stethoscope className="h-3 w-3 inline mr-1" />
+                              <Stethoscope className="h-3 w-3 inline me-1" />
                               {[
                                 p.displayTitle || p.display_title || p.providerSubcategory || p.provider_subcategory,
                                 p.specialization,
-                              ].filter(Boolean).join(" · ")}
+                              ].filter(Boolean).map((v) => localize(v)).join(" · ")}
                             </p>
                           )}
                           <div className="flex items-center gap-3 mt-1.5 text-xs text-muted-foreground flex-wrap">
@@ -903,7 +904,7 @@ export default function BookWizard() {
                     const isSelected = selectedService?.id === svc.id;
                     const name     = localize(svc.subService?.name ?? (svc as any).name ?? t("booking.service", "Service"));
                     const svcCurrency = (svc as any).currency ?? quoteCurrency ?? "USD";
-                    const price    = svc.price ? formatInCurrency(Number(svc.price), svcCurrency) : null;
+                    const price    = svc.price ? formatConverted(Number(svc.price), svcCurrency) : null;
                     const duration = svc.subService?.durationMinutes;
                     // Service-level locationMode takes priority over provider-level serviceModes
                      const svcLocMode = (svc as any).locationMode ?? svc.subService?.locationMode ?? "both";
@@ -920,7 +921,7 @@ export default function BookWizard() {
                         }}
                         data-testid={`service-card-${svc.id}`}
                         className={cn(
-                          "w-full text-left rounded-xl border p-4 flex items-start gap-4 transition-all hover:shadow-md focus-visible:ring-2 focus-visible:ring-primary",
+                          "w-full text-start rounded-xl border p-4 flex items-start gap-4 transition-all hover:shadow-md focus-visible:ring-2 focus-visible:ring-primary",
                           isSelected
                             ? "border-primary bg-primary/5 shadow-sm"
                             : "border-border hover:border-primary/40 bg-card",
@@ -933,7 +934,7 @@ export default function BookWizard() {
                           </div>
                           {svc.subService?.description && (
                             <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
-                              {svc.subService.description}
+                              {localize(svc.subService.description)}
                             </p>
                           )}
                           <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground flex-wrap">
@@ -1134,7 +1135,7 @@ export default function BookWizard() {
               disabled={step === 0}
               data-testid="button-wizard-back"
             >
-              <ChevronLeft className="h-4 w-4 mr-1" />
+              <ChevronLeft className="h-4 w-4 me-1 rtl:rotate-180" />
               {t("common.back", "Back")}
             </Button>
 
@@ -1145,7 +1146,7 @@ export default function BookWizard() {
                 data-testid="button-wizard-next"
               >
                 {t("common.next", "Next")}
-                <ChevronRight className="h-4 w-4 ml-1" />
+                <ChevronRight className="h-4 w-4 ms-1 rtl:rotate-180" />
               </Button>
             ) : !selectedSlot ? (
               <p className="text-xs text-muted-foreground italic">

@@ -639,7 +639,7 @@ export default function Providers() {
                           disabled={page <= 1}
                           data-testid="button-prev-page"
                         >
-                          <ChevronLeft className="h-4 w-4" />
+                          <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
                           {t("common.previous", "Previous")}
                         </Button>
 
@@ -678,7 +678,7 @@ export default function Providers() {
                           data-testid="button-next-page"
                         >
                           {t("common.next", "Next")}
-                          <ChevronRight className="h-4 w-4" />
+                          <ChevronRight className="h-4 w-4 rtl:rotate-180" />
                         </Button>
                       </div>
                     )}

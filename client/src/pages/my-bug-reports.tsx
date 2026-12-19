@@ -70,7 +70,7 @@ function ReportCard({ report, onClick }: { report: BugReport; onClick: () => voi
             </span>
           </div>
         </div>
-        <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0 mt-1" />
+        <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0 mt-1 rtl:rotate-180" />
       </div>
     </div>
   );
@@ -107,7 +107,7 @@ function ReportDetail({ reportId, onBack }: { reportId: string; onBack: () => vo
   return (
     <div className="space-y-4">
       <Button variant="ghost" size="sm" onClick={onBack} className="gap-1 -ml-2">
-        <ArrowLeft className="h-4 w-4 mr-1" /> {t("public_pages.reports_back")}
+        <ArrowLeft className="h-4 w-4 me-1 rtl:rotate-180" /> {t("public_pages.reports_back")}
       </Button>
 
       <Card>

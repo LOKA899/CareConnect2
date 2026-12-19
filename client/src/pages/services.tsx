@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { formatInCurrency } from "@/lib/currency";
+import { useCurrency } from "@/lib/currency";
 import { useQuery } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
 import { Link } from "wouter";
@@ -59,6 +59,7 @@ const CATEGORY_COLOR: Record<string, string> = {
 
 export default function Services() {
   const { t } = useTranslation();
+  const { formatConverted } = useCurrency();
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   const [query, setQuery] = useState("");
 
@@ -95,10 +96,12 @@ export default function Services() {
         subServices: c.subServices.filter(
           (s) =>
             localize(s.name).toLowerCase().includes(q) ||
+            (s.name || "").toLowerCase().includes(q) ||
+            localize(s.description || "").toLowerCase().includes(q) ||
             (s.description || "").toLowerCase().includes(q)
         ),
       }))
-      .filter((c) => localize(c.name).toLowerCase().includes(q) || c.subServices.length > 0);
+      .filter((c) => localize(c.name).toLowerCase().includes(q) || c.name.toLowerCase().includes(q) || c.subServices.length > 0);
   }, [data, query, t]);
 
   const totals = useMemo(() => {
@@ -135,7 +138,7 @@ export default function Services() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t("services_browse.search_placeholder", "Search services, e.g. ‘home physiotherapy’")}
-                  className="pl-9 h-11"
+                  className="ps-9 h-11"
                   data-testid="input-search-services"
                 />
               </div>
@@ -198,7 +201,7 @@ export default function Services() {
                             {localize(cat.name)}
                           </h2>
                           {cat.description && (
-                            <p className="text-sm text-muted-foreground line-clamp-1">{cat.description}</p>
+                            <p className="text-sm text-muted-foreground line-clamp-1">{localize(cat.description)}</p>
                           )}
                           <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
                             <span className="inline-flex items-center gap-1">
@@ -212,7 +215,7 @@ export default function Services() {
                       <Link href={`/providers?type=${cat.slug}`}>
                         <Button size="sm" variant="outline" className="shrink-0" data-testid={`button-view-providers-${cat.slug}`}>
                           {t("services_browse.see_providers", "View providers")}
-                          <ArrowRight className="h-4 w-4 ml-1" />
+                          <ArrowRight className="h-4 w-4 ms-1 rtl:rotate-180" />
                         </Button>
                       </Link>
                     </div>
@@ -245,7 +248,7 @@ export default function Services() {
                             </CardHeader>
                             <CardContent className="space-y-3">
                               {s.description && (
-                                <p className="text-sm text-muted-foreground line-clamp-2">{s.description}</p>
+                                <p className="text-sm text-muted-foreground line-clamp-2">{localize(s.description)}</p>
                               )}
                               <div className="flex items-baseline justify-between gap-2 pt-1">
                                 <div>
@@ -257,7 +260,7 @@ export default function Services() {
                                     data-testid={`text-starting-price-${s.id}`}
                                   >
                                     {s.startingPrice != null
-                                      ? formatInCurrency(s.startingPrice, s.startingPriceCurrency ?? "USD")
+                                      ? formatConverted(s.startingPrice, s.startingPriceCurrency ?? "USD")
                                       : t("services_browse.price_on_request", "On request")}
                                   </p>
                                 </div>
@@ -278,7 +281,7 @@ export default function Services() {
                                   {s.providerCount > 0
                                     ? t("services_browse.find_providers", "Find providers")
                                     : t("services_browse.coming_soon", "Coming soon")}
-                                  {s.providerCount > 0 && <ArrowRight className="h-4 w-4 ml-1" />}
+                                  {s.providerCount > 0 && <ArrowRight className="h-4 w-4 ms-1 rtl:rotate-180" />}
                                 </Button>
                               </Link>
                             </CardContent>

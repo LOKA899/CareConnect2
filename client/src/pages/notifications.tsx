@@ -537,7 +537,7 @@ export default function Notifications() {
                               )}
                               {link && !bulkMode && (
                                 <span className="ml-auto text-xs text-primary flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                                  {t("notifications.view", "View")} <ChevronRight className="h-3 w-3" />
+                                  {t("notifications.view", "View")} <ChevronRight className="h-3 w-3 rtl:rotate-180" />
                                 </span>
                               )}
                             </div>

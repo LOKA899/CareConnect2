@@ -290,7 +290,7 @@ export default function SupportTicketsPage() {
               <>
                 <CardHeader className="border-b">
                   <Button variant="ghost" size="sm" className="lg:hidden self-start mb-2" onClick={() => setSelectedId(null)} data-testid="button-back-list">
-                    <ArrowLeft className="h-4 w-4 mr-2" />{t("common.back", "Back")}
+                    <ArrowLeft className="h-4 w-4 me-2 rtl:rotate-180" />{t("common.back", "Back")}
                   </Button>
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div>

@@ -175,7 +175,7 @@ export default function BookingConfirmation() {
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   const { toast } = useToast();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { format: fmtMoney } = useCurrency();
+  const { format: fmtMoney, formatConverted } = useCurrency();
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -292,9 +292,15 @@ export default function BookingConfirmation() {
     const match = exact[normalized];
     if (match) return String(t(match[0], match[1]));
     const serviceTax = trimmed.match(/^service tax\s*\((.+)\)$/i);
-    if (serviceTax) return String(t("patient_sweep.booking_service_tax", "Service tax ({{rate}}%)", { rate: serviceTax[1] }));
+    if (serviceTax) {
+      const cleanRate = serviceTax[1].replace(/\s*[%٪]\s*$/g, "").trim();
+      return String(t("patient_sweep.booking_service_tax", "Service tax ({{rate}}%)", { rate: cleanRate }));
+    }
     const platformTax = trimmed.match(/^platform tax\s*\((.+)\)$/i);
-    if (platformTax) return String(t("patient_sweep.booking_platform_tax", "Platform tax ({{rate}}%)", { rate: platformTax[1] }));
+    if (platformTax) {
+      const cleanRate = platformTax[1].replace(/\s*[%٪]\s*$/g, "").trim();
+      return String(t("patient_sweep.booking_platform_tax", "Platform tax ({{rate}}%)", { rate: cleanRate }));
+    }
     const promo = trimmed.match(/^promo\s*\((.+)\)$/i);
     if (promo) return `${t("patient_sweep.booking_promo_discount", "Promo discount")} (${promo[1]})`;
     return trimmed;
@@ -359,7 +365,7 @@ export default function BookingConfirmation() {
   // All appointment amounts (total, priceLines) are in booking currency (HUF/IRR/USD),
   // NOT in USD. Use formatInCurrency so we never double-multiply by the exchange rate.
   const bookingCurrency = appt?.displayCurrency ?? (appt as any)?.payment?.displayCurrency ?? "USD";
-  const fmtAmt = (n: number) => formatInCurrency(n, bookingCurrency);
+  const fmtAmt = (n: number) => formatConverted(n, bookingCurrency);
   const canonicalPayment = (appt as any)?.payment;
   const displayPaymentStatus = canonicalPayment?.status as string | undefined;
   const displayPaymentMethod = String(canonicalPayment?.paymentMethod || "").toLowerCase();
@@ -876,7 +882,7 @@ export default function BookingConfirmation() {
           <CardContent className="pt-6 flex flex-wrap gap-2">
             <Button asChild data-testid="button-view-appointment">
               <Link href={`/appointments/${appt.id}`}>
-                {t("booking_confirmation.view_appointment", "View appointment")} <ArrowRight className="h-4 w-4 ml-2" />
+                {t("booking_confirmation.view_appointment", "View appointment")} <ArrowRight className="h-4 w-4 ms-2 rtl:rotate-180" />
               </Link>
             </Button>
             {canReschedule && (

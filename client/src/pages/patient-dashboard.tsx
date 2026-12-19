@@ -171,7 +171,7 @@ export default function PatientDashboard() {
   const [, navigate] = useLocation();
   const { user } = useAuth();
   const { toast } = useToast();
-  const { format: fmtMoney } = useCurrency();
+  const { format: fmtMoney, formatConverted } = useCurrency();
 
   const [activeTab, setActiveTab] = useState<string>("upcoming");
   const { collapsed: sidebarCollapsed, toggle: toggleSidebar } = useDashboardSidebar("member");
@@ -1017,7 +1017,7 @@ export default function PatientDashboard() {
                     <Button asChild data-testid="button-view-next-appointment">
                       <Link href={`/appointments/${nextAppointment.id}`}>
                         {t("dashboard.view_details")}
-                        <ChevronRight className="h-4 w-4 ml-2" />
+                        <ChevronRight className="h-4 w-4 ms-2 rtl:rotate-180" />
                       </Link>
                     </Button>
                   </div>
@@ -1195,7 +1195,7 @@ export default function PatientDashboard() {
                   <p className="font-semibold text-sm text-sky-800 dark:text-sky-300">{t("dashboard.health_records", "Health Records")}</p>
                   <p className="text-xs text-muted-foreground">{t("dashboard.full_care_history", "Your full care history in one place")}</p>
                 </div>
-                <ChevronRight className="h-4 w-4 text-sky-400 shrink-0" />
+                <ChevronRight className="h-4 w-4 text-sky-400 shrink-0 rtl:rotate-180" />
               </div>
             </Link>
             <Link href="/referrals">
@@ -1207,7 +1207,7 @@ export default function PatientDashboard() {
                   <p className="font-semibold text-sm text-amber-800 dark:text-amber-300">{t("dashboard.refer_earn", "Refer & Earn")}</p>
                   <p className="text-xs text-muted-foreground">{t("dashboard.invite_earn_credit", "Invite friends and earn wallet credit")}</p>
                 </div>
-                <ChevronRight className="h-4 w-4 text-amber-400 shrink-0" />
+                <ChevronRight className="h-4 w-4 text-amber-400 shrink-0 rtl:rotate-180" />
               </div>
             </Link>
           </div>
@@ -1541,7 +1541,7 @@ export default function PatientDashboard() {
                           </div>
                           <div className="flex items-center gap-3 shrink-0">
                             <div className="text-right">
-                              <p className="font-semibold">{formatInCurrency(Number(inv.totalAmount || 0), inv.countryCode === "IR" ? "IRR" : inv.countryCode === "HU" ? "HUF" : "USD")}</p>
+                              <p className="font-semibold">{formatConverted(Number(inv.totalAmount || 0), inv.countryCode === "IR" ? "IRR" : inv.countryCode === "HU" ? "HUF" : "USD")}</p>
                               <Badge
                                 variant={inv.status === "paid" ? "default" : inv.status === "due" ? "outline" : "secondary"}
                                 data-testid={`status-invoice-${inv.id}`}

@@ -23,6 +23,7 @@ function applyUserPreferences(user: Pick<User, "languagePreference" | "preferred
       } else {
         window.localStorage.removeItem("preferredCurrency");
       }
+      window.dispatchEvent(new CustomEvent("goldenlife:currency-change"));
     } catch {}
   }
   setUserTimezone(user.timezone ?? null);

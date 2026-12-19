@@ -70,6 +70,7 @@ import { ScrollProgress } from "@/components/scroll-progress";
 import { ScrollToTop } from "@/components/scroll-to-top";
 import { PageTransition } from "@/components/page-transition";
 import { ProtectedRoute } from "@/components/protected-route";
+import { SiteBrandingHeadSync } from "@/hooks/use-site-branding";
 
 // Redirect providers away from /profile and /settings — those are now in My Profile tab.
 function ProviderProfileRedirect({ children }: { children: React.ReactNode }) {
@@ -282,6 +283,7 @@ function App() {
           <AuthProvider>
             <ErrorModalProvider>
               <div className="w-full max-w-full overflow-x-hidden">
+                <SiteBrandingHeadSync />
                 <ScrollToTopOnRouteChange />
                 <ToastBridge />
                 <ScrollProgress />

@@ -63,7 +63,7 @@ export function CTASection() {
               <Button asChild size="lg" className="text-base px-8 py-6 rounded-xl shadow-lg glow" data-testid="button-find-provider">
                 <Link href="/providers">
                   {t("common.find_a_provider")}
-                  <ArrowRight className="ml-2 h-5 w-5" />
+                  <ArrowRight className="ms-2 h-5 w-5 rtl:rotate-180" />
                 </Link>
               </Button>
             </motion.div>

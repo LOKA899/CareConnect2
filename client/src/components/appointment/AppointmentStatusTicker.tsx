@@ -109,7 +109,7 @@ export function AppointmentStatusTicker({ updates, onDismiss }: Props) {
 
   return (
     <div
-      className="fixed bottom-6 end-4 z-50 flex flex-col gap-2 w-[340px] max-w-[calc(100vw-2rem)] pointer-events-none"
+      className="fixed bottom-24 end-4 z-50 flex flex-col gap-2 w-[340px] max-w-[calc(100vw-2rem)] pointer-events-none"
       aria-live="polite"
        aria-label={t("member_ticker.updates", "Appointment updates")}
       data-testid="ticker-appointment-status"

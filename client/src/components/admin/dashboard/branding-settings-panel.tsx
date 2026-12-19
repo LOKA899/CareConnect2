@@ -1,0 +1,533 @@
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import {
+  FileText,
+  Globe,
+  HeartPulse,
+  Image as ImageIcon,
+  Loader2,
+  Palette,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { BRANDING_QUERY_KEY } from "@/hooks/use-site-branding";
+
+interface AdminBrandingResponse {
+  faviconUrl: string;
+  logoUrl: string;
+  invoiceLogoUrl: string;
+  useSiteLogoForInvoices: boolean;
+  effectiveInvoiceLogoUrl: string;
+  updatedAt: string;
+}
+
+interface BrandingFormState {
+  faviconUrl: string;
+  logoUrl: string;
+  invoiceLogoUrl: string;
+  useSiteLogoForInvoices: boolean;
+}
+
+const EMPTY_FORM: BrandingFormState = {
+  faviconUrl: "",
+  logoUrl: "",
+  invoiceLogoUrl: "",
+  useSiteLogoForInvoices: true,
+};
+
+function readImageAsDataUrl(
+  file: File,
+  maxBytes: number,
+  allowedTypes: string[],
+  label: string,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const type = file.type.toLowerCase();
+    const isIco =
+      allowedTypes.includes("image/x-icon") &&
+      (file.name.toLowerCase().endsWith(".ico") || type === "image/vnd.microsoft.icon");
+    if (!allowedTypes.includes(type) && !isIco) {
+      reject(new Error(`Unsupported file type for ${label}.`));
+      return;
+    }
+    if (file.size > maxBytes) {
+      const limitLabel = maxBytes >= 1024 * 1024 ? "1 MB" : `${Math.round(maxBytes / 1024)} KB`;
+      reject(new Error(`${label} must be ${limitLabel} or smaller.`));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || "");
+      // Normalize browser-reported empty/vnd ICO mime to image/x-icon
+      if (isIco && raw.startsWith("data:") && !raw.startsWith("data:image/x-icon")) {
+        const comma = raw.indexOf(",");
+        if (comma > -1) {
+          resolve(`data:image/x-icon;base64,${raw.slice(comma + 1)}`);
+          return;
+        }
+      }
+      resolve(raw);
+    };
+    reader.onerror = () => reject(new Error(`Could not read ${label} file.`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function AssetUploadControls({
+  idPrefix,
+  value,
+  accept,
+  maxBytes,
+  allowedTypes,
+  label,
+  helpText,
+  urlPlaceholder,
+  onChange,
+  onError,
+  disabled,
+}: {
+  idPrefix: string;
+  value: string;
+  accept: string;
+  maxBytes: number;
+  allowedTypes: string[];
+  label: string;
+  helpText: string;
+  urlPlaceholder: string;
+  onChange: (next: string) => void;
+  onError: (message: string) => void;
+  disabled?: boolean;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleFile = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const dataUrl = await readImageAsDataUrl(file, maxBytes, allowedTypes, label);
+      onChange(dataUrl);
+    } catch (err: any) {
+      onError(err?.message || "Invalid image file.");
+    } finally {
+      setBusy(false);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground leading-relaxed">{helpText}</p>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={accept}
+        className="hidden"
+        disabled={disabled || busy}
+        data-testid={`input-${idPrefix}-file`}
+        onChange={(e) => handleFile(e.target.files?.[0])}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled || busy}
+          onClick={() => inputRef.current?.click()}
+          data-testid={`button-${idPrefix}-upload`}
+        >
+          {busy ? <Loader2 className="h-4 w-4 me-1.5 animate-spin" /> : <Upload className="h-4 w-4 me-1.5" />}
+          {value ? "Replace image" : "Upload image"}
+        </Button>
+        {value && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled || busy}
+            onClick={() => onChange("")}
+            className="text-destructive hover:text-destructive"
+            data-testid={`button-${idPrefix}-remove`}
+          >
+            <Trash2 className="h-4 w-4 me-1.5" />
+            Remove
+          </Button>
+        )}
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${idPrefix}-url`} className="text-xs text-muted-foreground">
+          Or paste a public https:// image URL
+        </Label>
+        <Input
+          id={`${idPrefix}-url`}
+          type="url"
+          disabled={disabled}
+          value={value.startsWith("data:") ? "" : value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={urlPlaceholder}
+          className="h-8 text-xs"
+          data-testid={`input-${idPrefix}-url`}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function BrandingSettingsPanel() {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+
+  const { data, isLoading } = useQuery<AdminBrandingResponse>({
+    queryKey: ["/api/admin/branding"],
+  });
+
+  const [form, setForm] = useState<BrandingFormState>(EMPTY_FORM);
+  const [savedSnapshot, setSavedSnapshot] = useState<string>("");
+
+  useEffect(() => {
+    if (!data) return;
+    const next: BrandingFormState = {
+      faviconUrl: data.faviconUrl || "",
+      logoUrl: data.logoUrl || "",
+      invoiceLogoUrl: data.invoiceLogoUrl || "",
+      useSiteLogoForInvoices: Boolean(data.useSiteLogoForInvoices),
+    };
+    setForm(next);
+    setSavedSnapshot(JSON.stringify(next));
+  }, [data]);
+
+  const isDirty = savedSnapshot !== "" && JSON.stringify(form) !== savedSnapshot;
+
+  const saveMut = useMutation({
+    mutationFn: async (payload: BrandingFormState) => {
+      const res = await apiRequest("PUT", "/api/admin/branding", payload);
+      return res.json() as Promise<AdminBrandingResponse>;
+    },
+    onSuccess: (saved) => {
+      const next: BrandingFormState = {
+        faviconUrl: saved.faviconUrl || "",
+        logoUrl: saved.logoUrl || "",
+        invoiceLogoUrl: saved.invoiceLogoUrl || "",
+        useSiteLogoForInvoices: Boolean(saved.useSiteLogoForInvoices),
+      };
+      setForm(next);
+      setSavedSnapshot(JSON.stringify(next));
+      queryClient.setQueryData(["/api/admin/branding"], saved);
+      queryClient.invalidateQueries({ queryKey: BRANDING_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/invoice-template"] });
+      toast({
+        title: t("admin.branding_saved", "Branding saved"),
+        description: t(
+          "admin.branding_saved_desc",
+          "Favicon, site logo, and invoice logo have been updated across the site.",
+        ),
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: t("admin.branding_save_failed", "Could not save branding"),
+        description: err?.message || "Please check your images and try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleUploadError = (message: string) => {
+    toast({
+      title: t("admin.invalid_image", "Invalid image"),
+      description: message,
+      variant: "destructive",
+    });
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center p-12">
+        <Loader2 className="h-7 w-7 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  const safePreviewUrl = (raw: string): string => {
+    const v = raw.trim();
+    if (!v) return "";
+    if (/^data:image\/(png|jpeg|webp|x-icon|vnd\.microsoft\.icon);base64,/i.test(v)) return v;
+    if (/^https:\/\//i.test(v)) return v;
+    return "";
+  };
+
+  const effectiveInvoicePreview = safePreviewUrl(
+    form.useSiteLogoForInvoices ? form.logoUrl : form.invoiceLogoUrl,
+  );
+  const safeFaviconPreview = safePreviewUrl(form.faviconUrl);
+  const safeLogoPreview = safePreviewUrl(form.logoUrl);
+
+  const siteLogoIsWebp = form.logoUrl.startsWith("data:image/webp");
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-lg bg-primary/10 shrink-0">
+            <Palette className="h-6 w-6 text-primary" />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold">
+              {t("admin.site_branding", "Site Branding & Logos")}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "admin.site_branding_desc",
+                "Upload or replace your browser favicon, header/footer logo, and invoice PDF logo in one place.",
+              )}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {isDirty && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={saveMut.isPending}
+              onClick={() => {
+                if (savedSnapshot) setForm(JSON.parse(savedSnapshot));
+              }}
+              data-testid="button-branding-reset"
+            >
+              <RotateCcw className="h-4 w-4 me-1.5" />
+              {t("common.reset", "Reset")}
+            </Button>
+          )}
+          <Button
+            type="button"
+            disabled={saveMut.isPending || !isDirty}
+            onClick={() => saveMut.mutate(form)}
+            data-testid="button-branding-save"
+          >
+            {saveMut.isPending ? (
+              <Loader2 className="h-4 w-4 me-1.5 animate-spin" />
+            ) : (
+              <Save className="h-4 w-4 me-1.5" />
+            )}
+            {t("admin.save_branding", "Save branding")}
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* 1. Browser Favicon */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Globe className="h-4 w-4 text-primary" />
+              {t("admin.favicon_title", "Browser Favicon")}
+            </CardTitle>
+            <CardDescription>
+              {t("admin.favicon_desc", "Shown in browser tabs, bookmarks, and home-screen shortcuts.")}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1 flex flex-col gap-4">
+            {/* Browser tab mockup preview */}
+            <div className="rounded-lg border bg-muted/40 p-3 space-y-2.5">
+              <div className="text-[11px] font-medium text-muted-foreground">Live tab preview</div>
+              <div className="inline-flex max-w-full items-center gap-2 rounded-t-md border border-b-0 bg-background px-3 py-1.5 shadow-sm">
+                <img
+                  src={safeFaviconPreview || "/api/branding/favicon"}
+                  alt="Favicon preview"
+                  className="h-4 w-4 rounded-sm object-contain shrink-0"
+                  data-testid="preview-branding-favicon"
+                />
+                <span className="truncate text-xs font-medium">GoldenLife</span>
+              </div>
+              <div className="flex items-center gap-3 pt-1">
+                <div className="h-12 w-12 rounded-md border border-dashed bg-background flex items-center justify-center overflow-hidden">
+                  <img
+                    src={safeFaviconPreview || "/api/branding/favicon"}
+                    alt="Favicon enlarged"
+                    className="h-8 w-8 object-contain"
+                  />
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {form.faviconUrl ? "Custom favicon active" : "Using default GoldenLife icon"}
+                </div>
+              </div>
+            </div>
+
+            <AssetUploadControls
+              idPrefix="branding-favicon"
+              value={form.faviconUrl}
+              accept="image/png,image/jpeg,image/webp,image/x-icon,image/vnd.microsoft.icon,.ico"
+              maxBytes={512 * 1024}
+              allowedTypes={["image/png", "image/jpeg", "image/webp", "image/x-icon", "image/vnd.microsoft.icon"]}
+              label="Favicon"
+              helpText="Square PNG, ICO, JPEG, or WebP (32×32 to 512×512 recommended). Max 512 KB."
+              urlPlaceholder="https://example.com/favicon.png"
+              onChange={(next) => setForm((f) => ({ ...f, faviconUrl: next }))}
+              onError={handleUploadError}
+            />
+          </CardContent>
+        </Card>
+
+        {/* 2. Site Logo (Header & Footer) */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ImageIcon className="h-4 w-4 text-primary" />
+              {t("admin.site_logo_title", "Site Logo")}
+            </CardTitle>
+            <CardDescription>
+              {t("admin.site_logo_desc", "Displayed in the top navigation bar and site footer.")}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1 flex flex-col gap-4">
+            {/* Header preview */}
+            <div className="rounded-lg border bg-muted/40 p-3 space-y-2.5">
+              <div className="text-[11px] font-medium text-muted-foreground">Header preview</div>
+              <div className="flex items-center gap-2.5 rounded-md border bg-background px-3 py-2.5">
+                {safeLogoPreview ? (
+                  <img
+                    src={safeLogoPreview}
+                    alt="Site logo preview"
+                    className="h-9 max-w-[140px] w-auto object-contain"
+                    data-testid="preview-branding-logo"
+                  />
+                ) : (
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 shrink-0">
+                    <HeartPulse className="h-5 w-5 text-white" strokeWidth={2.5} />
+                  </span>
+                )}
+                <span className="text-base font-extrabold tracking-tight bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent">
+                  Golden Life
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-white">
+                {safeLogoPreview ? (
+                  <img
+                    src={safeLogoPreview}
+                    alt="Site logo dark preview"
+                    className="h-7 max-w-[120px] w-auto object-contain"
+                  />
+                ) : (
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 shrink-0">
+                    <HeartPulse className="h-4 w-4 text-white" strokeWidth={2.5} />
+                  </span>
+                )}
+                <span className="text-xs text-slate-300">Dark surface check</span>
+              </div>
+            </div>
+
+            <AssetUploadControls
+              idPrefix="branding-logo"
+              value={form.logoUrl}
+              accept="image/png,image/jpeg,image/webp"
+              maxBytes={1024 * 1024}
+              allowedTypes={["image/png", "image/jpeg", "image/webp"]}
+              label="Site logo"
+              helpText="Transparent PNG, JPEG, or WebP. Max 1 MB. Shown automatically in header and footer."
+              urlPlaceholder="https://example.com/logo.png"
+              onChange={(next) => setForm((f) => ({ ...f, logoUrl: next }))}
+              onError={handleUploadError}
+            />
+          </CardContent>
+        </Card>
+
+        {/* 3. Invoice Logo */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <FileText className="h-4 w-4 text-primary" />
+              {t("admin.invoice_logo_title", "Invoice Logo")}
+            </CardTitle>
+            <CardDescription>
+              {t("admin.invoice_logo_desc", "Printed at the top of generated PDF invoices.")}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1 flex flex-col gap-4">
+            {/* Invoice header strip preview */}
+            <div className="rounded-lg border bg-muted/40 p-3 space-y-2.5">
+              <div className="text-[11px] font-medium text-muted-foreground">Invoice header preview</div>
+              <div className="rounded-md border bg-white text-slate-900 overflow-hidden shadow-sm">
+                <div className="h-2 bg-amber-600" />
+                <div className="h-0.5 bg-slate-800" />
+                <div className="flex items-center justify-between gap-3 p-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {effectiveInvoicePreview ? (
+                      <img
+                        src={effectiveInvoicePreview}
+                        alt="Invoice logo preview"
+                        className="h-10 w-10 rounded object-contain border border-slate-100 shrink-0"
+                        data-testid="preview-branding-invoice-logo"
+                      />
+                    ) : (
+                      <div className="h-10 w-10 rounded border border-dashed border-slate-300 flex items-center justify-center text-[9px] text-slate-400 shrink-0">
+                        No logo
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">Golden Life</div>
+                      <div className="text-[10px] text-slate-500 truncate">billing@goldenlife.health</div>
+                    </div>
+                  </div>
+                  <div className="text-xs font-extrabold tracking-wide text-amber-600 shrink-0">
+                    INVOICE
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
+              <div className="space-y-0.5">
+                <Label htmlFor="use-site-logo-invoices" className="text-sm font-medium cursor-pointer">
+                  Use same logo as Site Logo
+                </Label>
+                <p className="text-[11px] text-muted-foreground">
+                  Turn off to upload a separate logo just for PDF invoices.
+                </p>
+              </div>
+              <Switch
+                id="use-site-logo-invoices"
+                checked={form.useSiteLogoForInvoices}
+                onCheckedChange={(checked) =>
+                  setForm((f) => ({ ...f, useSiteLogoForInvoices: checked }))
+                }
+                data-testid="switch-use-site-logo-invoices"
+              />
+            </div>
+
+            {form.useSiteLogoForInvoices && siteLogoIsWebp && (
+              <p className="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2">
+                PDF invoices require PNG or JPEG. Upload a PNG/JPEG site logo or turn off the toggle above to set a dedicated invoice logo.
+              </p>
+            )}
+
+            {!form.useSiteLogoForInvoices && (
+              <AssetUploadControls
+                idPrefix="branding-invoice-logo"
+                value={form.invoiceLogoUrl}
+                accept="image/png,image/jpeg"
+                maxBytes={1024 * 1024}
+                allowedTypes={["image/png", "image/jpeg"]}
+                label="Invoice logo"
+                helpText="Square PNG or JPEG recommended for crisp PDF invoices. Max 1 MB."
+                urlPlaceholder="https://example.com/invoice-logo.png"
+                onChange={(next) => setForm((f) => ({ ...f, invoiceLogoUrl: next }))}
+                onError={handleUploadError}
+              />
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}

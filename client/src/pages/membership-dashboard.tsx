@@ -143,7 +143,7 @@ export default function MembershipDashboard() {
                {t("patient_ui.membership.no_memberships_desc", "Unlock exclusive benefits and discounts with a Golden Life membership.")}
             </p>
             <Button asChild>
-               <Link href="/packages">{t("patient_ui.membership.view_available_plans", "View available plans")} <ArrowRight className="h-4 w-4 ml-2" /></Link>
+               <Link href="/packages">{t("patient_ui.membership.view_available_plans", "View available plans")} <ArrowRight className="h-4 w-4 ms-2 rtl:rotate-180" /></Link>
             </Button>
           </CardContent>
         </Card>
@@ -315,7 +315,7 @@ function PlanCard({
             >
               <Clock className="h-3.5 w-3.5" />
                {usageOpen ? t("patient_ui.membership.hide", "Hide") : t("patient_ui.membership.show", "Show")} {t("patient_ui.membership.usage_history", "usage history")}
-              <ChevronRight className={`h-3.5 w-3.5 transition-transform ${usageOpen ? "rotate-90" : ""}`} />
+              <ChevronRight className={`h-3.5 w-3.5 transition-transform ${usageOpen ? "rotate-90" : "rtl:rotate-180"}`} />
             </button>
             {usageOpen && (
               <div className="mt-2 rounded-lg border bg-muted/30 p-3 space-y-1">

@@ -216,7 +216,7 @@ export function AIChatBox() {
   return (
     <div
       dir={isRtl ? "rtl" : "ltr"}
-      className={`fixed bottom-6 z-50 ${isRtl ? "left-6" : "right-6"}`}
+      className="fixed bottom-6 end-6 z-50"
       data-testid="ai-chat-root"
     >
       <AnimatePresence>

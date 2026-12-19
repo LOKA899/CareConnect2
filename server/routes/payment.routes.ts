@@ -392,12 +392,19 @@ export function registerPaymentRoutes(app: Express): void {
       const membershipLabel = (appointment as any).packageIdUsed
         ? t("invoice.member_discount", lang)
         : null;
+      const _ccFallback = String(
+        (invoice as any).countryCode
+          || (appointment as any).countryCode
+          || (appointment as any).provider?.countryCode
+          || "",
+      ).toUpperCase();
       const invoiceCurrency = (invoice as any).currency
         || (appointment as any).bookingCurrency
         || (appointment as any).booking_currency
         || (appointment as any).displayCurrency
         || (appointment as any).display_currency
-        || "USD";
+        || (appointment as any).provider?.currency
+        || (_ccFallback === "IR" ? "IRR" : _ccFallback === "HU" ? "HUF" : "USD");
       const _snapshotRate = (appointment as any).exchangeRateUsed || (appointment as any).exchange_rate_used;
       const _exchangeRate = _snapshotRate ? Number(_snapshotRate) : 1;
       const _rawWalletUSD = Number((appointment as any).walletAmountUsed ?? 0);

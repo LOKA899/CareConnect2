@@ -288,7 +288,7 @@ export default function FamilyMembersPage() {
                         data-testid={`button-view-member-${m.id}`}
                       >
                         <Link href={`/family-members/${m.id}`}>
-                          <ChevronRight className="h-4 w-4" />
+                          <ChevronRight className="h-4 w-4 rtl:rotate-180" />
                         </Link>
                       </Button>
                       <Button

@@ -236,7 +236,7 @@ export default function Login() {
                         onClick={() => setMfaState((s) => ({ ...s, required: false, code: "", error: null }))}
                         className="inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-300 transition-colors"
                       >
-                        <ArrowLeft className="h-3.5 w-3.5" />
+                        <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
                         {t("admin.admin_login_back")}
                       </button>
                       <button

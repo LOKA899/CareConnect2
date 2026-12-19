@@ -13,7 +13,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
-import { getProviderCardPrice, type ProviderPriceDisplay } from "@/lib/currency";
+import { useCurrency, getCurrencyConfigForCountry, type ProviderPriceDisplay } from "@/lib/currency";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 
 interface ProviderCardProps {
@@ -32,20 +32,22 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
   const { toast } = useToast();
   const isPatient = isAuthenticated && user?.role === "patient";
 
-  // Prices are shown in the provider's own country currency so a patient
-  // browsing in any language always sees the provider's local denomination.
+  const { formatConverted } = useCurrency();
   const providerCountry = (provider as any).countryCode as string | undefined;
+  const providerNativeCurrency = getCurrencyConfigForCountry(providerCountry).code;
 
   // Price label — strictly derived from minServicePrice (lowest active service
-  // price, batch-computed server-side). consultationFee is NOT used here so the
-  // card always reflects what patients will actually pay for a listed service.
-  // null minServicePrice → provider has no active services → "Contact for prices".
+  // price, batch-computed server-side), converted for display into the user's
+  // preferred currency.
   const minServicePrice = (provider as any).minServicePrice;
   const serviceCount: number = (provider as any).serviceCount ?? 0;
-  const priceLabel = useMemo<ProviderPriceDisplay>(
-    () => getProviderCardPrice(minServicePrice, providerCountry),
-    [minServicePrice, providerCountry],
-  );
+  const priceLabel = useMemo<ProviderPriceDisplay>(() => {
+    if (minServicePrice == null) return { kind: "contact" };
+    const min = Number(minServicePrice);
+    if (!Number.isFinite(min)) return { kind: "contact" };
+    if (min <= 0) return { kind: "free" };
+    return { kind: "from", text: formatConverted(min, providerNativeCurrency) };
+  }, [minServicePrice, providerNativeCurrency, formatConverted]);
 
   // avgResponseMinutes comes from the providers list batch aggregate; no extra
   // per-card fetch needed when browsing the listing.
@@ -124,7 +126,7 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
   // Prepend short academic titles (e.g. "Dr.") to the name for a polished look
   const baseFullName = `${provider.user.firstName ?? ""} ${provider.user.lastName ?? ""}`.trim();
   const prefixedName = cardDisplayTitle && cardDisplayTitle.length <= 8 && cardDisplayTitle.endsWith(".")
-    ? `${cardDisplayTitle} ${baseFullName}`
+    ? `${localize(cardDisplayTitle)} ${baseFullName}`
     : baseFullName;
   const displayName = isClinic && clinicName ? clinicName : prefixedName;
 
