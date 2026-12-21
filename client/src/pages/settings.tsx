@@ -489,7 +489,7 @@ export default function Settings() {
                   <CardTitle className="text-lg">{t("patient_sweep.settings_timezone_title", "Time zone")}</CardTitle>
                 </div>
                 <CardDescription>
-                  Used to display appointment times and send reminders in your local time.
+                  {t("patient_sweep.settings_timezone_desc", "Used to display appointment times and send reminders in your local time.")}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -502,7 +502,7 @@ export default function Settings() {
                   onChange={(e) => updateTimezone.mutate(e.target.value)}
                 >
                   <option value="">
-                    Auto-detect ({Intl.DateTimeFormat().resolvedOptions().timeZone})
+                    {t("patient_sweep.settings_timezone_auto", "Auto-detect ({{tz}})", { tz: Intl.DateTimeFormat().resolvedOptions().timeZone })}
                   </option>
                   {timezoneOptions.map((tz) => (
                     <option key={tz.value} value={tz.value}>{tz.label}</option>

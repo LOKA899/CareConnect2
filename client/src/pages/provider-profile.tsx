@@ -99,7 +99,7 @@ function VerifiedCredentialsSection({ providerId }: { providerId: string }) {
       <CardHeader>
         <CardTitle className="text-lg flex items-center gap-2">
           <Award className="h-5 w-5 text-primary" />
-          Verified Credentials
+          {t("profile.verified_credentials", "Verified Credentials")}
         </CardTitle>
       </CardHeader>
       <CardContent>

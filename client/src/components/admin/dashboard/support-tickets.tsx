@@ -667,7 +667,7 @@ export function SupportTickets() {
                               <div className="mt-2">
                                 <span className="inline-flex items-center gap-1 text-[10px] text-primary/70">
                                   <UserCheck className="h-2.5 w-2.5" />
-                                  Assigned to you
+                                  {t("admin_dashboard.assigned_to_you", "Assigned to you")}
                                 </span>
                               </div>
                             )}

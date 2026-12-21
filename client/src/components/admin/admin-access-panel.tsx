@@ -150,11 +150,11 @@ function AddAdminDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
                <Label>{t("admin.first_name_required", "First Name *")}</Label>
-              <Input data-testid="input-admin-firstname" value={form.firstName} onChange={e => set("firstName", e.target.value)} placeholder="Jane" />
+              <Input data-testid="input-admin-firstname" value={form.firstName} onChange={e => set("firstName", e.target.value)} placeholder={t("common.first_name_ph", { defaultValue: "Jane" })} />
             </div>
             <div className="space-y-1">
                <Label>{t("admin.last_name_required", "Last Name *")}</Label>
-              <Input data-testid="input-admin-lastname" value={form.lastName} onChange={e => set("lastName", e.target.value)} placeholder="Smith" />
+              <Input data-testid="input-admin-lastname" value={form.lastName} onChange={e => set("lastName", e.target.value)} placeholder={t("common.last_name_ph", { defaultValue: "Smith" })} />
             </div>
           </div>
           <div className="space-y-1">
@@ -205,7 +205,7 @@ function AddAdminDialog({
             </Select>
             {form.roleName && (() => {
               const r = roles.find(x => x.name === form.roleName);
-              return r ? <p className="text-xs text-muted-foreground mt-1">{r.permissions.length} permissions granted</p> : null;
+              return r ? <p className="text-xs text-muted-foreground mt-1">{t("admin.config.permissions_granted", { count: r.permissions.length, defaultValue: "{{count}} permissions granted" })}</p> : null;
             })()}
           </div>
           {!isGlobalRole && (
@@ -217,8 +217,8 @@ function AddAdminDialog({
                 </SelectTrigger>
                 <SelectContent>
                    <SelectItem value="__global__">{t("admin.global_all_countries", "Global (all countries)")}</SelectItem>
-                   <SelectItem value="HU">{t("country.hungary", "Hungary")} (HU)</SelectItem>
-                   <SelectItem value="IR">{t("country.iran", "Iran")} (IR)</SelectItem>
+                   <SelectItem value="HU">{t("country.hungary", "Hungary")}</SelectItem>
+                   <SelectItem value="IR">{t("country.iran", "Iran")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -298,7 +298,7 @@ function EditRoleDialog({
         {user && (
           <form onSubmit={handleSave} className="space-y-3 py-1">
             <p className="text-sm text-muted-foreground">
-              Editing access for <strong>{user.first_name} {user.last_name}</strong>
+              {t("admin.editing_access_for", { name: `${user.first_name} ${user.last_name}`, defaultValue: "Editing access for {{name}}" })}
             </p>
             <div className="space-y-1">
                <Label>{t("admin.role", "Role")}</Label>
@@ -322,8 +322,8 @@ function EditRoleDialog({
                   </SelectTrigger>
                   <SelectContent>
                      <SelectItem value="__global__">{t("admin.global", "Global")}</SelectItem>
-                     <SelectItem value="HU">{t("country.hungary", "Hungary")} (HU)</SelectItem>
-                     <SelectItem value="IR">{t("country.iran", "Iran")} (IR)</SelectItem>
+                     <SelectItem value="HU">{t("country.hungary", "Hungary")}</SelectItem>
+                     <SelectItem value="IR">{t("country.iran", "Iran")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

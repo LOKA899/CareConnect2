@@ -254,7 +254,7 @@ export function LedgerOverrides() {
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className="text-xs font-mono">{reportAuditActionLabel(t, row.action)}</Badge>
                       {row.appointment_id && (
-                        <span className="text-xs text-muted-foreground font-mono">appt:{row.appointment_id.slice(0, 8)}</span>
+                        <span className="text-xs text-muted-foreground font-mono">{tr("appt_prefix", "appt:")}{row.appointment_id.slice(0, 8)}</span>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground mt-1 truncate">{row.reason}</p>

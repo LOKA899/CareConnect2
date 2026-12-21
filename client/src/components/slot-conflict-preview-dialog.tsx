@@ -1,4 +1,5 @@
 import { formatDate } from "@/lib/datetime";
+import { useTranslation } from "react-i18next";
 import {
   Dialog,
   DialogContent,
@@ -55,6 +56,7 @@ export function SlotConflictPreviewDialog({
   isPending,
   onConfirm,
 }: Props) {
+  const { t } = useTranslation();
   const { summary, totalConflicts, totalDates, totalNewSlots } = preview;
   const cleanCount = totalDates - totalConflicts;
 
@@ -64,12 +66,12 @@ export function SlotConflictPreviewDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <CalendarPlus className="h-4 w-4 text-primary" />
-            Review before publishing
+            {t("slot_conflict.title")}
           </DialogTitle>
           <DialogDescription className="text-sm">
             {totalConflicts === 0
-              ? `All ${totalDates} date${totalDates !== 1 ? "s" : ""} are clear — no existing slots will be affected.`
-              : `${totalConflicts} of ${totalDates} date${totalDates !== 1 ? "s" : ""} already have existing slots. Choose how to handle conflicts below.`}
+              ? t("slot_conflict.desc_clear", { count: totalDates })
+              : t("slot_conflict.desc_conflicts", { conflicts: totalConflicts, total: totalDates })}
           </DialogDescription>
         </DialogHeader>
 
@@ -77,17 +79,17 @@ export function SlotConflictPreviewDialog({
         <div className="flex items-center gap-2 flex-wrap text-xs">
           <span className="flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-emerald-700 font-medium">
             <CheckCircle2 className="h-3.5 w-3.5" />
-            {cleanCount} clean date{cleanCount !== 1 ? "s" : ""}
+            {t("slot_conflict.clean_dates", { count: cleanCount })}
           </span>
           {totalConflicts > 0 && (
             <span className="flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-amber-700 font-medium">
               <AlertTriangle className="h-3.5 w-3.5" />
-              {totalConflicts} conflict{totalConflicts !== 1 ? "s" : ""}
+              {t("slot_conflict.conflicts_count", { count: totalConflicts })}
             </span>
           )}
           <span className="flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-1 text-blue-700 font-medium">
             <Info className="h-3.5 w-3.5" />
-            {totalNewSlots} slot{totalNewSlots !== 1 ? "s" : ""} to create
+            {t("slot_conflict.slots_to_create", { count: totalNewSlots })}
           </span>
         </div>
 
@@ -96,10 +98,10 @@ export function SlotConflictPreviewDialog({
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-muted/70 backdrop-blur-sm border-b border-border">
               <tr>
-                <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Date</th>
-                <th className="px-3 py-2 text-center text-xs font-medium text-muted-foreground">Existing</th>
-                <th className="px-3 py-2 text-center text-xs font-medium text-muted-foreground">New</th>
-                <th className="px-3 py-2 text-right text-xs font-medium text-muted-foreground">Status</th>
+                <th className="px-3 py-2 text-start text-xs font-medium text-muted-foreground">{t("slot_conflict.col_date")}</th>
+                <th className="px-3 py-2 text-center text-xs font-medium text-muted-foreground">{t("slot_conflict.col_existing")}</th>
+                <th className="px-3 py-2 text-center text-xs font-medium text-muted-foreground">{t("slot_conflict.col_new")}</th>
+                <th className="px-3 py-2 text-end text-xs font-medium text-muted-foreground">{t("slot_conflict.col_status")}</th>
               </tr>
             </thead>
             <tbody>
@@ -122,14 +124,14 @@ export function SlotConflictPreviewDialog({
                   <td className="px-3 py-2.5 text-center tabular-nums text-emerald-700 font-semibold">
                     +{row.newSlotsCount}
                   </td>
-                  <td className="px-3 py-2.5 text-right">
+                  <td className="px-3 py-2.5 text-end">
                     {row.hasConflict ? (
                       <Badge className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px]">
-                        Conflict
+                        {t("slot_conflict.badge_conflict")}
                       </Badge>
                     ) : (
                       <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px]">
-                        Clear
+                        {t("slot_conflict.badge_clear")}
                       </Badge>
                     )}
                   </td>
@@ -142,14 +144,16 @@ export function SlotConflictPreviewDialog({
         {/* Conflict explanation */}
         {totalConflicts > 0 && (
           <p className="text-xs text-muted-foreground bg-muted/50 rounded-lg px-3 py-2.5 leading-relaxed">
-            <strong className="text-foreground">Replace:</strong> deletes the existing slots first, then creates the new ones.{" "}
-            <strong className="text-foreground">Skip:</strong> leaves conflicted dates untouched and only creates slots on clear dates.
+            <strong className="text-foreground">{t("slot_conflict.replace_label")}:</strong>{" "}
+            {t("slot_conflict.replace_desc")}{" "}
+            <strong className="text-foreground">{t("slot_conflict.skip_label")}:</strong>{" "}
+            {t("slot_conflict.skip_desc")}
           </p>
         )}
 
         <DialogFooter className="flex-col sm:flex-row gap-2">
           <Button variant="outline" onClick={onClose} disabled={isPending} data-testid="btn-conflict-cancel">
-            Cancel
+            {t("common.cancel", "Cancel")}
           </Button>
 
           {totalConflicts > 0 && cleanCount > 0 && (
@@ -161,7 +165,7 @@ export function SlotConflictPreviewDialog({
               className="gap-2"
             >
               {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarX className="h-4 w-4" />}
-              Skip conflicts ({cleanCount} date{cleanCount !== 1 ? "s" : ""})
+              {t("slot_conflict.btn_skip", { count: cleanCount })}
             </Button>
           )}
 
@@ -173,7 +177,7 @@ export function SlotConflictPreviewDialog({
               className="gap-2"
             >
               {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarPlus className="h-4 w-4" />}
-              Replace &amp; publish all ({totalDates})
+              {t("slot_conflict.btn_replace", { count: totalDates })}
             </Button>
           ) : (
             <Button
@@ -183,7 +187,7 @@ export function SlotConflictPreviewDialog({
               className="gap-2"
             >
               {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarPlus className="h-4 w-4" />}
-              Publish {totalDates} date{totalDates !== 1 ? "s" : ""}
+              {t("slot_conflict.btn_publish", { count: totalDates })}
             </Button>
           )}
         </DialogFooter>

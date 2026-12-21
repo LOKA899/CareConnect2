@@ -426,7 +426,7 @@ export function ServicePendingChangesPanel() {
                             <>
                               <span>·</span>
                               <span className="font-mono text-[10px] bg-muted px-1 py-0.5 rounded" data-testid={`text-provider-id-${item.id}`}>
-                                ID: {String(item.providerId).slice(0, 8)}…
+                                {c("id_label", "ID:")} {String(item.providerId).slice(0, 8)}…
                               </span>
                             </>
                           )}

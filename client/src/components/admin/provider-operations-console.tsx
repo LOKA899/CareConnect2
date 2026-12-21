@@ -1223,7 +1223,7 @@ function ProviderCommandHeader({
             <span className={`text-xs px-2 py-0.5 rounded-full border font-medium ${risk.color}`}>
               {t("admin_tools.ops.risk", "Risk")}: {t(`admin_tools.ops.risk_level.${risk.label.toLowerCase()}`, risk.label)} ({metrics.computedRisk})
             </span>
-           <span className="text-xs text-slate-400">{prov.countryCode} · ID …{prov.id?.slice(-6)}</span>
+           <span className="text-xs text-slate-400">{prov.countryCode} · {t("admin.id", "ID")} …{prov.id?.slice(-6)}</span>
           </div>
           {user?.email && (
             <div className="flex items-center gap-3 mt-1.5 flex-wrap">

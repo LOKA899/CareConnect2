@@ -177,7 +177,7 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
         { value: "review-moderation", label: t("admin.patient_reviews", "Member Reviews"), icon: Star },
         { value: "users", label: t("admin.clients", "Members"), icon: Users },
         { value: "staff", label: t("admin.staff", "Staff"), icon: UserCheck },
-        { value: "category-requests", label: t("admin.category_requests", "Category Requests"), icon: Layers },
+        { value: "category-requests", label: t("admin.nav_category_requests", "Category Requests"), icon: Layers },
       ],
     },
     {
@@ -185,7 +185,7 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
       icon: Calendar,
       items: [
         { value: "bookings", label: t("admin.bookings", "Bookings"), icon: Calendar },
-        { value: "calendar", label: t("admin.calendar", "Calendar"), icon: Calendar },
+        { value: "calendar", label: t("admin.nav_calendar", "Calendar"), icon: Calendar },
         { value: "support", label: t("admin.support_tickets", "Support"), icon: MessageSquare },
       ],
     },
@@ -195,10 +195,10 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
       items: [
         { value: "financial-alerts", label: t("admin.financial_alerts", "Financial Alerts"), icon: AlertTriangle, badge: alertCount > 0 ? alertCount : undefined },
         { value: "wallets", label: t("admin.wallets", "Wallets"), icon: WalletIcon },
-        { value: "payouts", label: t("admin.payouts", "Payouts"), icon: Banknote },
-        { value: "provider-wallets", label: t("admin.provider_wallets", "Provider Wallets"), icon: Wallet },
+        { value: "payouts", label: t("admin.nav_payouts", "Payouts"), icon: Banknote },
+        { value: "provider-wallets", label: t("admin.nav_provider_wallets", "Provider Wallets"), icon: Wallet },
         { value: "invoices", label: t("admin.invoices", "Invoices"), icon: FileText },
-        { value: "financial-reports", label: t("admin.provider_financials", "Provider Financials"), icon: BarChart3 },
+        { value: "financial-reports", label: t("admin.nav_provider_financials", "Provider Financials"), icon: BarChart3 },
         { value: "platform-revenue", label: t("admin.platform_revenue", "Platform Revenue"), icon: Percent },
         { value: "cash-fee-settlements", label: t("admin.cash_fee_settlements", "Cash Fee Settlements"), icon: Banknote },
         { value: "ledger-overrides", label: t("admin.ledger_overrides", "Ledger Overrides"), icon: BookOpen },

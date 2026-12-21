@@ -270,7 +270,7 @@ export default function Appointments() {
                       </div>
                       <CardDescription className="flex items-center gap-2 mt-1">
                         <User className="h-4 w-4" />
-                        Dr. {appointment.provider.user.firstName} {appointment.provider.user.lastName}
+                        {t("common.doctor_prefix", "Dr.")} {appointment.provider.user.firstName} {appointment.provider.user.lastName}
                       </CardDescription>
                     </div>
                     <StatusBadge status={appointment.status} />

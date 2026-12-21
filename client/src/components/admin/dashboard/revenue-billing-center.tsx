@@ -578,7 +578,7 @@ function PaymentMethodRulesPanel() {
       )}
       <Dialog open={!!editing} onOpenChange={v => !v && setEditing(null)}>
         <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Edit {editing?.label}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{tr("edit_item", "Edit {{name}}", { name: editing?.label ?? "" })}</DialogTitle></DialogHeader>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -1317,7 +1317,7 @@ function RevenueSimulatorPanel() {
           <Card><CardContent className="pt-4 space-y-4">
              <SimSection label={tr("pricing", "Pricing")} icon={DollarSign}>
               <div className="grid grid-cols-2 gap-2">
-                <SimField label={`Base Price (${sym})`} span2>
+                <SimField label={`${tr("base_price", "Base Price")} (${sym})`} span2>
                   <Input type="number" step="0.01" value={basePrice} onChange={e => setBasePrice(e.target.value)} className="text-sm font-mono" data-testid="input-sim-base-price" />
                 </SimField>
                  <SimField label={tr("sessions", "Sessions")}>
@@ -1333,7 +1333,7 @@ function RevenueSimulatorPanel() {
                     </SelectContent>
                   </Select>
                 </SimField>
-                <SimField label="Surge Multiplier">
+                <SimField label={tr("surge_multiplier", "Surge Multiplier")}>
                   <Input type="number" step="0.1" min="1" value={surgeMultiplier} onChange={e => setSurgeMultiplier(e.target.value)} className="text-sm" data-testid="input-sim-surge" />
                 </SimField>
                 <div className="col-span-2 flex items-center gap-2 pt-1">
@@ -1349,10 +1349,10 @@ function RevenueSimulatorPanel() {
              <SimSection label={tr("service_fee_overrides", "Service Fee Overrides")} icon={Receipt}>
                <p className="text-xs text-muted-foreground -mt-2">{tr("service_fee_overrides_desc", "These mimic per-service configured fees. Leave 0 if the service uses defaults.")}</p>
               <div className="grid grid-cols-2 gap-2">
-                <SimField label={`Home Visit (${sym})`}><Input type="number" step="0.01" value={homeVisitFee} onChange={e => setHomeVisitFee(e.target.value)} disabled={visitType !== "home"} className="text-sm font-mono" /></SimField>
-                <SimField label={`Clinic (${sym})`}><Input type="number" step="0.01" value={clinicFee} onChange={e => setClinicFee(e.target.value)} disabled={visitType !== "clinic"} className="text-sm font-mono" /></SimField>
-                <SimField label={`Telemedicine (${sym})`}><Input type="number" step="0.01" value={telemedicineFee} onChange={e => setTelemedicineFee(e.target.value)} disabled={visitType !== "online"} className="text-sm font-mono" /></SimField>
-                <SimField label={`Emergency (${sym})`}><Input type="number" step="0.01" value={emergencyFee} onChange={e => setEmergencyFee(e.target.value)} disabled={!isEmergency} className="text-sm font-mono" /></SimField>
+                <SimField label={`${tr("home_visit", "Home Visit")} (${sym})`}><Input type="number" step="0.01" value={homeVisitFee} onChange={e => setHomeVisitFee(e.target.value)} disabled={visitType !== "home"} className="text-sm font-mono" /></SimField>
+                <SimField label={`${tr("clinic", "Clinic")} (${sym})`}><Input type="number" step="0.01" value={clinicFee} onChange={e => setClinicFee(e.target.value)} disabled={visitType !== "clinic"} className="text-sm font-mono" /></SimField>
+                <SimField label={`${tr("telemedicine", "Telemedicine")} (${sym})`}><Input type="number" step="0.01" value={telemedicineFee} onChange={e => setTelemedicineFee(e.target.value)} disabled={visitType !== "online"} className="text-sm font-mono" /></SimField>
+                <SimField label={`${tr("emergency", "Emergency")} (${sym})`}><Input type="number" step="0.01" value={emergencyFee} onChange={e => setEmergencyFee(e.target.value)} disabled={!isEmergency} className="text-sm font-mono" /></SimField>
                  <SimField label={`${tr("platform_override", "Platform Override")} (${sym})`} span2>
                    <Input type="number" step="0.01" value={platformFeeOverride} onChange={e => setPlatformFeeOverride(e.target.value)} placeholder={tr("platform_override_placeholder", "Blank = use platform fee rules")} className="text-sm font-mono" data-testid="input-sim-platform-override" />
                 </SimField>
@@ -1839,7 +1839,7 @@ function TaxSettingsPanel() {
                   <TableCell>{r.subServiceName || r.subServiceId}</TableCell>
                   <TableCell className="font-mono text-xs">{r.countryCode}</TableCell>
                   <TableCell>{Number(r.taxRate || 0)}%</TableCell>
-                  <TableCell className="text-xs">{r.effectiveFrom ? new Date(r.effectiveFrom).toLocaleDateString() : "Now"}{r.effectiveTo ? ` – ${new Date(r.effectiveTo).toLocaleDateString()}` : ""}</TableCell>
+                  <TableCell className="text-xs">{r.effectiveFrom ? new Date(r.effectiveFrom).toLocaleDateString() : tr("now", "Now")}{r.effectiveTo ? ` – ${new Date(r.effectiveTo).toLocaleDateString()}` : ""}</TableCell>
                   <TableCell>{r.isActive ? <CheckCircle2 className="h-4 w-4 text-green-500" /> : <XCircle className="h-4 w-4 text-muted-foreground" />}</TableCell>
                   <TableCell className="text-right whitespace-nowrap">
                     <Button size="icon" variant="ghost" onClick={() => beginService(r)}><Pencil className="h-3.5 w-3.5" /></Button>

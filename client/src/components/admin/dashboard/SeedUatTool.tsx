@@ -79,12 +79,13 @@ function CreatedCountRow({ label, value }: { label: string; value: number }) {
 }
 
 function AccountCard({ acct }: { acct: SeedAccount }) {
+  const { t } = useTranslation();
   const [showPw, setShowPw] = useState(false);
   const { toast } = useToastHook();
 
   function copy(val: string, label: string) {
     navigator.clipboard.writeText(val).then(() => {
-      toast({ title: `${label} copied`, description: val });
+      toast({ title: String(t("admin.config.field_copied", { label, defaultValue: "{{label}} copied" })), description: val });
     }).catch(() => {});
   }
 
@@ -103,9 +104,9 @@ function AccountCard({ acct }: { acct: SeedAccount }) {
         <span className="text-sm font-medium">{acct.name}</span>
         <Badge
           variant="outline"
-          className={`ml-auto text-xs capitalize ${isProvider ? "text-blue-600 dark:text-blue-400" : "text-violet-600 dark:text-violet-400"}`}
+          className={`ms-auto text-xs capitalize ${isProvider ? "text-blue-600 dark:text-blue-400" : "text-violet-600 dark:text-violet-400"}`}
         >
-          {acct.role}
+          {String(t(`admin.config.role_${acct.role}`, { defaultValue: acct.role }))}
         </Badge>
       </div>
 
@@ -116,7 +117,7 @@ function AccountCard({ acct }: { acct: SeedAccount }) {
             variant="ghost"
             size="icon"
             className="h-6 w-6 shrink-0"
-            onClick={() => copy(acct.email, "Email")}
+            onClick={() => copy(acct.email, String(t("admin.config.email", { defaultValue: "Email" })))}
             data-testid={`button-copy-email-${acct.email}`}
           >
             <Copy className="h-3 w-3" />
@@ -141,7 +142,7 @@ function AccountCard({ acct }: { acct: SeedAccount }) {
               variant="ghost"
               size="icon"
               className="h-6 w-6"
-              onClick={() => copy(acct.password, "Password")}
+              onClick={() => copy(acct.password, String(t("admin.config.password", { defaultValue: "Password" })))}
               data-testid={`button-copy-pw-${acct.email}`}
             >
               <Copy className="h-3 w-3" />
@@ -279,14 +280,14 @@ export function SeedUatTool() {
                   <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">
                      {c("records_created", "Records created")}
                   </p>
-                  <CreatedCountRow label="Users"        value={result.created.users} />
-                  <CreatedCountRow label="Providers"    value={result.created.providers} />
-                  <CreatedCountRow label="Services"     value={result.created.services} />
-                  <CreatedCountRow label="Office hours" value={result.created.officeHours} />
-                  <CreatedCountRow label="Appointments" value={result.created.appointments} />
-                  <CreatedCountRow label="Wallets"      value={result.created.wallets} />
-                  <CreatedCountRow label="Payments"     value={result.created.payments} />
-                  <CreatedCountRow label="Reviews"      value={result.created.reviews} />
+                  <CreatedCountRow label={c("users", "Users")}               value={result.created.users} />
+                  <CreatedCountRow label={c("providers", "Providers")}       value={result.created.providers} />
+                  <CreatedCountRow label={c("services", "Services")}         value={result.created.services} />
+                  <CreatedCountRow label={c("office_hours", "Office hours")} value={result.created.officeHours} />
+                  <CreatedCountRow label={c("appointments", "Appointments")} value={result.created.appointments} />
+                  <CreatedCountRow label={c("wallets", "Wallets")}           value={result.created.wallets} />
+                  <CreatedCountRow label={c("payments", "Payments")}         value={result.created.payments} />
+                  <CreatedCountRow label={c("reviews", "Reviews")}           value={result.created.reviews} />
                 </div>
                 <Separator />
               </>

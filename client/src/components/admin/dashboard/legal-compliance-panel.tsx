@@ -308,12 +308,12 @@ function DocumentRegistry() {
             </div>
             <div className="space-y-1">
               <Label>{configText(t, "title", "Title")} <span className="text-destructive">*</span></Label>
-              <Input {...form.register("title")} placeholder="Platform Terms of Service" data-testid="input-doc-title" />
+              <Input {...form.register("title")} placeholder={configText(t, "doc_title_placeholder", "Platform Terms of Service")} data-testid="input-doc-title" />
               {form.formState.errors.title && <p className="text-xs text-destructive">{form.formState.errors.title.message}</p>}
             </div>
             <div className="space-y-1">
               <Label>{configText(t, "description", "Description")}</Label>
-              <Textarea {...form.register("description")} rows={2} placeholder="Brief summary of this document's purpose" data-testid="textarea-doc-description" />
+              <Textarea {...form.register("description")} rows={2} placeholder={configText(t, "doc_desc_placeholder", "Brief summary of this document's purpose")} data-testid="textarea-doc-description" />
             </div>
             <div className="space-y-1">
               <Label>{configText(t, "target_roles", "Target Roles")} <span className="text-xs text-muted-foreground">{configText(t, "target_roles_hint", "(leave empty = all roles)")}</span></Label>
@@ -444,7 +444,7 @@ function EditDocumentDialog({ doc, onClose }: { doc: LegalDoc; onClose: () => vo
           <div className="flex gap-6">
             <label className="flex items-center gap-2 text-sm cursor-pointer">
               <Switch checked={form.watch("isRequired")} onCheckedChange={v => form.setValue("isRequired", v)} />
-              Required acceptance
+              {configText(t, "required_acceptance", "Required acceptance")}
             </label>
             <label className="flex items-center gap-2 text-sm cursor-pointer">
               <Switch checked={form.watch("requiresReacceptance")} onCheckedChange={v => form.setValue("requiresReacceptance", v)} />
@@ -602,7 +602,7 @@ function VersionManagementDialog({ doc, onClose }: { doc: LegalDoc; onClose: () 
                 </div>
                 <div className="space-y-1">
                    <Label>{configText(t, "changelog", "Changelog (what changed in this version)")}</Label>
-                  <Input {...vForm.register("changelog")} placeholder="Initial version" data-testid="input-version-changelog" />
+                  <Input {...vForm.register("changelog")} placeholder={configText(t, "changelog_placeholder", "Initial version")} data-testid="input-version-changelog" />
                 </div>
                 <div className="space-y-1">
                    <Label>{configText(t, "content_markdown", "Content (Markdown)")}</Label>

@@ -118,7 +118,7 @@ export function AppointmentTimeline({ appointmentId, events: propEvents }: { app
                 )}
                 {!!meta.proposedDate && !!meta.proposedTime && (
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {t("provider_sweep.proposed", "Proposed")}: {String(meta.proposedDate)} at {String(meta.proposedTime)}
+                    {t("provider_sweep.proposed_at", "Proposed: {{date}} at {{time}}", { date: String(meta.proposedDate), time: String(meta.proposedTime) })}
                   </p>
                 )}
               </div>

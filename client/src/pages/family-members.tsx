@@ -191,7 +191,7 @@ export default function FamilyMembersPage() {
 
   function handleSubmit() {
     if (!form.firstName.trim() || !form.lastName.trim()) {
-      toast({ title: "First and last name are required", variant: "destructive" });
+      toast({ title: t("patient_sweep.family_name_required", "First and last name are required"), variant: "destructive" });
       return;
     }
     const payload = {
@@ -593,8 +593,8 @@ export default function FamilyMembersPage() {
               disabled={deleteMut.isPending}
               data-testid="button-delete-confirm"
             >
-              {deleteMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-              Remove
+              {deleteMut.isPending ? <Loader2 className="h-4 w-4 animate-spin me-2" /> : null}
+              {t("patient_sweep.family_remove", "Remove")}
             </Button>
           </DialogFooter>
         </DialogContent>

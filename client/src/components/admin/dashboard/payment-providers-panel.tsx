@@ -264,7 +264,7 @@ function ProviderCard({ provider, onUpdate, onTest, isUpdating, isTesting }: {
               <div className="space-y-1.5">
                 <Label className="text-xs">{t("admin.country_restriction")}</Label>
                 <Input
-                  placeholder="e.g. HU, US, IN"
+                  placeholder={t("admin.payment_ph_countries", "e.g. HU, US, IN")}
                   value={localCountries}
                   onChange={e => setLocalCountries(e.target.value)}
                   className="h-8 text-xs font-mono"
@@ -274,7 +274,7 @@ function ProviderCard({ provider, onUpdate, onTest, isUpdating, isTesting }: {
               <div className="space-y-1.5">
                 <Label className="text-xs">{t("admin.currency_restriction")}</Label>
                 <Input
-                  placeholder="e.g. HUF, USD, EUR"
+                  placeholder={t("admin.payment_ph_currencies", "e.g. HUF, USD, EUR")}
                   value={localCurrencies}
                   onChange={e => setLocalCurrencies(e.target.value)}
                   className="h-8 text-xs font-mono"

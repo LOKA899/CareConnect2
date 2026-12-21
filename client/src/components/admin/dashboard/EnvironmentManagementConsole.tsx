@@ -244,7 +244,7 @@ function OverviewTab() {
 
             {snap.adminUsers.length > 0 && (
               <div className="mt-4">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">Admin Accounts (always protected)</p>
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">{configText(t, "admin_accounts_protected", "Admin Accounts (always protected)")}</p>
                 <div className="space-y-1">
                   {snap.adminUsers.map((a) => (
                     <div key={a.id} className="flex items-center gap-2 py-1 px-3 rounded-md bg-muted/40 text-sm">
@@ -352,21 +352,21 @@ function ResetProfilesTab() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <p className="text-xs font-medium text-red-600 dark:text-red-400 uppercase tracking-wide mb-2">Will be deleted</p>
+                <p className="text-xs font-medium text-red-600 dark:text-red-400 uppercase tracking-wide mb-2">{configText(t, "will_be_deleted", "Will be deleted")}</p>
                 <div className="space-y-1">
-                  {selectedProfile.affectedTables.map((t) => (
-                    <div key={t} className="flex items-center gap-2 text-xs py-1 px-2 rounded bg-red-50 dark:bg-red-950/20">
+                  {selectedProfile.affectedTables.map((tbl) => (
+                    <div key={tbl} className="flex items-center gap-2 text-xs py-1 px-2 rounded bg-red-50 dark:bg-red-950/20">
                       <Trash2 className="h-3 w-3 text-red-500 shrink-0" />
-                      <span className="font-mono">{t}</span>
-                      {preview?.tableCounts[t] !== undefined && (
-                        <Badge variant="outline" className="ml-auto text-xs font-mono">{fmt(preview.tableCounts[t])}</Badge>
+                      <span className="font-mono">{tbl}</span>
+                      {preview?.tableCounts[tbl] !== undefined && (
+                        <Badge variant="outline" className="ms-auto text-xs font-mono">{fmt(preview.tableCounts[tbl])}</Badge>
                       )}
                     </div>
                   ))}
                 </div>
               </div>
               <div>
-                <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 uppercase tracking-wide mb-2">Protected (preserved)</p>
+                <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 uppercase tracking-wide mb-2">{configText(t, "protected_preserved", "Protected (preserved)")}</p>
                 <div className="space-y-1">
                   {selectedProfile.protected.map((t) => (
                     <div key={t} className="flex items-center gap-2 text-xs py-1 px-2 rounded bg-emerald-50 dark:bg-emerald-950/20">
@@ -385,17 +385,17 @@ function ResetProfilesTab() {
               disabled={previewMutation.isPending}
               data-testid="button-profile-preview"
             >
-              <Eye className="h-4 w-4 mr-2" />
-              {previewMutation.isPending ? "Counting rows…" : "Dry Run Preview"}
+              <Eye className="h-4 w-4 me-2" />
+              {previewMutation.isPending ? configText(t, "counting_rows", "Counting rows…") : configText(t, "dry_run_preview", "Dry Run Preview")}
             </Button>
 
             {preview && preview.profileId === selectedProfile.id && (
               <div className="rounded-lg border bg-amber-50/50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold text-amber-800 dark:text-amber-300">
-                    {formatCount(preview.totalRows)} rows will be deleted
+                    {configText(t, "rows_will_be_deleted_count", "{{count}} rows will be deleted", { count: formatCount(preview.totalRows) })}
                   </span>
-                  <Badge variant="outline" className="text-amber-700 border-amber-400">Dry Run</Badge>
+                  <Badge variant="outline" className="text-amber-700 border-amber-400">{configText(t, "dry_run", "Dry Run")}</Badge>
                 </div>
                 <div className="space-y-1.5">
                   {Object.entries(preview.tableCounts).map(([table, count]) => (
@@ -414,24 +414,24 @@ function ResetProfilesTab() {
                   <input type="checkbox" id="prof-understood" checked={understood} onChange={(e) => setUnderstood(e.target.checked)}
                     className="mt-1 h-4 w-4 cursor-pointer accent-destructive" data-testid="checkbox-profile-understood" />
                   <Label htmlFor="prof-understood" className="text-sm leading-snug cursor-pointer">
-                    I understand this operation is <strong>destructive and cannot be undone</strong>.
+                    {configText(t, "destructive_warning", "I understand this operation is destructive and cannot be undone.")}
                   </Label>
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-sm">
-                    Type <code className="font-mono bg-muted px-1 py-0.5 rounded text-xs">{expectedPhrase}</code> to confirm
+                    {configText(t, "type_to_confirm_prefix", "Type")} <code className="font-mono bg-muted px-1 py-0.5 rounded text-xs">{expectedPhrase}</code> {configText(t, "type_to_confirm_suffix", "to confirm")}
                   </Label>
                   <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)}
                     placeholder={expectedPhrase} className="font-mono" data-testid="input-profile-confirm" autoComplete="off" />
                   {confirmText === expectedPhrase && (
                     <p className="text-xs text-emerald-600 flex items-center gap-1">
-                      <CheckCircle2 className="h-3 w-3" /> Phrase confirmed
+                      <CheckCircle2 className="h-3 w-3" /> {configText(t, "phrase_confirmed", "Phrase confirmed")}
                     </p>
                   )}
                 </div>
                 <Button variant="destructive" className="w-full" disabled={!canExecute} onClick={() => executeMutation.mutate()} data-testid="button-profile-execute">
-                  <Trash2 className="h-4 w-4 mr-2" />
-                  {executeMutation.isPending ? "Resetting…" : `Execute — Delete ${formatCount(preview.totalRows)} rows`}
+                  <Trash2 className="h-4 w-4 me-2" />
+                  {executeMutation.isPending ? configText(t, "resetting", "Resetting…") : configText(t, "execute_delete_rows", "Execute — Delete {{count}} rows", { count: formatCount(preview.totalRows) })}
                 </Button>
               </div>
             )}
@@ -444,11 +444,11 @@ function ResetProfilesTab() {
           <CardHeader>
             <CardTitle className="text-sm flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
               <CheckCircle2 className="h-4 w-4" />
-              Profile Reset Complete — {lastResult.profileId}
+              {configText(t, "profile_reset_complete_id", "Profile Reset Complete — {{profile}}", { profile: lastResult.profileId })}
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-sm text-muted-foreground">{formatCount(lastResult.rowsDeleted)} rows removed in {lastResult.durationMs}ms.</p>
+            <p className="text-sm text-muted-foreground">{configText(t, "rows_removed_duration", "{{rows}} rows removed in {{ms}}ms.", { rows: formatCount(lastResult.rowsDeleted), ms: lastResult.durationMs })}</p>
             {lastResult.errors.length > 0 && (
               <div className="mt-2 space-y-1">
                 {lastResult.errors.map((e, i) => (
@@ -483,8 +483,8 @@ function FullResetTab() {
       const res = await apiRequest("POST", "/api/admin/dev/reset/preview");
       return res.json() as Promise<{ counts: ResetCounts }>;
     },
-    onSuccess: (data) => { setPreviewCounts(data.counts); toast({ title: "Preview ready", description: "Review impact below." }); },
-    onError: (err: Error) => toast({ title: "Preview failed", description: err.message, variant: "destructive" }),
+    onSuccess: (data) => { setPreviewCounts(data.counts); toast({ title: configText(t, "preview_ready", "Preview ready"), description: configText(t, "review_impact_below", "Review impact below.") }); },
+    onError: (err: Error) => toast({ title: configText(t, "preview_failed", "Preview failed"), description: err.message, variant: "destructive" }),
   });
 
   const executeMutation = useMutation({
@@ -498,25 +498,25 @@ function FullResetTab() {
       refetchHistory();
       queryClient.invalidateQueries({ queryKey: ["/api/admin/dev/env/snapshot"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/dev/env/platform-stats"] });
-      toast({ title: "Database reset complete", description: `Completed in ${data.durationMs}ms.` });
+      toast({ title: configText(t, "db_reset_complete", "Database reset complete"), description: configText(t, "completed_in_ms", "Completed in {{ms}}ms.", { ms: data.durationMs }) });
     },
-    onError: (err: Error) => toast({ title: "Reset failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => toast({ title: configText(t, "reset_failed", "Reset failed"), description: err.message, variant: "destructive" }),
   });
 
   const totalToDelete = previewCounts ? Object.values(previewCounts).reduce((a, b) => a + b, 0) : 0;
   const canExecute = understood && confirmText === CONFIRMATION_PHRASE && !!previewCounts && !executeMutation.isPending;
 
   const countEntries: Array<{ label: string; key: keyof ResetCounts; danger?: boolean }> = [
-    { label: "Members", key: "patients", danger: true },
-    { label: "Providers", key: "providers", danger: true },
-    { label: "Appointments", key: "appointments", danger: true },
-    { label: "Payments", key: "payments", danger: true },
-    { label: "Wallets", key: "wallets" },
-    { label: "Notifications", key: "notifications" },
-    { label: "Reviews", key: "reviews" },
-    { label: "Documents", key: "documents" },
-    { label: "Messages", key: "messages" },
-    { label: "Medical Records", key: "medicalRecords" },
+    { label: configText(t, "members", "Members"), key: "patients", danger: true },
+    { label: configText(t, "providers", "Providers"), key: "providers", danger: true },
+    { label: configText(t, "appointments", "Appointments"), key: "appointments", danger: true },
+    { label: configText(t, "payments", "Payments"), key: "payments", danger: true },
+    { label: configText(t, "wallets", "Wallets"), key: "wallets" },
+    { label: configText(t, "notifications", "Notifications"), key: "notifications" },
+    { label: configText(t, "reviews", "Reviews"), key: "reviews" },
+    { label: configText(t, "documents", "Documents"), key: "documents" },
+    { label: configText(t, "messages", "Messages"), key: "messages" },
+    { label: configText(t, "medical_records", "Medical Records"), key: "medicalRecords" },
   ];
 
   return (
@@ -528,8 +528,7 @@ function FullResetTab() {
             <CardTitle className="text-destructive">{configText(t, "full_non_system_reset", "Full non-system reset")}</CardTitle>
           </div>
           <CardDescription>
-            Removes ALL patient, provider, and operational test data.
-            Preserves admin accounts, service catalog, payment providers, RBAC, and platform configuration.
+            {configText(t, "full_reset_desc", "Removes ALL patient, provider, and operational test data. Preserves admin accounts, service catalog, payment providers, RBAC, and platform configuration.")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -539,8 +538,8 @@ function FullResetTab() {
           </div>
           <Button variant="outline" onClick={() => previewMutation.mutate()} disabled={previewMutation.isPending}
             data-testid="button-preview-reset" className="w-full">
-            <Eye className="h-4 w-4 mr-2" />
-            {previewMutation.isPending ? "Counting rows…" : "Preview Full Reset (Dry Run)"}
+            <Eye className="h-4 w-4 me-2" />
+            {previewMutation.isPending ? configText(t, "counting_rows", "Counting rows…") : configText(t, "preview_full_reset", "Preview Full Reset (Dry Run)")}
           </Button>
         </CardContent>
       </Card>
@@ -550,7 +549,7 @@ function FullResetTab() {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <Eye className="h-4 w-4" />
-              Impact Summary — {formatCount(totalToDelete)} rows
+              {configText(t, "impact_summary_rows", "Impact Summary — {{count}} rows", { count: formatCount(totalToDelete) })}
             </CardTitle>
             <CardDescription>{configText(t, "no_data_modified", "No data has been modified yet.")}</CardDescription>
           </CardHeader>
@@ -571,7 +570,7 @@ function FullResetTab() {
         <Card className="border-destructive/30">
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2 text-destructive">
-              <Trash2 className="h-4 w-4" /> Confirm Execution
+              <Trash2 className="h-4 w-4" /> {configText(t, "confirm_execution", "Confirm Execution")}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -584,7 +583,7 @@ function FullResetTab() {
             </div>
             <div className="space-y-1.5">
               <Label className="text-sm">
-                Type <code className="font-mono bg-muted px-1 py-0.5 rounded text-xs">{CONFIRMATION_PHRASE}</code> to confirm
+                {configText(t, "type_to_confirm_prefix", "Type")} <code className="font-mono bg-muted px-1 py-0.5 rounded text-xs">{CONFIRMATION_PHRASE}</code> {configText(t, "type_to_confirm_suffix", "to confirm")}
               </Label>
               <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)}
                 placeholder={CONFIRMATION_PHRASE} className="font-mono" data-testid="input-confirmation-phrase" autoComplete="off" />
@@ -593,8 +592,8 @@ function FullResetTab() {
               )}
             </div>
             <Button variant="destructive" className="w-full" disabled={!canExecute} onClick={() => executeMutation.mutate()} data-testid="button-execute-reset">
-              <Trash2 className="h-4 w-4 mr-2" />
-              {executeMutation.isPending ? "Resetting database…" : `Execute Full Reset — Delete ${formatCount(totalToDelete)} rows`}
+              <Trash2 className="h-4 w-4 me-2" />
+              {executeMutation.isPending ? configText(t, "resetting_database", "Resetting database…") : configText(t, "execute_full_reset", "Execute Full Reset — Delete {{count}} rows", { count: formatCount(totalToDelete) })}
             </Button>
           </CardContent>
         </Card>
@@ -604,16 +603,16 @@ function FullResetTab() {
         <Card className="border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/20">
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
-              <CheckCircle2 className="h-4 w-4" /> Reset Complete
+              <CheckCircle2 className="h-4 w-4" /> {configText(t, "reset_complete", "Reset Complete")}
             </CardTitle>
-            <CardDescription>Completed in {lastResult.durationMs}ms at {formatDateTime(lastResult.executedAt)}.</CardDescription>
+            <CardDescription>{configText(t, "completed_in_ms_at", "Completed in {{ms}}ms at {{time}}.", { ms: lastResult.durationMs, time: formatDateTime(lastResult.executedAt) })}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-1.5">
             {["patients", "providers", "appointments"].map((k) => {
               const v = lastResult.counts[k as keyof ResetCounts];
               return (
                 <div key={k} className="flex items-center justify-between py-1.5 px-3 rounded-md bg-muted/40">
-                  <span className="text-sm text-muted-foreground capitalize">{k} remaining</span>
+                  <span className="text-sm text-muted-foreground capitalize">{configText(t, "remaining_entity", "{{entity}} remaining", { entity: configText(t, k === "patients" ? "members" : k, k) })}</span>
                   <Badge variant={v > 0 ? "destructive" : "secondary"} className="font-mono text-xs">{v}</Badge>
                 </div>
               );
@@ -643,8 +642,8 @@ function TestDataTab() {
           <p className="text-sm text-muted-foreground">{configText(t, "test_data_desc", "Automatically identifies seeded, demo, and dummy accounts by email pattern.")}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching} data-testid="button-refresh-testdata">
-          <RefreshCw className={`h-4 w-4 mr-2 ${isFetching ? "animate-spin" : ""}`} />
-          Scan
+          <RefreshCw className={`h-4 w-4 me-2 ${isFetching ? "animate-spin" : ""}`} />
+          {configText(t, "scan", "Scan")}
         </Button>
       </div>
 
@@ -674,7 +673,7 @@ function TestDataTab() {
           ) : (
             <Card>
               <CardHeader>
-                <CardTitle className="text-sm">Detected Test Users ({report.totalTestUsers})</CardTitle>
+                <CardTitle className="text-sm">{configText(t, "detected_test_users", "Detected Test Users ({{count}})", { count: report.totalTestUsers })}</CardTitle>
                 <CardDescription>{configText(t, "matched_email_pattern", "Matched by email pattern: test, demo, uat, seed, fake, dummy, example.com")}</CardDescription>
               </CardHeader>
               <CardContent>
@@ -697,7 +696,7 @@ function TestDataTab() {
                           <TableCell className="text-xs text-muted-foreground">{formatDateTime(u.createdAt)}</TableCell>
                           <TableCell>
                             <Badge className={`text-xs ${isSafe ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400" : "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400"}`}>
-                              {isSafe ? "Safe to delete" : "Review required"}
+                              {isSafe ? configText(t, "safe_to_delete", "Safe to delete") : configText(t, "review_required", "Review required")}
                             </Badge>
                           </TableCell>
                         </TableRow>
@@ -706,7 +705,7 @@ function TestDataTab() {
                   </TableBody>
                 </Table>
                 {report.seededUsers.length > 30 && (
-                  <p className="text-xs text-muted-foreground mt-2 text-center">Showing 30 of {report.totalTestUsers}</p>
+                  <p className="text-xs text-muted-foreground mt-2 text-center">{configText(t, "showing_count_of", "Showing {{shown}} of {{total}}", { shown: 30, total: report.totalTestUsers })}</p>
                 )}
               </CardContent>
             </Card>
@@ -715,7 +714,7 @@ function TestDataTab() {
           {report.testProviders.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="text-sm">Detected Test Providers ({report.totalTestProviders})</CardTitle>
+                <CardTitle className="text-sm">{configText(t, "detected_test_providers", "Detected Test Providers ({{count}})", { count: report.totalTestProviders })}</CardTitle>
               </CardHeader>
               <CardContent>
                 <Table>
@@ -767,26 +766,26 @@ function DbHealthTab() {
           <p className="text-sm text-muted-foreground">{configText(t, "database_health_desc", "Table sizes, row counts, cache hit rates, and unused indexes.")}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching} data-testid="button-refresh-dbhealth">
-          <RefreshCw className={`h-4 w-4 mr-2 ${isFetching ? "animate-spin" : ""}`} />
-          Refresh
+          <RefreshCw className={`h-4 w-4 me-2 ${isFetching ? "animate-spin" : ""}`} />
+          {configText(t, "refresh", "Refresh")}
         </Button>
       </div>
 
       {data && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <StatCard label="Total Database Size" value={fmtBytes(data.totalDatabaseSizeBytes)} icon={Database} />
-            <StatCard label="Heap Cache Hit Rate" value={`${data.cacheHitRate.heap.toFixed(1)}%`} icon={Activity}
-              sub={data.cacheHitRate.heap >= 95 ? "Excellent" : data.cacheHitRate.heap >= 85 ? "Good" : "Needs attention"} />
-            <StatCard label="Index Cache Hit Rate" value={`${data.cacheHitRate.index.toFixed(1)}%`} icon={BarChart3}
-              sub={data.cacheHitRate.index >= 95 ? "Excellent" : data.cacheHitRate.index >= 85 ? "Good" : "Needs attention"} />
+            <StatCard label={configText(t, "total_db_size", "Total Database Size")} value={fmtBytes(data.totalDatabaseSizeBytes)} icon={Database} />
+            <StatCard label={configText(t, "heap_cache_hit_rate", "Heap Cache Hit Rate")} value={`${data.cacheHitRate.heap.toFixed(1)}%`} icon={Activity}
+              sub={data.cacheHitRate.heap >= 95 ? configText(t, "health_excellent", "Excellent") : data.cacheHitRate.heap >= 85 ? configText(t, "health_good", "Good") : configText(t, "health_attention", "Needs attention")} />
+            <StatCard label={configText(t, "index_cache_hit_rate", "Index Cache Hit Rate")} value={`${data.cacheHitRate.index.toFixed(1)}%`} icon={BarChart3}
+              sub={data.cacheHitRate.index >= 95 ? configText(t, "health_excellent", "Excellent") : data.cacheHitRate.index >= 85 ? configText(t, "health_good", "Good") : configText(t, "health_attention", "Needs attention")} />
           </div>
 
           <Card>
             <CardHeader>
               <CardTitle className="text-sm flex items-center gap-2">
                 <Database className="h-4 w-4" />
-                Largest Tables
+                {configText(t, "largest_tables", "Largest Tables")}
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -824,7 +823,7 @@ function DbHealthTab() {
               <CardHeader>
                 <CardTitle className="text-sm flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 text-amber-500" />
-                  Low-Usage Indexes ({data.unusedIndexes.length})
+                  {configText(t, "low_usage_indexes", "Low-Usage Indexes ({{count}})", { count: data.unusedIndexes.length })}
                 </CardTitle>
                 <CardDescription>{configText(t, "unused_indexes_desc", "Indexes with fewer than 5 scans since last statistics reset. Review before dropping.")}</CardDescription>
               </CardHeader>

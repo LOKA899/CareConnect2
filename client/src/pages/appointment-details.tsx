@@ -308,29 +308,36 @@ export default function AppointmentDetails() {
   const disputeMut = useMutation({
     mutationFn: (payload: any) => apiRequest("POST", "/api/disputes", payload),
     onSuccess: () => {
-      toast({ title: "Dispute filed", description: "We will review it and get back to you." });
+      toast({
+        title: t("appt_details.dispute_filed", { defaultValue: "Dispute filed" }),
+        description: t("appt_details.dispute_filed_desc", { defaultValue: "We will review it and get back to you." }),
+      });
       setDisputeOpen(false);
       setDisputeReason("");
       setDisputeDesc("");
     },
-    onError: (e: any) => toast({ title: "Failed to file dispute", description: e?.message, variant: "destructive" }),
+    onError: (e: any) => toast({
+      title: t("appt_details.dispute_failed", { defaultValue: "Failed to file dispute" }),
+      description: e?.message,
+      variant: "destructive",
+    }),
   });
 
   const addNoteMut = useMutation({
     mutationFn: (payload: any) => apiRequest("POST", "/api/provider/patient-notes", payload),
     onSuccess: () => {
-      toast({ title: "Note saved" });
+      toast({ title: t("appt_details.note_saved", { defaultValue: "Note saved" }) });
       setNoteContent("");
       queryClient.invalidateQueries({ queryKey: QK.patientNotes(appt?.patientId) });
     },
-    onError: () => toast({ title: "Failed to save note", variant: "destructive" }),
+    onError: () => toast({ title: t("appt_details.note_save_failed", { defaultValue: "Failed to save note" }), variant: "destructive" }),
   });
 
   const editNoteMut = useMutation({
     mutationFn: ({ id, content }: { id: string; content: string }) =>
       apiRequest("PATCH", `/api/provider/patient-notes/${id}`, { content }),
     onSuccess: () => {
-      toast({ title: "Note updated" });
+      toast({ title: t("appt_details.note_updated", { defaultValue: "Note updated" }) });
       setEditingNoteId(null);
       queryClient.invalidateQueries({ queryKey: QK.patientNotes(appt?.patientId) });
     },
@@ -339,7 +346,7 @@ export default function AppointmentDetails() {
   const deleteNoteMut = useMutation({
     mutationFn: (id: string) => apiRequest("DELETE", `/api/provider/patient-notes/${id}`),
     onSuccess: () => {
-      toast({ title: "Note deleted" });
+      toast({ title: t("appt_details.note_deleted", { defaultValue: "Note deleted" }) });
       queryClient.invalidateQueries({ queryKey: QK.patientNotes(appt?.patientId) });
     },
   });
@@ -633,7 +640,7 @@ export default function AppointmentDetails() {
               )}
               {promoDiscount > 0 && (
                 <PriceRow
-                  label={appt?.promoCode ? `Promo (${appt.promoCode})` : t("appt_details.promo_discount", "Promo discount")}
+                  label={appt?.promoCode ? t("appt_details.promo_code_label", { code: appt.promoCode, defaultValue: "Promo ({{code}})" }) : t("appt_details.promo_discount", "Promo discount")}
                   value={`− ${fmtAmt(promoDiscount)}`}
                   className="text-emerald-600 dark:text-emerald-400 font-medium"
                 />
@@ -741,8 +748,8 @@ export default function AppointmentDetails() {
                 data-testid="button-rebook"
               >
                 <Link href={`/book?providerId=${appt.providerId}&serviceId=${appt.serviceId}`}>
-                  <Repeat className="h-4 w-4 mr-2" />
-                  Book again
+                  <Repeat className="h-4 w-4 me-2" />
+                  {t("appt_details.book_again", { defaultValue: "Book again" })}
                 </Link>
               </Button>
             )}
@@ -753,8 +760,8 @@ export default function AppointmentDetails() {
                 onClick={() => setDisputeOpen(true)}
                 data-testid="button-file-dispute"
               >
-                <ShieldAlert className="h-4 w-4 mr-2" />
-                File a dispute
+                <ShieldAlert className="h-4 w-4 me-2" />
+                {t("patient_sweep.appointment_file_dispute", { defaultValue: "File a dispute" })}
               </Button>
             )}
             {/* ── Calendar export (upcoming/confirmed/approved appts) ── */}
@@ -772,8 +779,8 @@ export default function AppointmentDetails() {
                   }}
                 >
                   <Button variant="outline" size="sm" data-testid="button-add-google-cal">
-                    <CalendarPlus className="h-4 w-4 mr-2" />
-                    Google Calendar
+                    <CalendarPlus className="h-4 w-4 me-2" />
+                    {t("appt_details.google_calendar", { defaultValue: "Google Calendar" })}
                   </Button>
                 </a>
                 <Button
@@ -788,8 +795,8 @@ export default function AppointmentDetails() {
                   }}
                   data-testid="button-download-ics"
                 >
-                  <Download className="h-4 w-4 mr-2" />
-                  Download .ics
+                  <Download className="h-4 w-4 me-2" />
+                  {t("appt_details.download_ics", { defaultValue: "Download .ics" })}
                 </Button>
               </>
             )}
@@ -913,7 +920,7 @@ export default function AppointmentDetails() {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <Phone className="h-4 w-4" />
-              Member Contact Information
+              {t("appt_details.member_contact_info", { defaultValue: "Member Contact Information" })}
             </CardTitle>
             <CardDescription>{t("patient_sweep.appointment_contact_desc", "Contact details shared by the member for this appointment.")}</CardDescription>
           </CardHeader>
@@ -962,7 +969,7 @@ export default function AppointmentDetails() {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <StickyNote className="h-4 w-4" />
-              Private notes about this client
+              {t("appt_details.private_notes_title", { defaultValue: "Private notes about this client" })}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -998,7 +1005,7 @@ export default function AppointmentDetails() {
             <div className="space-y-2">
               <Label className="text-sm">{t("patient_sweep.appointment_add_note", "Add a note")}</Label>
               <Textarea
-                placeholder="Write a private note about this member or appointment..."
+                placeholder={t("appt_details.private_note_ph", { defaultValue: "Write a private note about this member or appointment..." })}
                 value={noteContent}
                 onChange={e => setNoteContent(e.target.value)}
                 className="text-sm"
@@ -1010,7 +1017,7 @@ export default function AppointmentDetails() {
                 onClick={() => addNoteMut.mutate({ patientId: appt.patientId, content: noteContent, appointmentId: appt.id })}
                 data-testid="button-add-note"
               >
-                Save note
+                {t("appt_details.save_note", { defaultValue: "Save note" })}
               </Button>
             </div>
           </CardContent>
@@ -1049,7 +1056,7 @@ export default function AppointmentDetails() {
             <div className="space-y-2">
               <Label>{t("patient_sweep.appointment_additional_details", "Additional details")}</Label>
               <Textarea
-                placeholder="Please describe the issue..."
+                placeholder={t("appt_details.describe_issue_ph", { defaultValue: "Please describe the issue..." })}
                 value={disputeDesc}
                 onChange={e => setDisputeDesc(e.target.value)}
                 data-testid="textarea-dispute-description"
@@ -1063,7 +1070,7 @@ export default function AppointmentDetails() {
               onClick={() => disputeMut.mutate({ appointmentId: appt?.id, reason: disputeReason, description: disputeDesc })}
               data-testid="button-submit-dispute"
             >
-              Submit dispute
+              {t("appt_details.submit_dispute", { defaultValue: "Submit dispute" })}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1096,6 +1103,7 @@ function RescheduleHistory({
   events: AppointmentEventRow[] | undefined;
   loading: boolean;
 }) {
+  const { t } = useTranslation();
   const rescheduleEvents = useMemo(
     () => (events ?? []).filter((e) => e.action === "reschedule"),
     [events],
@@ -1112,7 +1120,7 @@ function RescheduleHistory({
       date: original.date,
       start: original.start ?? "",
       end: original.end ?? "",
-      label: "Original booking",
+      label: t("appt_details.original_booking", { defaultValue: "Original booking" }),
     });
   }
 
@@ -1124,7 +1132,9 @@ function RescheduleHistory({
           date: m.to.date,
           start: m.to.startTime ?? "",
           end: m.to.endTime ?? "",
-          label: i === rescheduleEvents.length - 1 ? "Current slot" : `Reschedule ${i + 1}`,
+          label: i === rescheduleEvents.length - 1
+            ? t("appt_details.current_slot", { defaultValue: "Current slot" })
+            : t("appt_details.reschedule_n", { count: i + 1, defaultValue: "Reschedule {{count}}" }),
           ts: ev.createdAt,
         });
       }
@@ -1136,7 +1146,7 @@ function RescheduleHistory({
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <CalendarClock className="h-4 w-4" />
-          Reschedule history
+          {t("appt_details.reschedule_history", { defaultValue: "Reschedule history" })}
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -1147,7 +1157,7 @@ function RescheduleHistory({
           </div>
         ) : steps.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            This appointment has been rescheduled but no slot detail was recorded.
+            {t("appt_details.reschedule_no_details", { defaultValue: "This appointment has been rescheduled but no slot detail was recorded." })}
           </p>
         ) : (
           <ol className="space-y-2" data-testid="list-reschedule-steps">
@@ -1175,14 +1185,14 @@ function RescheduleHistory({
                   <div className="text-sm font-semibold mt-0.5" data-testid={`reschedule-date-${idx}`}>
                     {step.date}
                     {step.start && (
-                      <span className="font-normal text-muted-foreground ml-2">
+                      <span className="font-normal text-muted-foreground ms-2">
                         {step.start}{step.end ? ` – ${step.end}` : ""}
                       </span>
                     )}
                   </div>
                   {step.ts && (
                     <div className="text-xs text-muted-foreground mt-0.5">
-                      Rescheduled on {formatTimestamp(step.ts)}
+                      {t("appt_details.rescheduled_on", { date: formatTimestamp(step.ts), defaultValue: "Rescheduled on {{date}}" })}
                     </div>
                   )}
                 </div>

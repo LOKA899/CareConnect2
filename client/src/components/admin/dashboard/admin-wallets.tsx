@@ -281,8 +281,8 @@ export function BroadcastPanel() {
       }),
     onSuccess: (r: any) => {
       toast({
-        title: "Broadcast queued",
-        description: `Will be sent to ${r?.recipientCount ?? 0} users`,
+        title: t("admin.broadcast_queued", { defaultValue: "Broadcast queued" }),
+        description: t("admin.broadcast_queued_desc", { count: r?.recipientCount ?? 0, defaultValue: "Will be sent to {{count}} users" }),
       });
       setTitle("");
       setMessage("");
@@ -290,7 +290,7 @@ export function BroadcastPanel() {
     },
     onError: (e: any) =>
       toast({
-        title: "Broadcast failed",
+        title: t("admin.broadcast_failed", { defaultValue: "Broadcast failed" }),
         description: e?.message,
         variant: "destructive",
       }),
@@ -357,7 +357,7 @@ export function BroadcastPanel() {
             disabled={!title || !message || send.isPending}
             onClick={() => send.mutate()}
           >
-            {send.isPending ? "Sending..." : "Send broadcast"}
+            {send.isPending ? t("common.sending", { defaultValue: "Sending..." }) : t("admin.send_broadcast", { defaultValue: "Send broadcast" })}
           </Button>
         </div>
         {history && history.length > 0 && (
@@ -374,7 +374,7 @@ export function BroadcastPanel() {
                 >
                   <span className="font-medium truncate">{b.title}</span>
                   <span className="text-muted-foreground shrink-0">
-                    {b.audience} · {b.recipientCount ?? 0} recipients ·{" "}
+                    {b.audience} · {t("admin.recipients_count", { count: b.recipientCount ?? 0, defaultValue: "{{count}} recipients" })} ·{" "}
                     {b.createdAt
                       ? formatDateTime(b.createdAt)
                       : ""}
@@ -437,7 +437,7 @@ export function DeliveryLogsPanel() {
               </div>
             ))
           ) : (
-            <p className="text-muted-foreground">No deliveries yet.</p>
+            <p className="text-muted-foreground">{t("admin.no_deliveries_yet", { defaultValue: "No deliveries yet." })}</p>
           )}
         </div>
       </CardContent>

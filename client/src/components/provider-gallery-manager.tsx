@@ -236,7 +236,7 @@ export function ProviderGalleryManager() {
         >
           {dragOver && (
             <div className="flex items-center justify-center py-4 text-primary font-medium text-sm gap-2">
-              <Upload className="h-4 w-4" /> Drop to add photo
+              <Upload className="h-4 w-4" /> {t("gallery.drop_to_add", { defaultValue: "Drop to add photo" })}
             </div>
           )}
 
@@ -247,7 +247,7 @@ export function ProviderGalleryManager() {
                 <div className="relative">
                   <GalleryThumbnail
                     src={img.imageUrl}
-                    alt={img.caption ?? `Gallery photo ${idx + 1}`}
+                    alt={img.caption ?? t("gallery.photo_alt", { index: idx + 1, defaultValue: "Gallery photo {{index}}" })}
                     caption={null}
                   />
                   {/* Hover overlay */}
@@ -366,7 +366,7 @@ export function ProviderGalleryManager() {
                 ) : (
                   <Plus className="h-6 w-6" />
                 )}
-                <span className="text-xs font-medium">{uploading ? "Uploading…" : "Add photo"}</span>
+                <span className="text-xs font-medium">{uploading ? t("provider_gallery.uploading", "Uploading…") : t("provider_gallery.add_photo", "Add photo")}</span>
               </button>
             )}
           </div>
@@ -374,7 +374,7 @@ export function ProviderGalleryManager() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        JPG · PNG · WebP &nbsp;·&nbsp; Max 5 MB per photo &nbsp;·&nbsp; Up to {MAX_IMAGES} photos &nbsp;·&nbsp; Images compressed &amp; hosted on Cloudinary
+        {t("gallery.constraints", { count: MAX_IMAGES, defaultValue: "JPG · PNG · WebP · Max 5 MB per photo · Up to {{count}} photos · Images compressed & hosted on Cloudinary" })}
       </p>
     </div>
   );

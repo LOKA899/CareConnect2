@@ -34,6 +34,7 @@ const T = {
     save: "Save Preferences",
     privacy: "Privacy Policy",
     cookies: "Cookie Policy",
+    back: "Back",
   },
   hu: {
     dir: "ltr" as const,
@@ -51,6 +52,7 @@ const T = {
     save: "Mentés",
     privacy: "Adatvédelmi irányelvek",
     cookies: "Cookie-k",
+    back: "Vissza",
   },
   fa: {
     dir: "rtl" as const,
@@ -68,6 +70,7 @@ const T = {
     save: "ذخیره تنظیمات",
     privacy: "سیاست حریم خصوصی",
     cookies: "سیاست کوکی",
+    back: "بازگشت",
   },
 } as const;
 
@@ -168,7 +171,7 @@ export function CookieConsentBanner() {
           <div>
             <div className="flex items-center justify-between mb-3">
               <p className="font-semibold text-sm">{t.title}</p>
-              <Button size="sm" variant="ghost" onClick={() => setManaging(false)} aria-label="Back" data-testid="cookie-btn-back">
+              <Button size="sm" variant="ghost" onClick={() => setManaging(false)} aria-label={t.back} data-testid="cookie-btn-back">
                 <X className="h-4 w-4" />
               </Button>
             </div>

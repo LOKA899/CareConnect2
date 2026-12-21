@@ -103,7 +103,7 @@ const PrescriptionList = ({ patientId }: { patientId?: string }) => {
       {prescriptions.map((p) => (
         <div key={p.id} className="border-b pb-2 last:border-0">
           <p className="font-medium">{p.medicationName} - {p.dosage}</p>
-          <p className="text-sm text-muted-foreground">{p.frequency} for {p.duration}</p>
+          <p className="text-sm text-muted-foreground">{t("dashboard.rx_freq_duration", "{{freq}} for {{duration}}", { freq: p.frequency, duration: p.duration })}</p>
           {p.instructions && <p className="text-xs mt-1 italic">{p.instructions}</p>}
           {p.attachments && p.attachments.length > 0 && (
             <div className="flex gap-2 mt-2">
@@ -1932,7 +1932,7 @@ export default function PatientDashboard() {
                         </div>
                       ))}
                       {pendingReviews.length > 4 && (
-                        <p className="text-xs text-muted-foreground text-center">+{pendingReviews.length - 4} more</p>
+                        <p className="text-xs text-muted-foreground text-center">{t("dashboard.more_count", "+{{count}} more", { count: pendingReviews.length - 4 })}</p>
                       )}
                     </div>
                   )}

@@ -265,7 +265,7 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
                     <span className="font-medium">
                       {label}
                       {key === "home_visit" && homeRadiusKm && homeRadiusKm > 0 && (
-                        <span className="text-muted-foreground font-normal ml-1 text-xs">({homeRadiusKm}km)</span>
+                        <span className="text-muted-foreground font-normal ms-1 text-xs">({homeRadiusKm} {t("common.km_unit", { defaultValue: "km" })})</span>
                       )}
                     </span>
                   </div>

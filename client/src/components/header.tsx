@@ -21,6 +21,7 @@ import { changeAppLanguage } from "@/lib/i18n";
 import { useSiteBranding } from "@/hooks/use-site-branding";
 
 function WalletBadge() {
+  const { t } = useTranslation();
   const [, navigate] = useLocation();
   const { format: fmtWallet } = useCurrency();
   const { data, isLoading } = useQuery<{ balance: string; currency: string }>({
@@ -36,7 +37,7 @@ function WalletBadge() {
       className="hidden sm:inline-flex h-9 gap-1.5 px-2.5 rounded-full bg-gradient-to-r from-emerald-500/15 to-teal-500/15 hover:from-emerald-500/25 hover:to-teal-500/25 border border-emerald-500/30"
       onClick={() => navigate("/wallet")}
       data-testid="button-header-wallet"
-      aria-label="Wallet"
+      aria-label={t("common.wallet", "Wallet")}
     >
       <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
       <span className="text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
@@ -244,8 +245,8 @@ export function Header() {
                   <div className="flex flex-col space-y-1">
                     <p className="text-sm font-medium flex items-center gap-1">
                       {user?.firstName} {user?.lastName}
-                      {(user as any)?.countryCode === "HU" && <span title="Hungary" data-testid="badge-country">🇭🇺</span>}
-                      {(user as any)?.countryCode === "IR" && <span title="Iran" data-testid="badge-country">🇮🇷</span>}
+                      {(user as any)?.countryCode === "HU" && <span title={t("common.country_hungary", "Hungary")} data-testid="badge-country">🇭🇺</span>}
+                      {(user as any)?.countryCode === "IR" && <span title={t("common.country_iran", "Iran")} data-testid="badge-country">🇮🇷</span>}
                     </p>
                     <p className="text-xs text-muted-foreground">{user?.email}</p>
                   </div>

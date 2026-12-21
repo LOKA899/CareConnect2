@@ -296,8 +296,8 @@ function PackageFormDialog({
                 <SelectTrigger data-testid="select-pkg-country"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__global__">{configText(t, "global_all_countries", "Global (all countries)")}</SelectItem>
-                  <SelectItem value="HU">{configText(t, "hungary", "Hungary")} (HU)</SelectItem>
-                  <SelectItem value="IR">{configText(t, "iran", "Iran")} (IR)</SelectItem>
+                  <SelectItem value="HU">{configText(t, "hungary", "Hungary")}</SelectItem>
+                  <SelectItem value="IR">{configText(t, "iran", "Iran")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -467,11 +467,15 @@ export default function PackageManagement() {
     const ids = [...selectedIds];
     try {
       await Promise.all(ids.map(id => apiRequest("PATCH", `/api/admin/packages/${id}`, { isActive })));
-      toast({ title: `${ids.length} package${ids.length > 1 ? "s" : ""} ${isActive ? "restored" : "archived"} — existing subscribers unaffected` });
+      toast({
+        title: isActive
+          ? c("bulk_packages_restored", "{{count}} package(s) restored — existing subscribers unaffected", { count: ids.length })
+          : c("bulk_packages_archived", "{{count}} package(s) archived — existing subscribers unaffected", { count: ids.length }),
+      });
       qc.invalidateQueries({ queryKey: ["/api/admin/packages"] });
       setSelectedIds(new Set());
     } catch (e: any) {
-      toast({ title: e?.message ?? "Bulk action failed", variant: "destructive" });
+      toast({ title: e?.message ?? c("bulk_action_failed", "Bulk action failed"), variant: "destructive" });
     } finally {
       setBulkLoading(false);
     }
@@ -640,7 +644,7 @@ export default function PackageManagement() {
                           <Checkbox
                             checked={selectedIds.has(pkg.id)}
                             onCheckedChange={() => toggleSelect(pkg.id)}
-                            aria-label={`Select ${pkg.name}`}
+                            aria-label={c("select_package_named", "Select {{name}}", { name: pkg.name })}
                             data-testid={`checkbox-pkg-${pkg.id}`}
                           />
                         </TableCell>
@@ -760,7 +764,7 @@ export default function PackageManagement() {
                           </div>
                         </TableCell>
                         <TableCell className="text-sm font-medium">{p.package_name}</TableCell>
-                        <TableCell className="text-sm tabular-nums">{Number(p.price_paid) === 0 ? "Free" : fmtMoney(p.price_paid)}</TableCell>
+                        <TableCell className="text-sm tabular-nums">{Number(p.price_paid) === 0 ? c("free", "Free") : fmtMoney(p.price_paid)}</TableCell>
                         <TableCell>{statusBadge(p.status)}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">{fmtDate(p.purchased_at)}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">{fmtDate(p.expires_at)}</TableCell>
@@ -771,7 +775,7 @@ export default function PackageManagement() {
               </div>
               {purchasesData && (
                 <div className="px-4 py-3 border-t text-xs text-muted-foreground">
-                  Showing {purchasesData.purchases.length} of {purchasesData.total} purchases
+                  {c("showing_purchases_of", "Showing {{shown}} of {{total}} purchases", { shown: purchasesData.purchases.length, total: purchasesData.total })}
                 </div>
               )}
             </CardContent>
@@ -793,18 +797,17 @@ export default function PackageManagement() {
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <XCircle className="h-5 w-5 text-destructive" />
-              Disable All Active Packages
+              {c("disable_all_active_title", "Disable All Active Packages")}
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-3">
                 <p>
-                  This will disable all <strong>{activeCount} active package{activeCount !== 1 ? "s" : ""}</strong> at once.
-                  They will be hidden from the catalog and no new purchases can be made.
+                  {c("disable_all_active_desc", "This will disable all {{count}} active package(s) at once. They will be hidden from the catalog and no new purchases can be made.", { count: activeCount })}
                 </p>
                 <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 px-4 py-3 flex gap-3">
                   <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <p className="text-sm text-amber-800 dark:text-amber-300">
-                    Existing subscribers keep their benefits until their package expires. This action does not cancel any active subscriptions.
+                    {c("disable_all_keep_benefits", "Existing subscribers keep their benefits until their package expires. This action does not cancel any active subscriptions.")}
                   </p>
                 </div>
               </div>
@@ -818,7 +821,7 @@ export default function PackageManagement() {
               disabled={disableAllMutation.isPending}
               data-testid="button-confirm-disable-all"
             >
-              {disableAllMutation.isPending ? "Disabling…" : `Disable All ${activeCount} Package${activeCount !== 1 ? "s" : ""}`}
+              {disableAllMutation.isPending ? c("disabling", "Disabling…") : c("disable_all_count", "Disable All {{count}} Package(s)", { count: activeCount })}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -830,7 +833,7 @@ export default function PackageManagement() {
           <AlertDialogHeader>
             <AlertDialogTitle>{c("clone_package", "Clone package")}</AlertDialogTitle>
             <AlertDialogDescription>
-              Create a copy of <strong>{cloneTarget?.name}</strong>? The clone will be inactive by default.
+              {c("clone_package_confirm", "Create a copy of {{name}}? The clone will be inactive by default.", { name: cloneTarget?.name ?? "" })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -848,14 +851,14 @@ export default function PackageManagement() {
             <AlertDialogDescription asChild>
               <div className="space-y-3">
                 <p>
-                  Permanently delete <strong>{deleteTarget?.name}</strong>? This cannot be undone.
+                  {c("delete_package_confirm", "Permanently delete {{name}}? This cannot be undone.", { name: deleteTarget?.name ?? "" })}
                 </p>
                 {deleteTarget && (deleteTarget.purchaseCount ?? 0) > 0 && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 px-4 py-3 flex gap-3">
                     <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                     <div className="text-sm text-amber-800 dark:text-amber-300 space-y-1">
                       <p className="font-semibold">{deleteTarget.purchaseCount} {c("users_purchased", "user(s) have purchased this package.")}</p>
-                      <p>{c("delete_blocked_archive", "Deleting is blocked — use Archive instead. Archived packages are hidden from the catalog but existing subscribers keep their access until expiry.")}</p>
+                      <p>{c("delete_blocked_archive", "Deleting is blocked — use Archive Instead. Archived packages are hidden from the catalog but existing subscribers keep their access until expiry.")}</p>
                     </div>
                   </div>
                 )}
@@ -878,7 +881,7 @@ export default function PackageManagement() {
                 }}
                 data-testid="button-archive-instead"
               >
-                <Archive className="h-4 w-4 mr-1.5" /> Archive Instead
+                <Archive className="h-4 w-4 me-1.5" /> {c("archive_instead", "Archive Instead")}
               </AlertDialogAction>
             ) : (
               <AlertDialogAction
@@ -887,7 +890,7 @@ export default function PackageManagement() {
                 disabled={deleteMutation.isPending}
                 data-testid="button-confirm-delete-pkg"
               >
-                Delete Permanently
+                {c("delete_permanently", "Delete Permanently")}
               </AlertDialogAction>
             )}
           </AlertDialogFooter>

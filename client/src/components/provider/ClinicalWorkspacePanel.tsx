@@ -444,7 +444,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
                 <Input
                   value={form.medicationName}
                   onChange={(e) => setForm((f) => ({ ...f, medicationName: e.target.value }))}
-                  placeholder="e.g. Ibuprofen 400mg"
+                  placeholder={t("clinical.ph_medication", { defaultValue: "e.g. Ibuprofen 400mg" })}
                   data-testid="input-rx-medication"
                 />
               </div>
@@ -453,7 +453,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
                 <Input
                   value={form.dosage}
                   onChange={(e) => setForm((f) => ({ ...f, dosage: e.target.value }))}
-                  placeholder="e.g. 400mg"
+                  placeholder={t("clinical.ph_dosage", { defaultValue: "e.g. 400mg" })}
                   data-testid="input-rx-dosage"
                 />
               </div>
@@ -462,7 +462,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
                 <Input
                   value={form.frequency}
                   onChange={(e) => setForm((f) => ({ ...f, frequency: e.target.value }))}
-                  placeholder="e.g. 3× daily"
+                  placeholder={t("clinical.ph_frequency", { defaultValue: "e.g. 3× daily" })}
                   data-testid="input-rx-frequency"
                 />
               </div>
@@ -471,7 +471,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
                 <Input
                   value={form.duration}
                   onChange={(e) => setForm((f) => ({ ...f, duration: e.target.value }))}
-                  placeholder="e.g. 5 days"
+                  placeholder={t("clinical.ph_duration", { defaultValue: "e.g. 5 days" })}
                   data-testid="input-rx-duration"
                 />
               </div>
@@ -480,7 +480,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
                 <Textarea
                   value={form.instructions}
                   onChange={(e) => setForm((f) => ({ ...f, instructions: e.target.value }))}
-                  placeholder="e.g. Take with food"
+                  placeholder={t("clinical.ph_instructions", { defaultValue: "e.g. Take with food" })}
                   rows={2}
                   data-testid="textarea-rx-instructions"
                 />

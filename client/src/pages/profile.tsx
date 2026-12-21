@@ -783,9 +783,9 @@ export default function Profile() {
                           <SelectValue placeholder={t("profile_page.select_pronouns", "Select pronouns")} />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="he/him">he/him</SelectItem>
-                          <SelectItem value="she/her">she/her</SelectItem>
-                          <SelectItem value="they/them">they/them</SelectItem>
+                          <SelectItem value="he/him">{t("profile_page.pronoun_he", "he/him")}</SelectItem>
+                          <SelectItem value="she/her">{t("profile_page.pronoun_she", "she/her")}</SelectItem>
+                          <SelectItem value="they/them">{t("profile_page.pronoun_they", "they/them")}</SelectItem>
                           <SelectItem value="other">{t("profile_page.other", "Other")}</SelectItem>
                         </SelectContent>
                       </Select>

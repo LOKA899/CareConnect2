@@ -103,7 +103,7 @@ export default function About() {
                   <div className="space-y-4">
                     <div className="flex items-center gap-3">
                       <MapPin className="h-5 w-5 text-primary" />
-                      <span className="text-muted-foreground">Hungary, 3060 Pásztó, Semmelweis utca 10</span>
+                      <span className="text-muted-foreground">{t("public_pages.about_address", "Hungary, 3060 Pásztó, Semmelweis utca 10")}</span>
                     </div>
                     <div className="flex items-center gap-3">
                       <Mail className="h-5 w-5 text-primary" />

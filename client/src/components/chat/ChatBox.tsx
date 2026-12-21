@@ -20,6 +20,7 @@ import { clsx } from "clsx";
 import { format, formatDistanceToNowStrict, isToday, isYesterday, isThisWeek } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
+import { useTranslation } from "react-i18next";
 
 type RichConv = {
   id: string;
@@ -51,11 +52,11 @@ function initials(name: string) {
     .join("") || "?";
 }
 
-function formatListTime(iso: string | null | undefined) {
+function formatListTime(iso: string | null | undefined, t: any) {
   if (!iso) return "";
   const d = new Date(iso);
   if (isToday(d)) return format(d, "HH:mm");
-  if (isYesterday(d)) return "Yesterday";
+  if (isYesterday(d)) return t("chat.yesterday", { defaultValue: "Yesterday" });
   if (isThisWeek(d)) return format(d, "EEE");
   return format(d, "MMM d");
 }
@@ -66,15 +67,16 @@ function roleIcon(role: string) {
   return <UserIcon className="h-3 w-3" />;
 }
 
-function roleLabel(role: string) {
-  if (role === "admin") return "GoldenLife Support";
-  if (role === "provider") return "Provider";
-  return "Member";
+function roleLabel(role: string, t: any) {
+  if (role === "admin") return t("chat.support_name", { defaultValue: "GoldenLife Support" });
+  if (role === "provider") return t("common.provider", { defaultValue: "Provider" });
+  return t("common.member", { defaultValue: "Member" });
 }
 
 export function ChatBox() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [activeConversation, setActiveConversation] = useState<RichConv | null>(null);
@@ -143,7 +145,7 @@ export function ChatBox() {
       queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations-rich"] });
       setEditingId(null);
     },
-    onError: (e: any) => toast({ title: "Edit failed", description: e?.message || "Try again", variant: "destructive" }),
+    onError: (e: any) => toast({ title: t("chat.edit_failed", { defaultValue: "Edit failed" }), description: e?.message || t("common.try_again", { defaultValue: "Please try again." }), variant: "destructive" }),
   });
 
   const [isSocketReady, setIsSocketReady] = useState(false);
@@ -210,10 +212,10 @@ export function ChatBox() {
             break;
           case "error":
             if (data.code === "CONVERSATION_LOCKED") {
-              toast({ title: "Conversation closed", description: data.message || "This care episode has ended.", variant: "destructive" });
+              toast({ title: t("chat.conversation_closed", { defaultValue: "Conversation closed" }), description: data.message || t("chat.episode_ended_short", { defaultValue: "This care episode has ended." }), variant: "destructive" });
               queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations-rich"] });
             } else {
-              showErrorModal({ title: "Chat error", description: data.message || "Something went wrong", context: "chat.socketError" });
+              showErrorModal({ title: t("chat.error_title", { defaultValue: "Chat error" }), description: data.message || t("error_modal.default_title", { defaultValue: "Something went wrong" }), context: "chat.socketError" });
             }
             break;
         }
@@ -265,19 +267,19 @@ export function ChatBox() {
     if ((!message.trim() && !extra) || !activeConversation) return;
     const sock = socketRef.current;
     if (!sock || sock.readyState !== WebSocket.OPEN) {
-      showErrorModal({ title: "Reconnecting…", description: "Chat is not connected yet. Please try again in a moment.", context: "chat.notConnected" });
+      showErrorModal({ title: t("chat.reconnecting", { defaultValue: "Reconnecting…" }), description: t("chat.not_connected", { defaultValue: "Chat is not connected yet. Please try again in a moment." }), context: "chat.notConnected" });
       return;
     }
     try {
       sock.send(JSON.stringify({
         type: "message",
         conversationId: activeConversation.id,
-        content: message || (extra?.attachmentName ? `📎 ${extra.attachmentName}` : extra?.voiceNoteUrl ? "🎤 Voice note" : ""),
+        content: message || (extra?.attachmentName ? `📎 ${extra.attachmentName}` : extra?.voiceNoteUrl ? `🎤 ${t("chat.voice_note", { defaultValue: "Voice note" })}` : ""),
         ...extra,
       }));
       setMessage("");
     } catch (e: any) {
-      toast({ title: "Send failed", description: e?.message || "Try again", variant: "destructive" });
+      toast({ title: t("chat.send_failed", { defaultValue: "Send failed" }), description: e?.message || t("common.try_again", { defaultValue: "Please try again." }), variant: "destructive" });
     }
   };
 
@@ -294,7 +296,7 @@ export function ChatBox() {
 
   const handleFileUpload = async (file: File) => {
     if (file.size > 12 * 1024 * 1024) {
-      toast({ title: "File too large", description: "Max 12 MB.", variant: "destructive" });
+      toast({ title: t("chat.file_too_large", { defaultValue: "File too large" }), description: t("chat.max_12mb", { defaultValue: "Max 12 MB." }), variant: "destructive" });
       return;
     }
     try {
@@ -311,7 +313,7 @@ export function ChatBox() {
       const j = await r.json();
       sendMessage({ attachmentUrl: j.url, attachmentType: j.mimetype, attachmentName: j.name });
     } catch (e: any) {
-      toast({ title: "Upload failed", description: e.message, variant: "destructive" });
+      toast({ title: t("chat.upload_failed", { defaultValue: "Upload failed" }), description: e.message, variant: "destructive" });
     }
   };
 
@@ -336,7 +338,7 @@ export function ChatBox() {
           const j = await r.json();
           sendMessage({ voiceNoteUrl: j.url, voiceDurationSec: seconds });
         } catch (e: any) {
-          toast({ title: "Voice upload failed", description: e.message, variant: "destructive" });
+          toast({ title: t("chat.voice_upload_failed", { defaultValue: "Voice upload failed" }), description: e.message, variant: "destructive" });
         }
         setIsRecording(false);
       };
@@ -344,7 +346,7 @@ export function ChatBox() {
       mr.start();
       setIsRecording(true);
     } catch (e: any) {
-      toast({ title: "Microphone unavailable", description: e.message, variant: "destructive" });
+      toast({ title: t("chat.mic_unavailable", { defaultValue: "Microphone unavailable" }), description: e.message, variant: "destructive" });
     }
   };
   const stopRecording = () => mediaRef.current?.stop();
@@ -376,13 +378,13 @@ export function ChatBox() {
     const out: Array<{ day: string; items: RealtimeMessage[] }> = [];
     (messages || []).forEach((m: any) => {
       const d = m.createdAt ? new Date(m.createdAt) : new Date();
-      const day = isToday(d) ? "Today" : isYesterday(d) ? "Yesterday" : format(d, "EEEE, MMM d, yyyy");
+      const day = isToday(d) ? t("member_time.today", { defaultValue: "Today" }) : isYesterday(d) ? t("chat.yesterday", { defaultValue: "Yesterday" }) : format(d, "EEEE, MMM d, yyyy");
       const last = out[out.length - 1];
       if (last && last.day === day) last.items.push(m);
       else out.push({ day, items: [m] });
     });
     return out;
-  }, [messages]);
+  }, [messages, t]);
 
   if (!user) return null;
 
@@ -445,14 +447,14 @@ export function ChatBox() {
                     </span>
                     <span className="text-[10px] opacity-90 flex items-center gap-1 leading-tight">
                       {roleIcon(activeConversation.other.role)}
-                      {otherOnline ? "Online now" : (typingFrom ? "Typing…" : roleLabel(activeConversation.other.role))}
+                      {otherOnline ? t("common.online", { defaultValue: "Online now" }) : (typingFrom ? t("chat.typing", { defaultValue: "Typing…" }) : roleLabel(activeConversation.other.role, t))}
                     </span>
                   </div>
                 </>
               ) : (
                 <>
                   <MessageSquare className="h-4 w-4" />
-                  <span>Messages</span>
+                  <span>{t("chat.messages", { defaultValue: "Messages" })}</span>
                   {totalUnread > 0 && (
                     <Badge variant="secondary" className="text-[10px] h-4 px-1.5">{totalUnread}</Badge>
                   )}
@@ -465,7 +467,7 @@ export function ChatBox() {
                   <Button
                     size="icon" variant="ghost"
                     className="h-7 w-7 text-primary-foreground hover:bg-primary-foreground/20"
-                    title={activeConversation.pinned ? "Unpin" : "Pin"}
+                    title={activeConversation.pinned ? t("chat.unpin", { defaultValue: "Unpin" }) : t("chat.pin", { defaultValue: "Pin" })}
                     onClick={() => {
                       const pinned = !activeConversation.pinned;
                       pinMutation.mutate({ id: activeConversation.id, pinned });
@@ -478,7 +480,7 @@ export function ChatBox() {
                   <Button
                     size="icon" variant="ghost"
                     className="h-7 w-7 text-primary-foreground hover:bg-primary-foreground/20"
-                    title={activeConversation.muted ? "Unmute" : "Mute"}
+                    title={activeConversation.muted ? t("chat.unmute", { defaultValue: "Unmute" }) : t("chat.mute", { defaultValue: "Mute" })}
                     onClick={() => {
                       const muted = !activeConversation.muted;
                       muteMutation.mutate({ id: activeConversation.id, muted });
@@ -517,8 +519,8 @@ export function ChatBox() {
                     <div className="relative flex-1">
                       <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                       <Input
-                        placeholder="Search conversations…"
-                        className="h-8 pl-8 text-xs"
+                        placeholder={t("chat.search_conversations", { defaultValue: "Search conversations…" })}
+                        className="h-8 ps-8 text-xs"
                         value={searchQ}
                         onChange={(e) => setSearchQ(e.target.value)}
                         data-testid="input-chat-search"
@@ -529,19 +531,19 @@ export function ChatBox() {
                       onClick={() => setShowNewChatOptions(!showNewChatOptions)}
                       data-testid="button-chat-new"
                     >
-                      <Plus className="h-3.5 w-3.5 mr-1" />
-                      New
+                      <Plus className="h-3.5 w-3.5 me-1" />
+                      {t("chat.new", { defaultValue: "New" })}
                     </Button>
                   </div>
 
                   {showNewChatOptions && (
                     <div className="p-3 border-b bg-primary/5">
                       <p className="text-[10px] font-semibold uppercase text-muted-foreground mb-2">
-                        Start New Chat
+                        {t("chat.start_new_chat", { defaultValue: "Start New Chat" })}
                       </p>
                       <Button
                         variant="outline"
-                        className="w-full justify-start text-left h-auto py-2 px-3 text-xs hover-elevate"
+                        className="w-full justify-start text-start h-auto py-2 px-3 text-xs hover-elevate"
                         data-testid="button-contact-support"
                         onClick={async () => {
                           try {
@@ -560,11 +562,11 @@ export function ChatBox() {
                               lockedAt: conv.lockedAt ?? null,
                               mutedBy: conv.mutedBy ?? [],
                               pinnedBy: conv.pinnedBy ?? [],
-                              other: { id: json.adminId || "", name: "GoldenLife Support", role: "admin", avatar: null },
+                              other: { id: json.adminId || "", name: t("chat.support_name", { defaultValue: "GoldenLife Support" }), role: "admin", avatar: null },
                               unread: 0, pinned: false, muted: false,
                             });
                           } catch (e: any) {
-                            toast({ title: "Could not reach support", description: e?.message ?? "Try again later", variant: "destructive" });
+                            toast({ title: t("chat.support_unreachable", { defaultValue: "Could not reach support" }), description: e?.message ?? t("common.try_again", { defaultValue: "Please try again." }), variant: "destructive" });
                           }
                           setShowNewChatOptions(false);
                         }}
@@ -574,8 +576,8 @@ export function ChatBox() {
                             <Headphones className="h-3.5 w-3.5 text-primary" />
                           </div>
                           <div>
-                            <div className="font-semibold">GoldenLife Support</div>
-                            <div className="text-[10px] text-muted-foreground">Get help from our team</div>
+                            <div className="font-semibold">{t("chat.support_name", { defaultValue: "GoldenLife Support" })}</div>
+                            <div className="text-[10px] text-muted-foreground">{t("chat.support_hint", { defaultValue: "Get help from our team" })}</div>
                           </div>
                         </div>
                       </Button>
@@ -584,15 +586,15 @@ export function ChatBox() {
 
                   <ScrollArea className="flex-1">
                     {loadingConvs ? (
-                      <div className="p-4 text-center text-xs text-muted-foreground">Loading…</div>
+                      <div className="p-4 text-center text-xs text-muted-foreground">{t("common.loading", { defaultValue: "Loading…" })}</div>
                     ) : filteredConvs.length === 0 ? (
                       <div className="text-center py-12 px-4 text-muted-foreground">
                         <MessageSquare className="h-10 w-10 mx-auto mb-3 opacity-20" />
                         <p className="text-sm font-medium">
-                          {searchQ ? "No matches" : "No conversations yet"}
+                          {searchQ ? t("chat.no_matches", { defaultValue: "No matches" }) : t("chat.no_conversations", { defaultValue: "No conversations yet" })}
                         </p>
                         <p className="text-[11px] mt-1">
-                          {searchQ ? "Try a different search" : "Start a new chat to get help"}
+                          {searchQ ? t("chat.try_different_search", { defaultValue: "Try a different search" }) : t("chat.start_chat_hint", { defaultValue: "Start a new chat to get help" })}
                         </p>
                       </div>
                     ) : (
@@ -630,7 +632,7 @@ export function ChatBox() {
                                     {conv.muted && <BellOff className="h-3 w-3 text-muted-foreground shrink-0" />}
                                   </div>
                                   <span className="text-[10px] text-muted-foreground shrink-0">
-                                    {formatListTime(conv.lastMessageAt || conv.createdAt)}
+                                    {formatListTime(conv.lastMessageAt || conv.createdAt, t)}
                                   </span>
                                 </div>
                                 <div className="flex items-center justify-between gap-2 mt-0.5">
@@ -642,7 +644,7 @@ export function ChatBox() {
                                     data-testid={`text-conversation-preview-${conv.id}`}
                                   >
                                     {conv.lastMessage || (
-                                      <span className="italic opacity-70">No messages yet</span>
+                                      <span className="italic opacity-70">{t("chat.no_messages", { defaultValue: "No messages yet" })}</span>
                                     )}
                                   </p>
                                   {conv.unread > 0 && (
@@ -657,9 +659,9 @@ export function ChatBox() {
                                 <div className="flex items-center gap-1 mt-0.5 text-[10px] text-muted-foreground">
                                   {roleIcon(conv.other.role)}
                                   <span>
-                                    {roleLabel(conv.other.role)}
+                                    {roleLabel(conv.other.role, t)}
                                     {conv.createdAt && (
-                                      <> · since {format(new Date(conv.createdAt), "MMM d, yyyy")}</>
+                                      <> · {t("chat.since_date", { date: format(new Date(conv.createdAt), "MMM d, yyyy"), defaultValue: "since {{date}}" })}</>
                                     )}
                                   </span>
                                 </div>
@@ -686,8 +688,8 @@ export function ChatBox() {
                   {isDraggingOver && (
                     <div className="absolute inset-0 z-10 bg-primary/10 border-2 border-dashed border-primary rounded-b-xl flex flex-col items-center justify-center pointer-events-none">
                       <Upload className="h-8 w-8 text-primary mb-2" />
-                      <p className="text-sm font-semibold text-primary">Drop file to send</p>
-                      <p className="text-xs text-primary/70 mt-0.5">Images and documents supported</p>
+                      <p className="text-sm font-semibold text-primary">{t("chat.drop_to_send", { defaultValue: "Drop file to send" })}</p>
+                      <p className="text-xs text-primary/70 mt-0.5">{t("chat.files_supported", { defaultValue: "Images and documents supported" })}</p>
                     </div>
                   )}
                   <ScrollArea className="flex-1 px-3 py-3 bg-muted/20">
@@ -705,14 +707,14 @@ export function ChatBox() {
                           <p className="text-sm font-semibold">{activeConversation.other.name}</p>
                           <p className="text-[11px] text-muted-foreground flex items-center justify-center gap-1 mt-0.5">
                             {roleIcon(activeConversation.other.role)}
-                            {roleLabel(activeConversation.other.role)}
+                            {roleLabel(activeConversation.other.role, t)}
                           </p>
                           {activeConversation.createdAt && (
                             <p className="text-[10px] text-muted-foreground mt-2">
-                              Conversation started {formatDistanceToNowStrict(new Date(activeConversation.createdAt), { addSuffix: true })}
+                              {t("chat.conversation_started", { when: formatDistanceToNowStrict(new Date(activeConversation.createdAt), { addSuffix: true }), defaultValue: "Conversation started {{when}}" })}
                             </p>
                           )}
-                          <p className="text-xs text-muted-foreground mt-3 italic">No messages yet — say hello 👋</p>
+                          <p className="text-xs text-muted-foreground mt-3 italic">{t("chat.say_hello", { defaultValue: "No messages yet — say hello" })}</p>
                         </div>
                       )}
 
@@ -771,7 +773,7 @@ export function ChatBox() {
                                           className="absolute -left-8 top-1 h-6 w-6 opacity-0 group-hover/msg:opacity-100 transition-opacity text-muted-foreground hover:text-foreground"
                                           onClick={() => { setEditingId(msg.id); setEditContent(msg.content || ""); }}
                                           data-testid={`button-edit-message-${msg.id}`}
-                                          title="Edit message"
+                                          title={t("chat.edit_message", { defaultValue: "Edit message" })}
                                         >
                                           <Pencil className="h-3 w-3" />
                                         </Button>
@@ -784,11 +786,11 @@ export function ChatBox() {
                                       )}>
                                         {msg.attachmentUrl && msg.attachmentType?.startsWith("image/") ? (
                                           <a href={msg.attachmentUrl} target="_blank" rel="noopener" className="block">
-                                            <img src={msg.attachmentUrl} alt={msg.attachmentName || "image"} loading="lazy" className="max-w-[220px] rounded-lg mb-1" />
+                                            <img src={msg.attachmentUrl} alt={msg.attachmentName || t("chat.image_alt", { defaultValue: "image" })} loading="lazy" className="max-w-[220px] rounded-lg mb-1" />
                                           </a>
                                         ) : msg.attachmentUrl ? (
                                           <a href={msg.attachmentUrl} target="_blank" rel="noopener" className={clsx("flex items-center gap-1.5 underline", mine ? "text-primary-foreground" : "text-primary")}>
-                                            <FileText className="h-3.5 w-3.5" /> {msg.attachmentName || "file"}
+                                            <FileText className="h-3.5 w-3.5" /> {msg.attachmentName || t("chat.file_label", { defaultValue: "file" })}
                                           </a>
                                         ) : null}
                                         {msg.voiceNoteUrl && <audio controls src={msg.voiceNoteUrl} className="max-w-[220px] mt-1" />}
@@ -798,7 +800,7 @@ export function ChatBox() {
                                   )}
                                   <span className="text-[9px] text-muted-foreground mt-0.5 px-1 flex items-center gap-1">
                                     {msg.createdAt ? format(new Date(msg.createdAt), "HH:mm") : ""}
-                                    {(msg as any).isEdited && <><Pencil className="h-2.5 w-2.5" /><span>edited</span></>}
+                                    {(msg as any).isEdited && <><Pencil className="h-2.5 w-2.5" /><span>{t("chat.edited", { defaultValue: "edited" })}</span></>}
                                     {mine && (
                                       msg.readAt
                                         ? <CheckCheck className="h-3 w-3 text-blue-500" />
@@ -829,8 +831,8 @@ export function ChatBox() {
                     <div className="p-3 border-t flex items-start gap-2 bg-muted/20 shrink-0">
                       <Lock className="h-4 w-4 shrink-0 text-muted-foreground/60 mt-0.5" />
                       <div>
-                        <p className="text-xs font-medium">Conversation closed</p>
-                        <p className="text-[10px] text-muted-foreground">The care episode has ended. No further messages can be sent.</p>
+                        <p className="text-xs font-medium">{t("chat.conversation_closed", { defaultValue: "Conversation closed" })}</p>
+                        <p className="text-[10px] text-muted-foreground">{t("chat.episode_ended_desc", { defaultValue: "The care episode has ended. No further messages can be sent." })}</p>
                       </div>
                     </div>
                   ) : (
@@ -846,7 +848,7 @@ export function ChatBox() {
                         className="h-9 w-9 shrink-0"
                         onClick={() => fileRef.current?.click()}
                         data-testid="button-attach"
-                        title="Attach file"
+                        title={t("common.attach_file", { defaultValue: "Attach file" })}
                       >
                         <Paperclip className="h-4 w-4" />
                       </Button>
@@ -855,13 +857,13 @@ export function ChatBox() {
                         className="h-9 w-9 shrink-0"
                         onClick={isRecording ? stopRecording : startRecording}
                         data-testid="button-voice"
-                        title={isRecording ? "Stop recording" : "Record voice note"}
+                        title={isRecording ? t("chat.stop_recording", { defaultValue: "Stop recording" }) : t("chat.record_voice", { defaultValue: "Record voice note" })}
                       >
                         {isRecording ? <Square className="h-4 w-4 text-red-500" /> : <Mic className="h-4 w-4" />}
                       </Button>
                       <Input
                         className="h-9 text-xs flex-1"
-                        placeholder={isSocketReady ? "Type a message…" : "Connecting…"}
+                        placeholder={isSocketReady ? t("common.type_message", { defaultValue: "Type a message…" }) : t("common.connecting", { defaultValue: "Connecting…" })}
                         value={message}
                         onChange={(e) => { setMessage(e.target.value); sendTyping(); }}
                         onKeyDown={(e) => e.key === "Enter" && sendMessage()}
@@ -873,7 +875,7 @@ export function ChatBox() {
                         onClick={() => sendMessage()}
                         disabled={!isSocketReady || !message.trim()}
                         data-testid="button-send"
-                        title="Send"
+                        title={t("common.send", { defaultValue: "Send" })}
                       >
                         <Send className="h-4 w-4" />
                       </Button>

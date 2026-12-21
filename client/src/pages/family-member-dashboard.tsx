@@ -194,7 +194,7 @@ export default function FamilyMemberDashboard() {
                   <p className="text-xs text-muted-foreground">
                     {fmtDateTime(a.scheduledAt ?? a.scheduled_at)}
                     {(a.provider_first_name || a.providerFirstName) && (
-                      <> · Dr. {a.provider_first_name ?? a.providerFirstName} {a.provider_last_name ?? a.providerLastName}</>
+                      <> · {t("common.doctor_prefix", "Dr.")} {a.provider_first_name ?? a.providerFirstName} {a.provider_last_name ?? a.providerLastName}</>
                     )}
                   </p>
                 </div>

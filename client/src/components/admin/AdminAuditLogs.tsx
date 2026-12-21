@@ -155,7 +155,7 @@ function LogRow({ log }: { log: AuditLog }) {
             </div>
           )}
           {log.ipAddress && (
-            <p className="text-xs text-muted-foreground">IP: <span className="font-mono">{log.ipAddress}</span></p>
+            <p className="text-xs text-muted-foreground">{tr("ip_label", "IP:")} <span className="font-mono">{log.ipAddress}</span></p>
           )}
         </div>
       )}

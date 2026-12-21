@@ -2,7 +2,7 @@ import { formatDateTime } from "@/lib/datetime";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Bug, Search, RefreshCw, UserCheck, CheckCircle, XCircle, Archive } from "lucide-react";
+import { Bug, Search, RefreshCw, UserCheck, CheckCircle, XCircle, Archive, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -99,7 +99,10 @@ function BugDetailPanel({ reportId, onClose }: { reportId: string; onClose: () =
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" onClick={onClose}>← Back</Button>
+        <Button variant="ghost" size="sm" onClick={onClose}>
+          <ArrowLeft className="h-4 w-4 me-1 rtl:rotate-180" />
+          {t("common.back", { defaultValue: "Back" })}
+        </Button>
         <span className="text-xs font-mono text-muted-foreground">#{report.id.slice(0, 8).toUpperCase()}</span>
       </div>
 
@@ -115,36 +118,36 @@ function BugDetailPanel({ reportId, onClose }: { reportId: string; onClose: () =
           <div className="flex flex-wrap gap-2 mt-2">
             <StatusBadge status={report.severity} domain="bug_severity" />
             <StatusBadge status={report.priority} domain="bug_priority" />
-            <Badge variant="outline" className="text-xs">{CATEGORY_LABELS[report.category] ?? report.category}</Badge>
+            <Badge variant="outline" className="text-xs">{t(`admin.bug_cat_${report.category}`, { defaultValue: CATEGORY_LABELS[report.category] ?? report.category })}</Badge>
             <Badge variant="outline" className="text-xs">{report.country_code}</Badge>
           </div>
         </CardHeader>
         <CardContent className="pt-0 space-y-3">
           <p className="text-xs text-muted-foreground">
-            Created {formatDateTime(report.created_at)} · Last activity {formatDateTime(report.last_activity_at)}
+            {t("admin.created_at_label", { defaultValue: "Created" })} {formatDateTime(report.created_at)} · {t("admin.last_activity", { defaultValue: "Last Activity" })} {formatDateTime(report.last_activity_at)}
           </p>
 
           {/* Quick actions */}
           <div className="flex flex-wrap gap-2 pt-1">
             <Button size="sm" variant="outline" className="gap-1" onClick={() => assignMutation.mutate({ assignedTo: user?.id })} data-testid="button-assign-to-me">
-              <UserCheck className="h-3 w-3" /> Assign to Me
+              <UserCheck className="h-3 w-3" /> {t("admin.assign_to_me", { defaultValue: "Assign to Me" })}
             </Button>
             <Button size="sm" variant="outline" className="gap-1" onClick={() => statusMutation.mutate({ status: "triaged" })} data-testid="button-status-triaged">
-              Triaged
+              {t("admin.triaged", { defaultValue: "Triaged" })}
             </Button>
             <Button size="sm" variant="outline" className="gap-1 text-amber-600" onClick={() => statusMutation.mutate({ status: "in_progress" })} data-testid="button-status-in-progress">
-              In Progress
+              {t("admin.in_progress", { defaultValue: "In Progress" })}
             </Button>
             <Button size="sm" variant="outline" className="gap-1 text-green-600" onClick={() => {
               statusMutation.mutate({ status: "resolved", resolutionNotes: resolutionNote || undefined });
             }} data-testid="button-status-resolve">
-              <CheckCircle className="h-3 w-3" /> Resolve
+              <CheckCircle className="h-3 w-3" /> {t("admin.resolve", { defaultValue: "Resolve" })}
             </Button>
             <Button size="sm" variant="outline" className="gap-1 text-muted-foreground" onClick={() => statusMutation.mutate({ status: "closed" })} data-testid="button-status-close">
-              <Archive className="h-3 w-3" /> Close
+              <Archive className="h-3 w-3" /> {t("common.close", { defaultValue: "Close" })}
             </Button>
             <Button size="sm" variant="outline" className="gap-1 text-red-600" onClick={() => statusMutation.mutate({ status: "rejected" })} data-testid="button-status-reject">
-              <XCircle className="h-3 w-3" /> Reject
+              <XCircle className="h-3 w-3" /> {t("admin.reject", { defaultValue: "Reject" })}
             </Button>
           </div>
 
@@ -215,7 +218,7 @@ function BugDetailPanel({ reportId, onClose }: { reportId: string; onClose: () =
               data-testid="textarea-admin-bug-reply"
             />
             <Button size="sm" onClick={() => commentMutation.mutate(replyText)} disabled={commentMutation.isPending || !replyText.trim()} data-testid="button-send-admin-reply">
-              {commentMutation.isPending ? "Sending…" : "Send Reply"}
+              {commentMutation.isPending ? t("common.sending", { defaultValue: "Sending…" }) : t("admin.send_reply", { defaultValue: "Send Reply" })}
             </Button>
           </div>
         </CardContent>
@@ -226,7 +229,7 @@ function BugDetailPanel({ reportId, onClose }: { reportId: string; onClose: () =
 
 export default function AdminBugReports() {
   const { t } = useTranslation();
-  usePageTitle("Bug Queue — Admin");
+  usePageTitle(t("admin.bug_queue_title", { defaultValue: "Bug Queue — Admin" }));
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -396,7 +399,7 @@ export default function AdminBugReports() {
                     {user?.role === "global_admin" && (
                       <TableCell><Badge variant="outline" className="text-xs">{r.country_code}</Badge></TableCell>
                     )}
-                    <TableCell className="text-xs">{CATEGORY_LABELS[r.category] ?? r.category}</TableCell>
+                    <TableCell className="text-xs">{t(`admin.bug_cat_${r.category}`, { defaultValue: CATEGORY_LABELS[r.category] ?? r.category })}</TableCell>
                     <TableCell><StatusBadge status={r.severity} domain="bug_severity" /></TableCell>
                     <TableCell><StatusBadge status={r.status} domain="bug" /></TableCell>
                     <TableCell className="text-xs text-muted-foreground">{r.assignee_name ?? "—"}</TableCell>

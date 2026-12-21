@@ -108,7 +108,7 @@ export function PostAppointmentSummary({
       {!hasReview && (
         <p className="text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
           <Heart className="h-3 w-3" />
-          Your feedback helps others choose the right care
+          {t("post_appt.feedback_hint", { defaultValue: "Your feedback helps others choose the right care" })}
         </p>
       )}
     </div>

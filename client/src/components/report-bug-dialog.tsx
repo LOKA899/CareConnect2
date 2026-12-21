@@ -1,10 +1,10 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useMutation } from "@tanstack/react-query";
-import { useLocation } from "wouter";
-import { Bug, Upload, X, AlertTriangle } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Bug, Upload, X } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
@@ -13,18 +13,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/lib/auth";
 
-const schema = z.object({
-  category: z.string().min(1),
-  severity: z.string().min(1),
-  title: z.string().min(5, "Title must be at least 5 characters").max(200),
-  description: z.string().min(10, "Please describe the problem in more detail").max(5000),
-  stepsToReproduce: z.string().max(2000).optional(),
-  includeDiagnostics: z.boolean().default(true),
-});
-
-type FormValues = z.infer<typeof schema>;
+type FormValues = {
+  category: string;
+  severity: string;
+  title: string;
+  description: string;
+  stepsToReproduce?: string;
+  includeDiagnostics: boolean;
+};
 
 interface Props {
   open: boolean;
@@ -32,11 +29,23 @@ interface Props {
 }
 
 export function ReportBugDialog({ open, onOpenChange }: Props) {
-  const { user } = useAuth();
+  const { t } = useTranslation();
   const { toast } = useToast();
-  const [location] = useLocation();
   const [screenshot, setScreenshot] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const schema = useMemo(
+    () =>
+      z.object({
+        category: z.string().min(1),
+        severity: z.string().min(1),
+        title: z.string().min(5, t("bug_report_dialog.err_title_min")).max(200),
+        description: z.string().min(10, t("bug_report_dialog.err_desc_min")).max(5000),
+        stepsToReproduce: z.string().max(2000).optional(),
+        includeDiagnostics: z.boolean().default(true),
+      }),
+    [t],
+  );
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -71,21 +80,27 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
       });
       if (!res.ok) {
         const err = await res.json();
-        throw new Error(err.message ?? "Failed to submit report");
+        throw new Error(err.message ?? t("bug_report_dialog.submit_failed_msg"));
       }
       return res.json();
     },
     onSuccess: (data) => {
       toast({
-        title: "Report submitted",
-        description: `Your report has been received. ID: ${data.report?.id?.slice(0, 8).toUpperCase()}`,
+        title: t("bug_report_dialog.submitted_title"),
+        description: t("bug_report_dialog.submitted_desc", {
+          id: data.report?.id?.slice(0, 8).toUpperCase() || "",
+        }),
       });
       form.reset();
       setScreenshot(null);
       onOpenChange(false);
     },
     onError: (err: Error) => {
-      toast({ variant: "destructive", title: "Submission failed", description: err.message });
+      toast({
+        variant: "destructive",
+        title: t("bug_report_dialog.submit_failed_title"),
+        description: err.message,
+      });
     },
   });
 
@@ -102,10 +117,10 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Bug className="h-5 w-5 text-orange-500" />
-            Report a Problem
+            {t("bug_report_dialog.title")}
           </DialogTitle>
           <DialogDescription>
-            Help us improve by describing what went wrong.
+            {t("bug_report_dialog.subtitle")}
           </DialogDescription>
         </DialogHeader>
 
@@ -114,7 +129,7 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
             <div className="grid grid-cols-2 gap-3">
               <FormField control={form.control} name="category" render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Category</FormLabel>
+                  <FormLabel>{t("bug_report_dialog.category")}</FormLabel>
                   <Select onValueChange={field.onChange} defaultValue={field.value}>
                     <FormControl>
                       <SelectTrigger data-testid="select-bug-category">
@@ -122,14 +137,14 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="bug">Bug / Error</SelectItem>
-                      <SelectItem value="ui_issue">UI Issue</SelectItem>
-                      <SelectItem value="booking_issue">Booking Issue</SelectItem>
-                      <SelectItem value="payment_issue">Payment Issue</SelectItem>
-                      <SelectItem value="account_issue">Account Issue</SelectItem>
-                      <SelectItem value="performance_issue">Performance</SelectItem>
-                      <SelectItem value="feature_request">Feature Request</SelectItem>
-                      <SelectItem value="other">Other</SelectItem>
+                      <SelectItem value="bug">{t("bug_report_dialog.cat_bug")}</SelectItem>
+                      <SelectItem value="ui_issue">{t("bug_report_dialog.cat_ui")}</SelectItem>
+                      <SelectItem value="booking_issue">{t("bug_report_dialog.cat_booking")}</SelectItem>
+                      <SelectItem value="payment_issue">{t("bug_report_dialog.cat_payment")}</SelectItem>
+                      <SelectItem value="account_issue">{t("bug_report_dialog.cat_account")}</SelectItem>
+                      <SelectItem value="performance_issue">{t("bug_report_dialog.cat_performance")}</SelectItem>
+                      <SelectItem value="feature_request">{t("bug_report_dialog.cat_feature")}</SelectItem>
+                      <SelectItem value="other">{t("bug_report_dialog.cat_other")}</SelectItem>
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -138,7 +153,7 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
 
               <FormField control={form.control} name="severity" render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Severity</FormLabel>
+                  <FormLabel>{t("bug_report_dialog.severity")}</FormLabel>
                   <Select onValueChange={field.onChange} defaultValue={field.value}>
                     <FormControl>
                       <SelectTrigger data-testid="select-bug-severity">
@@ -146,10 +161,10 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="low">Low — Minor inconvenience</SelectItem>
-                      <SelectItem value="medium">Medium — Affects workflow</SelectItem>
-                      <SelectItem value="high">High — Blocking feature</SelectItem>
-                      <SelectItem value="critical">Critical — App unusable</SelectItem>
+                      <SelectItem value="low">{t("bug_report_dialog.sev_low")}</SelectItem>
+                      <SelectItem value="medium">{t("bug_report_dialog.sev_medium")}</SelectItem>
+                      <SelectItem value="high">{t("bug_report_dialog.sev_high")}</SelectItem>
+                      <SelectItem value="critical">{t("bug_report_dialog.sev_critical")}</SelectItem>
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -159,9 +174,9 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
 
             <FormField control={form.control} name="title" render={({ field }) => (
               <FormItem>
-                <FormLabel>Title <span className="text-destructive">*</span></FormLabel>
+                <FormLabel>{t("bug_report_dialog.field_title")} <span className="text-destructive">*</span></FormLabel>
                 <FormControl>
-                  <Input placeholder="Short summary of the problem" data-testid="input-bug-title" {...field} />
+                  <Input placeholder={t("bug_report_dialog.title_placeholder")} data-testid="input-bug-title" {...field} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -169,10 +184,10 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
 
             <FormField control={form.control} name="description" render={({ field }) => (
               <FormItem>
-                <FormLabel>Description <span className="text-destructive">*</span></FormLabel>
+                <FormLabel>{t("bug_report_dialog.field_desc")} <span className="text-destructive">*</span></FormLabel>
                 <FormControl>
                   <Textarea
-                    placeholder="What happened? What did you expect to happen?"
+                    placeholder={t("bug_report_dialog.desc_placeholder")}
                     className="min-h-[100px]"
                     data-testid="textarea-bug-description"
                     {...field}
@@ -184,10 +199,13 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
 
             <FormField control={form.control} name="stepsToReproduce" render={({ field }) => (
               <FormItem>
-                <FormLabel>Steps to Reproduce <span className="text-muted-foreground text-xs">(optional)</span></FormLabel>
+                <FormLabel>
+                  {t("bug_report_dialog.field_steps")}{" "}
+                  <span className="text-muted-foreground text-xs">({t("bug_report_dialog.optional")})</span>
+                </FormLabel>
                 <FormControl>
                   <Textarea
-                    placeholder={"1. Go to...\n2. Click...\n3. See error"}
+                    placeholder={t("bug_report_dialog.steps_placeholder")}
                     className="min-h-[80px]"
                     data-testid="textarea-bug-steps"
                     {...field}
@@ -199,7 +217,10 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
 
             {/* Screenshot upload */}
             <div className="space-y-2">
-              <label className="text-sm font-medium">Screenshot <span className="text-muted-foreground text-xs">(optional, max 5MB)</span></label>
+              <label className="text-sm font-medium">
+                {t("bug_report_dialog.screenshot")}{" "}
+                <span className="text-muted-foreground text-xs">({t("bug_report_dialog.screenshot_hint")})</span>
+              </label>
               {!screenshot ? (
                 <div
                   className="border-2 border-dashed border-muted-foreground/25 rounded-lg p-4 text-center cursor-pointer hover:border-primary/40 transition-colors"
@@ -207,7 +228,7 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
                   data-testid="upload-bug-screenshot"
                 >
                   <Upload className="h-5 w-5 mx-auto mb-1 text-muted-foreground" />
-                  <p className="text-xs text-muted-foreground">Click to upload PNG, JPG, WebP or PDF</p>
+                  <p className="text-xs text-muted-foreground">{t("bug_report_dialog.upload_hint")}</p>
                 </div>
               ) : (
                 <div className="flex items-center gap-2 p-2 bg-muted rounded-lg text-sm">
@@ -225,16 +246,20 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file && file.size <= 5 * 1024 * 1024) setScreenshot(file);
-                  else if (file) toast({ variant: "destructive", title: "File too large", description: "Max 5MB allowed" });
+                  else if (file) toast({
+                    variant: "destructive",
+                    title: t("bug_report_dialog.file_too_large"),
+                    description: t("bug_report_dialog.max_size"),
+                  });
                 }}
               />
             </div>
 
             <FormField control={form.control} name="includeDiagnostics" render={({ field }) => (
-              <FormItem className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+              <FormItem className="flex items-center justify-between p-3 bg-muted/50 rounded-lg gap-3">
                 <div>
-                  <FormLabel className="text-sm font-medium">Include diagnostics</FormLabel>
-                  <p className="text-xs text-muted-foreground mt-0.5">Attaches your browser, device, and page info automatically</p>
+                  <FormLabel className="text-sm font-medium">{t("bug_report_dialog.include_diagnostics")}</FormLabel>
+                  <p className="text-xs text-muted-foreground mt-0.5">{t("bug_report_dialog.diagnostics_hint")}</p>
                 </div>
                 <FormControl>
                   <Switch checked={field.value} onCheckedChange={field.onChange} data-testid="toggle-bug-diagnostics" />
@@ -244,10 +269,10 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
 
             <div className="flex gap-2 pt-2">
               <Button type="button" variant="outline" className="flex-1" onClick={() => onOpenChange(false)} data-testid="button-cancel-bug">
-                Cancel
+                {t("common.cancel", "Cancel")}
               </Button>
               <Button type="submit" className="flex-1" disabled={mutation.isPending} data-testid="button-submit-bug">
-                {mutation.isPending ? "Submitting…" : "Submit Report"}
+                {mutation.isPending ? t("bug_report_dialog.submitting") : t("bug_report_dialog.submit")}
               </Button>
             </div>
           </form>

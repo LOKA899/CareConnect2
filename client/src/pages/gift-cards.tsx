@@ -122,7 +122,7 @@ export default function GiftCardsPage() {
                 />
               </div>
               {currencyCode !== "USD" && Number(amount) > 0 && (
-                <p className="text-xs text-muted-foreground">≈ {fmtMoney(Number(amount))} in your currency</p>
+                <p className="text-xs text-muted-foreground">{t("patient_ui.gift_cards.approx_in_currency", "≈ {{amount}} in your currency", { amount: fmtMoney(Number(amount)) })}</p>
               )}
             </div>
             <div className="space-y-2">

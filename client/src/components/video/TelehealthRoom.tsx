@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +27,7 @@ export function TelehealthRoom({
   scheduledAt,
   onLeave,
 }: TelehealthRoomProps) {
+  const { t } = useTranslation();
   const [isJoined, setIsJoined] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -82,11 +84,11 @@ export function TelehealthRoom({
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle className="flex items-center gap-2 text-base">
               <Video className="h-5 w-5 text-primary" />
-              Video Consultation
+              {t("telehealth.video_consultation")}
             </CardTitle>
             <Badge variant="outline" className="text-xs gap-1 border-emerald-300 text-emerald-700 dark:text-emerald-400">
               <Shield className="h-3 w-3" />
-              End-to-end encrypted
+              {t("telehealth.encrypted")}
             </Badge>
           </div>
           {(providerName || patientName || scheduledAt) && (
@@ -107,8 +109,8 @@ export function TelehealthRoom({
               <span className="absolute -top-0.5 -right-0.5 h-4 w-4 rounded-full bg-emerald-500 ring-2 ring-background" />
             </div>
             <div className="text-center">
-              <p className="font-medium text-foreground text-sm">Ready to connect</p>
-              <p className="text-xs mt-0.5">Your secure session is waiting</p>
+              <p className="font-medium text-foreground text-sm">{t("telehealth.ready_to_connect")}</p>
+              <p className="text-xs mt-0.5">{t("telehealth.session_waiting")}</p>
             </div>
           </div>
 
@@ -121,7 +123,7 @@ export function TelehealthRoom({
               data-testid="button-preflight-cam"
             >
               {camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
-              {camOn ? "Camera on" : "Camera off"}
+              {camOn ? t("telehealth.cam_on") : t("telehealth.cam_off")}
             </Button>
             <Button
               variant={micOn ? "default" : "outline"}
@@ -131,7 +133,7 @@ export function TelehealthRoom({
               data-testid="button-preflight-mic"
             >
               {micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
-              {micOn ? "Mic on" : "Mic off"}
+              {micOn ? t("telehealth.mic_on") : t("telehealth.mic_off")}
             </Button>
           </div>
 
@@ -146,11 +148,11 @@ export function TelehealthRoom({
             ) : (
               <Video className="h-4 w-4" />
             )}
-            {isLoading ? "Connecting…" : "Join consultation room"}
+            {isLoading ? t("telehealth.connecting") : t("telehealth.join_room")}
           </Button>
 
           <p className="text-[11px] text-muted-foreground text-center">
-            Session secured via our encrypted video platform. Only participants with this appointment link can join.
+            {t("telehealth.security_note")}
           </p>
         </CardContent>
       </Card>
@@ -171,7 +173,7 @@ export function TelehealthRoom({
       <div className="flex items-center justify-between px-4 py-2.5 bg-black/70 backdrop-blur-sm shrink-0">
         <div className="flex items-center gap-2.5">
           <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-          <span className="text-white text-xs font-medium">Live session</span>
+          <span className="text-white text-xs font-medium">{t("telehealth.live_session")}</span>
           {providerName && (
             <span className="text-white/50 text-xs hidden sm:inline">· {providerName}</span>
           )}
@@ -179,7 +181,7 @@ export function TelehealthRoom({
         <div className="flex items-center gap-3">
           <div
             className={cn("flex items-end gap-[2px]", qualityColor[quality])}
-            title={`Connection quality: ${quality}`}
+            title={t("telehealth.connection_quality", { quality: t(`telehealth.quality_${quality}`) })}
             data-testid="connection-quality"
           >
             {[1, 2, 3].map((bar) => (
@@ -209,7 +211,7 @@ export function TelehealthRoom({
         style={{ minHeight: 360 }}
         allow="camera; microphone; display-capture; fullscreen; autoplay; clipboard-write"
         allowFullScreen
-        title="Telehealth video room"
+        title={t("telehealth.iframe_title")}
         data-testid="iframe-telehealth"
       />
 
@@ -221,7 +223,7 @@ export function TelehealthRoom({
           className="h-11 w-11 rounded-full"
           onClick={() => setCamOn(!camOn)}
           data-testid="button-cam"
-          title={camOn ? "Turn off camera" : "Turn on camera"}
+          title={camOn ? t("telehealth.turn_off_cam") : t("telehealth.turn_on_cam")}
         >
           {camOn ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
         </Button>
@@ -232,7 +234,7 @@ export function TelehealthRoom({
           className="h-11 w-11 rounded-full"
           onClick={() => setMicOn(!micOn)}
           data-testid="button-mic"
-          title={micOn ? "Mute mic" : "Unmute mic"}
+          title={micOn ? t("telehealth.mute_mic") : t("telehealth.unmute_mic")}
         >
           {micOn ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
         </Button>
@@ -243,7 +245,7 @@ export function TelehealthRoom({
           className="h-11 w-11 rounded-full"
           onClick={() => setScreenOn(!screenOn)}
           data-testid="button-screenshare"
-          title={screenOn ? "Stop sharing" : "Share screen"}
+          title={screenOn ? t("telehealth.stop_sharing") : t("telehealth.share_screen")}
         >
           {screenOn ? <MonitorOff className="h-5 w-5" /> : <Monitor className="h-5 w-5" />}
         </Button>
@@ -254,7 +256,7 @@ export function TelehealthRoom({
           className="h-11 w-11 rounded-full"
           onClick={() => { setIsJoined(false); onLeave?.(); }}
           data-testid="button-leave"
-          title="Leave room"
+          title={t("telehealth.leave_room")}
         >
           <Phone className="h-5 w-5 rotate-[135deg]" />
         </Button>

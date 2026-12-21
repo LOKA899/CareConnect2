@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -130,10 +131,10 @@ function getRanges(blocks: boolean[]): { start: string; end: string }[] {
 
 // Quick-fill presets
 const PRESETS = [
-  { label: "Morning", start: "08:00", end: "13:00" },
-  { label: "Afternoon", start: "13:00", end: "18:00" },
-  { label: "Full day", start: "08:00", end: "18:00" },
-  { label: "Business", start: "09:00", end: "17:00" },
+  { key: "morning", label: "Morning", start: "08:00", end: "13:00" },
+  { key: "afternoon", label: "Afternoon", start: "13:00", end: "18:00" },
+  { key: "full_day", label: "Full day", start: "08:00", end: "18:00" },
+  { key: "business", label: "Business", start: "09:00", end: "17:00" },
 ];
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -159,6 +160,7 @@ export function WeeklyScheduleGrid({
   isPendingPublish,
   readOnly = false,
 }: Props) {
+  const { t } = useTranslation();
   const [grid, setGrid] = useState<GridState>(() =>
     schedule ? gridFromSchedule(schedule) : emptyGrid()
   );
@@ -332,12 +334,12 @@ export function WeeklyScheduleGrid({
   return (
     <div className="space-y-4" data-testid={readOnly ? "weekly-schedule-grid-preview" : "weekly-schedule-grid"}>
       {readOnly && (
-        <p className="text-xs text-muted-foreground">Visual preview of your weekly schedule</p>
+        <p className="text-xs text-muted-foreground">{t("schedule_grid.visual_preview", "Visual preview of your weekly schedule")}</p>
       )}
       {/* Quick fill toolbar — hidden in readOnly mode */}
       {!readOnly && (
         <div className="flex items-center flex-wrap gap-2">
-          <span className="text-xs font-medium text-muted-foreground mr-1">Quick fill:</span>
+          <span className="text-xs font-medium text-muted-foreground me-1">{t("schedule_grid.quick_fill", "Quick fill:")}</span>
           {PRESETS.map((p) => (
             <Button
               key={p.label}
@@ -348,7 +350,7 @@ export function WeeklyScheduleGrid({
               data-testid={`button-preset-${p.label.toLowerCase().replace(" ", "-")}`}
             >
               <Zap className="h-3 w-3" />
-              {p.label}
+              {t(`schedule_grid.preset_${p.key}`, { defaultValue: p.label })}
             </Button>
           ))}
           <Button
@@ -358,8 +360,8 @@ export function WeeklyScheduleGrid({
             onClick={clearAll}
             data-testid="button-clear-all"
           >
-            <RefreshCw className="h-3 w-3 mr-1" />
-            Clear all
+            <RefreshCw className="h-3 w-3 me-1" />
+            {t("schedule_grid.clear_all", "Clear all")}
           </Button>
         </div>
       )}
@@ -383,7 +385,7 @@ export function WeeklyScheduleGrid({
                   >
                     <div className="flex flex-col items-center gap-0.5">
                       <span className="text-xs font-semibold text-foreground">
-                        {DAY_LABELS[d]}
+                        {t(`schedule_grid.day_${d}`, DAY_LABELS[d])}
                       </span>
                       {h ? (
                         <Badge variant="secondary" className="text-[9px] h-4 px-1.5">
@@ -440,14 +442,14 @@ export function WeeklyScheduleGrid({
           {DAY_KEYS.map((d) => (
             <div key={d} className="flex flex-col gap-1">
               <p className="text-[10px] font-medium text-center text-muted-foreground">
-                {DAY_LABELS[d]}
+                {t(`schedule_grid.day_${d}`, DAY_LABELS[d])}
               </p>
               <Button
                 size="sm"
                 variant="outline"
                 className="h-6 text-[10px] px-1 rounded-md"
                 onClick={() => fillDay(d, "09:00", "17:00")}
-                title={`Fill ${DAY_FULL[d]} 9am–5pm`}
+                title={t("schedule_grid.fill_day_title", { day: t(`schedule_grid.day_full_${d}`, DAY_FULL[d]), defaultValue: "Fill {{day}} 9am–5pm" })}
                 data-testid={`button-fill-day-${d}`}
               >
                 9–17
@@ -457,10 +459,10 @@ export function WeeklyScheduleGrid({
                 variant="ghost"
                 className="h-6 text-[10px] px-1 rounded-md text-muted-foreground"
                 onClick={() => clearDay(d)}
-                title={`Clear ${DAY_FULL[d]}`}
+                title={t("schedule_grid.clear_day_title", { day: t(`schedule_grid.day_full_${d}`, DAY_FULL[d]), defaultValue: "Clear {{day}}" })}
                 data-testid={`button-clear-day-${d}`}
               >
-                Clear
+                {t("common.clear", { defaultValue: "Clear" })}
               </Button>
             </div>
           ))}
@@ -474,9 +476,9 @@ export function WeeklyScheduleGrid({
           {/* Publish options */}
           <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">
             <div>
-              <p className="text-sm font-medium text-foreground">Publish to calendar</p>
+              <p className="text-sm font-medium text-foreground">{t("schedule_grid.publish_title", { defaultValue: "Publish to calendar" })}</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Generate bookable time slots for the current week based on your schedule above.
+                {t("schedule_grid.publish_desc", { defaultValue: "Generate bookable time slots for the current week based on your schedule above." })}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -487,7 +489,7 @@ export function WeeklyScheduleGrid({
                 data-testid="switch-replace-existing"
               />
               <Label htmlFor="replace-existing" className="text-xs cursor-pointer">
-                Replace existing slots on selected days
+                {t("schedule_grid.replace_existing", { defaultValue: "Replace existing slots on selected days" })}
               </Label>
             </div>
             <Button
@@ -502,7 +504,7 @@ export function WeeklyScheduleGrid({
               ) : (
                 <CalendarPlus className="h-4 w-4" />
               )}
-              {previewLoading ? "Checking conflicts…" : "Publish this week's slots"}
+              {previewLoading ? t("schedule_grid.checking_conflicts", { defaultValue: "Checking conflicts…" }) : t("schedule_grid.publish_week", { defaultValue: "Publish this week's slots" })}
             </Button>
           </div>
 
@@ -520,10 +522,10 @@ export function WeeklyScheduleGrid({
           <div className="flex items-center justify-between pt-1">
             {isDirty ? (
               <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">
-                ● Unsaved changes
+                {t("schedule_grid.unsaved_changes", { defaultValue: "● Unsaved changes" })}
               </p>
             ) : (
-              <p className="text-xs text-muted-foreground">Schedule up to date</p>
+              <p className="text-xs text-muted-foreground">{t("schedule_grid.up_to_date", { defaultValue: "Schedule up to date" })}</p>
             )}
             <Button
               className="gap-2 rounded-xl"
@@ -539,7 +541,7 @@ export function WeeklyScheduleGrid({
               ) : (
                 <Save className="h-4 w-4" />
               )}
-              Save schedule
+              {t("schedule_grid.save_schedule", { defaultValue: "Save schedule" })}
             </Button>
           </div>
         </>

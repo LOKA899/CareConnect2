@@ -105,7 +105,7 @@ export function PreparationPanel(props: Props) {
               {hoursUntil < 2 ? t("provider_sweep.appointment_soon", "Your appointment is soon!") : t("provider_sweep.prepare_appointment", "Prepare for your appointment")}
             </h4>
             {providerName && (
-              <p className="text-xs text-blue-700 dark:text-blue-400">with {providerName}</p>
+              <p className="text-xs text-blue-700 dark:text-blue-400">{t("provider_sweep.with_provider", "with {{name}}", { name: providerName })}</p>
             )}
           </div>
         </div>

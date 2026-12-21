@@ -30,7 +30,8 @@ import {
 // pdfkit must be loaded via CommonJS require().
 // createRequire(process.argv[1]) works in both tsx (dev/ESM) and node dist/index.cjs (prod/CJS).
 // We intentionally avoid import.meta here so the CJS esbuild output has no warnings.
-const _require = createRequire(process.argv[1]);
+import path from "path";
+const _require = createRequire(process.argv[1] || path.join(process.cwd(), "package.json"));
 const PDFDocument = _require("pdfkit") as new (opts?: Record<string, unknown>) => PdfDoc;
 interface PdfDoc extends NodeJS.ReadableStream {
   pipe<T extends NodeJS.WritableStream>(dest: T): T;

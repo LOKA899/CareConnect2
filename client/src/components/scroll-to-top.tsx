@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useScroll } from "framer-motion";
 import { ArrowUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "react-i18next";
 
 export function ScrollToTop() {
+  const { t } = useTranslation();
   const { scrollY } = useScroll();
   const [visible, setVisible] = useState(false);
 
@@ -33,7 +35,7 @@ export function ScrollToTop() {
             variant="secondary"
             onClick={handleClick}
             data-testid="button-scroll-top"
-            aria-label="Scroll to top"
+            aria-label={t("ui.scroll_to_top", { defaultValue: "Scroll to top" })}
             className="h-11 w-11 rounded-full shadow-lg backdrop-blur-md bg-background/80 border hover-elevate active-elevate-2"
           >
             <ArrowUp className="h-5 w-5" />

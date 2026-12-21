@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
 import { useTranslation } from "react-i18next";
 import i18n from "@/lib/i18n";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient, invalidateProviderProfile } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -1075,7 +1076,7 @@ export function ProviderProfileTab({
             <Label htmlFor="city">{t("provider_dashboard.city", "City")}</Label>
             <Input id="city" value={personalData.city}
               onChange={(e) => setPersonalDraft((d) => ({ ...(d ?? personalData), city: e.target.value }))}
-              placeholder="Budapest" data-testid="input-city" />
+              placeholder={t("provider_dashboard.city_placeholder", "Budapest")} data-testid="input-city" />
           </div>
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="timezone">{t("provider_dashboard.timezone", "Timezone")}</Label>
@@ -1234,8 +1235,8 @@ export function ProviderProfileTab({
                         </SelectTrigger>
                         <SelectContent>
                            <SelectItem value="__none__">— {t("provider_dashboard.select_category", "Select category")} —</SelectItem>
-                          {PROVIDER_TAXONOMY.map((t) => (
-                            <SelectItem key={t.category} value={t.category}>{t.category}</SelectItem>
+                          {PROVIDER_TAXONOMY.map((entry) => (
+                            <SelectItem key={entry.category} value={entry.category}>{localizeMedicalTerm(entry.category, t)}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
@@ -1254,7 +1255,7 @@ export function ProviderProfileTab({
                           <SelectContent>
                              <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
                             {editTaxonomy.subcategories.map((sc: any) => (
-                              <SelectItem key={sc.name} value={sc.name}>{sc.name}</SelectItem>
+                              <SelectItem key={sc.name} value={sc.name}>{localizeMedicalTerm(sc.name, t)}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -1274,7 +1275,7 @@ export function ProviderProfileTab({
                           <SelectContent>
                              <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
                             {(editSubcat as any).specializations.map((sp: string) => (
-                              <SelectItem key={sp} value={sp}>{sp}</SelectItem>
+                              <SelectItem key={sp} value={sp}>{localizeMedicalTerm(sp, t)}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -1294,8 +1295,8 @@ export function ProviderProfileTab({
                           </SelectTrigger>
                           <SelectContent>
                              <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
-                            {(editTaxonomy.displayTitles ?? []).map((t: string) => (
-                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            {(editTaxonomy.displayTitles ?? []).map((titleOpt: string) => (
+                              <SelectItem key={titleOpt} value={titleOpt}>{localizeMedicalTerm(titleOpt, t)}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -1391,8 +1392,8 @@ export function ProviderProfileTab({
                   </SelectTrigger>
                   <SelectContent>
                    <SelectItem value="__none__">— {t("provider_dashboard.select_category", "Select category")} —</SelectItem>
-                    {PROVIDER_TAXONOMY.map((t) => (
-                      <SelectItem key={t.category} value={t.category}>{t.category}</SelectItem>
+                    {PROVIDER_TAXONOMY.map((entry) => (
+                      <SelectItem key={entry.category} value={entry.category}>{localizeMedicalTerm(entry.category, t)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -1414,7 +1415,7 @@ export function ProviderProfileTab({
                     <SelectContent>
                        <SelectItem value="__none__">— {t("provider_dashboard.select_subcategory", "Select sub-category")} —</SelectItem>
                       {selTaxonomy.subcategories.map((sc: any) => (
-                        <SelectItem key={sc.name} value={sc.name}>{sc.name}</SelectItem>
+                        <SelectItem key={sc.name} value={sc.name}>{localizeMedicalTerm(sc.name, t)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
@@ -1437,7 +1438,7 @@ export function ProviderProfileTab({
                     <SelectContent>
                        <SelectItem value="__none__">— {t("provider_dashboard.select_specialization", "Select specialization")} —</SelectItem>
                       {(selSubcat as any).specializations.map((sp: string) => (
-                        <SelectItem key={sp} value={sp}>{sp}</SelectItem>
+                        <SelectItem key={sp} value={sp}>{localizeMedicalTerm(sp, t)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
@@ -1460,8 +1461,8 @@ export function ProviderProfileTab({
                     </SelectTrigger>
                     <SelectContent>
                      <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
-                      {(selTaxonomy?.displayTitles ?? []).map((t: string) => (
-                        <SelectItem key={t} value={t}>{t}</SelectItem>
+                      {(selTaxonomy?.displayTitles ?? []).map((titleOpt: string) => (
+                        <SelectItem key={titleOpt} value={titleOpt}>{localizeMedicalTerm(titleOpt, t)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

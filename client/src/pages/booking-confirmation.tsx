@@ -616,7 +616,7 @@ export default function BookingConfirmation() {
                 className="h-7 w-7 p-0"
                 onClick={copyAppointmentId}
                 data-testid="button-copy-appointment-id"
-                aria-label="Copy appointment ID"
+                aria-label={t("booking_confirmation.copy_appointment_id", "Copy appointment ID")}
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -691,7 +691,7 @@ export default function BookingConfirmation() {
                           }}
                           className="text-amber-500 hover:text-amber-700 dark:hover:text-amber-300"
                           data-testid="button-copy-cash-reference"
-                          aria-label="Copy reference"
+                          aria-label={t("booking_confirmation.copy_reference", "Copy reference")}
                         >
                           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                         </button>
@@ -699,7 +699,7 @@ export default function BookingConfirmation() {
                     </div>
                   </div>
                   <p className="text-xs text-amber-600 dark:text-amber-500 mt-3 italic">
-                    Tip: Screenshot this page or note your reference number — you'll need it at the appointment.
+                    {t("booking_confirmation.reference_tip", "Tip: Screenshot this page or note your reference number — you'll need it at the appointment.")}
                   </p>
                 </div>
               </div>

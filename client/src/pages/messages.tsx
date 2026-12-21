@@ -698,10 +698,10 @@ export default function Messages() {
                                     {mine && !locked && !msg.attachmentUrl && !msg.voiceNoteUrl && (
                                       <Button
                                         size="icon" variant="ghost"
-                                        className="absolute -left-9 top-1 h-7 w-7 opacity-0 group-hover/msg:opacity-100 transition-opacity text-muted-foreground hover:text-foreground"
+                                        className="absolute -start-9 top-1 h-7 w-7 opacity-0 group-hover/msg:opacity-100 transition-opacity text-muted-foreground hover:text-foreground"
                                         onClick={() => { setEditingId(msg.id); setEditContent(msg.content || ""); }}
                                         data-testid={`button-edit-message-${msg.id}`}
-                                        title="Edit message"
+                                        title={t("messages.edit_message", "Edit message")}
                                       >
                                         <Pencil className="h-3.5 w-3.5" />
                                       </Button>

@@ -566,11 +566,11 @@ export function BookingsManagementComponent() {
       return r.json();
     },
     onSuccess: () => {
-      toast({ title: "Status updated" });
+      toast({ title: t("admin.status_updated", { defaultValue: "Status updated" }) });
       refetch();
       queryClient.invalidateQueries({ queryKey: ["/api/admin/financial/master-report"] });
     },
-    onError: (e: Error) => toast({ title: "Update failed", description: e.message, variant: "destructive" }),
+    onError: (e: Error) => toast({ title: t("admin.update_failed", { defaultValue: "Update failed" }), description: e.message, variant: "destructive" }),
   });
 
   const rows = data?.rows ?? [];

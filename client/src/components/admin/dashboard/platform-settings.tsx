@@ -360,12 +360,12 @@ export function StripeSettingsPanel() {
         <div className="font-medium">{t("admin_dashboard.setup_steps")}</div>
         <ol className="list-decimal pl-5 space-y-1 text-muted-foreground">
           <li>
-            Add <code>STRIPE_SECRET_KEY</code>,{" "}
-            <code>VITE_STRIPE_PUBLISHABLE_KEY</code>, and{" "}
-            <code>STRIPE_WEBHOOK_SECRET</code> to your environment secrets.
+            {t("admin_dashboard.stripe_step_1_prefix", { defaultValue: "Add" })} <code>STRIPE_SECRET_KEY</code>,{" "}
+            <code>VITE_STRIPE_PUBLISHABLE_KEY</code> {t("admin_dashboard.stripe_step_1_and", { defaultValue: "and" })}{" "}
+            <code>STRIPE_WEBHOOK_SECRET</code> {t("admin_dashboard.stripe_step_1_suffix", { defaultValue: "to your environment secrets." })}
           </li>
           <li>
-            In your Stripe dashboard, point a webhook endpoint at:{" "}
+            {t("admin_dashboard.stripe_step_2", { defaultValue: "In your Stripe dashboard, point a webhook endpoint at:" })}{" "}
             <code className="break-all">
               {typeof window !== "undefined"
                 ? `${window.location.origin}/api/stripe/webhook`
@@ -373,13 +373,13 @@ export function StripeSettingsPanel() {
             </code>
           </li>
           <li>
-            Subscribe the webhook to: <code>checkout.session.completed</code>,{" "}
+            {t("admin_dashboard.stripe_step_3", { defaultValue: "Subscribe the webhook to:" })} <code>checkout.session.completed</code>,{" "}
             <code>checkout.session.expired</code>,{" "}
             <code>checkout.session.async_payment_succeeded</code>,{" "}
             <code>checkout.session.async_payment_failed</code>.
           </li>
           <li>
-            Restart the workflow so the server picks up the new secrets.
+            {t("admin_dashboard.stripe_step_4", { defaultValue: "Restart the workflow so the server picks up the new secrets." })}
           </li>
         </ol>
       </div>

@@ -261,7 +261,7 @@ export function AdminPayoutsPanel() {
                       )}
                       {r.payment_reference && (
                         <p className="text-xs text-emerald-700 mt-1">
-                          Ref: {r.payment_reference}
+                          {t("admin.payouts.ref_label", { defaultValue: "Ref:" })} {r.payment_reference}
                         </p>
                       )}
                       <div className="mt-2 rounded-md border p-3">
@@ -283,7 +283,7 @@ export function AdminPayoutsPanel() {
                         </div>
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
-                        Requested {formatDateTime(r.created_at)}
+                        {t("admin.payouts.requested_label", { defaultValue: "Requested" })} {formatDateTime(r.created_at)}
                         {r.reviewed_by_name
                           ? ` · ${t("admin.payouts.reviewed_by")} ${r.reviewed_by_name}${r.reviewed_by_email ? ` (${r.reviewed_by_email})` : ""}`
                           : ""}

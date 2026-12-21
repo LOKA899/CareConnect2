@@ -108,6 +108,7 @@ function AssetUploadControls({
   onError: (message: string) => void;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -118,7 +119,7 @@ function AssetUploadControls({
       const dataUrl = await readImageAsDataUrl(file, maxBytes, allowedTypes, label);
       onChange(dataUrl);
     } catch (err: any) {
-      onError(err?.message || "Invalid image file.");
+      onError(err?.message || t("admin.branding_invalid_file", { defaultValue: "Invalid image file." }));
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -147,7 +148,7 @@ function AssetUploadControls({
           data-testid={`button-${idPrefix}-upload`}
         >
           {busy ? <Loader2 className="h-4 w-4 me-1.5 animate-spin" /> : <Upload className="h-4 w-4 me-1.5" />}
-          {value ? "Replace image" : "Upload image"}
+          {value ? t("admin.branding_replace_image", { defaultValue: "Replace image" }) : t("admin.branding_upload_image", { defaultValue: "Upload image" })}
         </Button>
         {value && (
           <Button
@@ -160,13 +161,13 @@ function AssetUploadControls({
             data-testid={`button-${idPrefix}-remove`}
           >
             <Trash2 className="h-4 w-4 me-1.5" />
-            Remove
+            {t("common.remove", { defaultValue: "Remove" })}
           </Button>
         )}
       </div>
       <div className="space-y-1">
         <Label htmlFor={`${idPrefix}-url`} className="text-xs text-muted-foreground">
-          Or paste a public https:// image URL
+          {t("admin.branding_or_url", { defaultValue: "Or paste a public https:// image URL" })}
         </Label>
         <Input
           id={`${idPrefix}-url`}
@@ -236,7 +237,7 @@ export function BrandingSettingsPanel() {
     onError: (err: any) => {
       toast({
         title: t("admin.branding_save_failed", "Could not save branding"),
-        description: err?.message || "Please check your images and try again.",
+        description: err?.message || t("admin.branding_check_images", { defaultValue: "Please check your images and try again." }),
         variant: "destructive",
       });
     },
@@ -340,11 +341,11 @@ export function BrandingSettingsPanel() {
           <CardContent className="flex-1 flex flex-col gap-4">
             {/* Browser tab mockup preview */}
             <div className="rounded-lg border bg-muted/40 p-3 space-y-2.5">
-              <div className="text-[11px] font-medium text-muted-foreground">Live tab preview</div>
+              <div className="text-[11px] font-medium text-muted-foreground">{t("admin.branding_live_tab_preview", { defaultValue: "Live tab preview" })}</div>
               <div className="inline-flex max-w-full items-center gap-2 rounded-t-md border border-b-0 bg-background px-3 py-1.5 shadow-sm">
                 <img
                   src={safeFaviconPreview || "/api/branding/favicon"}
-                  alt="Favicon preview"
+                  alt={t("admin.branding_favicon_preview_alt", { defaultValue: "Favicon preview" })}
                   className="h-4 w-4 rounded-sm object-contain shrink-0"
                   data-testid="preview-branding-favicon"
                 />
@@ -354,12 +355,12 @@ export function BrandingSettingsPanel() {
                 <div className="h-12 w-12 rounded-md border border-dashed bg-background flex items-center justify-center overflow-hidden">
                   <img
                     src={safeFaviconPreview || "/api/branding/favicon"}
-                    alt="Favicon enlarged"
+                    alt={t("admin.branding_favicon_enlarged_alt", { defaultValue: "Favicon enlarged" })}
                     className="h-8 w-8 object-contain"
                   />
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  {form.faviconUrl ? "Custom favicon active" : "Using default GoldenLife icon"}
+                  {form.faviconUrl ? t("admin.branding_custom_favicon_active", { defaultValue: "Custom favicon active" }) : t("admin.branding_default_favicon", { defaultValue: "Using default GoldenLife icon" })}
                 </div>
               </div>
             </div>
@@ -370,8 +371,8 @@ export function BrandingSettingsPanel() {
               accept="image/png,image/jpeg,image/webp,image/x-icon,image/vnd.microsoft.icon,.ico"
               maxBytes={512 * 1024}
               allowedTypes={["image/png", "image/jpeg", "image/webp", "image/x-icon", "image/vnd.microsoft.icon"]}
-              label="Favicon"
-              helpText="Square PNG, ICO, JPEG, or WebP (32×32 to 512×512 recommended). Max 512 KB."
+              label={t("admin.branding_favicon_label", { defaultValue: "Favicon" })}
+              helpText={t("admin.branding_favicon_help", { defaultValue: "Square PNG, ICO, JPEG, or WebP (32×32 to 512×512 recommended). Max 512 KB." })}
               urlPlaceholder="https://example.com/favicon.png"
               onChange={(next) => setForm((f) => ({ ...f, faviconUrl: next }))}
               onError={handleUploadError}
@@ -393,12 +394,12 @@ export function BrandingSettingsPanel() {
           <CardContent className="flex-1 flex flex-col gap-4">
             {/* Header preview */}
             <div className="rounded-lg border bg-muted/40 p-3 space-y-2.5">
-              <div className="text-[11px] font-medium text-muted-foreground">Header preview</div>
+              <div className="text-[11px] font-medium text-muted-foreground">{t("admin.branding_header_preview", { defaultValue: "Header preview" })}</div>
               <div className="flex items-center gap-2.5 rounded-md border bg-background px-3 py-2.5">
                 {safeLogoPreview ? (
                   <img
                     src={safeLogoPreview}
-                    alt="Site logo preview"
+                    alt={t("admin.branding_site_logo_preview_alt", { defaultValue: "Site logo preview" })}
                     className="h-9 max-w-[140px] w-auto object-contain"
                     data-testid="preview-branding-logo"
                   />
@@ -415,7 +416,7 @@ export function BrandingSettingsPanel() {
                 {safeLogoPreview ? (
                   <img
                     src={safeLogoPreview}
-                    alt="Site logo dark preview"
+                    alt={t("admin.branding_site_logo_dark_alt", { defaultValue: "Site logo dark preview" })}
                     className="h-7 max-w-[120px] w-auto object-contain"
                   />
                 ) : (
@@ -423,7 +424,7 @@ export function BrandingSettingsPanel() {
                     <HeartPulse className="h-4 w-4 text-white" strokeWidth={2.5} />
                   </span>
                 )}
-                <span className="text-xs text-slate-300">Dark surface check</span>
+                <span className="text-xs text-slate-300">{t("admin.branding_dark_surface_check", { defaultValue: "Dark surface check" })}</span>
               </div>
             </div>
 
@@ -433,8 +434,8 @@ export function BrandingSettingsPanel() {
               accept="image/png,image/jpeg,image/webp"
               maxBytes={1024 * 1024}
               allowedTypes={["image/png", "image/jpeg", "image/webp"]}
-              label="Site logo"
-              helpText="Transparent PNG, JPEG, or WebP. Max 1 MB. Shown automatically in header and footer."
+              label={t("admin.branding_site_logo_label", { defaultValue: "Site logo" })}
+              helpText={t("admin.branding_site_logo_help", { defaultValue: "Transparent PNG, JPEG, or WebP. Max 1 MB. Shown automatically in header and footer." })}
               urlPlaceholder="https://example.com/logo.png"
               onChange={(next) => setForm((f) => ({ ...f, logoUrl: next }))}
               onError={handleUploadError}
@@ -456,7 +457,7 @@ export function BrandingSettingsPanel() {
           <CardContent className="flex-1 flex flex-col gap-4">
             {/* Invoice header strip preview */}
             <div className="rounded-lg border bg-muted/40 p-3 space-y-2.5">
-              <div className="text-[11px] font-medium text-muted-foreground">Invoice header preview</div>
+              <div className="text-[11px] font-medium text-muted-foreground">{t("admin.branding_invoice_preview", { defaultValue: "Invoice header preview" })}</div>
               <div className="rounded-md border bg-white text-slate-900 overflow-hidden shadow-sm">
                 <div className="h-2 bg-amber-600" />
                 <div className="h-0.5 bg-slate-800" />
@@ -465,13 +466,13 @@ export function BrandingSettingsPanel() {
                     {effectiveInvoicePreview ? (
                       <img
                         src={effectiveInvoicePreview}
-                        alt="Invoice logo preview"
+                        alt={t("admin.branding_invoice_logo_preview_alt", { defaultValue: "Invoice logo preview" })}
                         className="h-10 w-10 rounded object-contain border border-slate-100 shrink-0"
                         data-testid="preview-branding-invoice-logo"
                       />
                     ) : (
                       <div className="h-10 w-10 rounded border border-dashed border-slate-300 flex items-center justify-center text-[9px] text-slate-400 shrink-0">
-                        No logo
+                        {t("admin.branding_no_logo", { defaultValue: "No logo" })}
                       </div>
                     )}
                     <div className="min-w-0">
@@ -480,7 +481,7 @@ export function BrandingSettingsPanel() {
                     </div>
                   </div>
                   <div className="text-xs font-extrabold tracking-wide text-amber-600 shrink-0">
-                    INVOICE
+                    {t("admin.branding_invoice_badge", { defaultValue: "INVOICE" })}
                   </div>
                 </div>
               </div>
@@ -489,10 +490,10 @@ export function BrandingSettingsPanel() {
             <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
               <div className="space-y-0.5">
                 <Label htmlFor="use-site-logo-invoices" className="text-sm font-medium cursor-pointer">
-                  Use same logo as Site Logo
+                  {t("admin.branding_use_site_logo", { defaultValue: "Use same logo as Site Logo" })}
                 </Label>
                 <p className="text-[11px] text-muted-foreground">
-                  Turn off to upload a separate logo just for PDF invoices.
+                  {t("admin.branding_use_site_logo_desc", { defaultValue: "Turn off to upload a separate logo just for PDF invoices." })}
                 </p>
               </div>
               <Switch
@@ -507,7 +508,7 @@ export function BrandingSettingsPanel() {
 
             {form.useSiteLogoForInvoices && siteLogoIsWebp && (
               <p className="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2">
-                PDF invoices require PNG or JPEG. Upload a PNG/JPEG site logo or turn off the toggle above to set a dedicated invoice logo.
+                {t("admin.branding_webp_warning", { defaultValue: "PDF invoices require PNG or JPEG. Upload a PNG/JPEG site logo or turn off the toggle above to set a dedicated invoice logo." })}
               </p>
             )}
 
@@ -518,8 +519,8 @@ export function BrandingSettingsPanel() {
                 accept="image/png,image/jpeg"
                 maxBytes={1024 * 1024}
                 allowedTypes={["image/png", "image/jpeg"]}
-                label="Invoice logo"
-                helpText="Square PNG or JPEG recommended for crisp PDF invoices. Max 1 MB."
+                label={t("admin.branding_invoice_logo_label", { defaultValue: "Invoice logo" })}
+                helpText={t("admin.branding_invoice_logo_help", { defaultValue: "Square PNG or JPEG recommended for crisp PDF invoices. Max 1 MB." })}
                 urlPlaceholder="https://example.com/invoice-logo.png"
                 onChange={(next) => setForm((f) => ({ ...f, invoiceLogoUrl: next }))}
                 onError={handleUploadError}

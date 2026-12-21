@@ -243,7 +243,7 @@ export default function Register() {
                         <FormItem>
                           <FormLabel>{t("common.first_name")}</FormLabel>
                           <FormControl>
-                            <Input placeholder="Jane" autoFocus {...field} data-testid="input-first-name" />
+                            <Input placeholder={t("auth.first_name_placeholder", "Jane")} autoFocus {...field} data-testid="input-first-name" />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -256,7 +256,7 @@ export default function Register() {
                         <FormItem>
                           <FormLabel>{t("common.last_name")}</FormLabel>
                           <FormControl>
-                            <Input placeholder="Smith" {...field} data-testid="input-last-name" />
+                            <Input placeholder={t("auth.last_name_placeholder", "Smith")} {...field} data-testid="input-last-name" />
                           </FormControl>
                           <FormMessage />
                         </FormItem>

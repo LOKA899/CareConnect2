@@ -140,7 +140,7 @@ function LicenseDocPreview({ url }: { url: string | null }) {
               url.match(/\.(jpg|jpeg|png|webp|gif)(\?|$)/i) ? (
                 <img
                   src={url}
-                  alt="License document"
+                  alt={t("admin_tools.review.license_document", "License Document")}
                   loading="lazy"
                   className="w-full rounded-xl border border-border object-contain max-h-48"
                   data-testid="img-license-document"

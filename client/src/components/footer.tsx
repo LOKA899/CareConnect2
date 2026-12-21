@@ -244,7 +244,7 @@ export function Footer() {
               </li>
               <li className="flex items-start gap-2">
                 <MapPin className="h-4 w-4 mt-0.5" />
-                <span>Hungary, 3060 Pásztó, Semmelweis utca 10</span>
+                <span>{t("public_pages.address", { defaultValue: "Hungary, 3060 Pásztó, Semmelweis utca 10" })}</span>
               </li>
             </ul>
           </div>

@@ -161,7 +161,7 @@ export function SystemBreaker() {
                   data-testid="button-unfreeze-platform"
                 >
                   <ShieldCheck className="h-4 w-4" />
-                  Restore Operations
+                  {t("admin.config.restore_operations", { defaultValue: "Restore Operations" })}
                 </Button>
               ) : (
                 <Button
@@ -173,7 +173,7 @@ export function SystemBreaker() {
                   data-testid="button-freeze-platform"
                 >
                   <Zap className="h-4 w-4" />
-                  EMERGENCY FREEZE
+                  {t("admin.config.emergency_freeze", { defaultValue: "EMERGENCY FREEZE" })}
                 </Button>
               )}
             </div>

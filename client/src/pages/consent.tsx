@@ -47,52 +47,82 @@ const consentText = {
     download: "Download Consent",
     history: "Consent History",
     language: "Language",
+    dlVersion: "Version",
+    dlDate: "Date",
+    dlIp: "IP Address",
+    dlConsented: "CONSENTED",
+    dlDeclined: "DECLINED",
+    dlTreatment: "1. Treatment",
+    dlPrivacy: "2. Privacy",
+    dlTelemedicine: "3. Telemedicine",
+    dlTerms: "4. Terms",
+    dlDeclaration: "5. Declaration",
   },
   hu: {
-    title: "Betegbeleegyezés és felhatalmazás",
-    subtitle: "A Golden Life Health Care-nél történő regisztrációval önkéntesen adom beleegyezésemet és felhatalmazásomat.",
+    title: "Tagi beleegyezés és felhatalmazás",
+    subtitle: "A Golden Life Health Care platformon történő regisztrációval önkéntesen adom meg beleegyezésemet és felhatalmazásomat.",
     treatmentTitle: "1. Beleegyezés az orvosi kezelésbe",
-    treatmentBody: "Hozzájárulok ahhoz, hogy a Golden Life Health Care-hez kapcsolódó engedéllyel rendelkező egészségügyi szakemberektől orvosi ellátást és kezelést kapjak...",
+    treatmentBody: "Hozzájárulok ahhoz, hogy a Golden Life Health Care-hez kapcsolódó, engedéllyel rendelkező egészségügyi szakemberektől orvosi ellátást és kezelést kapjak. Ez magában foglalhatja a szakmai orvosi megítélés alapján szükségesnek ítélt vizsgálatokat, diagnosztikai eljárásokat, konzultációkat és kezeléseket. Megértettem, hogy a kezelések jellegét és célját elmagyarázzák számomra, az eredményre nincs garancia, és jogom van beleegyezésemet bármikor visszavonni.",
     treatmentLabel: "Beleegyezem az orvosi kezelésbe.",
-    privacyTitle: "2. Adatvédelmi nyilatkozat",
-    privacyBody: "Tudomásul veszem és elfogadom, hogy a Golden Life Health Care gyűjtheti, tárolhatja és feldolgozhatja személyes és orvosi adataimat...",
-    privacyLabel: "Hozzájárulok személyes és orvosi adataim gyűjtéséhez és feldolgozásához.",
+    privacyTitle: "2. Adatvédelmi és adatkezelési beleegyezés",
+    privacyBody: "Tudomásul veszem és elfogadom, hogy a Golden Life Health Care gyűjtheti, tárolhatja, feldolgozhatja és felhasználhatja személyes és egészségügyi adataimat az egészségügyi ellátás nyújtása, adminisztratív célok és jogszabályi megfelelés érdekében. Adataimat biztonságosan és bizalmasan kezelik, és a törvény által előírt esetek kivételével beleegyezésem nélkül nem osztják meg harmadik féllel.",
+    privacyLabel: "Hozzájárulok személyes és egészségügyi adataim gyűjtéséhez és feldolgozásához.",
     telemedicineTitle: "3. Telemedicina beleegyezés",
-    telemedicineBody: "Hozzájárulok a Golden Life Health Care által kínált telemedicina szolgáltatások igénybevételéhez...",
+    telemedicineBody: "Hozzájárulok a telemedicina szolgáltatásokban való részvételhez, beleértve az online konzultációkat is. Megértettem, hogy a telemedicina digitális technológiákat használ, korlátokkal rendelkezik, és nem helyettesíti a személyes ellátást olyan esetekben, amikor fizikális vizsgálat szükséges.",
     telemedicineLabel: "Beleegyezem a telemedicina szolgáltatások igénybevételébe.",
     termsTitle: "4. Általános Szerződési Feltételek elfogadása",
-    termsBody: "Megerősítem, hogy elolvastam, megértettem és elfogadom a Golden Life Health Care Általános Szerződési Feltételeit.",
+    termsBody: "Megerősítem, hogy elolvastam, megértettem és elfogadom a Golden Life Health Care Általános Szerződési Feltételeit. Felelősséget vállalok azért, hogy pontos és valós adatokat adok meg.",
     termsLabel: "Elfogadom az Általános Szerződési Feltételeket.",
-    declarationTitle: "5. Betegnyilatkozat és megerősítés",
-    declarationBody: "Az űrlap elküldésével megerősítem, hogy minden megadott információ pontos...",
-    declarationLabel: "Megerősítem és elküldöm a beleegyezésemet.",
+    declarationTitle: "5. Tagi nyilatkozat és megerősítés",
+    declarationBody: "Az űrlap beküldésével megerősítem, hogy minden megadott információ pontos, jogosult vagyok a beleegyezés megadására, és hozzájárulásomat önkéntesen teszem meg.",
+    declarationLabel: "Megerősítem és beküldöm a beleegyezésemet.",
     submit: "Beleegyezés beküldése",
     download: "Beleegyezés letöltése",
     history: "Beleegyezési előzmények",
     language: "Nyelv",
+    dlVersion: "Verzió",
+    dlDate: "Dátum",
+    dlIp: "IP-cím",
+    dlConsented: "ELFOGADVA",
+    dlDeclined: "ELUTASÍTVA",
+    dlTreatment: "1. Kezelés",
+    dlPrivacy: "2. Adatvédelem",
+    dlTelemedicine: "3. Telemedicina",
+    dlTerms: "4. Feltételek",
+    dlDeclaration: "5. Nyilatkozat",
   },
   fa: {
-    title: "رضایت و مجوز بیمار",
-    subtitle: "با ثبت نام در Golden Life Health Care، من داوطلبانه رضایت و مجوز خود را به شرح زیر ارائه می دهم.",
+    title: "رضایت‌نامه و مجوز عضو",
+    subtitle: "با ثبت‌نام در Golden Life Health Care، داوطلبانه رضایت و مجوز خود را به شرح زیر ارائه می‌دهم.",
     treatmentTitle: "۱. رضایت برای درمان پزشکی",
-    treatmentBody: "من با دریافت مراقبت‌های پزشکی و درمان از متخصصان دارای مجوز وابسته به Golden Life Health Care موافقت می‌کنم...",
-    treatmentLabel: "من با دریافت درمان پزشکی موافقت می‌کنم.",
+    treatmentBody: "اینجانب با دریافت مراقبت‌های پزشکی و درمان از متخصصان سلامت دارای مجوز همکار با Golden Life Health Care موافقت می‌کنم. این موارد ممکن است شامل معاینات پزشکی، روش‌های تشخیصی، مشاوره‌ها و درمان‌هایی باشد که بر اساس تشخیص حرفه‌ای پزشک ضروری تشخیص داده می‌شوند. مطلع هستم که ماهیت و هدف درمان‌ها توضیح داده خواهد شد، هیچ تضمینی درباره نتیجه وجود ندارد و حق دارم رضایت خود را در هر زمان پس بگیرم.",
+    treatmentLabel: "با دریافت درمان پزشکی موافقت می‌کنم.",
     privacyTitle: "۲. رضایت حریم خصوصی و حفاظت از داده‌ها",
-    privacyBody: "من تأیید و موافقت می‌کنم که Golden Life Health Care ممکن است اطلاعات شخصی و پزشکی من را جمع‌آوری، ذخیره و پردازش کند...",
-    privacyLabel: "من با جمع‌آوری و پردازش داده‌های شخصی و پزشکی خود موافقت می‌کنم.",
-    telemedicineTitle: "۳. رضایت پزشکی از راه دور",
-    telemedicineBody: "من با شرکت در خدمات پزشکی از راه دور ارائه شده توسط Golden Life Health Care موافقت می‌کنم...",
-    telemedicineLabel: "من با دریافت خدمات پزشکی از راه دور موافقت می‌کنم.",
+    privacyBody: "اینجانب تأیید و موافقت می‌کنم که Golden Life Health Care می‌تواند اطلاعات شخصی و پزشکی من را برای ارائه خدمات سلامت، امور اداری و رعایت الزامات قانونی جمع‌آوری، ذخیره، پردازش و استفاده کند. داده‌های من به‌صورت امن و محرمانه نگهداری می‌شوند و جز در موارد الزامی قانون بدون رضایت من در اختیار اشخاص ثالث قرار نخواهند گرفت.",
+    privacyLabel: "با جمع‌آوری و پردازش داده‌های شخصی و پزشکی خود موافقت می‌کنم.",
+    telemedicineTitle: "۳. رضایت پزشکی از راه دور (تله‌مدیسین)",
+    telemedicineBody: "اینجانب با استفاده از خدمات پزشکی از راه دور، از جمله مشاوره‌های آنلاین موافقت می‌کنم. مطلع هستم که پزشکی از راه دور از فناوری‌های دیجیتال استفاده می‌کند، محدودیت‌هایی دارد و در مواردی که نیاز به معاینه حضوری باشد، جایگزین مراقبت‌های حضوری نمی‌شود.",
+    telemedicineLabel: "با دریافت خدمات پزشکی از راه دور موافقت می‌کنم.",
     termsTitle: "۴. پذیرش شرایط و ضوابط",
-    termsBody: "من تأیید می‌کنم که شرایط و ضوابط Golden Life Health Care را خوانده، درک کرده و با آن‌ها موافقت می‌کنم.",
-    termsLabel: "من با شرایط و ضوابط موافقت می‌کنم.",
-    declarationTitle: "۵. اظهارنامه و تأیید بیمار",
-    declarationBody: "با ارسال این فرم، من تأیید می‌کنم که تمام اطلاعات ارائه شده دقیق است...",
-    declarationLabel: "من رضایت خود را تأیید و ارسال می‌کنم.",
-    submit: "ارسال رضایت",
+    termsBody: "تأیید می‌کنم که شرایط و ضوابط Golden Life Health Care را خوانده، درک کرده و متعهد به رعایت آن‌ها هستم. مسئولیت ارائه اطلاعات دقیق و صحیح بر عهده اینجانب است.",
+    termsLabel: "با شرایط و ضوابط موافقت می‌کنم.",
+    declarationTitle: "۵. اظهارنامه و تأیید عضو",
+    declarationBody: "با ارسال این فرم تأیید می‌کنم که تمامی اطلاعات ارائه‌شده دقیق است، صلاحیت قانونی برای ارائه رضایت را دارم و رضایت خود را کاملاً داوطلبانه اعلام می‌کنم.",
+    declarationLabel: "رضایت خود را تأیید و ارسال می‌کنم.",
+    submit: "ارسال رضایت‌نامه",
     download: "دانلود رضایت‌نامه",
-    history: "تاریخچه رضایت‌ها",
+    history: "تاریخچه رضایت‌نامه‌ها",
     language: "زبان",
+    dlVersion: "نسخه",
+    dlDate: "تاریخ",
+    dlIp: "نشانی IP",
+    dlConsented: "تأیید شده",
+    dlDeclined: "رد شده",
+    dlTreatment: "۱. درمان",
+    dlPrivacy: "۲. حریم خصوصی",
+    dlTelemedicine: "۳. پزشکی از راه دور",
+    dlTerms: "۴. شرایط و ضوابط",
+    dlDeclaration: "۵. اظهارنامه",
   }
 };
 
@@ -177,24 +207,26 @@ export default function ConsentPage() {
 
   const downloadConsent = (consent: any) => {
     const ct = consentText[lang as keyof typeof consentText];
-    const text = `
-    ${ct.title}
-    Version: ${consent.consentTextVersion}
-    Date: ${formatDateTime(consent.consentedAt)}
-    IP: ${consent.ipAddress}
-    
-    1. Treatment: ${consent.treatmentConsent ? "CONSENTED" : "DECLINED"}
-    2. Privacy: ${consent.privacyConsent ? "CONSENTED" : "DECLINED"}
-    3. Telemedicine: ${consent.telemedicineConsent ? "CONSENTED" : "DECLINED"}
-    4. Terms: ${consent.termsConsent ? "CONSENTED" : "DECLINED"}
-    5. Declaration: ${consent.declarationConsent ? "CONSENTED" : "DECLINED"}
-    `;
-    const blob = new Blob([text], { type: "text/plain" });
+    const status = (v: boolean) => (v ? ct.dlConsented : ct.dlDeclined);
+    const text = [
+      ct.title,
+      `${ct.dlVersion}: ${consent.consentTextVersion}`,
+      `${ct.dlDate}: ${formatDateTime(consent.consentedAt)}`,
+      `${ct.dlIp}: ${consent.ipAddress}`,
+      "",
+      `${ct.dlTreatment}: ${status(Boolean(consent.treatmentConsent))}`,
+      `${ct.dlPrivacy}: ${status(Boolean(consent.privacyConsent))}`,
+      `${ct.dlTelemedicine}: ${status(Boolean(consent.telemedicineConsent))}`,
+      `${ct.dlTerms}: ${status(Boolean(consent.termsConsent))}`,
+      `${ct.dlDeclaration}: ${status(Boolean(consent.declarationConsent))}`,
+    ].join("\n");
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `consent-${consent.id}.txt`;
     a.click();
+    URL.revokeObjectURL(url);
   };
 
   // Auth guard — redirect unauthenticated users to login
@@ -259,7 +291,7 @@ export default function ConsentPage() {
         <CardContent>
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-              <ScrollArea className="h-[500px] pr-4 rounded-md border p-4">
+              <ScrollArea className="h-[500px] pe-4 rounded-md border p-4">
                 <div className="space-y-6">
                   <section>
                     <h3 className="text-lg font-semibold mb-2">{ct.treatmentTitle}</h3>
@@ -268,7 +300,7 @@ export default function ConsentPage() {
                       control={form.control}
                       name="treatmentConsent"
                       render={({ field }) => (
-                        <FormItem className="flex flex-row items-start space-x-3 space-y-0 p-2">
+                        <FormItem className="flex flex-row items-start gap-3 space-y-0 p-2">
                           <FormControl>
                             <Checkbox checked={field.value} onCheckedChange={field.onChange} />
                           </FormControl>
@@ -287,7 +319,7 @@ export default function ConsentPage() {
                       control={form.control}
                       name="privacyConsent"
                       render={({ field }) => (
-                        <FormItem className="flex flex-row items-start space-x-3 space-y-0 p-2">
+                        <FormItem className="flex flex-row items-start gap-3 space-y-0 p-2">
                           <FormControl>
                             <Checkbox checked={field.value} onCheckedChange={field.onChange} />
                           </FormControl>
@@ -306,7 +338,7 @@ export default function ConsentPage() {
                       control={form.control}
                       name="telemedicineConsent"
                       render={({ field }) => (
-                        <FormItem className="flex flex-row items-start space-x-3 space-y-0 p-2">
+                        <FormItem className="flex flex-row items-start gap-3 space-y-0 p-2">
                           <FormControl>
                             <Checkbox checked={field.value} onCheckedChange={field.onChange} />
                           </FormControl>
@@ -325,7 +357,7 @@ export default function ConsentPage() {
                       control={form.control}
                       name="termsConsent"
                       render={({ field }) => (
-                        <FormItem className="flex flex-row items-start space-x-3 space-y-0 p-2">
+                        <FormItem className="flex flex-row items-start gap-3 space-y-0 p-2">
                           <FormControl>
                             <Checkbox checked={field.value} onCheckedChange={field.onChange} />
                           </FormControl>
@@ -344,7 +376,7 @@ export default function ConsentPage() {
                       control={form.control}
                       name="declarationConsent"
                       render={({ field }) => (
-                        <FormItem className="flex flex-row items-start space-x-3 space-y-0 p-2">
+                        <FormItem className="flex flex-row items-start gap-3 space-y-0 p-2">
                           <FormControl>
                             <Checkbox checked={field.value} onCheckedChange={field.onChange} />
                           </FormControl>

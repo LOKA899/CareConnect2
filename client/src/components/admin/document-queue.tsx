@@ -320,15 +320,15 @@ export function DocumentQueue({ onSelectProvider }: { onSelectProvider: (id: str
         queryClient.invalidateQueries({ queryKey: [`/api/admin/providers/${vars.providerId}/credentials`] });
       }
       const label =
-        vars.status === "approved"          ? "approved" :
-        vars.status === "rejected"          ? "rejected" :
-        vars.status === "expired"           ? "marked as expired" :
-        "marked for re-upload";
+        vars.status === "approved"          ? t("admin.doc_status_approved", { defaultValue: "approved" }) :
+        vars.status === "rejected"          ? t("admin.doc_status_rejected", { defaultValue: "rejected" }) :
+        vars.status === "expired"           ? t("admin.doc_status_expired", { defaultValue: "marked as expired" }) :
+        t("admin.doc_status_reupload", { defaultValue: "marked for re-upload" });
       toast({ title: `${t("admin.document", "Document")} ${label}` });
       setDialog(null);
       setNote("");
     },
-    onError: () => toast({ title: "Action failed", variant: "destructive" }),
+    onError: () => toast({ title: t("common.action_failed", { defaultValue: "Action failed" }), variant: "destructive" }),
   });
 
   const handleAction = (doc: DocQueueItem, action: DocAction) => {

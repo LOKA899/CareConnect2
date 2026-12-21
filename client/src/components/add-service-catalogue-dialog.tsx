@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, Check, Tag, Percent, Clock, Banknote, Loader2, Home, Building2, Video, AlertTriangle, Plus, Send } from "lucide-react";
+import { Search, Check, Tag, Percent, Clock, Banknote, Loader2, Home, Building2, Video, AlertTriangle, Plus, Send, ArrowLeft } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useCurrency, SupportedCurrency, formatInCurrency, convertBetweenCurrencies, getCurrencySymbol } from "@/lib/currency";
 import { useToast } from "@/hooks/use-toast";
@@ -80,7 +80,7 @@ function ProposeServiceForm({ category, onClose }: { category?: string; onClose:
 
   const propose = useMutation({
     mutationFn: async () => {
-      if (!form.category || !form.serviceName.trim()) throw new Error("Category and service name are required");
+      if (!form.category || !form.serviceName.trim()) throw new Error(t("provider_forms.cat_name_required", { defaultValue: "Category and service name are required" }));
       const res = await apiRequest("POST", "/api/service-requests", {
         category: form.category,
         serviceName: form.serviceName.trim(),
@@ -91,10 +91,17 @@ function ProposeServiceForm({ category, onClose }: { category?: string; onClose:
       return res.json();
     },
     onSuccess: () => {
-      toast({ title: "Proposal submitted", description: "An admin will review your request and get back to you." });
+      toast({
+        title: t("provider_forms.proposal_submitted", { defaultValue: "Proposal submitted" }),
+        description: t("provider_forms.proposal_submitted_desc", { defaultValue: "An admin will review your request and get back to you." }),
+      });
       onClose();
     },
-    onError: (e: any) => toast({ title: "Failed to submit", description: e?.message || "Please try again", variant: "destructive" }),
+    onError: (e: any) => toast({
+      title: t("provider_forms.proposal_failed", { defaultValue: "Failed to submit" }),
+      description: e?.message || t("common.try_again", { defaultValue: "Please try again" }),
+      variant: "destructive",
+    }),
   });
 
   return (
@@ -116,7 +123,7 @@ function ProposeServiceForm({ category, onClose }: { category?: string; onClose:
             </SelectTrigger>
             <SelectContent>
               {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-                <SelectItem key={k} value={k}>{v}</SelectItem>
+                <SelectItem key={k} value={k}>{t(`categories.${k}`, { defaultValue: v })}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -341,7 +348,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
           <div>
             <p className="font-semibold text-destructive">{t("provider_forms.price_below_min", "Price below minimum")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              The minimum allowed price for this service is {fmtUsdInNative(Number(s.minPrice))} (platform minimum). Please increase your price.
+              {t("provider_forms.price_below_min_desc", { min: fmtUsdInNative(Number(s.minPrice)), defaultValue: "The minimum allowed price for this service is {{min}} (platform minimum). Please increase your price." })}
             </p>
           </div>
         </div>
@@ -354,7 +361,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
           <div>
             <p className="font-semibold text-destructive">{t("provider_forms.price_above_max", "Price above maximum")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              The maximum allowed price for this service is {fmtUsdInNative(Number(s.maxPrice))} (platform maximum). Please reduce your price.
+              {t("provider_forms.price_above_max_desc", { max: fmtUsdInNative(Number(s.maxPrice)), defaultValue: "The maximum allowed price for this service is {{max}} (platform maximum). Please reduce your price." })}
             </p>
           </div>
         </div>
@@ -367,7 +374,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
           <div>
             <p className="font-medium text-amber-800 dark:text-amber-300">{t("provider_forms.below_suggested", "Below suggested range")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Suggested minimum is {fmtUsdInNative(Number(s.suggestedMinPrice))}. You can proceed, but this may require admin review.
+              {t("provider_forms.below_suggested_desc", { min: fmtUsdInNative(Number(s.suggestedMinPrice)), defaultValue: "Suggested minimum is {{min}}. You can proceed, but this may require admin review." })}
             </p>
           </div>
         </div>
@@ -380,7 +387,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
           <div>
             <p className="font-medium text-amber-800 dark:text-amber-300">{t("provider_forms.above_suggested", "Above suggested range")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Suggested maximum is {fmtUsdInNative(Number(s.suggestedMaxPrice))}. You can proceed, but this may require admin review.
+              {t("provider_forms.above_suggested_desc", { max: fmtUsdInNative(Number(s.suggestedMaxPrice)), defaultValue: "Suggested maximum is {{max}}. You can proceed, but this may require admin review." })}
             </p>
           </div>
         </div>
@@ -416,15 +423,15 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
       queryClient.invalidateQueries({ queryKey: ["/api/providers", providerId] });
       queryClient.invalidateQueries({ queryKey: ["/api/provider/me"] });
       toast({
-        title: "Service submitted for approval",
-        description: "An admin will review it before it becomes visible to members.",
+        title: t("provider_forms.service_submitted", { defaultValue: "Service submitted for approval" }),
+        description: t("provider_forms.service_submitted_desc", { defaultValue: "An admin will review it before it becomes visible to members." }),
       });
       handleClose();
     },
     onError: (e: any) => {
       showErrorModal({
-        title: "Could not add service",
-        description: e?.message || "Please try again",
+        title: t("provider_forms.could_not_add_service", { defaultValue: "Could not add service" }),
+        description: e?.message || t("common.try_again", { defaultValue: "Please try again" }),
         context: "add-service-catalogue.save",
       });
     },
@@ -486,18 +493,18 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
             <span className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center shrink-0">
               <Tag className="h-4 w-4" />
             </span>
-            {step === "pick" ? "Add Service from Catalogue" : "Configure Service"}
+            {step === "pick" ? t("provider_forms.add_from_catalogue", { defaultValue: "Add Service from Catalogue" }) : t("provider_forms.configure_service", { defaultValue: "Configure Service" })}
           </DialogTitle>
           {step === "pick" && (
             <div className="mt-2 space-y-1.5">
               <p className="text-sm text-muted-foreground">
-                Choose a service from the admin catalogue to add to your profile.
+                {t("provider_forms.choose_catalogue_desc", { defaultValue: "Choose a service from the admin catalogue to add to your profile." })}
               </p>
               {myCategory && (
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs text-muted-foreground font-medium">{t("provider_forms.your_category", "Your category:")}</span>
                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${CATEGORY_COLORS[myCategory] ?? "bg-muted text-muted-foreground"}`}>
-                    {CATEGORY_LABELS[myCategory] ?? myCategory}
+                    {t(`categories.${myCategory}`, { defaultValue: CATEGORY_LABELS[myCategory] ?? myCategory })}
                   </span>
                   {hasAdminOverride && (
                     <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">({t("provider_forms.admin_override", "admin override")})</span>
@@ -514,10 +521,10 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
               <div className="relative">
                 <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Search services…"
+                  placeholder={t("provider_forms.search_services_ph", { defaultValue: "Search services…" })}
                   value={search}
                   onChange={e => setSearch(e.target.value)}
-                  className="pl-9 rounded-xl"
+                  className="ps-9 rounded-xl"
                   autoFocus
                   data-testid="input-catalogue-search"
                 />
@@ -528,17 +535,17 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                     <Badge variant="secondary" className="text-xs">{t("provider_forms.admin_override", "Admin override")}</Badge>
                   )}
                   <Badge variant="default" className="text-xs">
-                    {CATEGORY_LABELS[myCategory] ?? myCategory}
+                    {t(`categories.${myCategory}`, { defaultValue: CATEGORY_LABELS[myCategory] ?? myCategory })}
                   </Badge>
                   {allowedCategories.length > 1 && allowedCategories.slice(1, 5).map(cat => (
                     <Badge key={cat.id} variant="outline" className="text-xs">{cat.name}</Badge>
                   ))}
                   <button
                     onClick={() => setShowAllTypes(v => !v)}
-                    className="ml-auto text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline transition-colors"
+                    className="ms-auto text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline transition-colors"
                     data-testid="button-toggle-all-types"
                   >
-                    {showAllTypes ? "Show my category only" : "Show all categories"}
+                    {showAllTypes ? t("provider_forms.show_my_category_only", { defaultValue: "Show my category only" }) : t("provider_forms.show_all_categories", { defaultValue: "Show all categories" })}
                   </button>
                 </div>
               )}
@@ -556,13 +563,13 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                   {categories.length === 0 && !showPropose ? (
                     <div className="text-center py-12 text-muted-foreground text-sm">
                       <Tag className="h-8 w-8 mx-auto mb-2 opacity-30" />
-                      {search ? "No services match your search." : "No services available in the catalogue yet."}
+                      {search ? t("provider_forms.no_services_match", { defaultValue: "No services match your search." }) : t("provider_forms.no_catalogue_services", { defaultValue: "No services available in the catalogue yet." })}
                     </div>
                   ) : (
                     categories.map(cat => (
                       <div key={cat}>
                         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                          {CATEGORY_LABELS[cat] || cat}
+                          {t(`categories.${cat}`, { defaultValue: CATEGORY_LABELS[cat] || cat })}
                         </p>
                         <div className="space-y-2">
                           {grouped[cat].map(s => (
@@ -570,7 +577,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                               key={s.id}
                               type="button"
                               onClick={() => handleSelect(s)}
-                              className="w-full text-left flex items-start gap-3 px-4 py-3 rounded-xl border border-border hover:border-primary/50 hover:bg-primary/5 transition-all group"
+                              className="w-full text-start flex items-start gap-3 px-4 py-3 rounded-xl border border-border hover:border-primary/50 hover:bg-primary/5 transition-all group"
                               data-testid={`button-select-service-${s.id}`}
                             >
                               <div className="flex-1 min-w-0">
@@ -580,7 +587,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                                     variant="secondary"
                                     className={`text-[10px] px-1.5 h-4 shrink-0 ${CATEGORY_COLORS[s.category] || ""}`}
                                   >
-                                    {CATEGORY_LABELS[s.category] || s.category}
+                                    {t(`categories.${s.category}`, { defaultValue: CATEGORY_LABELS[s.category] || s.category })}
                                   </Badge>
                                   {((s as any).minPrice || (s as any).maxPrice) && (
                                     <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
@@ -596,13 +603,13 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                                   {s.basePrice && Number(s.basePrice) > 0 && (
                                     <span className="flex items-center gap-1">
                                       <Banknote className="h-3 w-3" />
-                                      Base: {fmtPrice(Number(s.basePrice))}
+                                      {t("provider_forms.base_label", { defaultValue: "Base:" })} {fmtPrice(Number(s.basePrice))}
                                     </span>
                                   )}
                                   {s.durationMinutes && s.durationMinutes > 0 && (
                                     <span className="flex items-center gap-1">
                                       <Clock className="h-3 w-3" />
-                                      {s.durationMinutes}min
+                                      {t("common.minutes_compact", { count: s.durationMinutes, defaultValue: "{{count}}min" })}
                                     </span>
                                   )}
                                 </div>
@@ -625,7 +632,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                         data-testid="button-show-propose"
                       >
                         <Plus className="h-4 w-4" />
-                        Can't find your service? Propose a new one
+                        {t("provider_forms.cant_find_propose", { defaultValue: "Can't find your service? Propose a new one" })}
                       </button>
                     </div>
                   ) : (
@@ -662,14 +669,14 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                           variant="secondary"
                           className={`text-[10px] px-1.5 h-4 mt-1.5 ${CATEGORY_COLORS[selected.category] || ""}`}
                         >
-                          {CATEGORY_LABELS[selected.category] || selected.category}
+                          {t(`categories.${selected.category}`, { defaultValue: CATEGORY_LABELS[selected.category] || selected.category })}
                         </Badge>
                       </div>
                     </div>
                     <div className="grid grid-cols-3 gap-3 pt-2 border-t border-border/50">
                       <div>
                         <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("provider_forms.duration", "Duration")}</p>
-                        <p className="text-sm font-semibold">{selected.durationMinutes || 30} min</p>
+                        <p className="text-sm font-semibold">{t("common.minutes_short", { count: selected.durationMinutes || 30, defaultValue: "{{count}} min" })}</p>
                       </div>
                       <div>
                         <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("provider_forms.catalogue_price", "Catalogue Price")}</p>
@@ -680,7 +687,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                       <div>
                         <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("provider_forms.tax_rules", "Tax rules")}</p>
                         <p className="text-sm font-semibold">
-                          Configured in Revenue & Billing
+                          {t("provider_forms.configured_in_billing", { defaultValue: "Configured in Revenue & Billing" })}
                         </p>
                       </div>
                     </div>
@@ -711,7 +718,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                     <div className="min-w-0">
                       <p className="text-xs font-medium">{t("provider_forms.price_currency", "Price Currency")}</p>
                       <p className="text-[11px] text-muted-foreground leading-snug">
-                        Enter prices in your local currency — they'll be saved as USD.
+                        {t("provider_forms.price_currency_desc", { defaultValue: "Enter prices in your local currency — they'll be saved as USD." })}
                       </p>
                     </div>
                     <Select
@@ -733,24 +740,24 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                   {/* Duration */}
                   <div className="space-y-1.5">
                     <Label className="text-sm font-medium">
-                      Appointment Duration <span className="text-destructive">*</span>
+                      {t("provider_forms.appointment_duration", { defaultValue: "Appointment Duration" })} <span className="text-destructive">*</span>
                     </Label>
                     <p className="text-xs text-muted-foreground">
-                      How long each session lasts. Pre-filled from the catalogue default.
+                      {t("provider_forms.appointment_duration_desc", { defaultValue: "How long each session lasts. Pre-filled from the catalogue default." })}
                     </p>
                     <Select value={duration} onValueChange={setDuration}>
                       <SelectTrigger className="rounded-xl" data-testid="select-service-duration">
-                        <SelectValue placeholder="Select duration" />
+                        <SelectValue placeholder={t("provider_forms.select_duration", { defaultValue: "Select duration" })} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="15">15 min</SelectItem>
-                        <SelectItem value="20">20 min</SelectItem>
-                        <SelectItem value="30">30 min</SelectItem>
-                        <SelectItem value="45">45 min</SelectItem>
-                        <SelectItem value="60">1 hour</SelectItem>
-                        <SelectItem value="75">1 hour 15 min</SelectItem>
-                        <SelectItem value="90">1 hour 30 min</SelectItem>
-                        <SelectItem value="120">2 hours</SelectItem>
+                        <SelectItem value="15">{t("common.minutes_short", { count: 15, defaultValue: "15 min" })}</SelectItem>
+                        <SelectItem value="20">{t("common.minutes_short", { count: 20, defaultValue: "20 min" })}</SelectItem>
+                        <SelectItem value="30">{t("common.minutes_short", { count: 30, defaultValue: "30 min" })}</SelectItem>
+                        <SelectItem value="45">{t("common.minutes_short", { count: 45, defaultValue: "45 min" })}</SelectItem>
+                        <SelectItem value="60">{t("provider_forms.dur_1h", { defaultValue: "1 hour" })}</SelectItem>
+                        <SelectItem value="75">{t("provider_forms.dur_1h_15", { defaultValue: "1 hour 15 min" })}</SelectItem>
+                        <SelectItem value="90">{t("provider_forms.dur_1h_30", { defaultValue: "1 hour 30 min" })}</SelectItem>
+                        <SelectItem value="120">{t("provider_forms.dur_2h", { defaultValue: "2 hours" })}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -758,10 +765,10 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                   {/* Your base price */}
                   <div className="space-y-1.5">
                     <Label className="text-sm font-medium">
-                      Your Base Price <span className="text-destructive">*</span>
+                      {t("provider_forms.your_base_price", { defaultValue: "Your Base Price" })} <span className="text-destructive">*</span>
                     </Label>
                     <p className="text-xs text-muted-foreground">
-                      The base fee you charge for this service (before visit-type fees).
+                      {t("provider_forms.your_base_price_desc", { defaultValue: "The base fee you charge for this service (before visit-type fees)." })}
                     </p>
                     <div className="relative">
                       <span className="absolute start-3 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
@@ -849,8 +856,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                     <div>
                        <Label className="text-sm font-medium">{t("provider_forms.visit_type_fees_optional", "Visit Type Fees (Optional)")}</Label>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        Set additional fees per visit mode. Leave blank if you don't charge extra.
-                        Online/telemedicine will only be available if you set a telemedicine fee.
+                        {t("provider_forms.visit_fees_extra_desc", { defaultValue: "Set additional fees per visit mode. Leave blank if you don't charge extra. Online/telemedicine will only be available if you set a telemedicine fee." })}
                       </p>
                     </div>
 
@@ -858,7 +864,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                       {["home_only", "home_online", "both", "all"].includes(locationMode) && (
                         <div className="space-y-1">
                           <Label className="text-xs flex items-center gap-1.5 text-muted-foreground">
-                            <Home className="h-3.5 w-3.5" /> Home Visit Fee
+                            <Home className="h-3.5 w-3.5" /> {t("provider_forms.home_fee", { defaultValue: "Home Visit Fee" })}
                           </Label>
                           <div className="relative">
                             <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
@@ -869,7 +875,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                               placeholder={inputPlaceholder}
                               value={homeVisitFee}
                               onChange={e => setHomeVisitFee(e.target.value)}
-                              className="pl-8 rounded-xl text-sm h-9"
+                              className="ps-8 rounded-xl text-sm h-9"
                               data-testid="input-home-visit-fee"
                             />
                           </div>
@@ -882,7 +888,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                       {["clinic_only", "clinic_online", "both", "all"].includes(locationMode) && (
                         <div className="space-y-1">
                           <Label className="text-xs flex items-center gap-1.5 text-muted-foreground">
-                            <Building2 className="h-3.5 w-3.5" /> Clinic Fee
+                            <Building2 className="h-3.5 w-3.5" /> {t("provider_forms.clinic_fee", { defaultValue: "Clinic Fee" })}
                           </Label>
                           <div className="relative">
                             <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
@@ -893,7 +899,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                               placeholder={inputPlaceholder}
                               value={clinicFee}
                               onChange={e => setClinicFee(e.target.value)}
-                              className="pl-8 rounded-xl text-sm h-9"
+                              className="ps-8 rounded-xl text-sm h-9"
                               data-testid="input-clinic-fee"
                             />
                           </div>
@@ -905,8 +911,8 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
 
                       <div className="space-y-1">
                         <Label className="text-xs flex items-center gap-1.5 text-muted-foreground">
-                          <Video className="h-3.5 w-3.5" /> Online / Telemedicine Fee
-                          <span className="text-[10px] text-primary">(set to enable online booking)</span>
+                          <Video className="h-3.5 w-3.5" /> {t("provider_forms.online_telemedicine_fee", { defaultValue: "Online / Telemedicine Fee" })}
+                          <span className="text-[10px] text-primary">{t("provider_forms.set_to_enable_online", { defaultValue: "(set to enable online booking)" })}</span>
                         </Label>
                         <div className="relative">
                           <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
@@ -917,7 +923,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                             placeholder={inputPlaceholder}
                             value={telemedicineFee}
                             onChange={e => setTelemedicineFee(e.target.value)}
-                            className="pl-8 rounded-xl text-sm h-9"
+                            className="ps-8 rounded-xl text-sm h-9"
                             data-testid="input-telemedicine-fee"
                           />
                         </div>
@@ -932,11 +938,11 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                   <div className="space-y-3 rounded-xl border bg-muted/30 p-3">
                     <div>
                       <p className="text-sm font-medium flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 text-muted-foreground" /> Buffer Time
-                        <span className="text-xs font-normal text-muted-foreground ml-1">(optional)</span>
+                        <Clock className="h-3.5 w-3.5 text-muted-foreground" /> {t("provider_forms.buffer_time", { defaultValue: "Buffer Time" })}
+                        <span className="text-xs font-normal text-muted-foreground ms-1">({t("common.optional", { defaultValue: "optional" })})</span>
                       </p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        Extra time blocked before/after the appointment — not billed to the patient.
+                        {t("provider_forms.buffer_time_desc", { defaultValue: "Extra time blocked before/after the appointment — not billed to the patient." })}
                       </p>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -973,21 +979,21 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                       <div className="flex items-center gap-1.5 flex-wrap text-xs bg-background rounded-md border px-3 py-2">
                         {Number(bufferBefore) > 0 && (
                           <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 font-medium">
-                            Buffer {bufferBefore} min
+                            {t("provider_forms.buffer_min", { count: Number(bufferBefore), defaultValue: "Buffer {{count}} min" })}
                           </span>
                         )}
                         {Number(bufferBefore) > 0 && <span className="text-muted-foreground">+</span>}
                         <span className="rounded bg-primary/10 text-primary px-1.5 py-0.5 font-medium">
-                          Duration {duration} min
+                          {t("provider_forms.duration_min", { count: Number(duration), defaultValue: "Duration {{count}} min" })}
                         </span>
                         {Number(bufferAfter) > 0 && <span className="text-muted-foreground">+</span>}
                         {Number(bufferAfter) > 0 && (
                           <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 font-medium">
-                            Buffer {bufferAfter} min
+                            {t("provider_forms.buffer_min", { count: Number(bufferAfter), defaultValue: "Buffer {{count}} min" })}
                           </span>
                         )}
                         <span className="text-muted-foreground">=</span>
-                        <span className="font-semibold">{Number(bufferBefore) + Number(duration) + Number(bufferAfter)} min slot</span>
+                        <span className="font-semibold">{t("provider_forms.total_slot_min", { count: Number(bufferBefore) + Number(duration) + Number(bufferAfter), defaultValue: "{{count}} min slot" })}</span>
                       </div>
                     )}
                   </div>
@@ -1019,8 +1025,8 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                         </div>
                       )}
                       <p className="text-[10px] text-muted-foreground pt-1 border-t border-border/40">
-                        Delivery mode: <strong>{LOCATION_MODE_LABELS[locationMode]}</strong>
-                        {locationMode !== "online_only" && telemedicineFee && Number(telemedicineFee) > 0 ? " + Online available" : ""}
+                        {t("provider_forms.delivery_mode_summary", { defaultValue: "Delivery mode:" })} <strong>{t(`provider_forms.loc_${locationMode}`, { defaultValue: LOCATION_MODE_LABELS[locationMode] })}</strong>
+                        {locationMode !== "online_only" && telemedicineFee && Number(telemedicineFee) > 0 ? ` + ${t("provider_forms.online_available", { defaultValue: "Online available" })}` : ""}
                       </p>
                     </div>
                   )}
@@ -1030,7 +1036,8 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
 
             <DialogFooter className="px-6 py-4 border-t shrink-0 flex gap-2">
               <Button variant="outline" onClick={handleBack} disabled={addMutation.isPending}>
-                ← Back
+                <ArrowLeft className="h-4 w-4 me-1 rtl:rotate-180" />
+                {t("common.back", { defaultValue: "Back" })}
               </Button>
               <Button
                 className="flex-1"
@@ -1038,8 +1045,8 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                 onClick={() => addMutation.mutate()}
                 data-testid="button-confirm-add-service"
               >
-                {addMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                {isHardBlocked ? "Fix price to continue" : "Add Service"}
+                {addMutation.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />}
+                {isHardBlocked ? t("provider_forms.fix_price_continue", { defaultValue: "Fix price to continue" }) : t("provider_forms.add_service", { defaultValue: "Add Service" })}
               </Button>
             </DialogFooter>
           </>

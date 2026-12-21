@@ -144,7 +144,7 @@ function ReportDetail({ reportId, onBack }: { reportId: string; onBack: () => vo
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
             <MessageSquare className="h-4 w-4" />
-            Conversation ({comments.length})
+            {t("public_pages.reports_conversation", "Conversation ({{count}})", { count: comments.length })}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">

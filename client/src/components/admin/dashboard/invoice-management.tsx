@@ -170,7 +170,7 @@ function InvoiceTemplateEditor() {
                 {form.logoUrl ? (
                   <img
                     src={form.logoUrl}
-                    alt="Logo"
+                    alt={tr("logo", "Logo")}
                     className="max-h-full max-w-full object-contain"
                   />
                 ) : (

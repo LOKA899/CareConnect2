@@ -604,7 +604,7 @@ function FamilyHealth({ familyMembers, isLoading }: { familyMembers?: any[]; isL
       <div className="flex items-center justify-between mb-3">
         <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
           <Users className="h-4 w-4 text-blue-500" />
-          Family Health
+          {t("home_family_health", "Family Health")}
         </h2>
         <Button asChild variant="ghost" size="sm" className="text-xs text-muted-foreground h-7 rounded-lg" data-testid="btn-view-all-family">
           <Link href="/family-members">{t("home_view_all")} <ChevronRight className="h-3 w-3 ms-0.5 rtl:rotate-180" /></Link>
@@ -642,7 +642,7 @@ function FamilyHealth({ familyMembers, isLoading }: { familyMembers?: any[]; isL
             <Button asChild variant="ghost" className="gap-2 text-sm text-muted-foreground" data-testid="btn-add-family-member">
               <Link href="/family-members">
                 <Plus className="h-4 w-4" />
-                Add Member
+                {t("family_add_member", "Add Member")}
               </Link>
             </Button>
           </CardContent>

@@ -133,7 +133,7 @@ function PriceHistoryPanel({ history, isLoading, currentPrice }: PriceHistoryPan
     <TooltipProvider>
       <div className="space-y-1 mb-3 flex items-center justify-between">
         <p className="text-sm text-muted-foreground">
-          {history.length} change{history.length !== 1 ? "s" : ""} — most recent first
+          {t("provider_forms.price_history_count", { count: history.length, defaultValue: "{{count}} changes — most recent first" })}
         </p>
         <div className="flex items-center gap-1 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400"><TrendingDown className="h-3 w-3" /> {t("provider_forms.decrease", "= decrease")}</span>
@@ -425,10 +425,10 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
       }
       setShowNewCategory(false);
       setNewCategoryName("");
-      toast({ title: "Category added" });
+      toast({ title: t("provider_forms.category_added", { defaultValue: "Category added" }) });
     },
     onError: (e: any) => {
-      showErrorModal({ title: "Could not add category", description: e?.message || "Please try again", context: "service-form.create-category" });
+      showErrorModal({ title: t("provider_forms.could_not_add_category", { defaultValue: "Could not add category" }), description: e?.message || t("common.try_again", { defaultValue: "Please try again" }), context: "service-form.create-category" });
     },
   });
 
@@ -447,10 +447,10 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
       if (providerType) queryClient.invalidateQueries({ queryKey: [`/api/sub-services?category=${providerType}`] });
       setEditingCategoryId(null);
       setEditingCategoryName("");
-      toast({ title: "Category updated" });
+      toast({ title: t("provider_forms.category_updated", { defaultValue: "Category updated" }) });
     },
     onError: (e: any) => {
-      showErrorModal({ title: "Could not update category", description: e?.message || "Please try again", context: "service-form.update-category" });
+      showErrorModal({ title: t("provider_forms.could_not_update_category", { defaultValue: "Could not update category" }), description: e?.message || t("common.try_again", { defaultValue: "Please try again" }), context: "service-form.update-category" });
     },
   });
 
@@ -464,10 +464,10 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
       queryClient.invalidateQueries({ queryKey: ["/api/admin/sub-services"] });
       if (providerType) queryClient.invalidateQueries({ queryKey: [`/api/sub-services?category=${providerType}`] });
       if (subServiceId === id) setSubServiceId("");
-      toast({ title: "Category deleted" });
+      toast({ title: t("provider_forms.category_deleted", { defaultValue: "Category deleted" }) });
     },
     onError: (e: any) => {
-      showErrorModal({ title: "Could not delete category", description: e?.message || "Please try again", context: "service-form.delete-category" });
+      showErrorModal({ title: t("provider_forms.could_not_delete_category", { defaultValue: "Could not delete category" }), description: e?.message || t("common.try_again", { defaultValue: "Please try again" }), context: "service-form.delete-category" });
     },
   });
 
@@ -554,7 +554,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
             <span className="h-8 w-8 rounded-md bg-primary text-primary-foreground flex items-center justify-center">
               <Plus className="h-4 w-4" />
             </span>
-            {isEdit ? "Edit Service" : "Add Service"}
+            {isEdit ? t("provider_forms.edit_service", { defaultValue: "Edit Service" }) : t("provider_forms.add_service", { defaultValue: "Add Service" })}
           </DialogTitle>
         </DialogHeader>
 
@@ -586,7 +586,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                         data-testid="input-service-image"
                       />
                       <Button type="button" size="sm" variant="default" disabled={uploading} asChild>
-                        <span>{uploading ? "Uploading..." : "Upload Image"}</span>
+                        <span>{uploading ? t("common.uploading", { defaultValue: "Uploading..." }) : t("provider_forms.upload_image", { defaultValue: "Upload Image" })}</span>
                       </Button>
                     </label>
                     {imageUrl && (
@@ -597,7 +597,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                         onClick={() => setImageUrl("")}
                         data-testid="button-remove-image"
                       >
-                        remove
+                        {t("common.remove", { defaultValue: "Remove" })}
                       </Button>
                     )}
                   </div>
@@ -733,7 +733,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                       </SelectItem>
                     ))}
                     <SelectItem value="__add_new__" className="text-primary font-medium" data-testid="select-add-new-category">
-                      + Add new category
+                      + {t("provider_forms.add_new_category", { defaultValue: "Add new category" })}
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -743,7 +743,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                   <div className="rounded-md border bg-muted/30 p-3 space-y-2" data-testid="form-edit-category">
                      <Label className="text-xs text-muted-foreground">{t("provider_forms.edit_category", "Edit category")}</Label>
                     <Input
-                      placeholder="Category name"
+                      placeholder={t("provider_forms.category_name_ph", { defaultValue: "Category name" })}
                       value={editingCategoryName}
                       onChange={(e) => setEditingCategoryName(e.target.value)}
                       data-testid="input-edit-category-name"
@@ -754,7 +754,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                       </SelectTrigger>
                       <SelectContent>
                         {PROVIDER_TYPE_OPTIONS.map((o) => (
-                          <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                          <SelectItem key={o.value} value={o.value}>{t(`categories.${o.value}`, { defaultValue: o.label })}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -785,7 +785,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                   <div className="rounded-md border bg-muted/30 p-3 space-y-2" data-testid="form-new-category">
                      <Label className="text-xs text-muted-foreground">{t("provider_forms.new_category", "New category")}</Label>
                     <Input
-                      placeholder="e.g. Sports massage"
+                      placeholder={t("provider_forms.new_category_ph", { defaultValue: "e.g. Sports massage" })}
                       value={newCategoryName}
                       onChange={(e) => setNewCategoryName(e.target.value)}
                       data-testid="input-new-category-name"
@@ -846,7 +846,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
               <div className="flex flex-col justify-between space-y-2">
                 <div className="flex items-center justify-between rounded-md border px-3 py-2">
                   <Label className="text-sm flex items-center gap-2 m-0">
-                    <Info className="h-3 w-3 text-muted-foreground" /> Enable Deposit
+                    <Info className="h-3 w-3 text-muted-foreground" /> {t("provider_forms.enable_deposit", { defaultValue: "Enable Deposit" })}
                   </Label>
                   <Switch checked={enableDeposit} onCheckedChange={setEnableDeposit} data-testid="switch-enable-deposit" />
                 </div>
@@ -952,19 +952,19 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                     <ChipRow value={bufferBefore} setValue={v => setBufferBefore(String(Math.min(240, Math.max(0, Number(v) || 0))))} testId="input-buffer-before" />
                      {errBefore && <p className="text-xs text-destructive mt-1">{t("provider_forms.max_buffer", "Maximum buffer is 240 minutes.")}</p>}
                     {!errBefore && warnBefore && (
-                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">⚠ Buffer before ({bufBeforeNum} min) is as long as or longer than the service duration ({durNum} min).</p>
+                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">{t("provider_forms.warn_buffer_before", { buffer: bufBeforeNum, duration: durNum, defaultValue: "⚠ Buffer before ({{buffer}} min) is as long as or longer than the service duration ({{duration}} min)." })}</p>
                     )}
                   </div>
 
                   <div className="space-y-1">
                     <Label className="text-xs flex items-center gap-1">
                        {t("provider_forms.buffer_after", "Buffer After")}
-                       <span className="text-muted-foreground font-normal ml-1">— {t("provider_forms.buffer_after_desc", "extra time blocked after appointment (not billed)")}</span>
+                       <span className="text-muted-foreground font-normal ms-1">— {t("provider_forms.buffer_after_desc", "extra time blocked after appointment (not billed)")}</span>
                     </Label>
                     <ChipRow value={bufferAfter} setValue={v => setBufferAfter(String(Math.min(240, Math.max(0, Number(v) || 0))))} testId="input-buffer-after" />
                      {errAfter && <p className="text-xs text-destructive mt-1">{t("provider_forms.max_buffer", "Maximum buffer is 240 minutes.")}</p>}
                     {!errAfter && warnAfter && (
-                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">⚠ Buffer after ({bufAfterNum} min) is as long as or longer than the service duration ({durNum} min).</p>
+                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">{t("provider_forms.warn_buffer_after", { buffer: bufAfterNum, duration: durNum, defaultValue: "⚠ Buffer after ({{buffer}} min) is as long as or longer than the service duration ({{duration}} min)." })}</p>
                     )}
                   </div>
 
@@ -973,24 +973,24 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                     {bufBeforeNum > 0 && (
                       <>
                         <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 font-medium">
-                          Buffer {bufBeforeNum} min
+                          {t("provider_forms.buffer_min", { count: bufBeforeNum, defaultValue: "Buffer {{count}} min" })}
                         </span>
                         <span className="text-muted-foreground">+</span>
                       </>
                     )}
                     <span className="rounded bg-primary/10 text-primary px-1.5 py-0.5 font-medium">
-                      Duration {durNum} min
+                      {t("provider_forms.duration_min", { count: durNum, defaultValue: "Duration {{count}} min" })}
                     </span>
                     {bufAfterNum > 0 && (
                       <>
                         <span className="text-muted-foreground">+</span>
                         <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 font-medium">
-                          Buffer {bufAfterNum} min
+                          {t("provider_forms.buffer_min", { count: bufAfterNum, defaultValue: "Buffer {{count}} min" })}
                         </span>
                       </>
                     )}
                     <span className="text-muted-foreground">=</span>
-                    <span className="font-semibold">{occupied} min occupied slot</span>
+                    <span className="font-semibold">{t("provider_forms.occupied_slot_min", { count: occupied, defaultValue: "{{count}} min occupied slot" })}</span>
                   </div>
                 </div>
               );
@@ -999,7 +999,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
             {/* Custom duration */}
             <div className="flex items-center justify-between rounded-md border px-3 py-2 max-w-xs">
               <Label className="text-sm flex items-center gap-2 m-0">
-                <Info className="h-3 w-3 text-muted-foreground" /> Custom Duration
+                <Info className="h-3 w-3 text-muted-foreground" /> {t("provider_forms.custom_duration", { defaultValue: "Custom Duration" })}
               </Label>
               <Switch checked={customDuration} onCheckedChange={setCustomDuration} data-testid="switch-custom-duration" />
             </div>
@@ -1075,13 +1075,13 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                   {usdHint(telemedicineFee) && <p className="text-[10px] text-muted-foreground mt-0.5">{usdHint(telemedicineFee)}</p>}
                 </div>
                 <div>
-                  <Label className="text-xs">Emergency ({inputSymbol})</Label>
+                  <Label className="text-xs">{t("provider_forms.emergency_label", { defaultValue: "Emergency" })} ({inputSymbol})</Label>
                   <Input type="number" step={inputStep} value={emergencyFee} onChange={(e) => setEmergencyFee(e.target.value)} data-testid="input-emergency-fee" />
                   {usdHint(emergencyFee) && <p className="text-[10px] text-muted-foreground mt-0.5">{usdHint(emergencyFee)}</p>}
                 </div>
               </div>
               {!adminMode && priceCurrency !== "USD" && (
-                <p className="text-[11px] text-muted-foreground">Values in {priceCurrency} — stored internally in USD.</p>
+                <p className="text-[11px] text-muted-foreground">{t("provider_forms.values_stored_usd", { currency: priceCurrency, defaultValue: "Values in {{currency}} — stored internally in USD." })}</p>
               )}
             </div>
 
@@ -1093,7 +1093,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                 min="0"
                 value={maxPatientsPerDay}
                 onChange={(e) => setMaxPatientsPerDay(e.target.value)}
-                placeholder="No limit"
+                placeholder={t("provider_forms.no_limit", { defaultValue: "No limit" })}
                 className="max-w-xs"
                 data-testid="input-max-patients-per-day"
               />
@@ -1104,7 +1104,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
               <div>
                  <Label className="text-sm font-medium">{t("provider_forms.availability_hours", "Availability hours")}</Label>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Limit when this service can be booked for each visit type. Leave empty to use your regular schedule.
+                  {t("provider_forms.availability_hours_desc", { defaultValue: "Limit when this service can be booked for each visit type. Leave empty to use your regular schedule." })}
                 </p>
               </div>
               {(["clinic", "home", "online"] as const).map((vt) => {

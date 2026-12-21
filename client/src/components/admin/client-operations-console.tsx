@@ -351,7 +351,7 @@ function ClientWorkspace({
                   <Globe className="h-3 w-3" />{client.countryCode}
                 </span>
               )}
-              <span className="text-xs text-slate-400">ID: {client.id?.slice(0, 8)}…</span>
+              <span className="text-xs text-slate-400">{tr("id_label", "ID:")} {client.id?.slice(0, 8)}…</span>
             </div>
             <div className="flex items-center gap-3 mt-1.5 flex-wrap">
               {client.email && (
@@ -971,7 +971,7 @@ function ClientActionsPanel({
                    <Label className="text-[10px] text-slate-400 uppercase tracking-wide">{tr("amount_adjustment", "Amount (+ credit / − debit)")}</Label>
                   <Input
                     type="number"
-                    placeholder="e.g. 50 or -20"
+                    placeholder={tr("wallet_amount_ph", "e.g. 50 or -20")}
                     value={walletAmount}
                     onChange={(e) => setWalletAmount(e.target.value)}
                     className="h-7 text-xs mt-1"

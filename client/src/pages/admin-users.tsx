@@ -174,11 +174,11 @@ function CreateAdminDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label>{t("admin.admin_users_first_name")}</Label>
-              <Input data-testid="input-first-name" value={form.firstName} onChange={e => setForm(p => ({ ...p, firstName: e.target.value }))} placeholder="John" />
+              <Input data-testid="input-first-name" value={form.firstName} onChange={e => setForm(p => ({ ...p, firstName: e.target.value }))} placeholder={t("admin.first_name_ph", "John")} />
             </div>
             <div className="space-y-1">
               <Label>{t("admin.admin_users_last_name")}</Label>
-              <Input data-testid="input-last-name" value={form.lastName} onChange={e => setForm(p => ({ ...p, lastName: e.target.value }))} placeholder="Doe" />
+              <Input data-testid="input-last-name" value={form.lastName} onChange={e => setForm(p => ({ ...p, lastName: e.target.value }))} placeholder={t("admin.last_name_ph", "Doe")} />
             </div>
           </div>
           <div className="space-y-1">
@@ -218,8 +218,8 @@ function CreateAdminDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                   <SelectItem value="HU">{t("country.hungary", "Hungary")} (HU)</SelectItem>
-                   <SelectItem value="IR">{t("country.iran", "Iran")} (IR)</SelectItem>
+                   <SelectItem value="HU">{t("country.hungary", "Hungary")}</SelectItem>
+                   <SelectItem value="IR">{t("country.iran", "Iran")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -311,8 +311,8 @@ function EditRoleDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                 <SelectItem value="HU">{t("country.hungary", "Hungary")} (HU)</SelectItem>
-                 <SelectItem value="IR">{t("country.iran", "Iran")} (IR)</SelectItem>
+                 <SelectItem value="HU">{t("country.hungary", "Hungary")}</SelectItem>
+                 <SelectItem value="IR">{t("country.iran", "Iran")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

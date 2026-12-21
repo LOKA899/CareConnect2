@@ -1,6 +1,7 @@
 import { Component, ErrorInfo, ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { AlertTriangle, RefreshCw, Home, RotateCcw } from "lucide-react";
+import i18n from "@/lib/i18n";
 
 interface Props {
   children: ReactNode;
@@ -68,14 +69,16 @@ export class PanelErrorBoundary extends Component<Props, PanelErrorState> {
         <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-6 flex flex-col items-center gap-3 text-center">
           <AlertTriangle className="h-8 w-8 text-destructive/70" />
           <div className="space-y-1">
-            <p className="font-medium text-sm text-foreground">This panel failed to load</p>
+            <p className="font-medium text-sm text-foreground">
+              {i18n.t("error_boundary.panel_failed", { defaultValue: "This panel failed to load" })}
+            </p>
             {this.state.error?.message && (
               <p className="text-xs text-muted-foreground font-mono break-all">{this.state.error.message}</p>
             )}
           </div>
           <Button size="sm" variant="outline" onClick={this.handleRetry} data-testid="button-panel-retry">
-            <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-            Retry
+            <RotateCcw className="h-3.5 w-3.5 me-1.5" />
+            {i18n.t("common.retry", { defaultValue: "Retry" })}
           </Button>
         </div>
       );
@@ -123,9 +126,11 @@ export class GlobalErrorBoundary extends Component<Props, State> {
               </div>
             </div>
             <div className="space-y-2">
-              <h1 className="text-2xl font-bold">Something went wrong</h1>
+              <h1 className="text-2xl font-bold">
+                {i18n.t("error_boundary.title", { defaultValue: "Something went wrong" })}
+              </h1>
               <p className="text-muted-foreground text-sm">
-                An unexpected error occurred. Our team has been notified. You can try again or return to the home page.
+                {i18n.t("error_boundary.description", { defaultValue: "An unexpected error occurred. Our team has been notified. You can try again or return to the home page." })}
               </p>
               {this.state.error?.message && (
                 <p className="text-xs text-muted-foreground bg-muted rounded-md px-3 py-2 font-mono break-all mt-3">
@@ -135,12 +140,12 @@ export class GlobalErrorBoundary extends Component<Props, State> {
             </div>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <Button onClick={this.handleRetry} data-testid="button-error-retry">
-                <RefreshCw className="h-4 w-4 mr-2" />
-                Try again
+                <RefreshCw className="h-4 w-4 me-2" />
+                {i18n.t("error_modal.try_again", { defaultValue: "Try again" })}
               </Button>
               <Button variant="outline" onClick={this.handleGoHome} data-testid="button-error-go-home">
-                <Home className="h-4 w-4 mr-2" />
-                Go to Home
+                <Home className="h-4 w-4 me-2" />
+                {i18n.t("error_boundary.go_home", { defaultValue: "Go to Home" })}
               </Button>
             </div>
           </div>
