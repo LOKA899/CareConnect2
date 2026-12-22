@@ -5,6 +5,8 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
 import { useTranslation } from "react-i18next";
 import { reportStatusLabel, reportVisitTypeLabel } from "@/lib/report-localization";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizePersonName } from "@shared/display-localization";
 import { Link } from "wouter";
 import { Header } from "@/components/header";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
@@ -332,7 +334,7 @@ function ProviderInsightsTab({ data, fmtMoney }: { data: InsightsData; fmtMoney:
 
 // ── Main Dashboard ─────────────────────────────────────────────────────────────
 export default function ProviderDashboard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   usePageTitle(t("provider_dashboard.meta_title", "Provider Dashboard"));
   const { user } = useAuth();
   const { toast } = useToast();
@@ -1343,8 +1345,9 @@ export default function ProviderDashboard() {
               </CardHeader>
               <CardContent className="pt-0 space-y-1">
                 {[...todayAppointments].sort((a, b) => a.startTime.localeCompare(b.startTime)).map((a) => {
-                   const patientName = `${(a as any).patient?.firstName ?? ""} ${(a as any).patient?.lastName ?? ""}`.trim() || t("provider_dashboard.patient_label", "Member");
-                  const svcName = (a as any).service?.name ?? "";
+                   const rawPatientName = `${(a as any).patient?.firstName ?? ""} ${(a as any).patient?.lastName ?? ""}`.trim();
+                   const patientName = rawPatientName ? localizePersonName(rawPatientName, i18n.language) : t("provider_dashboard.patient_label", "Member");
+                  const svcName = (a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t, i18n.language) : "";
                   const statusColors: Record<string, string> = {
                     pending: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
                     approved: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300",

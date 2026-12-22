@@ -33,6 +33,7 @@ import {
 import { differenceInDays, parseISO } from "date-fns";
 import i18n from "@/lib/i18n";
 import { Switch } from "@/components/ui/switch";
+import { localizePersonName } from "@shared/display-localization";
 
 function formatAdminDate(value: string | Date, mode: "monthYear" | "date" | "dateTime") {
   const options: Intl.DateTimeFormatOptions = mode === "monthYear"
@@ -1163,7 +1164,7 @@ function ProviderCommandHeader({
   const isApproved = prov.status === "approved" || prov.status === "active";
   const isDeactivated = prov.status === "deactivated";
   const isSuspended = user?.isSuspended;
-  const fullName = `${user?.firstName || ""} ${user?.lastName || ""}`.trim();
+  const fullName = localizePersonName(`${user?.firstName || ""} ${user?.lastName || ""}`.trim(), i18n.language);
   const risk = riskLabel(metrics.computedRisk);
   const healthScore = Math.max(0, 100 - metrics.computedRisk);
 

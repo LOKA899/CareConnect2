@@ -79,7 +79,6 @@ import { PreparationPanel } from "@/components/appointment/PreparationPanel";
 import { PostAppointmentSummary } from "@/components/appointment/PostAppointmentSummary";
 import { HomeVisitCoverage } from "@/components/appointment/HomeVisitCoverage";
 import { AppointmentTimeContext } from "@/components/appointment/AppointmentTimeContext";
-import { localizeMedicalTerm } from "@/lib/medical-localization";
 
 /* ── ICS / Calendar helpers ────────────────────────────────────────── */
 function buildGoogleCalendarUrl(appt: any): string {

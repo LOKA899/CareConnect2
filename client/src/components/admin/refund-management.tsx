@@ -2,6 +2,8 @@ import { formatDate } from "@/lib/datetime";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizePersonName, localizeDisplayName } from "@shared/display-localization";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
@@ -219,7 +221,7 @@ function ProcessRefundDialog({
 // ─── Refund Management Panel ──────────────────────────────────────────────────
 
 export function RefundManagementPanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { format: fmtMoney } = useAdminCurrency();
   const [statusFilter, setStatusFilter] = useState("pending");
   const [countryFilter, setCountryFilter] = useState("all");
@@ -334,7 +336,8 @@ export function RefundManagementPanel() {
                 </thead>
                 <tbody className="divide-y">
                   {refunds.map(r => {
-                    const patientName = [r.patient_first, r.patient_last].filter(Boolean).join(" ") || r.patient_email || "—";
+                    const rawPatientName = [r.patient_first, r.patient_last].filter(Boolean).join(" ") || r.patient_email || "—";
+                    const patientName = rawPatientName === r.patient_email || rawPatientName === "—" ? rawPatientName : localizePersonName(rawPatientName, i18n.language);
                     const cancelDate = r.cancelled_at ? formatDate(r.cancelled_at, { month: "short", day: "numeric" }) : "—";
                     return (
                       <tr key={r.id} className="hover:bg-muted/20" data-testid={`row-refund-${r.id}`}>
@@ -343,8 +346,8 @@ export function RefundManagementPanel() {
                           <div className="font-medium truncate max-w-[140px]" title={patientName}>{patientName}</div>
                           <div className="text-xs text-muted-foreground">{r.patient_email}</div>
                         </td>
-                        <td className="px-4 py-3 text-xs truncate max-w-[120px]">{r.provider_name ?? "—"}</td>
-                        <td className="px-4 py-3 text-xs truncate max-w-[120px]">{r.service_name ?? "—"}</td>
+                        <td className="px-4 py-3 text-xs truncate max-w-[120px]">{r.provider_name ? localizeDisplayName(r.provider_name, i18n.language) : "—"}</td>
+                        <td className="px-4 py-3 text-xs truncate max-w-[120px]">{r.service_name ? localizeMedicalTerm(r.service_name, t, i18n.language) : "—"}</td>
                         <td className="px-4 py-3 text-right font-mono">{formatInCurrency(Number(r.total_amount), r.display_currency ?? (r.country_code === "IR" ? "IRR" : "HUF"))}</td>
                         <td className="px-4 py-3 text-right font-mono">{r.refund_amount && Number(r.refund_amount) > 0 ? formatInCurrency(Number(r.refund_amount), r.display_currency ?? (r.country_code === "IR" ? "IRR" : "HUF")) : "—"}</td>
                         <td className="px-4 py-3 text-center">

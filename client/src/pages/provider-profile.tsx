@@ -546,7 +546,7 @@ export default function ProviderProfile() {
                             <div className="space-y-1.5">
                               <h4 className="font-medium">{t("profile.service_area", "Service Area")}</h4>
                               {provider.primaryServiceLocation && (
-                                <p className="text-sm text-muted-foreground">{provider.primaryServiceLocation}</p>
+                                <p className="text-sm text-muted-foreground">{localizePlace(provider.primaryServiceLocation, activeLng)}</p>
                               )}
                               {(provider as any).maxTravelDistanceKm && Number((provider as any).maxTravelDistanceKm) > 0 && (
                                 <div className="flex items-center gap-1.5">

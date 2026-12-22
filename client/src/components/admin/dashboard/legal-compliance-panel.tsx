@@ -39,6 +39,7 @@ interface LegalDoc {
   current_version_id?: string; current_version?: string; version_status?: string;
   effective_date?: string; published_at?: string; created_by_name?: string;
   acceptance_count?: number; created_at: string;
+  translated_langs?: string[];
 }
 
 interface LegalVersion {
@@ -257,7 +258,28 @@ function DocumentRegistry() {
                     </div>
                   </TableCell>
                   <TableCell className="text-sm font-mono">{doc.current_version ?? "—"}</TableCell>
-                  <TableCell><StatusBadge status={doc.status} /></TableCell>
+                  <TableCell>
+                    <div className="flex flex-col gap-1 items-start">
+                      <StatusBadge status={doc.status} />
+                      <div className="flex gap-1">
+                        {(["en", "hu", "fa"] as const).map(l => {
+                          const has = (doc.translated_langs ?? []).includes(l);
+                          return (
+                            <span
+                              key={l}
+                              className={`text-[10px] font-mono px-1 rounded border ${
+                                has
+                                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                  : "border-border text-muted-foreground/60"
+                              }`}
+                            >
+                              {l.toUpperCase()}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </TableCell>
                   <TableCell className="text-sm">{doc.acceptance_count ?? 0}</TableCell>
                   <TableCell className="text-xs text-muted-foreground">{fmt(doc.published_at)}</TableCell>
                   <TableCell>
@@ -482,7 +504,12 @@ function VersionManagementDialog({ doc, onClose }: { doc: LegalDoc; onClose: () 
   });
 
   const createVersionMut = useMutation({
-    mutationFn: (data: NewVersionForm) => apiRequest("POST", `/api/admin/legal/documents/${doc.id}/versions`, data).then(r => r.json()),
+    mutationFn: (data: NewVersionForm) =>
+      apiRequest("POST", `/api/admin/legal/documents/${doc.id}/versions`, {
+        ...data,
+        changelog: data.changelog?.trim() || undefined,
+        effectiveDate: data.effectiveDate?.trim() || null,
+      }).then(r => r.json()),
     onSuccess: () => {
       toast({ title: configText(t, "version_created", "Version created") });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents", doc.id, "versions"] });
@@ -617,9 +644,195 @@ function VersionManagementDialog({ doc, onClose }: { doc: LegalDoc; onClose: () 
               </form>
             </div>
           )}
+
+          {/* Translations Management (EN / HU / FA) */}
+          <DocumentTranslationsSection doc={doc} versions={versions} />
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+interface DocTranslationEntry {
+  lang: "en" | "hu" | "fa";
+  title: string | null;
+  description: string | null;
+  content: string | null;
+  changelog: string | null;
+  isAuto: boolean;
+  provider: string | null;
+  updatedAt: string | null;
+}
+
+const LANG_META: Record<"en" | "hu" | "fa", { label: string; dir: "ltr" | "rtl" }> = {
+  en: { label: "English (EN)", dir: "ltr" },
+  hu: { label: "Magyar (HU)", dir: "ltr" },
+  fa: { label: "فارسی (FA)", dir: "rtl" },
+};
+
+function DocumentTranslationsSection({ doc, versions }: { doc: LegalDoc; versions: LegalVersion[] }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const { t } = useTranslation();
+  const [activeLang, setActiveLang] = useState<"en" | "hu" | "fa">("hu");
+  const targetVersionId = doc.current_version_id || versions[0]?.id || null;
+
+  const { data, isLoading } = useQuery<{ documentId: string; versionId: string | null; translations: DocTranslationEntry[] }>({
+    queryKey: ["/api/admin/legal/documents", doc.id, "translations", targetVersionId],
+    queryFn: () =>
+      apiRequest(
+        "GET",
+        `/api/admin/legal/documents/${doc.id}/translations${targetVersionId ? `?versionId=${encodeURIComponent(targetVersionId)}` : ""}`
+      ).then(r => r.json()),
+  });
+
+  const [drafts, setDrafts] = useState<Record<string, { title: string; description: string; content: string }>>({});
+  const entry = data?.translations?.find(x => x.lang === activeLang);
+  const currentDraft = drafts[activeLang] ?? {
+    title: entry?.title ?? "",
+    description: entry?.description ?? "",
+    content: entry?.content ?? "",
+  };
+
+  const retranslateMut = useMutation({
+    mutationFn: (overwriteManual: boolean) =>
+      apiRequest("POST", `/api/admin/legal/documents/${doc.id}/translations/retranslate`, {
+        versionId: targetVersionId,
+        overwriteManual,
+      }).then(r => r.json()),
+    onSuccess: () => {
+      setDrafts({});
+      toast({
+        title: configText(t, "translations_updated", "Translations updated"),
+        description: configText(t, "translations_updated_desc", "Auto-translation finished for EN, HU, and FA."),
+      });
+      qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents", doc.id, "translations"] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents"] });
+    },
+    onError: (e: any) => toast({ title: configText(t, "error", "Error"), description: e.message, variant: "destructive" }),
+  });
+
+  const saveManualMut = useMutation({
+    mutationFn: () =>
+      apiRequest("PUT", `/api/admin/legal/documents/${doc.id}/translations/${activeLang}`, {
+        versionId: targetVersionId,
+        title: currentDraft.title.trim() || doc.title,
+        description: currentDraft.description.trim() || null,
+        content: currentDraft.content,
+      }).then(r => r.json()),
+    onSuccess: () => {
+      toast({ title: configText(t, "translation_saved", "Translation saved") });
+      qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents", doc.id, "translations"] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents"] });
+    },
+    onError: (e: any) => toast({ title: configText(t, "error", "Error"), description: e.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="border-t pt-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="text-sm font-semibold">{configText(t, "translations", "Translations (EN / HU / FA)")}</h4>
+          <p className="text-xs text-muted-foreground">
+            {configText(t, "translations_desc", "Automatically generated when documents or versions are saved and published. Manual edits are preserved.")}
+          </p>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={retranslateMut.isPending}
+          onClick={() => retranslateMut.mutate(false)}
+          data-testid="button-auto-translate-legal"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${retranslateMut.isPending ? "animate-spin" : ""}`} />
+          {retranslateMut.isPending
+            ? configText(t, "translating", "Translating…")
+            : configText(t, "auto_translate_all", "Auto-translate all")}
+        </Button>
+      </div>
+
+      <div className="flex gap-1.5">
+        {(["en", "hu", "fa"] as const).map(l => {
+          const item = data?.translations?.find(x => x.lang === l);
+          const ready = Boolean(item?.title);
+          return (
+            <Button
+              key={l}
+              type="button"
+              size="sm"
+              variant={activeLang === l ? "default" : "outline"}
+              onClick={() => setActiveLang(l)}
+              className="text-xs h-8"
+              data-testid={`tab-legal-lang-${l}`}
+            >
+              {LANG_META[l].label}
+              {ready && <CheckCircle className="h-3 w-3 ms-1.5 opacity-80" />}
+            </Button>
+          );
+        })}
+      </div>
+
+      {isLoading ? (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground py-4">
+          <RefreshCw className="h-3.5 w-3.5 animate-spin" /> {configText(t, "loading", "Loading…")}
+        </div>
+      ) : (
+        <div className="space-y-3 rounded-lg border bg-muted/20 p-3.5" dir={LANG_META[activeLang].dir}>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground" dir="ltr">
+            {entry?.provider ? (
+              <Badge variant="secondary" className="text-[10px]">
+                {entry.provider === "manual"
+                  ? "Manual"
+                  : entry.provider === "source"
+                    ? "Source"
+                    : `Auto (${entry.provider})`}
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-[10px]">Not generated yet</Badge>
+            )}
+            {entry?.updatedAt && <span>Updated {fmt(entry.updatedAt)}</span>}
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-xs">{configText(t, "title", "Title")}</Label>
+            <Input
+              value={currentDraft.title}
+              onChange={e => setDrafts(prev => ({ ...prev, [activeLang]: { ...currentDraft, title: e.target.value } }))}
+              className="text-sm"
+              placeholder={doc.title}
+              data-testid={`input-legal-trans-title-${activeLang}`}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-xs">{configText(t, "content_markdown", "Content")}</Label>
+            <Textarea
+              value={currentDraft.content}
+              onChange={e => setDrafts(prev => ({ ...prev, [activeLang]: { ...currentDraft, content: e.target.value } }))}
+              rows={6}
+              className="text-xs font-mono"
+              placeholder={configText(t, "no_translation_yet", "Click Auto-translate all or enter text manually.")}
+              data-testid={`textarea-legal-trans-content-${activeLang}`}
+            />
+          </div>
+
+          <div className="flex justify-end" dir="ltr">
+            <Button
+              type="button"
+              size="sm"
+              disabled={saveManualMut.isPending}
+              onClick={() => saveManualMut.mutate()}
+              data-testid={`button-save-legal-trans-${activeLang}`}
+            >
+              {saveManualMut.isPending
+                ? configText(t, "saving", "Saving…")
+                : configText(t, "save_translation", "Save translation")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

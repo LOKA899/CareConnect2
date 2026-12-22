@@ -1,5 +1,6 @@
 import { CheckCircle2, Circle, Clock, Info, MapPin, Video, Home, FileText, CreditCard, Phone } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { localizePersonName } from "@shared/display-localization";
 
 interface CheckItem {
   id: string;
@@ -68,7 +69,8 @@ function getChecklist(props: Props, translate: PreparationTranslator): CheckItem
 }
 
 export function PreparationPanel(props: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   const { visitType, appointmentDate, startTime, startAtUtc, providerName, className = "" } = props;
 
   // Prefer the authoritative UTC timestamp; fall back to wall-clock parse.
@@ -105,7 +107,7 @@ export function PreparationPanel(props: Props) {
               {hoursUntil < 2 ? t("provider_sweep.appointment_soon", "Your appointment is soon!") : t("provider_sweep.prepare_appointment", "Prepare for your appointment")}
             </h4>
             {providerName && (
-              <p className="text-xs text-blue-700 dark:text-blue-400">{t("provider_sweep.with_provider", "with {{name}}", { name: providerName })}</p>
+              <p className="text-xs text-blue-700 dark:text-blue-400">{t("provider_sweep.with_provider", "with {{name}}", { name: localizePersonName(providerName, activeLng) })}</p>
             )}
           </div>
         </div>

@@ -105,12 +105,10 @@ export async function registerRoutes(
   app.use("/api/admin", authenticateToken, requireAdmin);
 
   // One-shot: ensure the categories table has the default specialties.
-  // Non-fatal — routes still serve whatever is present if this fails.
-  try {
-    await storage.ensureDefaultCategories();
-  } catch (err) {
+  // Run in the background so cold database latency never delays server startup.
+  void storage.ensureDefaultCategories().catch((err) => {
     console.error("[startup] ensureDefaultCategories failed:", (err as Error).message);
-  }
+  });
 
   // AI integrations
   registerChatRoutes(app);

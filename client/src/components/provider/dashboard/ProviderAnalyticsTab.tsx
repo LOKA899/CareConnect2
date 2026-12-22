@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useCurrency } from "@/lib/currency";
 import { QK } from "@/lib/query-keys";
 import { formatMonthLabel } from "@/lib/datetime";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -110,7 +111,7 @@ function RatingStars({ value, max = 5 }: { value: number; max?: number }) {
 }
 
 export function ProviderAnalyticsTabContent() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { format: fmt } = useCurrency();
 
   const { data, isLoading, isError } = useQuery<AnalyticsData>({
@@ -281,7 +282,7 @@ export function ProviderAnalyticsTabContent() {
                 {serviceBreakdown.map((svc, i) => (
                   <div key={svc.name} className="flex items-center justify-between px-4 py-3 hover:bg-muted/30 transition-colors" data-testid={`analytics-service-row-${i}`}>
                     <div className="flex-1 min-w-0 mr-3">
-                      <p className="text-sm font-medium truncate">{svc.name}</p>
+                      <p className="text-sm font-medium truncate">{localizeMedicalTerm(svc.name, t, i18n.language)}</p>
                       <div className="flex items-center gap-2 mt-0.5">
                         <Badge variant="secondary" className="text-xs">{t("provider_dashboard.analytics_sessions", "{{count}} session", { count: svc.bookings })}</Badge>
                         {svc.avgRating !== null && (

@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
 import { formatDate, formatTime, formatDateTime } from "@/lib/datetime";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizePersonName, localizeDisplayName } from "@shared/display-localization";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -52,7 +54,9 @@ function isSameDay(a: Date, b: Date) {
 }
 
 function EventChip({ b, onClick }: { b: any; onClick: () => void }) {
+  const { t, i18n } = useTranslation();
   const color = STATUS_COLOR[b.status] ?? "bg-slate-400";
+  const svcName = b.serviceName || b.service?.name;
   return (
     <button
       className={`w-full text-left p-1.5 rounded text-xs text-white ${color} hover:opacity-90 transition-opacity truncate`}
@@ -60,19 +64,22 @@ function EventChip({ b, onClick }: { b: any; onClick: () => void }) {
       data-testid={`event-cal-${b.id}`}
     >
       <span className="font-semibold">{fmtTime(new Date(b.scheduledAt || b.date || Date.now()))}</span>
-      <span className="ml-1 opacity-90 truncate">{b.serviceName || b.service?.name || "—"}</span>
+      <span className="ml-1 opacity-90 truncate">{svcName ? localizeMedicalTerm(svcName, t, i18n.language) : "—"}</span>
     </button>
   );
 }
 
 function BookingDetailDialog({ booking, open, onClose }: { booking: any; open: boolean; onClose: () => void }) {
-  const { t: translate } = useTranslation();
+  const { t: translate, i18n } = useTranslation();
   const t = (key: string, options?: any): string =>
     String(translate(/^admin\.(review_moderation|category_requests|calendar\.|payouts|provider_wallets|provider_financials)/.test(key)
       ? key.replace(/^admin\./, "admin_dashboard.")
       : key, options));
   const { format: fmtMoney } = useAdminCurrency();
   if (!booking) return null;
+  const svcName = booking.serviceName || booking.service?.name;
+  const custName = booking.customerName || booking.customer?.name;
+  const provName = booking.providerName || booking.provider?.name;
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-sm">
@@ -84,11 +91,11 @@ function BookingDetailDialog({ booking, open, onClose }: { booking: any; open: b
             <span className={`h-2.5 w-2.5 rounded-full ${STATUS_COLOR[booking.status] ?? "bg-slate-400"}`} />
             <span className="font-medium">{statusLabel(booking.status, t)}</span>
           </div>
-           <p><span className="text-muted-foreground">{t("admin.calendar.service")}:</span> {booking.serviceName || booking.service?.name || "—"}</p>
-           <p><span className="text-muted-foreground">{t("admin.calendar.client")}:</span> {booking.customerName || booking.customer?.name || "—"}</p>
-           <p><span className="text-muted-foreground">{t("admin.calendar.provider")}:</span> {booking.providerName || booking.provider?.name || "—"}</p>
+           <p><span className="text-muted-foreground">{t("admin.calendar.service")}:</span> {svcName ? localizeMedicalTerm(svcName, t, i18n.language) : "—"}</p>
+           <p><span className="text-muted-foreground">{t("admin.calendar.client")}:</span> {custName ? localizePersonName(custName, i18n.language) : "—"}</p>
+           <p><span className="text-muted-foreground">{t("admin.calendar.provider")}:</span> {provName ? localizeDisplayName(provName, i18n.language) : "—"}</p>
            <p><span className="text-muted-foreground">{t("admin.calendar.date")}:</span> {formatDateTime(booking.scheduledAt || booking.date)}</p>
-           {booking.visitType && <p><span className="text-muted-foreground">{t("admin.calendar.visit_type")}:</span> {booking.visitType}</p>}
+           {booking.visitType && <p><span className="text-muted-foreground">{t("admin.calendar.visit_type")}:</span> {t(`provider_dashboard.type_${booking.visitType}`, { defaultValue: booking.visitType })}</p>}
            {(booking.finalTotalUsd ?? booking.totalAmount) && <p><span className="text-muted-foreground">{t("admin.calendar.amount_usd")}:</span> {fmtMoney(Number(booking.finalTotalUsd ?? booking.totalAmount))}</p>}
            {booking.appointmentNumber && <p><span className="text-muted-foreground">{t("admin.calendar.ref")}:</span> {booking.appointmentNumber}</p>}
         </div>
@@ -300,7 +307,7 @@ export function AdminCalendarView() {
 }
 
 function DayView({ day, events, onEventClick }: { day: Date; events: any[]; onEventClick: (b: any) => void }) {
-  const { t: translate } = useTranslation();
+  const { t: translate, i18n } = useTranslation();
   const t = (key: string, options?: any): string =>
     String(translate(/^admin\.(review_moderation|category_requests|calendar\.|payouts|provider_wallets|provider_financials)/.test(key)
       ? key.replace(/^admin\./, "admin_dashboard.")
@@ -325,8 +332,8 @@ function DayView({ day, events, onEventClick }: { day: Date; events: any[]; onEv
             >
               <span className={`mt-0.5 h-3 w-3 rounded-full flex-shrink-0 ${STATUS_COLOR[b.status] ?? "bg-slate-400"}`} />
               <div className="flex-1 min-w-0">
-                <p className="font-medium text-sm">{b.serviceName || b.service?.name || "—"}</p>
-                <p className="text-xs text-muted-foreground">{b.customerName || b.customer?.name || ""}</p>
+                <p className="font-medium text-sm">{(b.serviceName || b.service?.name) ? localizeMedicalTerm(b.serviceName || b.service?.name, t, i18n.language) : "—"}</p>
+                <p className="text-xs text-muted-foreground">{(b.customerName || b.customer?.name) ? localizePersonName(b.customerName || b.customer?.name, i18n.language) : ""}</p>
                 <p className="text-xs text-muted-foreground">{fmtTime(new Date(b.scheduledAt || b.date || Date.now()))}</p>
               </div>
                <Badge variant="outline" className="text-xs shrink-0">{statusLabel(b.status, t)}</Badge>

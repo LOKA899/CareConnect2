@@ -152,6 +152,7 @@ import { localizeErrorMessage, normalizeErrorLang } from "@shared/error-localiza
 // Serve locally-uploaded avatar images (fallback when Cloudinary is not configured)
 import pathMod from "path";
 import fsMod from "fs";
+import { createHash } from "crypto";
 const _uploadsDir = pathMod.join(process.cwd(), "uploads");
 if (!fsMod.existsSync(_uploadsDir)) fsMod.mkdirSync(_uploadsDir, { recursive: true });
 app.use("/uploads", express.static(_uploadsDir));
@@ -279,45 +280,99 @@ app.use((req, res, next) => {
     }
 
     // Install current schema contracts before reporting readiness.
-    const pricingSnapshotMigration = runBookingPricingSnapshotMigration();
-    pricingSnapshotMigration
-      .then(() => runProviderSettlementMigration())
-      .then(() => runPaymentArchitectureMigration())
-      .then(() => runStartupMigrations())
-      .then(() => {
-        if (isOfflineFallbackActive()) {
-          markReady();
-          log("[startup] offline dev mode ready (database unreachable)");
-          return;
-        }
-        markReady();
-        log("[startup] database migrations ready");
-        runCatalogSeed().catch((e: Error) =>
-          console.warn("[db:catalog] seed error:", e.message),
-        );
+    // To avoid repeating 680+ remote DDL round-trips (~2 min) on every dev restart,
+    // record a SHA-256 fingerprint of server/db.ts once migrations finish.
+    const computeMigrationFingerprint = (): string | null => {
+      try {
+        const dbFile = pathMod.join(process.cwd(), "server", "db.ts");
+        if (!fsMod.existsSync(dbFile)) return null;
+        return createHash("sha256").update(fsMod.readFileSync(dbFile)).digest("hex");
+      } catch {
+        return null;
+      }
+    };
 
-        // All crons start only after migrations have completed successfully.
-        Promise.all([
-          import("./reminderCron"),
-          import("./crons/ledger-reconcile"),
-          import("./crons/metrics-snapshot"),
-        ]).then(([reminder, reconcile, metrics]) => {
-          reminder.startReminderCron();
-          reconcile.startLedgerReconcileCron();
-          metrics.startMetricsSnapshotCron();
-          scheduler.start();
-        }).catch((e: Error) => {
-          console.warn("[scheduler] registration failed:", e.message);
-        });
-      })
-      .catch((e: Error) => {
-        if (!isProd) {
-          markReady();
-          console.warn("[db] startup migration skipped in offline dev mode:", e.message);
-          return;
-        }
-        markReadinessFailed(e);
-        console.warn("[db] startup migration error:", e.message);
+    const startSchedulers = () => {
+      Promise.all([
+        import("./reminderCron"),
+        import("./crons/ledger-reconcile"),
+        import("./crons/metrics-snapshot"),
+      ]).then(([reminder, reconcile, metrics]) => {
+        reminder.startReminderCron();
+        reconcile.startLedgerReconcileCron();
+        metrics.startMetricsSnapshotCron();
+        scheduler.start();
+      }).catch((e: Error) => {
+        console.warn("[scheduler] registration failed:", e.message);
       });
+    };
+
+    const runMigrationsIfNeeded = async () => {
+      const fingerprint = !isProd && process.env.FORCE_MIGRATIONS !== "true"
+        ? computeMigrationFingerprint()
+        : null;
+
+      if (fingerprint) {
+        try {
+          await pool.query(`
+            CREATE TABLE IF NOT EXISTS app_startup_migration_state (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              db_ts_sha256 TEXT NOT NULL,
+              applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+          `);
+          const res = await pool.query(
+            `SELECT db_ts_sha256 FROM app_startup_migration_state WHERE id = 1`,
+          );
+          if (res.rows[0]?.db_ts_sha256 === fingerprint) {
+            markReady();
+            log("[startup] database schema up-to-date (cached fingerprint match) — skipping redundant migrations");
+            startSchedulers();
+            return;
+          }
+        } catch (err: any) {
+          console.warn("[db] migration fingerprint check failed, running full migrations:", err?.message);
+        }
+      }
+
+      await runBookingPricingSnapshotMigration();
+      await runProviderSettlementMigration();
+      await runPaymentArchitectureMigration();
+      await runStartupMigrations();
+
+      if (isOfflineFallbackActive()) {
+        markReady();
+        log("[startup] offline dev mode ready (database unreachable)");
+        return;
+      }
+
+      if (fingerprint) {
+        await pool.query(
+          `INSERT INTO app_startup_migration_state (id, db_ts_sha256, applied_at)
+           VALUES (1, $1, NOW())
+           ON CONFLICT (id) DO UPDATE SET db_ts_sha256 = EXCLUDED.db_ts_sha256, applied_at = NOW()`,
+          [fingerprint],
+        ).catch((err: any) => {
+          console.warn("[db] failed to store migration fingerprint:", err?.message);
+        });
+      }
+
+      markReady();
+      log("[startup] database migrations ready");
+      runCatalogSeed().catch((e: Error) =>
+        console.warn("[db:catalog] seed error:", e.message),
+      );
+      startSchedulers();
+    };
+
+    runMigrationsIfNeeded().catch((e: Error) => {
+      if (!isProd) {
+        markReady();
+        console.warn("[db] startup migration skipped in offline dev mode:", e.message);
+        return;
+      }
+      markReadinessFailed(e);
+      console.warn("[db] startup migration error:", e.message);
+    });
   });
 })();

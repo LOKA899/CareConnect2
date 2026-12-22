@@ -5,6 +5,7 @@ import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { useTranslation } from "react-i18next";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { useAuth } from "@/lib/auth";
 import { useLocation, Link } from "wouter";
 import { useEffect, useMemo, useState } from "react";
@@ -147,7 +148,7 @@ const FIELD_TAB: Partial<Record<keyof FormState, string>> = {
 };
 
 export default function Profile() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { isAuthenticated, user, isLoading: authLoading, refreshUser } = useAuth();
   const [, navigate] = useLocation();
   const { toast } = useToast();
@@ -615,7 +616,7 @@ export default function Profile() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                 <div>
                   <p className="text-muted-foreground text-xs uppercase tracking-wide">{t("profile_page.specialization", "Specialization")}</p>
-                  <p className="font-medium mt-0.5">{providerData.specialization || "—"}</p>
+                  <p className="font-medium mt-0.5">{providerData.specialization ? localizeMedicalTerm(providerData.specialization, t, i18n.language) : "—"}</p>
                 </div>
                 <div>
                   <p className="text-muted-foreground text-xs uppercase tracking-wide">{t("profile_page.experience", "Experience")}</p>

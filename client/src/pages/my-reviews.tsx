@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { reportVisitTypeLabel } from "@/lib/report-localization";
+import { localizePersonName } from "@shared/display-localization";
 
 /* ── Types ─────────────────────────────────────────────────────────── */
 interface MyReview {
@@ -66,7 +67,7 @@ function StarRow({ rating }: { rating: number }) {
 
 /* ── Main ───────────────────────────────────────────────────────────── */
 export default function MyReviewsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   usePageTitle(`${t("patient_ui.reviews.title", "My Reviews")} | Golden Life`);
   const { user, isLoading: authLoading } = useAuth();
   const [, navigate] = useLocation();
@@ -251,9 +252,9 @@ export default function MyReviewsPage() {
                     <Card key={a.id} className="hover:shadow-md transition-shadow">
                       <CardContent className="p-4 flex items-center justify-between gap-4">
                         <div className="min-w-0">
-                          <p className="font-semibold text-sm">{providerName}</p>
+                          <p className="font-semibold text-sm">{localizePersonName(providerName, i18n.language)}</p>
                           <p className="text-xs text-muted-foreground capitalize mt-0.5">
-                            {reportVisitTypeLabel(t, a.visitType ?? a.visit_type)} {t("patient_ui.reviews.provider", "Provider").toLowerCase() === "provider" ? "visit" : ""}
+                            {reportVisitTypeLabel(t, a.visitType ?? a.visit_type)}
                             {apptDate ? ` · ${formatDate(apptDate)}` : ""}
                           </p>
                           <div className="flex gap-0.5 mt-2">

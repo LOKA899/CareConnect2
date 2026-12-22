@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { localizeDisplayName } from "@shared/display-localization";
 import { useQuery } from "@tanstack/react-query";
 import { useAdminCurrency } from "@/lib/currency";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -66,7 +67,7 @@ function StatCard({ icon: Icon, label, value, sub, trend }: {
 }
 
 export default function EnhancedAnalyticsDashboard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { format: fmtMoney } = useAdminCurrency();
 
   const { data, isLoading } = useQuery<EnhancedAnalytics>({
@@ -232,7 +233,7 @@ export default function EnhancedAnalyticsDashboard() {
               <tbody>
                 {data.topProviders.map((p) => (
                   <tr key={p.providerId} className="border-b last:border-0" data-testid={`row-provider-perf-${p.providerId}`}>
-                    <td className="py-2.5 pr-4 font-medium">{p.providerName}</td>
+                    <td className="py-2.5 pr-4 font-medium">{localizeDisplayName(p.providerName, i18n.language)}</td>
                     <td className="py-2.5 pr-4 text-right tabular-nums">
                       <Badge variant="secondary">{p.appointmentCount}</Badge>
                     </td>

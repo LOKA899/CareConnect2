@@ -100,6 +100,17 @@ const registerSchema = z.object({
   // pass-through fields — not validated strictly but forwarded to storage
   phone: z.string().optional(),
   referralCode: z.string().optional(),
+  language: z.string().max(10).optional(),
+  legalAcceptances: z
+    .array(
+      z.object({
+        documentId: z.string().min(1).max(128),
+        versionId: z.string().min(1).max(128),
+        consentType: z.string().max(64).optional(),
+      })
+    )
+    .max(30)
+    .optional(),
 });
 
 export function registerAuthRoutes(app: Express): void {
@@ -112,7 +123,7 @@ export function registerAuthRoutes(app: Express): void {
         const firstError = parsed.error.errors[0];
         return res.status(400).json({ message: firstError?.message || "Invalid input" });
       }
-      const { email, password, firstName, lastName, phone, role, referralCode, countryCode } = parsed.data;
+      const { email, password, firstName, lastName, phone, role, referralCode, countryCode, language, legalAcceptances } = parsed.data;
 
       // Section C — password policy enforcement
       const pwCheck = validatePasswordStrength(password);
@@ -191,6 +202,48 @@ export function registerAuthRoutes(app: Express): void {
           } as any);
         } catch (e) {
           console.warn("[referral] could not create referral row:", (e as Error).message);
+        }
+      }
+
+      if (legalAcceptances && legalAcceptances.length > 0) {
+        const ipAddress = (req.ip ?? req.headers["x-forwarded-for"]?.toString() ?? null);
+        const userAgent = req.headers["user-agent"] ?? null;
+        const langSnapshot = normalizeLang(language || user.languagePreference);
+        for (const item of legalAcceptances) {
+          try {
+            const valid = await pool.query(
+              `SELECT d.id AS document_id, v.id AS version_id, v.version
+                 FROM legal_documents d
+                 JOIN legal_document_versions v ON v.id = $2 AND v.document_id = d.id
+                WHERE d.id = $1
+                  AND d.status = 'published'
+                  AND v.status = 'published'
+                LIMIT 1`,
+              [item.documentId, item.versionId]
+            );
+            if (!valid.rows.length) continue;
+            await pool.query(
+              `INSERT INTO legal_acceptances
+                 (user_id, document_id, version_id, role_snapshot, ip_address, user_agent, source, metadata)
+               VALUES ($1, $2, $3, $4, $5, $6, 'registration', $7)
+               ON CONFLICT (user_id, version_id) DO NOTHING`,
+              [
+                user.id,
+                valid.rows[0].document_id,
+                valid.rows[0].version_id,
+                safeRole,
+                ipAddress,
+                userAgent,
+                JSON.stringify({
+                  consentType: item.consentType || null,
+                  language: langSnapshot,
+                  version: valid.rows[0].version,
+                }),
+              ]
+            );
+          } catch (legalErr) {
+            console.warn("[register] could not record legal acceptance:", (legalErr as Error).message);
+          }
         }
       }
 
@@ -1037,8 +1090,7 @@ export function registerAuthRoutes(app: Express): void {
               userId: createdUser.id,
               consentType,
               isAccepted: true,
-              language: "en",
-              consentTextVersion: "1.0",
+              consentVersion: "1.0",
               ipAddress: String(req.ip || req.headers["x-forwarded-for"] || req.socket.remoteAddress || ""),
               userAgent: String(req.headers["user-agent"] || ""),
             } as any)

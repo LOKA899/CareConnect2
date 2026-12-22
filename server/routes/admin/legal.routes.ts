@@ -2,6 +2,13 @@ import { Express, Request, Response } from "express";
 import { pool } from "../../db";
 import { authenticateToken, requireAdmin } from "../../middleware/auth";
 import { z } from "zod";
+import {
+  ensureLegalTranslationSchema,
+  LEGAL_LANGS,
+  normalizeLegalLang,
+  translateLegalDocumentMeta,
+  translateLegalVersion,
+} from "../../services/legal-translation.service";
 
 const createDocSchema = z.object({
   slug: z.string().min(2).max(100).regex(/^[a-z0-9_]+$/, "slug must be lowercase letters, digits, underscores"),
@@ -16,21 +23,42 @@ const createDocSchema = z.object({
 
 const updateDocSchema = createDocSchema.partial();
 
+const optionalIsoDateSchema = z.preprocess(
+  (val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (!trimmed) return null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        const d = new Date(`${trimmed}T00:00:00.000Z`);
+        return Number.isNaN(d.getTime()) ? trimmed : d.toISOString();
+      }
+      const d = new Date(trimmed);
+      return Number.isNaN(d.getTime()) ? trimmed : d.toISOString();
+    }
+    return val;
+  },
+  z.string().datetime().nullable().optional(),
+);
+
 const createVersionSchema = z.object({
   version: z.string().min(1).max(30),
   content: z.string().default(""),
-  changelog: z.string().optional(),
-  effectiveDate: z.string().datetime().optional().nullable(),
-  expiresAt: z.string().datetime().optional().nullable(),
+  changelog: z.string().nullable().optional(),
+  effectiveDate: optionalIsoDateSchema,
+  expiresAt: optionalIsoDateSchema,
 });
 
 const updateVersionSchema = createVersionSchema.omit({ version: true }).partial();
 
 export function registerAdminLegalRoutes(app: Express): void {
+  void ensureLegalTranslationSchema().catch(() => {});
 
   // ── GET /api/admin/legal/documents ──────────────────────────────────────────
   app.get("/api/admin/legal/documents", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
     try {
+      await ensureLegalTranslationSchema();
       const { status, docType, search } = req.query as Record<string, string>;
       const clauses: string[] = [];
       const params: any[] = [];
@@ -49,7 +77,8 @@ export function registerAdminLegalRoutes(app: Express): void {
                v.effective_date,
                v.published_at,
                u.first_name || ' ' || u.last_name AS created_by_name,
-               (SELECT COUNT(*)::int FROM legal_acceptances la WHERE la.document_id = d.id) AS acceptance_count
+               (SELECT COUNT(*)::int FROM legal_acceptances la WHERE la.document_id = d.id) AS acceptance_count,
+               COALESCE((SELECT ARRAY_AGG(DISTINCT dt.lang ORDER BY dt.lang) FROM legal_document_translations dt WHERE dt.document_id = d.id), '{}'::text[]) AS translated_langs
           FROM legal_documents d
      LEFT JOIN legal_document_versions v ON v.id = d.current_version_id
      LEFT JOIN users u ON u.id = d.created_by
@@ -78,6 +107,11 @@ export function registerAdminLegalRoutes(app: Express): void {
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9)
         RETURNING *
       `, [data.slug, data.title, data.description ?? null, data.docType, data.targetRoles, data.countryCode ?? null, data.isRequired, data.requiresReacceptance, adminId]);
+
+      void translateLegalDocumentMeta(rows[0].id, {
+        title: rows[0].title,
+        description: rows[0].description,
+      }).catch((e) => console.warn("[legal] auto-translate create doc:", e.message));
 
       res.status(201).json(rows[0]);
     } catch (err: any) {
@@ -131,6 +165,15 @@ export function registerAdminLegalRoutes(app: Express): void {
       params.push(id);
 
       const { rows } = await pool.query(`UPDATE legal_documents SET ${sets.join(", ")} WHERE id = $${p} RETURNING *`, params);
+
+      if (data.title !== undefined || data.description !== undefined) {
+        void translateLegalDocumentMeta(
+          rows[0].id,
+          { title: rows[0].title, description: rows[0].description },
+          { force: true }
+        ).catch((e) => console.warn("[legal] auto-translate update doc:", e.message));
+      }
+
       res.json(rows[0]);
     } catch (err: any) {
       if (err.name === "ZodError") return res.status(400).json({ error: "Validation failed", details: err.errors });
@@ -189,6 +232,13 @@ export function registerAdminLegalRoutes(app: Express): void {
         RETURNING *
       `, [id, data.version, data.content, data.changelog ?? null, data.effectiveDate ?? null, data.expiresAt ?? null]);
 
+      if (data.content?.trim() || data.changelog?.trim()) {
+        void translateLegalVersion(rows[0].id, id, {
+          content: rows[0].content,
+          changelog: rows[0].changelog,
+        }).catch((e) => console.warn("[legal] auto-translate create version:", e.message));
+      }
+
       res.status(201).json(rows[0]);
     } catch (err: any) {
       if (err.name === "ZodError") return res.status(400).json({ error: "Validation failed", details: err.errors });
@@ -219,6 +269,16 @@ export function registerAdminLegalRoutes(app: Express): void {
       params.push(versionId);
 
       const { rows } = await pool.query(`UPDATE legal_document_versions SET ${sets.join(", ")} WHERE id = $${p} RETURNING *`, params);
+
+      if (data.content !== undefined || data.changelog !== undefined) {
+        void translateLegalVersion(
+          rows[0].id,
+          rows[0].document_id,
+          { content: rows[0].content, changelog: rows[0].changelog },
+          { force: true }
+        ).catch((e) => console.warn("[legal] auto-translate update version:", e.message));
+      }
+
       res.json(rows[0]);
     } catch (err: any) {
       if (err.name === "ZodError") return res.status(400).json({ error: "Validation failed", details: err.errors });
@@ -253,15 +313,41 @@ export function registerAdminLegalRoutes(app: Express): void {
 
       // Point document at new current version and flip status to published
       const requiresReacceptance = req.body?.requiresReacceptance ?? false;
-      await client.query(`
+      const docMetaRes = await client.query(`
         UPDATE legal_documents
            SET status = 'published', current_version_id = $1,
                requires_reacceptance = $2, updated_at = NOW()
          WHERE id = $3
+     RETURNING title, description
       `, [versionId, requiresReacceptance, id]);
 
       await client.query("COMMIT");
-      res.json({ message: "Version published", versionId, requiresReacceptance });
+
+      // Trigger auto-translation for both metadata and published version (non-blocking if slow)
+      const publishedDocMeta = docMetaRes.rows[0];
+      const publishedVersionRow = ver.rows[0];
+      const translatePromise = (async () => {
+        if (publishedDocMeta) {
+          await translateLegalDocumentMeta(id, {
+            title: publishedDocMeta.title,
+            description: publishedDocMeta.description,
+          });
+        }
+        if (publishedVersionRow?.content?.trim() || publishedVersionRow?.changelog?.trim()) {
+          await translateLegalVersion(versionId, id, {
+            content: publishedVersionRow.content,
+            changelog: publishedVersionRow.changelog,
+          });
+        }
+      })().catch((e) => console.warn("[legal] auto-translate publish:", e.message));
+
+      // Wait briefly (up to 4s) so translations are ready immediately for fast docs
+      await Promise.race([
+        translatePromise,
+        new Promise((resolve) => setTimeout(resolve, 4000)),
+      ]);
+
+      res.json({ message: "Version published", versionId, requiresReacceptance, translationTriggered: true });
     } catch (err: any) {
       await client.query("ROLLBACK");
       console.error("[legal] publish version:", err.message);
@@ -395,6 +481,177 @@ export function registerAdminLegalRoutes(app: Express): void {
     } catch (err: any) {
       console.error("[legal] pending reacceptances:", err.message);
       res.status(500).json({ error: "Failed to fetch pending re-acceptances" });
+    }
+  });
+
+  // ── GET /api/admin/legal/documents/:id/translations ─────────────────────────
+  app.get("/api/admin/legal/documents/:id/translations", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
+    try {
+      await ensureLegalTranslationSchema();
+      const { id } = req.params;
+      const versionIdParam = typeof req.query.versionId === "string" ? req.query.versionId : null;
+
+      const docRes = await pool.query(`SELECT id, title, description, current_version_id FROM legal_documents WHERE id = $1`, [id]);
+      if (!docRes.rows.length) return res.status(404).json({ error: "Document not found" });
+
+      const targetVersionId = versionIdParam || docRes.rows[0].current_version_id;
+      const docTransRes = await pool.query(
+        `SELECT lang, title, description, is_auto, provider, updated_at
+           FROM legal_document_translations
+          WHERE document_id = $1
+       ORDER BY lang`,
+        [id]
+      );
+      const verTransRes = targetVersionId
+        ? await pool.query(
+            `SELECT lang, content, changelog, is_auto, provider, updated_at
+               FROM legal_document_version_translations
+              WHERE version_id = $1
+           ORDER BY lang`,
+            [targetVersionId]
+          )
+        : { rows: [] as any[] };
+
+      const translations = LEGAL_LANGS.map((lang) => {
+        const dt = docTransRes.rows.find((r) => r.lang === lang);
+        const vt = verTransRes.rows.find((r) => r.lang === lang);
+        return {
+          lang,
+          title: dt?.title ?? null,
+          description: dt?.description ?? null,
+          content: vt?.content ?? null,
+          changelog: vt?.changelog ?? null,
+          isAuto: Boolean(dt?.is_auto ?? vt?.is_auto ?? false),
+          provider: vt?.provider || dt?.provider || null,
+          updatedAt: vt?.updated_at || dt?.updated_at || null,
+        };
+      });
+
+      res.json({
+        documentId: id,
+        versionId: targetVersionId,
+        translations,
+      });
+    } catch (err: any) {
+      console.error("[legal] get translations:", err.message);
+      res.status(500).json({ error: "Failed to fetch translations" });
+    }
+  });
+
+  // ── PUT /api/admin/legal/documents/:id/translations/:lang ───────────────────
+  const saveTranslationSchema = z.object({
+    versionId: z.string().nullable().optional(),
+    title: z.string().min(1).max(300).optional(),
+    description: z.string().nullable().optional(),
+    content: z.string().optional(),
+    changelog: z.string().nullable().optional(),
+  });
+
+  app.put("/api/admin/legal/documents/:id/translations/:lang", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
+    try {
+      await ensureLegalTranslationSchema();
+      const { id } = req.params;
+      const lang = normalizeLegalLang(req.params.lang);
+      const data = saveTranslationSchema.parse(req.body);
+
+      const docRes = await pool.query(`SELECT id, title, description, current_version_id FROM legal_documents WHERE id = $1`, [id]);
+      if (!docRes.rows.length) return res.status(404).json({ error: "Document not found" });
+
+      if (data.title !== undefined || data.description !== undefined) {
+        await pool.query(
+          `INSERT INTO legal_document_translations (document_id, lang, title, description, is_auto, provider, updated_at)
+           VALUES ($1, $2, $3, $4, FALSE, 'manual', NOW())
+           ON CONFLICT (document_id, lang) DO UPDATE
+             SET title = EXCLUDED.title,
+                 description = EXCLUDED.description,
+                 is_auto = FALSE,
+                 provider = 'manual',
+                 updated_at = NOW()`,
+          [id, lang, data.title ?? docRes.rows[0].title, data.description ?? docRes.rows[0].description ?? null]
+        );
+      }
+
+      const targetVersionId = data.versionId || docRes.rows[0].current_version_id;
+      if (targetVersionId && (data.content !== undefined || data.changelog !== undefined)) {
+        await pool.query(
+          `INSERT INTO legal_document_version_translations (version_id, document_id, lang, content, changelog, is_auto, provider, updated_at)
+           VALUES ($1, $2, $3, $4, $5, FALSE, 'manual', NOW())
+           ON CONFLICT (version_id, lang) DO UPDATE
+             SET content = EXCLUDED.content,
+                 changelog = EXCLUDED.changelog,
+                 is_auto = FALSE,
+                 provider = 'manual',
+                 updated_at = NOW()`,
+          [targetVersionId, id, lang, data.content ?? "", data.changelog ?? null]
+        );
+      }
+
+      res.json({ message: "Translation saved", documentId: id, versionId: targetVersionId, lang });
+    } catch (err: any) {
+      if (err.name === "ZodError") return res.status(400).json({ error: "Validation failed", details: err.errors });
+      console.error("[legal] save translation:", err.message);
+      res.status(500).json({ error: "Failed to save translation" });
+    }
+  });
+
+  // ── POST /api/admin/legal/documents/:id/translations/retranslate ────────────
+  app.post("/api/admin/legal/documents/:id/translations/retranslate", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
+    try {
+      await ensureLegalTranslationSchema();
+      const { id } = req.params;
+      const overwriteManual = Boolean(req.body?.overwriteManual);
+      const requestedVersionId = typeof req.body?.versionId === "string" ? req.body.versionId : null;
+
+      const docRes = await pool.query(`SELECT id, title, description, current_version_id FROM legal_documents WHERE id = $1`, [id]);
+      if (!docRes.rows.length) return res.status(404).json({ error: "Document not found" });
+      const doc = docRes.rows[0];
+
+      const docStatus = await translateLegalDocumentMeta(
+        doc.id,
+        { title: doc.title, description: doc.description },
+        { force: true, overwriteManual }
+      );
+
+      let versionStatus: Record<string, string> = {};
+      const targetVersionId = requestedVersionId || doc.current_version_id;
+      if (targetVersionId) {
+        const vRes = await pool.query(
+          `SELECT id, content, changelog FROM legal_document_versions WHERE id = $1 AND document_id = $2`,
+          [targetVersionId, id]
+        );
+        if (vRes.rows.length) {
+          versionStatus = await translateLegalVersion(
+            vRes.rows[0].id,
+            id,
+            { content: vRes.rows[0].content, changelog: vRes.rows[0].changelog },
+            { force: true, overwriteManual }
+          );
+        }
+      } else {
+        // Fallback to latest draft version if no version published yet
+        const latestVer = await pool.query(
+          `SELECT id, content, changelog FROM legal_document_versions WHERE document_id = $1 ORDER BY created_at DESC LIMIT 1`,
+          [id]
+        );
+        if (latestVer.rows.length) {
+          versionStatus = await translateLegalVersion(
+            latestVer.rows[0].id,
+            id,
+            { content: latestVer.rows[0].content, changelog: latestVer.rows[0].changelog },
+            { force: true, overwriteManual }
+          );
+        }
+      }
+
+      res.json({
+        message: "Auto-translation completed",
+        documentId: id,
+        docStatus,
+        versionStatus,
+      });
+    } catch (err: any) {
+      console.error("[legal] retranslate:", err.message);
+      res.status(500).json({ error: "Failed to translate document" });
     }
   });
 }

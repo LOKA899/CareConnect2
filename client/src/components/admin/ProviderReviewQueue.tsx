@@ -19,6 +19,8 @@ import {
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { reportDocumentTypeLabel, reportStatusLabel } from "@/lib/report-localization";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizePersonName } from "@shared/display-localization";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface KycDoc {
@@ -387,7 +389,7 @@ interface DetailPanelProps {
   onClose: () => void;
 }
 function DetailPanel({ entry, onClose }: DetailPanelProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { toast } = useToast();
   const [rejectReason, setRejectReason] = useState("");
   const [showReject, setShowReject] = useState(false);
@@ -438,10 +440,10 @@ function DetailPanel({ entry, onClose }: DetailPanelProps) {
         <div className="flex items-center gap-3">
           <AvatarSM src={entry.avatar_url ?? undefined} name={`${entry.first_name} ${entry.last_name}`} />
           <div>
-            <p className="font-semibold">{entry.first_name} {entry.last_name}</p>
+            <p className="font-semibold">{localizePersonName(`${entry.first_name} ${entry.last_name}`, i18n.language)}</p>
             <p className="text-xs text-muted-foreground">{entry.email}</p>
             {(entry.professional_title || entry.specialization) && (
-              <p className="text-xs text-muted-foreground">{entry.professional_title ?? entry.specialization}</p>
+              <p className="text-xs text-muted-foreground">{localizeMedicalTerm(entry.professional_title ?? entry.specialization ?? "", t, i18n.language)}</p>
             )}
           </div>
         </div>

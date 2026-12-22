@@ -6,6 +6,12 @@ import { Express, Request, Response } from "express";
 import { pool } from "../db";
 import { authenticateToken } from "../middleware/auth";
 import { z } from "zod";
+import {
+  ensureLegalTranslationSchema,
+  normalizeLegalLang,
+  scheduleMissingPublishedTranslation,
+  type LegalLang,
+} from "../services/legal-translation.service";
 
 const acceptSchema = z.object({
   documentId: z.string().min(1),
@@ -14,20 +20,38 @@ const acceptSchema = z.object({
   metadata:   z.record(z.unknown()).optional(),
 });
 
+function resolveReqLang(req: Request): LegalLang {
+  if (typeof req.query.lang === "string" && req.query.lang.trim()) {
+    return normalizeLegalLang(req.query.lang);
+  }
+  const acceptLang = req.headers["accept-language"];
+  if (typeof acceptLang === "string" && acceptLang.trim()) {
+    return normalizeLegalLang(acceptLang);
+  }
+  return "en";
+}
+
 export function registerLegalPublicRoutes(app: Express): void {
 
   // ── GET /api/legal/documents ─────────────────────────────────────────────
   // Returns all published documents applicable to the current user's role
-  // (or all published if unauthenticated — e.g. registration flow)
+  // (or all published if unauthenticated — e.g. registration flow), localized
+  // to ?lang=en|hu|fa (or Accept-Language header).
   app.get("/api/legal/documents", async (req: Request, res: Response) => {
     try {
+      await ensureLegalTranslationSchema();
+      const lang = resolveReqLang(req);
       const user = (req as any).user;
-      const role = user?.role ?? null;
-      const slug = req.query.slug as string | undefined;
+      const rawRole = typeof req.query.role === "string" ? req.query.role.trim().toLowerCase() : "";
+      const queryRole = rawRole === "patient" || rawRole === "provider" ? rawRole : null;
+      const role = user?.role ?? queryRole;
+      const slug = typeof req.query.slug === "string" ? req.query.slug.trim() : undefined;
+      const rawCountry = typeof req.query.countryCode === "string" ? req.query.countryCode.trim().toUpperCase() : "";
+      const countryCode = /^[A-Z]{2}$/.test(rawCountry) ? rawCountry : null;
 
-      const params: any[] = [];
+      const params: any[] = [lang];
       const clauses: string[] = ["d.status = 'published'"];
-      let p = 1;
+      let p = 2;
 
       if (role) {
         clauses.push(`(d.target_roles = '{}' OR $${p} = ANY(d.target_roles))`);
@@ -39,21 +63,61 @@ export function registerLegalPublicRoutes(app: Express): void {
         params.push(slug);
       }
 
+      let countryOrderSql = "";
+      if (countryCode) {
+        clauses.push(`(d.country_code IS NULL OR d.country_code = '' OR UPPER(d.country_code) = $${p})`);
+        countryOrderSql = `CASE WHEN UPPER(d.country_code) = $${p} THEN 0 ELSE 1 END, `;
+        params.push(countryCode); p++;
+      }
+
       const where = "WHERE " + clauses.join(" AND ");
 
       const { rows } = await pool.query(`
-        SELECT d.id, d.slug, d.title, d.description, d.doc_type,
-               d.target_roles, d.is_required, d.requires_reacceptance,
+        SELECT d.id, d.slug,
+               COALESCE(NULLIF(dt.title, ''), d.title) AS title,
+               COALESCE(NULLIF(dt.description, ''), d.description) AS description,
+               d.title AS original_title,
+               d.description AS original_description,
+               d.doc_type,
+               d.target_roles, d.country_code, d.is_required, d.requires_reacceptance,
                d.status, d.current_version_id,
-               v.version AS current_version, v.content AS current_content,
-               v.effective_date, v.published_at
+               v.version AS current_version,
+               COALESCE(NULLIF(vt.content, ''), v.content) AS current_content,
+               v.content AS original_content,
+               v.effective_date, v.published_at,
+               (dt.id IS NOT NULL AND (v.id IS NULL OR vt.id IS NOT NULL)) AS has_translation
           FROM legal_documents d
      LEFT JOIN legal_document_versions v ON v.id = d.current_version_id
+     LEFT JOIN legal_document_translations dt ON dt.document_id = d.id AND dt.lang = $1
+     LEFT JOIN legal_document_version_translations vt ON vt.version_id = d.current_version_id AND vt.lang = $1
           ${where}
-      ORDER BY d.doc_type, d.title
+      ORDER BY ${countryOrderSql}d.doc_type, d.title
       `, params);
 
-      res.json(rows);
+      // Schedule background auto-translation for any already-published docs missing `lang`
+      const cleaned = rows.map((row: any) => {
+        const translationMissing = !row.has_translation;
+        if (translationMissing && lang !== "en") {
+          scheduleMissingPublishedTranslation(
+            {
+              id: row.id,
+              title: row.original_title,
+              description: row.original_description,
+              current_version_id: row.current_version_id,
+              current_content: row.original_content,
+            },
+            lang
+          );
+        }
+        const { original_title, original_description, original_content, ...pub } = row;
+        return {
+          ...pub,
+          lang,
+          translation_pending: translationMissing && lang !== "en",
+        };
+      });
+
+      res.json(cleaned);
     } catch (err: any) {
       console.error("[legal-public] list:", err.message);
       res.status(500).json({ error: "Failed to fetch legal documents" });
@@ -63,20 +127,46 @@ export function registerLegalPublicRoutes(app: Express): void {
   // ── GET /api/legal/documents/:slugOrId ───────────────────────────────────
   app.get("/api/legal/documents/:slugOrId", async (req: Request, res: Response) => {
     try {
+      await ensureLegalTranslationSchema();
+      const lang = resolveReqLang(req);
       const { slugOrId } = req.params;
       const { rows } = await pool.query(`
         SELECT d.*,
-               v.version AS current_version, v.content AS current_content,
-               v.effective_date, v.published_at, v.changelog
+               COALESCE(NULLIF(dt.title, ''), d.title) AS title,
+               COALESCE(NULLIF(dt.description, ''), d.description) AS description,
+               d.title AS original_title,
+               d.description AS original_description,
+               v.version AS current_version,
+               COALESCE(NULLIF(vt.content, ''), v.content) AS current_content,
+               v.content AS original_content,
+               v.effective_date, v.published_at,
+               COALESCE(NULLIF(vt.changelog, ''), v.changelog) AS changelog,
+               (dt.id IS NOT NULL AND (v.id IS NULL OR vt.id IS NOT NULL)) AS has_translation
           FROM legal_documents d
      LEFT JOIN legal_document_versions v ON v.id = d.current_version_id
+     LEFT JOIN legal_document_translations dt ON dt.document_id = d.id AND dt.lang = $2
+     LEFT JOIN legal_document_version_translations vt ON vt.version_id = d.current_version_id AND vt.lang = $2
          WHERE d.status = 'published'
            AND (d.id = $1 OR d.slug = $1)
          LIMIT 1
-      `, [slugOrId]);
+      `, [slugOrId, lang]);
 
       if (!rows.length) return res.status(404).json({ error: "Document not found or not published" });
-      res.json(rows[0]);
+      const row: any = rows[0];
+      if (!row.has_translation && lang !== "en") {
+        scheduleMissingPublishedTranslation(
+          {
+            id: row.id,
+            title: row.original_title,
+            description: row.original_description,
+            current_version_id: row.current_version_id,
+            current_content: row.original_content,
+          },
+          lang
+        );
+      }
+      const { original_title, original_description, original_content, ...pub } = row;
+      res.json({ ...pub, lang, translation_pending: !row.has_translation && lang !== "en" });
     } catch (err: any) {
       res.status(500).json({ error: "Failed to fetch document" });
     }
@@ -106,15 +196,13 @@ export function registerLegalPublicRoutes(app: Express): void {
       if (!ver.rows.length) return res.status(404).json({ error: "Version not found" });
       if (ver.rows[0].status !== "published") return res.status(400).json({ error: "Version is not the current published version" });
 
-      // Upsert — idempotent: if already accepted, update source/ip
-      const { rows } = await pool.query(`
+      // Immutable audit trail: if this exact document version was already accepted,
+      // preserve the original accepted_at/IP/source instead of overwriting it.
+      const inserted = await pool.query(`
         INSERT INTO legal_acceptances
           (user_id, document_id, version_id, role_snapshot, ip_address, user_agent, source, metadata)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT (user_id, version_id) DO UPDATE
-          SET source     = EXCLUDED.source,
-              ip_address = EXCLUDED.ip_address,
-              metadata   = EXCLUDED.metadata
+        ON CONFLICT (user_id, version_id) DO NOTHING
         RETURNING id, accepted_at
       `, [
         user.id, data.documentId, data.versionId,
@@ -122,7 +210,25 @@ export function registerLegalPublicRoutes(app: Express): void {
         data.source, data.metadata ? JSON.stringify(data.metadata) : null,
       ]);
 
-      res.status(201).json({ message: "Acceptance recorded", id: rows[0].id, acceptedAt: rows[0].accepted_at });
+      if (!inserted.rows.length) {
+        const existing = await pool.query(
+          `SELECT id, accepted_at FROM legal_acceptances WHERE user_id = $1 AND version_id = $2 LIMIT 1`,
+          [user.id, data.versionId]
+        );
+        return res.status(200).json({
+          message: "Already accepted",
+          id: existing.rows[0]?.id ?? null,
+          acceptedAt: existing.rows[0]?.accepted_at ?? null,
+          alreadyAccepted: true,
+        });
+      }
+
+      res.status(201).json({
+        message: "Acceptance recorded",
+        id: inserted.rows[0].id,
+        acceptedAt: inserted.rows[0].accepted_at,
+        alreadyAccepted: false,
+      });
     } catch (err: any) {
       if (err.name === "ZodError") return res.status(400).json({ error: "Validation failed", details: err.errors });
       console.error("[legal-public] accept:", err.message);
@@ -134,16 +240,24 @@ export function registerLegalPublicRoutes(app: Express): void {
   // Returns published required documents the current user hasn't accepted yet
   app.get("/api/legal/pending", authenticateToken, async (req: Request, res: Response) => {
     try {
+      await ensureLegalTranslationSchema();
+      const lang = resolveReqLang(req);
       const user = (req as any).user;
 
       const { rows } = await pool.query(`
-        SELECT d.id, d.slug, d.title, d.description, d.doc_type,
+        SELECT d.id, d.slug,
+               COALESCE(NULLIF(dt.title, ''), d.title) AS title,
+               COALESCE(NULLIF(dt.description, ''), d.description) AS description,
+               d.doc_type,
                d.is_required, d.requires_reacceptance,
                d.current_version_id,
-               v.version AS current_version, v.content AS current_content,
+               v.version AS current_version,
+               COALESCE(NULLIF(vt.content, ''), v.content) AS current_content,
                v.effective_date
           FROM legal_documents d
           JOIN legal_document_versions v ON v.id = d.current_version_id
+     LEFT JOIN legal_document_translations dt ON dt.document_id = d.id AND dt.lang = $3
+     LEFT JOIN legal_document_version_translations vt ON vt.version_id = d.current_version_id AND vt.lang = $3
          WHERE d.status = 'published'
            AND d.is_required = TRUE
            AND (d.target_roles = '{}' OR $1 = ANY(d.target_roles))
@@ -154,7 +268,7 @@ export function registerLegalPublicRoutes(app: Express): void {
                 AND la.user_id     = $2
            )
       ORDER BY d.doc_type
-      `, [user.role, user.id]);
+      `, [user.role, user.id, lang]);
 
       res.json(rows);
     } catch (err: any) {
@@ -164,21 +278,25 @@ export function registerLegalPublicRoutes(app: Express): void {
   });
 
   // ── GET /api/legal/my-acceptances ────────────────────────────────────────
-  // Current user's full acceptance history
+  // Current user's full acceptance history (with localized document titles)
   app.get("/api/legal/my-acceptances", authenticateToken, async (req: Request, res: Response) => {
     try {
+      await ensureLegalTranslationSchema();
+      const lang = resolveReqLang(req);
       const user = (req as any).user;
 
       const { rows } = await pool.query(`
         SELECT la.id, la.document_id, la.version_id, la.source, la.accepted_at,
-               d.title AS document_title, d.slug AS document_slug, d.doc_type,
+               COALESCE(NULLIF(dt.title, ''), d.title) AS document_title,
+               d.slug AS document_slug, d.doc_type,
                v.version AS version_number
           FROM legal_acceptances la
           JOIN legal_documents d      ON d.id = la.document_id
           JOIN legal_document_versions v ON v.id = la.version_id
+     LEFT JOIN legal_document_translations dt ON dt.document_id = d.id AND dt.lang = $2
          WHERE la.user_id = $1
       ORDER BY la.accepted_at DESC
-      `, [user.id]);
+      `, [user.id, lang]);
 
       res.json(rows);
     } catch (err: any) {

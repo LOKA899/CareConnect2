@@ -1631,7 +1631,16 @@
       "role_provider": "Provider",
       "rows_will_be_affected_count": "{{count}} rows will be affected.",
       "rows_removed_in_count": "{{count}} rows removed in {{time}}ms.",
-      "alerts_generated_count": "{{count}} alerts generated"
+      "alerts_generated_count": "{{count}} alerts generated",
+      "translations": "Translations (EN / HU / FA)",
+      "translations_desc": "Automatically generated when documents or versions are saved and published. Manual edits are preserved.",
+      "auto_translate_all": "Auto-translate all",
+      "translating": "Translating…",
+      "translations_updated": "Translations updated",
+      "translations_updated_desc": "Auto-translation finished for EN, HU, and FA.",
+      "translation_saved": "Translation saved",
+      "save_translation": "Save translation",
+      "no_translation_yet": "Click Auto-translate all or enter text manually."
     },
     "environment": "Environment",
     "sandbox": "Sandbox",
@@ -4349,7 +4358,15 @@
     "signoff_code_help": "Ask the patient for their 4-digit sign-off code and enter it below to formally close this session. This creates an immutable completion record.",
     "signoff_code_required": "Please enter the full 4-digit code.",
     "expand_sidebar": "Expand navigation",
-    "collapse_sidebar": "Collapse navigation"
+    "collapse_sidebar": "Collapse navigation",
+    "untitled_proposal": "Untitled proposal",
+    "csv_id": "ID",
+    "csv_start_time": "Start Time",
+    "csv_end_time": "End Time",
+    "csv_gross_earnings": "Provider Gross Earnings",
+    "csv_commission": "Provider Commission",
+    "csv_net_earnings": "Provider Net Earnings",
+    "payment_method": "Payment Method"
   },
   "patient_dashboard": {
     "visit_type": "Visit type",
@@ -5678,7 +5695,16 @@
       "other": "Other",
       "unspecified": "Prefer not to say"
     },
-    "age_years": "{{count}} yrs"
+    "age_years": "{{count}} yrs",
+    "rel_spouse": "Spouse",
+    "rel_child": "Child",
+    "rel_parent": "Parent",
+    "rel_sibling": "Sibling",
+    "rel_partner": "Partner",
+    "rel_grandparent": "Grandparent",
+    "rel_grandchild": "Grandchild",
+    "rel_relative": "Relative",
+    "rel_other": "Other"
   },
   "medications": {
     "title": "My medications",
@@ -8160,7 +8186,8 @@
     "confirm_delete_category": "Delete category \"{{name}}\"? This cannot be undone.",
     "service_updated": "Service updated",
     "service_added": "Service added",
-    "save_failed": "Save failed"
+    "save_failed": "Save failed",
+    "enter_hex_color": "Enter hex color (e.g. #ff5500)"
   },
   "post_appt": {
     "feedback_hint": "Your feedback helps others choose the right care"
@@ -8242,5 +8269,64 @@
     "dental": "Dental",
     "alternative_medicine": "Alternative Medicine",
     "nursing": "Nursing"
+  },
+  "legal_modal": {
+    "version_label": "Version {{version}}",
+    "effective_date": "Effective {{date}}",
+    "accepted_badge": "Accepted",
+    "loading_document": "Loading document...",
+    "not_published_notice": "The full published version of this document is currently being finalized in Legal & Compliance. Below is the current summary governing your consent.",
+    "standalone_declaration_note": "This confirmation applies directly to the accuracy and truthfulness of the information you provide during registration.",
+    "open_full_page": "Open full page",
+    "close": "Close",
+    "accept_and_close": "I Have Read & Accept",
+    "fallback_treatment_title": "Member Agreement & Medical Treatment Consent",
+    "fallback_treatment_body": "I consent to receive medical care and treatment from licensed healthcare professionals affiliated with Golden Life Health Care. This may include medical examinations, diagnostic procedures, consultations, and treatments deemed necessary based on professional medical judgment. I understand that the nature and purpose of treatments will be explained, no guarantees are made, and I have the right to withdraw consent.",
+    "fallback_privacy_title": "Privacy Policy",
+    "fallback_privacy_body": "I acknowledge and agree that Golden Life Health Care may collect, store, process, and use my personal and medical information for healthcare delivery, administrative purposes, and legal compliance. My data will be handled securely and confidentially, and not shared without consent except as required by law.",
+    "fallback_telemedicine_title": "Telehealth Consent",
+    "fallback_telemedicine_body": "I consent to participate in telemedicine services, including virtual consultations. I understand telemedicine involves digital technologies, has limitations, and does not replace in-person care when physical examination is required.",
+    "fallback_terms_title": "Platform Terms of Service",
+    "fallback_terms_body": "I confirm that I have read, understood, and agree to comply with the Terms & Conditions of Golden Life Health Care. I am responsible for providing accurate information.",
+    "fallback_declaration_title": "Member Declaration",
+    "fallback_declaration_body": "By submitting this registration, I confirm that all information provided is accurate and complete to the best of my knowledge, I am authorized to give consent, and my consent is given voluntarily."
+  },
+  "consent_center": {
+    "page_title": "Member Consent & Legal Agreements",
+    "page_subtitle": "Review the latest policies and consents linked to your account. Accepted documents remain locked until a new version is published.",
+    "progress_summary": "{{accepted}} of {{total}} up to date",
+    "pending_count": "{{count}} action needed",
+    "all_up_to_date_title": "All consents are up to date",
+    "all_up_to_date_desc": "You have accepted the current version of every required document. You will only be asked to accept again if a document is updated.",
+    "action_required_banner": "{{count}} document(s) require your review and acceptance.",
+    "select_all_pending": "Select all pending",
+    "status_accepted_ver": "Accepted v{{version}}",
+    "status_update_required": "Update Required",
+    "status_pending": "Pending",
+    "read_document": "Read document",
+    "accepted_on": "Accepted on {{date}}",
+    "previous_version_note": "Previously accepted v{{prev}} — new version v{{next}} available",
+    "additional_doc_summary": "Required policy published in Legal & Compliance.",
+    "submit_button": "Submit Consent",
+    "submit_selected_button": "Accept Selected ({{count}})",
+    "submitting": "Saving acceptance…",
+    "all_accepted_button": "All Consents Accepted",
+    "select_required_title": "No documents selected",
+    "select_required_desc": "Please review and check at least one pending document before submitting.",
+    "toast_saved_count": "Your acceptance for {{count}} document(s) has been recorded.",
+    "history_title": "Consent History",
+    "history_desc": "Your latest accepted version for each policy and consent.",
+    "history_consolidated_desc": "Showing one record per document version ({{count}} redundant legacy duplicate(s) consolidated).",
+    "download_summary": "Download Summary",
+    "download_record": "Download record",
+    "show_older_versions": "Show earlier versions ({{count}})",
+    "hide_older_versions": "Hide earlier versions",
+    "dl_document": "Document",
+    "dl_version": "Version",
+    "dl_status": "Status",
+    "dl_accepted_at": "Accepted At",
+    "dl_ip": "IP Address",
+    "dl_member": "Member",
+    "dl_exported_at": "Exported At"
   }
 }

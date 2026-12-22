@@ -21,6 +21,7 @@ import { useAuth } from "@/lib/auth";
 import { isAdminRole } from "@/lib/roles";
 import { useTranslation } from "react-i18next";
 import { reportStatusLabel } from "@/lib/report-localization";
+import { localizePersonName, localizeDisplayName } from "@shared/display-localization";
 import { ClockAlert, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 
 interface StaleBookingItem {
@@ -58,7 +59,7 @@ function fmtDt(iso: string | null): string {
 }
 
 export default function AdminStaleBookings() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { user, isLoading: authLoading } = useAuth();
   const [days, setDays] = useState<string>("7");
 
@@ -234,13 +235,13 @@ export default function AdminStaleBookings() {
                           {item.date} · {item.startTime}
                         </td>
                         <td className="py-2 pr-3" data-testid={`text-patient-${item.id}`}>
-                          <div>{item.patientName}</div>
+                          <div>{localizePersonName(item.patientName, i18n.language)}</div>
                           {item.patientEmail && (
                             <div className="text-xs text-muted-foreground">{item.patientEmail}</div>
                           )}
                         </td>
                         <td className="py-2 pr-3" data-testid={`text-provider-${item.id}`}>
-                          {item.providerName}
+                          {localizeDisplayName(item.providerName, i18n.language)}
                         </td>
                         <td className="py-2 pr-3">
                           <Badge

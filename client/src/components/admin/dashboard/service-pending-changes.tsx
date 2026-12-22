@@ -2,6 +2,8 @@ import { formatInCurrency } from "@/lib/currency";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { reportLocationModeLabel } from "@/lib/report-localization";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizeDisplayName } from "@shared/display-localization";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -114,7 +116,7 @@ const DEFAULT_APPROVE = { duration: "30", finalPrice: "", bufferBefore: "0", buf
 
 export function ServicePendingChangesPanel() {
   const { toast } = useToast();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const c = (key: string, fallback: string, options?: Record<string, unknown>) =>
     String(t(`admin.config.${key}`, { defaultValue: fallback, ...options }));
 
@@ -409,7 +411,7 @@ export function ServicePendingChangesPanel() {
                             : <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
                           }
                           <span className="font-semibold text-sm" data-testid={`text-request-name-${item.id}`}>
-                            {item.name}
+                            {localizeMedicalTerm(item.name, t, i18n.language)}
                           </span>
                            {typeBadge(item.typeBadge, c)}
                            {statusBadge(item.status, c)}
@@ -419,7 +421,7 @@ export function ServicePendingChangesPanel() {
                           <span>
                              {c("provider", "Provider")}:{" "}
                             <span className="font-medium text-foreground" data-testid={`text-provider-name-${item.id}`}>
-                              {item.providerName}
+                              {localizeDisplayName(item.providerName, i18n.language)}
                             </span>
                           </span>
                           {item.providerId && item.providerId !== "—" && (
@@ -434,7 +436,7 @@ export function ServicePendingChangesPanel() {
                             <><span>·</span><span>{item.providerEmail}</span></>
                           )}
                           {item.providerCategory && (
-                            <><span>·</span><span className="text-foreground/70">{item.providerCategory}</span></>
+                            <><span>·</span><span className="text-foreground/70">{localizeMedicalTerm(item.providerCategory, t, i18n.language)}</span></>
                           )}
                         </div>
                       </div>

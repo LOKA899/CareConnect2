@@ -3,6 +3,7 @@ import { reportStatusLabel } from "@/lib/report-localization";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
 import {
   Loader2, TrendingUp, BarChart2, BarChart3, DollarSign, Users, Star,
   Calendar, Clock, Activity, Briefcase, CreditCard, Download, Globe,
@@ -568,7 +569,7 @@ function ReviewsTab({ analytics }: { analytics?: AnalyticsData }) {
 }
 
 function FinancialsTab({ fmtMoney, enabled }: { fmtMoney: (v: number) => string; enabled: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data, isLoading } = useQuery<EarningsData>({
     queryKey: QK.providerEarnings(),
     enabled,
@@ -607,7 +608,7 @@ function FinancialsTab({ fmtMoney, enabled }: { fmtMoney: (v: number) => string;
                   {data.earnings.slice(0, 15).map((e: any, i: number) => (
                     <tr key={i} className="border-b last:border-0">
                       <td className="py-2 text-muted-foreground text-xs">{e.date ? formatDate(e.date) : "—"}</td>
-                      <td className="py-2 truncate max-w-[150px]">{e.serviceName ?? "—"}</td>
+                      <td className="py-2 truncate max-w-[150px]">{e.serviceName ? localizeMedicalTerm(e.serviceName, t, i18n.language) : "—"}</td>
                       <td className="text-end py-2 font-medium text-emerald-600">{fmtMoney(Number(e.providerNetEarningsUsd ?? 0))}</td>
                       <td className="text-end py-2">
                         <Badge variant={["paid", "completed"].includes(e.paymentStatus) ? "default" : "secondary"} className="text-xs capitalize">

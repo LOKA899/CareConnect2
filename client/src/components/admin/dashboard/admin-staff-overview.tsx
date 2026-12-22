@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { localizeDisplayName, localizePersonName } from "@shared/display-localization";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +10,8 @@ import { AvatarMD } from "@/components/ui/provider-image";
 import { Search, Loader2 } from "lucide-react";
 
 export function AdminStaffOverview() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   const [search, setSearch] = useState("");
   const [providerFilter, setProviderFilter] = useState<string>("all");
 
@@ -61,7 +63,7 @@ export function AdminStaffOverview() {
             </SelectItem>
             {providers.map((p: any) => (
               <SelectItem key={p.id} value={p.id}>
-                {p.businessName || p.user?.name}
+                {localizeDisplayName(p.businessName || p.user?.name || "", activeLng)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -89,9 +91,9 @@ export function AdminStaffOverview() {
               <CardContent className="p-4 flex items-center gap-3">
                 <AvatarMD src={p.avatarUrl} name={p.fullName} />
                 <div className="flex-1 min-w-0">
-                  <p className="font-semibold truncate">{p.fullName}</p>
+                  <p className="font-semibold truncate">{localizePersonName(p.fullName || "", activeLng)}</p>
                   <p className="text-xs text-muted-foreground truncate">
-                    {p.role || t("admin.staff", "Staff")} · {p.providerName}
+                    {p.role || t("admin.staff", "Staff")} · {localizeDisplayName(p.providerName || "", activeLng)}
                   </p>
                   {p.email && (
                     <p className="text-xs text-muted-foreground truncate">

@@ -1345,19 +1345,19 @@ export function ProviderProfileTab({
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                        <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-0.5">{t("provider_dashboard.category_label", "Category")}</p>
-                       <p className="text-sm font-medium">{provider?.providerCategory || <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
+                       <p className="text-sm font-medium">{provider?.providerCategory ? localizeMedicalTerm(provider.providerCategory, t, i18n.language) : <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
                     </div>
                     <div>
                        <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-0.5">{t("provider_dashboard.subcategory", "Sub-Category")}</p>
-                       <p className="text-sm font-medium">{provider?.providerSubcategory || <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
+                       <p className="text-sm font-medium">{provider?.providerSubcategory ? localizeMedicalTerm(provider.providerSubcategory, t, i18n.language) : <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
                     </div>
                     <div>
                        <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-0.5">{t("provider_dashboard.specialization", "Specialization")}</p>
-                       <p className="text-sm font-medium">{provider?.specialization || <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
+                       <p className="text-sm font-medium">{provider?.specialization ? localizeMedicalTerm(provider.specialization, t, i18n.language) : <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
                     </div>
                     <div>
                        <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-0.5">{t("provider_dashboard.display_title", "Display Title")}</p>
-                       <p className="text-sm font-medium">{provider?.displayTitle || <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
+                       <p className="text-sm font-medium">{provider?.displayTitle ? localizeMedicalTerm(provider.displayTitle, t, i18n.language) : <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
                     </div>
                   </div>
                 )}

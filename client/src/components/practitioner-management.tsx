@@ -2,6 +2,7 @@ import { formatDate } from "@/lib/datetime";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useCurrency } from "@/lib/currency";
@@ -374,7 +375,7 @@ function AssignmentRow({
   onToggle: (id: string, isActive: boolean) => void;
   onFeeChange: (id: string, fee: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { format: fmtMoney } = useCurrency();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(assignment.fee);
@@ -384,7 +385,7 @@ function AssignmentRow({
       className="flex items-center gap-2 text-sm p-2 rounded-lg border bg-background"
       data-testid={`row-assignment-${assignment.id}`}
     >
-      <span className="flex-1 font-medium truncate">{assignment.service?.name ?? assignment.serviceId}</span>
+      <span className="flex-1 font-medium truncate">{assignment.service?.name ? localizeMedicalTerm(assignment.service.name, t, i18n.language) : assignment.serviceId}</span>
 
       {editing ? (
         <div className="flex items-center gap-1">

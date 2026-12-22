@@ -26,6 +26,7 @@ import {
   BookOpen, ChevronRight, Info, Circle,
 } from "lucide-react";
 import { SeedUatTool } from "./SeedUatTool";
+import { localizeClinicName } from "@shared/display-localization";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -633,7 +634,7 @@ function FullResetTab() {
 // ── Test Data Detection tab ────────────────────────────────────────────────────
 
 function TestDataTab() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data, isFetching, refetch } = useQuery<{ report: TestDataReport }>({
     queryKey: ["/api/admin/dev/env/test-data"],
     refetchOnWindowFocus: false,
@@ -735,7 +736,7 @@ function TestDataTab() {
                     {report.testProviders.map((p) => (
                       <TableRow key={p.id} data-testid={`row-testprovider-${p.id}`}>
                         <TableCell className="font-mono text-xs">{p.id.slice(0, 8)}…</TableCell>
-                        <TableCell className="text-sm">{p.clinicName ?? "—"}</TableCell>
+                        <TableCell className="text-sm">{p.clinicName ? localizeClinicName(p.clinicName, i18n.language) : "—"}</TableCell>
                         <TableCell><Badge variant="outline" className="text-xs capitalize">{p.status}</Badge></TableCell>
                       </TableRow>
                     ))}

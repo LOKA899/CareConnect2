@@ -15,6 +15,7 @@ import { useAdminCurrency } from "@/lib/currency";
 import { useTranslation } from "react-i18next";
 import { formatDate, formatMonthLabel } from "@/lib/datetime";
 import { reportAuditActionLabel, reportDocumentTypeLabel, reportStatusLabel } from "@/lib/report-localization";
+import { localizeDisplayName } from "@shared/display-localization";
 import {
   BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer,
@@ -63,7 +64,7 @@ function KpiCard({ label, value, sub, icon: Icon, color = "text-primary" }: {
 
 function AdminPatientsPanel() {
   const { format: fmt } = useAdminCurrency();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const r = (key: string, fallback: string, options?: Record<string, unknown>) =>
     String(t(`admin.report.${key}`, { defaultValue: fallback, ...options }));
   const { data, isLoading } = useQuery<any>({ queryKey: ["/api/admin/analytics/enhanced"] });
@@ -143,7 +144,7 @@ function AdminPatientsPanel() {
                 <div key={p.providerId || i} className="flex items-center justify-between text-sm py-1 border-b last:border-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-bold text-muted-foreground w-5">{i + 1}</span>
-                    <span className="font-medium truncate">{p.providerName}</span>
+                    <span className="font-medium truncate">{localizeDisplayName(p.providerName, i18n.language)}</span>
                   </div>
                   <div className="flex items-center gap-3 shrink-0 text-muted-foreground text-xs">
                     <span>{p.completedCount} {r("appointments_short", "appts")}</span>

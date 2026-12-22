@@ -631,7 +631,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                     type="button"
                     className="h-8 w-8 rounded-full border-2 border-dashed flex items-center justify-center text-muted-foreground hover:bg-accent"
                     onClick={() => {
-                      const c = window.prompt("Enter hex color (e.g. #ff5500)", color);
+                      const c = window.prompt(t("provider_forms.enter_hex_color", "Enter hex color (e.g. #ff5500)"), color);
                       if (c) setColor(c);
                     }}
                     data-testid="button-color-custom"

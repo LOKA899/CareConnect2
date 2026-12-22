@@ -24,6 +24,9 @@ import {
   users,
   providerDocuments,
 } from "@shared/schema";
+import { normalizeLang } from "../services/i18n";
+import { localizeSharedMedicalTerm } from "@shared/medical-catalog";
+import { localizePersonName } from "@shared/display-localization";
 import {
   authenticateToken,
   optionalAuth,
@@ -263,32 +266,81 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
         ORDER BY pe.created_at DESC
       `, [provider.id]);
 
-      const headers = [
-        "Date","Appointment #","Appointment Date","Time","Visit Type","Service",
-        "Member","Provider Gross Earnings","Provider Commission","Provider Net Earnings",
-         "Provider Settlement Deduction","Settlement Amount","Payment Method","Currency","Status","Paid On",
-        "Refund Status","Payment Status",
-      ];
+      const lang = normalizeLang(
+        (req.query.lang as string | undefined) ||
+          (req.headers["x-app-language"] as string | undefined) ||
+          (req.headers["accept-language"] as string | undefined) ||
+          (req.user as any)?.languagePreference ||
+          "en"
+      );
+
+      const headerMap: Record<"en" | "hu" | "fa", string[]> = {
+        en: [
+          "Date","Appointment #","Appointment Date","Time","Visit Type","Service",
+          "Member","Provider Gross Earnings","Provider Commission","Provider Net Earnings",
+          "Provider Settlement Deduction","Settlement Amount","Payment Method","Currency","Status","Paid On",
+          "Refund Status","Payment Status",
+        ],
+        hu: [
+          "Dátum","Időpont #","Időpont dátuma","Idő","Látogatás típusa","Szolgáltatás",
+          "Tag","Szolgáltató bruttó bevétele","Szolgáltatói jutalék","Szolgáltató nettó bevétele",
+          "Elszámolási levonás","Elszámolt összeg","Fizetési mód","Pénznem","Állapot","Kifizetve",
+          "Visszatérítés állapota","Fizetés állapota",
+        ],
+        fa: [
+          "تاریخ","شماره نوبت","تاریخ نوبت","ساعت","نوع ویزیت","خدمت",
+          "عضو","درآمد ناخالص ارائه‌دهنده","کمیسیون ارائه‌دهنده","درآمد خالص ارائه‌دهنده",
+          "کسر تسویه ارائه‌دهنده","مبلغ تسویه","روش پرداخت","واحد پول","وضعیت","تاریخ پرداخت",
+          "وضعیت بازپرداخت","وضعیت پرداخت",
+        ],
+      };
+
+      const statusLabels: Record<string, { hu: string; fa: string }> = {
+        pending: { hu: "Függőben", fa: "در انتظار" },
+        paid: { hu: "Kifizetve", fa: "پرداخت‌شده" },
+        completed: { hu: "Befejezve", fa: "تکمیل‌شده" },
+        approved: { hu: "Jóváhagyva", fa: "تأییدشده" },
+        rejected: { hu: "Elutasítva", fa: "ردشده" },
+        refunded: { hu: "Visszatérítve", fa: "بازپرداخت‌شده" },
+        partially_refunded: { hu: "Részben visszatérítve", fa: "بازپرداخت جزئی" },
+        failed: { hu: "Sikertelen", fa: "ناموفق" },
+        cancelled: { hu: "Lemondva", fa: "لغوشده" },
+        none: { hu: "Nincs", fa: "ندارد" },
+        processing: { hu: "Feldolgozás alatt", fa: "در حال پردازش" },
+      };
+      const visitTypeLabels: Record<string, { hu: string; fa: string }> = {
+        clinic: { hu: "Rendelői látogatás", fa: "ویزیت حضوری در کلینیک" },
+        home: { hu: "Házi látogatás", fa: "ویزیت در منزل" },
+        online: { hu: "Online konzultáció", fa: "مشاوره آنلاین" },
+        telemedicine: { hu: "Online konzultáció", fa: "مشاوره آنلاین" },
+      };
+      const locVal = (val: unknown, dict: Record<string, { hu: string; fa: string }>) => {
+        const s = String(val ?? "").trim();
+        if (!s || lang === "en") return s;
+        return dict[s.toLowerCase()]?.[lang] ?? s;
+      };
+
+      const headers = headerMap[lang] ?? headerMap.en;
 
       const rows = result.rows.map((r: any) => [
         r.created_at ? new Date(r.created_at).toISOString().slice(0,10) : "",
         r.appointment_number ?? "",
         r.appointment_date ?? "",
         r.start_time ?? "",
-        r.visit_type ?? "",
-        r.service_name ?? "",
-        r.patient_name?.trim() ?? "",
+        locVal(r.visit_type, visitTypeLabels),
+        r.service_name ? (localizeSharedMedicalTerm(r.service_name, lang) ?? r.service_name) : "",
+        r.patient_name?.trim() ? localizePersonName(r.patient_name.trim(), lang) : "",
         r.provider_gross_earnings_local ?? r.provider_gross_earnings_usd ?? "0",
         r.provider_commission_local ?? "0",
         r.provider_net_earnings_local ?? r.provider_net_earnings_usd ?? "0",
-         r.provider_settlement_deduction_usd ?? "0",
+        r.provider_settlement_deduction_usd ?? "0",
         r.settlement_amount_usd ?? "0",
-         r.payment_method ?? "",
+        r.payment_method ?? "",
         r.currency ?? "USD",
-        r.status ?? "",
+        locVal(r.status, statusLabels),
         r.paid_at ? new Date(r.paid_at).toISOString().slice(0,10) : "",
-        r.refund_status ?? "",
-        r.payment_status ?? "",
+        locVal(r.refund_status, statusLabels),
+        locVal(r.payment_status, statusLabels),
       ]);
 
       const escape = (v: unknown) => {
@@ -296,10 +348,10 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
         return s.includes(",") || s.includes('"') || s.includes("\n")
           ? `"${s.replace(/"/g, '""')}"` : s;
       };
-      const csv = [headers, ...rows].map((row) => row.map(escape).join(",")).join("\n");
+      const csv = "\uFEFF" + [headers, ...rows].map((row) => row.map(escape).join(",")).join("\n");
 
       const filename = `earnings_${provider.id.slice(0,8)}_${new Date().toISOString().slice(0,10)}.csv`;
-      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
       res.send(csv);
     } catch (error) {

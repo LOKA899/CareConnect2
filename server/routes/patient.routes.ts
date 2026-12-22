@@ -824,11 +824,51 @@ export function registerPatientRoutes(app: Express): void {
         consentType: req.body.consentType || "general",
         isAccepted: req.body.isAccepted ?? true,
         userId: effectiveUserId,
-        language: req.body.language || "en",
-        consentTextVersion: req.body.consentTextVersion || "1.0",
+        consentVersion: req.body.consentVersion || req.body.consentTextVersion || "1.0",
         ipAddress: req.ip || req.headers["x-forwarded-for"] || req.socket.remoteAddress,
         userAgent: req.headers["user-agent"],
       });
+
+      // Prevent duplicate accepted rows for the exact same consent type + version
+      if (data.isAccepted) {
+        const version = data.consentVersion || "1.0";
+        const existingRes = data.familyMemberId
+          ? await pool.query(
+              `SELECT id, user_id AS "userId", family_member_id AS "familyMemberId",
+                      consent_type AS "consentType", is_accepted AS "isAccepted",
+                      consent_version AS "consentVersion", ip_address AS "ipAddress",
+                      user_agent AS "userAgent", accepted_at AS "acceptedAt"
+                 FROM patient_consents
+                WHERE user_id = $1
+                  AND family_member_id = $2
+                  AND consent_type = $3
+                  AND COALESCE(consent_version, '1.0') = $4
+                  AND is_accepted = TRUE
+                ORDER BY accepted_at DESC
+                LIMIT 1`,
+              [effectiveUserId, data.familyMemberId, data.consentType, version]
+            )
+          : await pool.query(
+              `SELECT id, user_id AS "userId", family_member_id AS "familyMemberId",
+                      consent_type AS "consentType", is_accepted AS "isAccepted",
+                      consent_version AS "consentVersion", ip_address AS "ipAddress",
+                      user_agent AS "userAgent", accepted_at AS "acceptedAt"
+                 FROM patient_consents
+                WHERE user_id = $1
+                  AND family_member_id IS NULL
+                  AND consent_type = $2
+                  AND COALESCE(consent_version, '1.0') = $3
+                  AND is_accepted = TRUE
+                ORDER BY accepted_at DESC
+                LIMIT 1`,
+              [effectiveUserId, data.consentType, version]
+            );
+
+        if (existingRes.rows.length > 0) {
+          return res.status(200).json({ ...existingRes.rows[0], alreadyAccepted: true });
+        }
+      }
+
       const consent = await storage.createPatientConsent(data);
       res.status(201).json(consent);
     } catch (error) {

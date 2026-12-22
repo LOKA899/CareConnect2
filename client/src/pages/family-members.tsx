@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { reportRelationshipLabel } from "@/lib/report-localization";
+import { localizePlace } from "@shared/display-localization";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
@@ -81,7 +82,7 @@ function relLabel(r: string, translate: (key: string, options?: any) => string) 
 }
 
 export default function FamilyMembersPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   usePageTitle(t("family_members.meta_title", "Family Members"));
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const [, navigate] = useLocation();
@@ -344,13 +345,13 @@ export default function FamilyMembersPage() {
                     {!m.useParentAddress && m.formattedAddress && (
                       <span className="flex items-center gap-1.5 col-span-2 text-xs truncate" data-testid={`text-address-${m.id}`}>
                         <MapPin className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{m.formattedAddress}</span>
+                        <span className="truncate">{localizePlace(m.formattedAddress, i18n.language)}</span>
                       </span>
                     )}
                     {!m.useParentAddress && !m.formattedAddress && m.addressLine1 && (
                       <span className="flex items-center gap-1.5 col-span-2 text-xs truncate" data-testid={`text-address-${m.id}`}>
                         <MapPin className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{[m.addressLine1, m.city].filter(Boolean).join(", ")}</span>
+                        <span className="truncate">{localizePlace([m.addressLine1, m.city].filter(Boolean).join(", "), i18n.language)}</span>
                       </span>
                     )}
                     {m.allergies && (

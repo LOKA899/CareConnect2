@@ -26,9 +26,11 @@ import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useTranslation } from "react-i18next";
 import { localizeCatalogCategory } from "@/lib/catalog-localization";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizeClinicName, localizePersonName } from "@shared/display-localization";
 
 export function AdminServiceRequestsPanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { toast } = useToast();
   const { data: items = [], isLoading, isError, refetch } = useQuery<any[]>({
     queryKey: ["/api/admin/service-requests"],
@@ -186,19 +188,19 @@ export function AdminServiceRequestsPanel() {
               {filtered.map((r: any) => {
                 const provName =
                   r.provider?.accountType === "clinic"
-                    ? r.provider?.clinicName ?? r.provider?.user?.name
-                    : r.provider?.user?.name ?? r.provider?.businessName ?? t("admin.provider", "Provider");
+                    ? (r.provider?.clinicName ? localizeClinicName(r.provider.clinicName, i18n.language) : (r.provider?.user?.name ? localizePersonName(r.provider.user.name, i18n.language) : t("admin.provider", "Provider")))
+                    : (r.provider?.user?.name ? localizePersonName(r.provider.user.name, i18n.language) : (r.provider?.businessName ? localizeClinicName(r.provider.businessName, i18n.language) : t("admin.provider", "Provider")));
                 return (
                   <div key={r.id} className="rounded-lg border p-3" data-testid={`row-admin-request-${r.id}`}>
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium" data-testid={`text-admin-request-name-${r.id}`}>{r.serviceName}</span>
+                          <span className="font-medium" data-testid={`text-admin-request-name-${r.id}`}>{localizeMedicalTerm(r.serviceName, t, i18n.language)}</span>
                           {statusBadge(r.status)}
                         </div>
                         <div className="text-xs text-muted-foreground mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span>{localizeCatalogCategory(t, r.category, r.category || "—")}</span>
-                          {r.subServiceName && <><span>·</span><span>{r.subServiceName}</span></>}
+                          {r.subServiceName && <><span>·</span><span>{localizeMedicalTerm(r.subServiceName, t, i18n.language)}</span></>}
                            {r.suggestedPrice ? <><span>·</span><span>{t("admin.service_requests.suggested", "Suggested")} ${r.suggestedPrice}</span></> : null}
                           {r.locationMode ? (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
@@ -219,7 +221,7 @@ export function AdminServiceRequestsPanel() {
                            <span>{t("admin.service_requests.from", "From")}: <span className="font-medium text-foreground">{provName}</span></span>
                           {r.provider?.user?.email ? <><span>·</span><span>{r.provider.user.email}</span></> : null}
                           {r.provider?.providerCategory ? <><span>·</span><span className="text-foreground/70">{localizeCatalogCategory(t, r.provider.providerCategory, r.provider.providerCategory)}</span></> : null}
-                          {r.provider?.providerSubcategory ? <><span>/</span><span className="text-foreground/70">{r.provider.providerSubcategory}</span></> : null}
+                          {r.provider?.providerSubcategory ? <><span>/</span><span className="text-foreground/70">{localizeMedicalTerm(r.provider.providerSubcategory, t, i18n.language)}</span></> : null}
                         </div>
                         {r.description && <div className="text-sm mt-2">{r.description}</div>}
                          {r.adminNotes && <div className="text-sm mt-1 text-muted-foreground"><strong>{t("admin.service_requests.notes", "Notes")}:</strong> {r.adminNotes}</div>}

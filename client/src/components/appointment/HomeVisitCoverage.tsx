@@ -1,5 +1,6 @@
 import { MapPin, Navigation, Home, AlertCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { localizePlace } from "@shared/display-localization";
 
 interface Props {
   patientAddress?: string | null;
@@ -16,7 +17,8 @@ export function HomeVisitCoverage({
   distanceKm,
   className = "",
 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   if (!patientAddress && !homeVisitRadiusKm && !distanceKm) return null;
 
   const inRange = homeVisitRadiusKm != null && distanceKm != null ? distanceKm <= homeVisitRadiusKm : null;
@@ -39,7 +41,7 @@ export function HomeVisitCoverage({
             <MapPin className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
             <div>
               <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{t("member_home_visit.your_address", "Your address")}</p>
-              <p className="font-medium">{patientAddress}</p>
+              <p className="font-medium">{localizePlace(patientAddress, activeLng)}</p>
             </div>
           </div>
         )}
@@ -49,7 +51,7 @@ export function HomeVisitCoverage({
             <Navigation className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
             <div>
               <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{t("member_home_visit.provider_base", "Provider base")}</p>
-              <p className="font-medium">{providerCity}</p>
+              <p className="font-medium">{localizePlace(providerCity, activeLng)}</p>
             </div>
           </div>
         )}

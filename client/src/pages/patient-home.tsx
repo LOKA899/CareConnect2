@@ -596,7 +596,8 @@ function ActivePrescriptions({ patientId }: { patientId?: string }) {
 // ── Section 6 — Family Health ─────────────────────────────────────────────────
 
 function FamilyHealth({ familyMembers, isLoading }: { familyMembers?: any[]; isLoading: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   if (isLoading) return <CardSkeleton />;
   if (!familyMembers?.length) return null;
 
@@ -622,8 +623,8 @@ function FamilyHealth({ familyMembers, isLoading }: { familyMembers?: any[]; isL
                   {(m.firstName || m.name || "?").charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0">
-                  <p className="font-semibold text-sm text-foreground truncate">{m.firstName || m.name}</p>
-                  <p className="text-xs text-muted-foreground capitalize">{m.relationship}</p>
+                  <p className="font-semibold text-sm text-foreground truncate">{localizePersonName(m.firstName || m.name || "", activeLng)}</p>
+                  <p className="text-xs text-muted-foreground capitalize">{t(`family.rel_${String(m.relationship || "").toLowerCase()}`, { defaultValue: m.relationship })}</p>
                 </div>
               </div>
               <div className="flex gap-2">

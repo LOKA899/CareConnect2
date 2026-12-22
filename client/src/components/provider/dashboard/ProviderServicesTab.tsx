@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { reportStatusLabel } from "@/lib/report-localization";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient, invalidateProviderProfile } from "@/lib/queryClient";
 import { useCurrency, getCurrencySymbol, convertBetweenCurrencies, formatInCurrency, type SupportedCurrency } from "@/lib/currency";
@@ -190,7 +191,7 @@ function RequestServiceEditDialog({
 }
 
 export function ProviderServicesTab({ providerData, providerWithServices, setActiveTab }: ProviderServicesTabProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { toast } = useToast();
   const { format: fmtMoney, code } = useCurrency();
   const pkgPriceCurrency: SupportedCurrency = (code as SupportedCurrency) || "USD";
@@ -661,8 +662,12 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                     return (
                       <div key={proposal.id} className="flex items-center justify-between p-3 rounded-lg border bg-muted/30 gap-3" data-testid={`row-proposal-${proposal.id}`}>
                         <div className="flex-1 min-w-0">
-                          <p className="font-medium text-sm truncate">{proposal.serviceName || proposal.title || "Untitled proposal"}</p>
-                          {proposal.category && <p className="text-xs text-muted-foreground">{proposal.category}</p>}
+                          <p className="font-medium text-sm truncate">
+                            {(proposal.serviceName || proposal.title)
+                              ? localizeMedicalTerm(proposal.serviceName || proposal.title, t, i18n.language)
+                              : t("provider_dashboard.untitled_proposal", "Untitled proposal")}
+                          </p>
+                          {proposal.category && <p className="text-xs text-muted-foreground">{localizeMedicalTerm(proposal.category, t, i18n.language)}</p>}
                           {proposal.adminNotes && <p className="text-xs text-muted-foreground mt-1 italic">{t("provider_dashboard.admin_note_prefix", "Admin")}: {proposal.adminNotes}</p>}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">

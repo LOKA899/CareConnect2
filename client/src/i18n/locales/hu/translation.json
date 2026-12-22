@@ -1631,7 +1631,16 @@
       "role_provider": "Szolgáltató",
       "rows_will_be_affected_count": "{{count}} sor érintett lesz.",
       "rows_removed_in_count": "{{count}} sor törölve {{time}} ms alatt.",
-      "alerts_generated_count": "{{count}} riasztás létrehozva"
+      "alerts_generated_count": "{{count}} riasztás létrehozva",
+      "translations": "Fordítások (EN / HU / FA)",
+      "translations_desc": "Dokumentumok és verziók mentésekor és közzétételekor automatikusan elkészül. A kézi szerkesztések megmaradnak.",
+      "auto_translate_all": "Automatikus fordítás",
+      "translating": "Fordítás…",
+      "translations_updated": "Fordítások frissítve",
+      "translations_updated_desc": "Az automatikus fordítás elkészült EN, HU és FA nyelven.",
+      "translation_saved": "Fordítás mentve",
+      "save_translation": "Fordítás mentése",
+      "no_translation_yet": "Kattintson az Automatikus fordítás gombra, vagy írja be kézzel."
     },
     "environment": "Környezet",
     "sandbox": "Tesztkörnyezet",
@@ -4349,7 +4358,15 @@
     "signoff_code_help": "Kérje el a pácienstől a 4 számjegyű lezáró kódot, és írja be alább a vizit hivatalos lezárásához. Ez visszavonhatatlan teljesítési rekordot hoz létre.",
     "signoff_code_required": "Adja meg a teljes, 4 számjegyű kódot.",
     "expand_sidebar": "Navigáció kibontása",
-    "collapse_sidebar": "Navigáció összecsukása"
+    "collapse_sidebar": "Navigáció összecsukása",
+    "untitled_proposal": "Névtelen javaslat",
+    "csv_id": "Azonosító",
+    "csv_start_time": "Kezdés",
+    "csv_end_time": "Befejezés",
+    "csv_gross_earnings": "Szolgáltató bruttó bevétele",
+    "csv_commission": "Szolgáltatói jutalék",
+    "csv_net_earnings": "Szolgáltató nettó bevétele",
+    "payment_method": "Fizetési mód"
   },
   "patient_dashboard": {
     "visit_type": "Vizit típusa",
@@ -5678,7 +5695,16 @@
       "other": "Egyéb",
       "unspecified": "Nem kívánom megadni"
     },
-    "age_years": "{{count}} éves"
+    "age_years": "{{count}} éves",
+    "rel_spouse": "Házastárs",
+    "rel_child": "Gyermek",
+    "rel_parent": "Szülő",
+    "rel_sibling": "Testvér",
+    "rel_partner": "Partner",
+    "rel_grandparent": "Nagyszülő",
+    "rel_grandchild": "Unoka",
+    "rel_relative": "Rokon",
+    "rel_other": "Egyéb"
   },
   "medications": {
     "title": "Gyógyszereim",
@@ -8160,7 +8186,8 @@
     "confirm_delete_category": "Biztosan törli a(z) \"{{name}}\" kategóriát? A művelet nem vonható vissza.",
     "service_updated": "Szolgáltatás frissítve",
     "service_added": "Szolgáltatás hozzáadva",
-    "save_failed": "A mentés sikertelen"
+    "save_failed": "A mentés sikertelen",
+    "enter_hex_color": "Adjon meg hexadecimális színkódot (pl. #ff5500)"
   },
   "post_appt": {
     "feedback_hint": "Visszajelzése segít másoknak a megfelelő ellátás kiválasztásában"
@@ -8242,5 +8269,64 @@
     "dental": "Fogászat",
     "alternative_medicine": "Alternatív gyógyászat",
     "nursing": "Ápolás"
+  },
+  "legal_modal": {
+    "version_label": "{{version}}. verzió",
+    "effective_date": "Hatálybalépés: {{date}}",
+    "accepted_badge": "Elfogadva",
+    "loading_document": "Dokumentum betöltése...",
+    "not_published_notice": "A dokumentum teljes, közzétett verziója jelenleg véglegesítés alatt áll a Jogi és megfelelőségi szakaszban. Az alábbiakban a hozzájárulására vonatkozó összefoglaló olvasható.",
+    "standalone_declaration_note": "Ez a megerősítés közvetlenül a regisztráció során megadott adatok pontosságára és valódiságára vonatkozik.",
+    "open_full_page": "Teljes oldal megnyitása",
+    "close": "Bezárás",
+    "accept_and_close": "Elolvastam és elfogadom",
+    "fallback_treatment_title": "Tagi megállapodás és orvosi kezelési beleegyezés",
+    "fallback_treatment_body": "Hozzájárulok ahhoz, hogy a Golden Life Health Care-hez kapcsolódó, engedéllyel rendelkező egészségügyi szakemberektől orvosi ellátást és kezelést kapjak. Ez magában foglalhatja a szakmai orvosi megítélés alapján szükségesnek ítélt vizsgálatokat, diagnosztikai eljárásokat, konzultációkat és kezeléseket. Megértettem, hogy a kezelések jellegét és célját elmagyarázzák számomra, az eredményre nincs garancia, és jogom van beleegyezésemet bármikor visszavonni.",
+    "fallback_privacy_title": "Adatvédelmi tájékoztató",
+    "fallback_privacy_body": "Tudomásul veszem és elfogadom, hogy a Golden Life Health Care gyűjtheti, tárolhatja, feldolgozhatja és felhasználhatja személyes és egészségügyi adataimat az egészségügyi ellátás nyújtása, adminisztratív célok és jogszabályi megfelelés érdekében. Adataimat biztonságosan és bizalmasan kezelik, és a törvény által előírt esetek kivételével beleegyezésem nélkül nem osztják meg harmadik féllel.",
+    "fallback_telemedicine_title": "Telemedicina beleegyezés",
+    "fallback_telemedicine_body": "Hozzájárulok a telemedicina szolgáltatásokban való részvételhez, beleértve az online konzultációkat is. Megértettem, hogy a telemedicina digitális technológiákat használ, korlátokkal rendelkezik, és nem helyettesíti a személyes ellátást olyan esetekben, amikor fizikális vizsgálat szükséges.",
+    "fallback_terms_title": "Általános Szerződési Feltételek",
+    "fallback_terms_body": "Megerősítem, hogy elolvastam, megértettem és elfogadom a Golden Life Health Care Általános Szerződési Feltételeit. Felelősséget vállalok azért, hogy pontos és valós adatokat adok meg.",
+    "fallback_declaration_title": "Tagi nyilatkozat",
+    "fallback_declaration_body": "A regisztráció beküldésével megerősítem, hogy minden megadott információ legjobb tudásom szerint pontos és teljes, jogosult vagyok a beleegyezés megadására, és hozzájárulásomat önkéntesen teszem meg."
+  },
+  "consent_center": {
+    "page_title": "Tagi beleegyezések és jogi megállapodások",
+    "page_subtitle": "Tekintse át a fiókjához kapcsolódó legfrissebb szabályzatokat és beleegyezéseket. Az elfogadott dokumentumok zárolva maradnak, amíg új verzió nem jelenik meg.",
+    "progress_summary": "{{accepted}} / {{total}} naprakész",
+    "pending_count": "{{count}} teendő",
+    "all_up_to_date_title": "Minden beleegyezés naprakész",
+    "all_up_to_date_desc": "Minden kötelező dokumentum aktuális verzióját elfogadta. Csak akkor kérünk újabb elfogadást, ha egy dokumentum frissül.",
+    "action_required_banner": "{{count}} dokumentum felülvizsgálata és elfogadása szükséges.",
+    "select_all_pending": "Összes függő kijelölése",
+    "status_accepted_ver": "Elfogadva v{{version}}",
+    "status_update_required": "Frissítés szükséges",
+    "status_pending": "Függőben",
+    "read_document": "Dokumentum elolvasása",
+    "accepted_on": "Elfogadva: {{date}}",
+    "previous_version_note": "Korábban elfogadva: v{{prev}} — új verzió érhető el: v{{next}}",
+    "additional_doc_summary": "Kötelező szabályzat a Jogi és megfelelőségi szakaszból.",
+    "submit_button": "Beleegyezés beküldése",
+    "submit_selected_button": "Kijelöltek elfogadása ({{count}})",
+    "submitting": "Mentés folyamatban…",
+    "all_accepted_button": "Minden beleegyezés elfogadva",
+    "select_required_title": "Nincs kijelölt dokumentum",
+    "select_required_desc": "Kérjük, tekintsen át és jelöljön be legalább egy függőben lévő dokumentumot a beküldés előtt.",
+    "toast_saved_count": "{{count}} dokumentum elfogadása sikeresen rögzítve.",
+    "history_title": "Beleegyezési előzmények",
+    "history_desc": "Minden szabályzat és beleegyezés legutóbbi elfogadott verziója.",
+    "history_consolidated_desc": "Dokumentumverziónként egy bejegyzés látható ({{count}} korábbi duplikált rekord összevonva).",
+    "download_summary": "Összefoglaló letöltése",
+    "download_record": "Bejegyzés letöltése",
+    "show_older_versions": "Korábbi verziók megjelenítése ({{count}})",
+    "hide_older_versions": "Korábbi verziók elrejtése",
+    "dl_document": "Dokumentum",
+    "dl_version": "Verzió",
+    "dl_status": "Állapot",
+    "dl_accepted_at": "Elfogadás időpontja",
+    "dl_ip": "IP-cím",
+    "dl_member": "Tag",
+    "dl_exported_at": "Exportálva"
   }
 }

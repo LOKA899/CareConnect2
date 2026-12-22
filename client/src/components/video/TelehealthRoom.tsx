@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { localizePersonName } from "@shared/display-localization";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -27,7 +28,8 @@ export function TelehealthRoom({
   scheduledAt,
   onLeave,
 }: TelehealthRoomProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   const [isJoined, setIsJoined] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -175,7 +177,7 @@ export function TelehealthRoom({
           <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
           <span className="text-white text-xs font-medium">{t("telehealth.live_session")}</span>
           {providerName && (
-            <span className="text-white/50 text-xs hidden sm:inline">· {providerName}</span>
+            <span className="text-white/50 text-xs hidden sm:inline">· {localizePersonName(providerName, activeLng)}</span>
           )}
         </div>
         <div className="flex items-center gap-3">

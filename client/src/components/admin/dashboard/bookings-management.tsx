@@ -4,7 +4,7 @@
  * Data source: /api/admin/financial/master-report (enriched join)
  * Status updates: PATCH /api/admin/bookings/:id
  */
-import { useState, useCallback, useRef, type ElementType, type ReactNode } from "react";
+import { Fragment, useState, useCallback, useRef, type ElementType, type ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
 import { formatCount } from "@/lib/format-utils";
@@ -935,7 +935,7 @@ export function BookingsManagementComponent() {
                   const usdNorm = n(row.final_total_usd ?? row.total_amount);
                    const payMethod = row.payment_method ?? row.appt_payment_method;
                   return (
-                    <>
+                    <Fragment key={row.id}>
                       <tr
                         key={row.id}
                         className={`border-b last:border-0 hover:bg-muted/20 transition-colors ${isExpanded ? "bg-muted/10" : ""}`}
@@ -1029,7 +1029,7 @@ export function BookingsManagementComponent() {
                         </td>
                       </tr>
                       {isExpanded && <ExpandedRow key={`${row.id}-exp`} row={row} fmt={fmt} />}
-                    </>
+                    </Fragment>
                   );
                 })}
               </tbody>

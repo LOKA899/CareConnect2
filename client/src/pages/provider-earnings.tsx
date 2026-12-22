@@ -267,7 +267,7 @@ function EarningBreakdownRow({ e, fmt }: { e: RichEarning; fmt: (n: number) => s
 }
 
 export default function ProviderEarnings() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { format: fmtMoney } = useCurrency();
   const { data, isLoading } = useQuery<EarningsPayload>({
     queryKey: QK.providerEarnings(),
@@ -314,7 +314,11 @@ export default function ProviderEarnings() {
   async function handleExport() {
     setExporting(true);
     try {
-      const res = await fetch("/api/provider/earnings/export", { credentials: "include" });
+      const lang = (i18n.language || "en").split("-")[0];
+      const res = await fetch(`/api/provider/earnings/export?lang=${encodeURIComponent(lang)}`, {
+        credentials: "include",
+        headers: { "X-App-Language": lang, "Accept-Language": lang },
+      });
       if (!res.ok) throw new Error("Export failed");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
