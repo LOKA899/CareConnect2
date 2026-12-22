@@ -15,6 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useCurrency, getCurrencyConfigForCountry, type ProviderPriceDisplay } from "@/lib/currency";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizeClinicName, localizePersonName, localizePlace } from "@shared/display-localization";
 
 interface ProviderCardProps {
   provider: ProviderWithUser;
@@ -22,7 +23,8 @@ interface ProviderCardProps {
 }
 
 export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   const localizedNextAvailable = nextAvailable
     ?.replace(/^Today\b/, t("member_time.today", "Today"))
@@ -125,10 +127,11 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
   const providerCategory = (provider as any).providerCategory as string | undefined;
   // Prepend short academic titles (e.g. "Dr.") to the name for a polished look
   const baseFullName = `${provider.user.firstName ?? ""} ${provider.user.lastName ?? ""}`.trim();
+  const localizedPerson = localizePersonName(baseFullName, activeLng);
   const prefixedName = cardDisplayTitle && cardDisplayTitle.length <= 8 && cardDisplayTitle.endsWith(".")
-    ? `${localize(cardDisplayTitle)} ${baseFullName}`
-    : baseFullName;
-  const displayName = isClinic && clinicName ? clinicName : prefixedName;
+    ? `${localize(cardDisplayTitle)} ${localizedPerson}`
+    : localizedPerson;
+  const displayName = isClinic && clinicName ? localizeClinicName(clinicName, activeLng) : prefixedName;
 
   const getInitials = () => {
     if (isClinic && clinicName) {
@@ -244,7 +247,7 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
               {provider.user.city && (
                 <div className="flex items-center gap-1 text-muted-foreground">
                   <MapPin className="h-4 w-4" />
-                  <span className="truncate max-w-[120px]">{provider.user.city}</span>
+                  <span className="truncate max-w-[120px]">{localizePlace(provider.user.city, activeLng)}</span>
                 </div>
               )}
             </div>
@@ -301,7 +304,7 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
                   "{topReview.comment}"
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  — {topReview.patient?.firstName ?? t("common.patient", "Member")}
+                  — {topReview.patient?.firstName ? localizePersonName(topReview.patient.firstName, activeLng) : t("common.patient", "Member")}
                 </p>
               </div>
             )}

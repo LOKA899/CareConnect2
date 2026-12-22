@@ -25,6 +25,7 @@ import { usePageTitle } from "@/hooks/use-page-title";
 import { QK } from "@/lib/query-keys";
 import { RescheduleProposalBanner } from "@/components/appointment/RescheduleProposalBanner";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizePersonName, localizePlace } from "@shared/display-localization";
 
 interface Appointment {
   id: string;
@@ -136,7 +137,7 @@ function RatingDialog({ appointment }: { appointment: Appointment }) {
 export default function Appointments() {
   const { isAuthenticated, user, isLoading: authLoading } = useAuth();
   const [, navigate] = useLocation();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   usePageTitle(t("appointments.meta_title", "My Appointments"));
   const { toast } = useToast();
@@ -270,7 +271,7 @@ export default function Appointments() {
                       </div>
                       <CardDescription className="flex items-center gap-2 mt-1">
                         <User className="h-4 w-4" />
-                        {t("common.doctor_prefix", "Dr.")} {appointment.provider.user.firstName} {appointment.provider.user.lastName}
+                        {t("common.doctor_prefix", "Dr.")} {localizePersonName(`${appointment.provider.user.firstName ?? ""} ${appointment.provider.user.lastName ?? ""}`.trim(), (i18n.language || "en").split("-")[0])}
                       </CardDescription>
                     </div>
                     <StatusBadge status={appointment.status} />
@@ -297,7 +298,7 @@ export default function Appointments() {
                           data-testid={`text-clinic-address-${appointment.id}`}
                         >
                           <MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                          <span className="leading-snug">{(appointment as any).provider.primaryServiceLocation}</span>
+                          <span className="leading-snug">{localizePlace((appointment as any).provider.primaryServiceLocation, (i18n.language || "en").split("-")[0])}</span>
                         </div>
                       )}
                       {appointment.visitType === "home" && (appointment as any).patientAddress && (
@@ -306,7 +307,7 @@ export default function Appointments() {
                           data-testid={`text-home-address-${appointment.id}`}
                         >
                           <MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                          <span className="leading-snug">{(appointment as any).patientAddress}</span>
+                          <span className="leading-snug">{localizePlace((appointment as any).patientAddress, (i18n.language || "en").split("-")[0])}</span>
                         </div>
                       )}
                     </div>

@@ -22,6 +22,7 @@ import { useAuth } from "@/lib/auth";
 import { useCurrency, convertBetweenCurrencies } from "@/lib/currency";
 import type { SupportedCurrency } from "@/lib/currency";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizeClinicName, localizePersonName, localizePlace } from "@shared/display-localization";
 
 interface GalleryImage {
   id: string;
@@ -134,7 +135,7 @@ function VerifiedCredentialsSection({ providerId }: { providerId: string }) {
 }
 
 export default function ProviderProfile() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { format: formatUsd, formatConverted } = useCurrency();
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   const { id } = useParams<{ id: string }>();
@@ -222,11 +223,12 @@ export default function ProviderProfile() {
     : (provider as any).countryCode === "IR" ? "IRR"
     : "USD";
 
+  const activeLng = (i18n.language || "en").split("-")[0];
   const isClinic = (provider as any).accountType === "clinic";
   const clinicName = (provider as any).clinicName as string | undefined;
   const displayName = isClinic && clinicName
-    ? clinicName
-    : `${provider.user.firstName ?? ""} ${provider.user.lastName ?? ""}`.trim();
+    ? localizeClinicName(clinicName, activeLng)
+    : localizePersonName(`${provider.user.firstName ?? ""} ${provider.user.lastName ?? ""}`.trim(), activeLng);
 
   const getInitials = () => {
     if (isClinic && clinicName) {
@@ -357,7 +359,7 @@ export default function ProviderProfile() {
                           <div className="flex flex-wrap gap-2">
                             {(provider as any).practitioners.map((p: any, i: number) => (
                               <Badge key={p.id ?? i} variant="outline" className="bg-muted/30">
-                                {p.name}{p.specialization ? ` (${localize(p.specialization)})` : ""}
+                                {localizePersonName(p.name, activeLng)}{p.specialization ? ` (${localize(p.specialization)})` : ""}
                               </Badge>
                             ))}
                           </div>
@@ -373,7 +375,7 @@ export default function ProviderProfile() {
                         {provider.user.city && (
                           <div className="flex items-center gap-1 text-muted-foreground">
                             <MapPin className="h-4 w-4" />
-                            <span>{provider.user.city}</span>
+                            <span>{localizePlace(provider.user.city, activeLng)}</span>
                           </div>
                         )}
                         {provider.yearsExperience !== null && (

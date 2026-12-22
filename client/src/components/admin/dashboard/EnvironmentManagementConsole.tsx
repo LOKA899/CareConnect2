@@ -288,7 +288,10 @@ function ResetProfilesTab() {
       setPreview(data.preview);
       setUnderstood(false);
       setConfirmText("");
-      toast({ title: configText(t, "preview_ready", "Preview ready"), description: `${data.preview.totalRows} ${configText(t, "rows_will_be_affected", "rows will be affected.")}` });
+      toast({
+        title: configText(t, "preview_ready", "Preview ready"),
+        description: configText(t, "rows_will_be_affected_count", "{{count}} rows will be affected.", { count: data.preview.totalRows }),
+      });
     },
     onError: (err: Error) => toast({ title: configText(t, "preview_failed", "Preview failed"), description: err.message, variant: "destructive" }),
   });
@@ -308,7 +311,10 @@ function ResetProfilesTab() {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/dev/reset/history"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/dev/env/snapshot"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/dev/env/platform-stats"] });
-      toast({ title: configText(t, "profile_reset_complete", "Profile reset complete"), description: `${data.rowsDeleted} ${configText(t, "rows_removed_in", `rows removed in ${data.durationMs}ms.`, { time: data.durationMs })}` });
+      toast({
+        title: configText(t, "profile_reset_complete", "Profile reset complete"),
+        description: configText(t, "rows_removed_in_count", "{{count}} rows removed in {{time}}ms.", { count: data.rowsDeleted, time: data.durationMs }),
+      });
     },
     onError: (err: Error) => toast({ title: configText(t, "reset_failed", "Reset failed"), description: err.message, variant: "destructive" }),
   });

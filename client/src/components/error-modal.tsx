@@ -15,6 +15,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import i18n from "@/lib/i18n";
+import { localizeErrorMessage } from "@shared/error-localization";
 import {
   AlertCircle,
   Mail,
@@ -80,9 +82,12 @@ export function cleanErrorDescription(input?: string): string | undefined {
 }
 
 export function showErrorModal(payload: ShowErrorPayload) {
+  const lang = (i18n?.language || "en").split("-")[0];
+  const cleanedDesc = cleanErrorDescription(payload.description);
   const cleaned: ShowErrorPayload = {
     ...payload,
-    description: cleanErrorDescription(payload.description),
+    title: payload.title ? localizeErrorMessage(payload.title, lang) : payload.title,
+    description: cleanedDesc ? localizeErrorMessage(cleanedDesc, lang) : cleanedDesc,
   };
   if (externalShowError) externalShowError(cleaned);
   else if (typeof console !== "undefined") {

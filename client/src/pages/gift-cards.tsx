@@ -41,7 +41,10 @@ export default function GiftCardsPage() {
   const purchaseMut = useMutation({
     mutationFn: (payload: any) => apiRequest("POST", "/api/gift-cards/purchase", payload).then(r => r.json()),
     onSuccess: (data) => {
-      toast({ title: t("patient_ui.gift_cards.purchase_success", "Gift card purchased!"), description: `Code: ${data.code}` });
+      toast({
+        title: t("patient_ui.gift_cards.purchase_success", "Gift card purchased!"),
+        description: t("patient_ui.gift_cards.code_label", "Code: {{code}}", { code: data.code }),
+      });
       queryClient.invalidateQueries({ queryKey: QK.giftCards() });
       setAmount("50");
       setRecipientEmail("");

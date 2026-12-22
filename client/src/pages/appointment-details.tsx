@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizePersonName, localizePlace } from "@shared/display-localization";
 import {
   reportLifecycleActionLabel,
   reportRoleLabel,
@@ -155,7 +157,8 @@ export default function AppointmentDetails() {
   const params = useParams<{ id: string }>();
   const appointmentId = params?.id ?? null;
   const [, navigate] = useLocation();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   const { isAuthenticated, isLoading: authLoading, user } = useAuth();
   const { toast } = useToast();
@@ -204,8 +207,9 @@ export default function AppointmentDetails() {
   const providerName = useMemo(() => {
     if (!appt?.provider?.user) return t("appt_details.practitioner", "Practitioner");
     const u = appt.provider.user;
-    return `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim() || u.email || "Practitioner";
-  }, [appt, t]);
+    const raw = `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim();
+    return raw ? localizePersonName(raw, activeLng) : (u.email || t("appt_details.practitioner", "Practitioner"));
+  }, [appt, t, activeLng]);
 
   const serviceName = localize(appt?.service?.name) || t("appt_details.consultation", "Consultation");
 
@@ -237,11 +241,13 @@ export default function AppointmentDetails() {
 
   const locationLine = useMemo(() => {
     if (!appt) return null;
-    if (appt.visitType === "home") return appt.patientAddress || null;
-    if (appt.visitType === "clinic")
-      return appt.provider?.primaryServiceLocation || appt.provider?.city || null;
+    if (appt.visitType === "home") return appt.patientAddress ? localizePlace(appt.patientAddress, activeLng) : null;
+    if (appt.visitType === "clinic") {
+      const raw = appt.provider?.primaryServiceLocation || appt.provider?.city || null;
+      return raw ? localizePlace(raw, activeLng) : null;
+    }
     return null;
-  }, [appt]);
+  }, [appt, activeLng]);
 
   const meetingLink = useMemo(() => {
     if (appt?.visitType !== "online" || !appointmentId) return null;
@@ -732,7 +738,7 @@ export default function AppointmentDetails() {
                 data-testid="button-download-invoice"
               >
                 <a
-                  href={`/api/invoices/by-appointment/${appt.id}/download`}
+                  href={`/api/invoices/by-appointment/${appt.id}/download?lang=${encodeURIComponent(activeLng)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

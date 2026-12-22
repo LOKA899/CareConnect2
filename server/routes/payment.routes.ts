@@ -350,12 +350,15 @@ export function registerPaymentRoutes(app: Express): void {
           return res.status(403).json({ message: "Access denied" });
         }
       }
+      const rawHeaderLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").toLowerCase();
+      const headerLang = ["en", "hu", "fa"].find((l) => rawHeaderLang.startsWith(l)) ?? null;
       const requestedLang = typeof req.query.lang === "string" && ["en", "hu", "fa"].includes(req.query.lang.toLowerCase().slice(0, 2))
         ? req.query.lang
         : null;
       const patientProfile = await storage.getUser(invoice.patientId).catch(() => undefined);
       const lang = normalizeLang(
         requestedLang
+          || headerLang
           || patientProfile?.languagePreference
           || (appointment as any).patient?.languagePreference
           || (appointment as any).patient?.language_preference
@@ -485,7 +488,10 @@ export function registerPaymentRoutes(app: Express): void {
     try {
       const invoice = await storage.getInvoiceByAppointment(req.params.appointmentId);
       if (!invoice) return res.status(404).json({ message: "Invoice not found" });
-      return res.redirect(`/api/invoices/${invoice.id}/download`);
+      const qLang = typeof req.query.lang === "string" && ["en", "hu", "fa"].includes(req.query.lang.toLowerCase().slice(0, 2))
+        ? `?lang=${encodeURIComponent(req.query.lang.toLowerCase().slice(0, 2))}`
+        : "";
+      return res.redirect(`/api/invoices/${invoice.id}/download${qLang}`);
     } catch (err) {
       console.error("Invoice by-appointment download error:", err);
       res.status(500).json({ message: "Failed to download invoice" });

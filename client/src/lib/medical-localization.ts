@@ -8,6 +8,7 @@ import {
   MEDICAL_SUBCATEGORY_FA,
   MEDICAL_TITLE_FA,
 } from "@/i18n/medical-catalog-data";
+import { lookupSharedMedicalTerm } from "@shared/medical-catalog";
 
 const CATEGORY_KEYS: Record<string, string> = {
   physician: "physician",
@@ -87,6 +88,10 @@ function translateFromI18nOrFa(normalized: string, fallback: string, t: TFunctio
     const res = t(key, { defaultValue: "" });
     if (res && res !== key) return res;
   }
+
+  const lang = getActiveLang(t);
+  const sharedMatch = lookupSharedMedicalTerm(fallback, lang);
+  if (sharedMatch && (lang === "en" || sharedMatch !== fallback)) return sharedMatch;
 
   return null;
 }

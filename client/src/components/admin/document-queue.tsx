@@ -324,7 +324,9 @@ export function DocumentQueue({ onSelectProvider }: { onSelectProvider: (id: str
         vars.status === "rejected"          ? t("admin.doc_status_rejected", { defaultValue: "rejected" }) :
         vars.status === "expired"           ? t("admin.doc_status_expired", { defaultValue: "marked as expired" }) :
         t("admin.doc_status_reupload", { defaultValue: "marked for re-upload" });
-      toast({ title: `${t("admin.document", "Document")} ${label}` });
+      toast({
+        title: t("admin.document_status_toast", "Document {{status}}", { status: label }),
+      });
       setDialog(null);
       setNote("");
     },

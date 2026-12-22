@@ -1215,39 +1215,94 @@ export function registerAdminFinancialRoutes(app: Express): void {
   // ── Invoice template preview ──────────────────────────────────────────────
   app.post("/api/admin/invoice-template/preview", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      const { normalizeLang, t } = await import("../../services/i18n");
+      const { localizeClinicName, localizeDisplayName, localizePlace } = await import("@shared/display-localization");
+      const { localizeSharedMedicalTerm } = await import("@shared/medical-catalog");
+      const { formatCurrencyAmount } = await import("@shared/currency");
       const tpl = req.body || {};
+      const headerLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").slice(0, 2);
+      const lang = normalizeLang(tpl.lang || (req.query.lang as string) || headerLang || req.user?.languagePreference);
+      const isRtl = lang === "fa";
+      const dateLocale = lang === "fa" ? "fa-IR" : lang === "hu" ? "hu-HU" : "en-US";
+      const curCode = lang === "fa" ? "IRR" : lang === "hu" ? "HUF" : "USD";
+      const fmtSample = (usd: number) => {
+        const mult = curCode === "IRR" ? 42000 : curCode === "HUF" ? 360 : 1;
+        return formatCurrencyAmount(usd * mult, curCode);
+      };
+
       const brandColor = tpl.brandColorHex || tpl.color_scheme?.primary || "#2563eb";
       const accentColor = tpl.accentColorHex || tpl.color_scheme?.accent || "#f59e0b";
-      const companyName = tpl.companyName || tpl.company_name || "Golden Life Health Care";
-      const tagline = tpl.tagline || "";
-      const addressLine1 = tpl.addressLine1 || tpl.company_address || "";
-      const addressLine2 = tpl.addressLine2 || "";
-      const city = tpl.city || "";
-      const country = tpl.country || "";
+      const rawCompany = tpl.companyName || tpl.company_name || "Golden Life Health Care";
+      const companyName = localizeClinicName(rawCompany, lang) || rawCompany;
+      const rawTagline = String(tpl.tagline || "").trim();
+      const tagline = !rawTagline || rawTagline.toLowerCase().includes("quality healthcare")
+        ? t("invoice.default_tagline", lang)
+        : rawTagline;
+      const addressLine1 = localizePlace(tpl.addressLine1 || tpl.company_address || "", lang);
+      const addressLine2 = localizePlace(tpl.addressLine2 || "", lang);
+      const city = localizePlace(tpl.city || "", lang);
+      const country = localizePlace(tpl.country || "", lang);
       const email = tpl.email || "";
       const phone = tpl.phone || "";
       const website = tpl.website || "";
       const taxId = tpl.taxId || tpl.tax_id || "";
-      const footerText = tpl.footerText || tpl.footer_text || "Thank you for choosing our services.";
-      const paymentInstructions = tpl.paymentInstructions || "";
-      const termsText = tpl.termsText || "Payment is due within 7 days of invoice date.";
+      const rawFooter = String(tpl.footerText || tpl.footer_text || "").trim();
+      const footerText = !rawFooter || rawFooter.toLowerCase().includes("thank you for choosing")
+        ? t("invoice.default_footer_text", lang, { companyName, email: email || "billing@goldenlife.health" })
+        : rawFooter;
+      const rawInstructions = String(tpl.paymentInstructions || "").trim();
+      const paymentInstructions = !rawInstructions || rawInstructions.toLowerCase().includes("please complete payment")
+        ? t("invoice.default_payment_instructions", lang)
+        : rawInstructions;
+      const rawTerms = String(tpl.termsText || "").trim();
+      const termsText = !rawTerms || rawTerms.toLowerCase().includes("payment is due within")
+        ? t("invoice.default_terms_text", lang)
+        : rawTerms;
       const logoUrl = tpl.logoUrl || tpl.logo_url || "";
-      const today = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date());
+      const today = new Intl.DateTimeFormat(dateLocale, { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date());
+      const dueDate = new Intl.DateTimeFormat(dateLocale, { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.now() + 7 * 864e5));
+
+      const labels = {
+        previewTitle: lang === "fa" ? "پیش‌نمایش فاکتور" : lang === "hu" ? "Számla előnézet" : "Invoice Preview",
+        banner: lang === "fa"
+          ? "⚠ پیش‌نمایش — فقط داده‌های نمونه. فاکتورهای واقعی از جزئیات نوبت استفاده می‌کنند."
+          : lang === "hu"
+            ? "⚠ Előnézet — csak mintaadatok. A valódi számlák a tényleges időpont adatait tartalmazzák."
+            : "⚠ Preview — sample data only. Actual invoices will use real appointment details.",
+        issued: lang === "fa" ? "تاریخ صدور" : lang === "hu" ? "Kiállítva" : "Issued",
+        due: lang === "fa" ? "سررسید" : lang === "hu" ? "Fizetési határidő" : "Due",
+        sample: lang === "fa" ? "نمونه" : lang === "hu" ? "MINTA" : "SAMPLE",
+        visitType: lang === "fa" ? "نوع ویزیت" : lang === "hu" ? "Látogatás típusa" : "Visit Type",
+        terms: lang === "fa" ? "شرایط پرداخت" : lang === "hu" ? "Feltételek" : "Terms",
+        contact: lang === "fa" ? "اطلاعات تماس" : lang === "hu" ? "Kapcsolat" : "Contact",
+      };
+      const sampleMember = localizeDisplayName("Jane Member", lang);
+      const sampleStreet = localizePlace("123 Sample Street", lang);
+      const sampleCity = `${localizePlace("Budapest", lang)}, ${localizePlace("Hungary", lang)}`;
+      const sampleProvider = localizeDisplayName("Dr. Sample Provider", lang);
+      const sampleSpec = localizeSharedMedicalTerm("Physiotherapy", lang);
+      const item1 = localizeSharedMedicalTerm("Physiotherapy session", lang);
+      const item2 = localizeSharedMedicalTerm("Home visit nursing", lang);
+      const item3 = localizeSharedMedicalTerm("Platform service fee", lang);
+      const vtClinic = localizeSharedMedicalTerm("In-clinic", lang);
+      const vtHome = localizeSharedMedicalTerm("Home visit", lang);
+      const alignStart = isRtl ? "right" : "left";
+      const alignEnd = isRtl ? "left" : "right";
 
       const html = `<!DOCTYPE html>
-<html lang="en">
+<html lang="${lang}" dir="${isRtl ? "rtl" : "ltr"}">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Invoice Preview — ${companyName}</title>
+  <title>${labels.previewTitle} — ${companyName}</title>
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:'Segoe UI',Arial,sans-serif;background:#f3f4f6;color:#111827;padding:24px}
+    body{font-family:${isRtl ? "'Vazirmatn','Tahoma','DejaVu Sans',sans-serif" : "'Segoe UI',Arial,sans-serif"};background:#f3f4f6;color:#111827;padding:24px;direction:${isRtl ? "rtl" : "ltr"}}
     .page{max-width:760px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.10)}
     .header{background:${brandColor};color:#fff;padding:36px 40px;display:flex;justify-content:space-between;align-items:flex-start;gap:20px;flex-wrap:wrap}
     .header-left h1{font-size:26px;font-weight:700;margin-bottom:2px}
     .header-left p{font-size:13px;opacity:.85}
-    .header-right{text-align:right}
+    .header-right{text-align:${alignEnd}}
     .header-right .inv-num{font-size:22px;font-weight:700;letter-spacing:.5px}
     .header-right .inv-date{font-size:13px;opacity:.85;margin-top:4px}
     .logo{height:52px;width:auto;border-radius:6px;background:#fff;padding:4px;object-fit:contain}
@@ -1256,11 +1311,11 @@ export function registerAdminFinancialRoutes(app: Express): void {
     .box h3{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:#6b7280;margin-bottom:8px}
     .box p{font-size:14px;color:#111827;line-height:1.6}
     table{width:100%;border-collapse:collapse;margin-bottom:24px}
-    th{text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:#6b7280;border-bottom:2px solid ${brandColor};padding:8px 0}
+    th{text-align:${alignStart};font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:#6b7280;border-bottom:2px solid ${brandColor};padding:8px 0}
     td{padding:12px 0;font-size:14px;border-bottom:1px solid #f3f4f6}
-    .amount{text-align:right}
+    .amount{text-align:${alignEnd}}
     .totals{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-bottom:28px}
-    .total-row{display:flex;gap:32px;justify-content:flex-end;font-size:14px}
+    .total-row{display:flex;gap:32px;justify-content:space-between;min-width:260px;font-size:14px}
     .total-row.grand{font-size:17px;font-weight:700;color:${brandColor};margin-top:8px;padding-top:8px;border-top:2px solid ${brandColor}}
     .badge{display:inline-block;background:${accentColor};color:#fff;border-radius:20px;padding:3px 14px;font-size:12px;font-weight:600;margin-bottom:16px}
     .section{margin-bottom:20px}
@@ -1271,53 +1326,53 @@ export function registerAdminFinancialRoutes(app: Express): void {
   </style>
 </head>
 <body>
-  <div class="preview-banner">⚠ Preview — sample data only. Actual invoices will use real appointment details.</div>
+  <div class="preview-banner">${labels.banner}</div>
   <div class="page">
     <div class="header">
       <div class="header-left">
-        ${logoUrl ? `<img src="${logoUrl}" alt="Logo" class="logo" style="margin-bottom:10px"/>` : ""}
+        ${logoUrl ? `<img src="${logoUrl}" alt="${t("invoice.title", lang)}" class="logo" style="margin-bottom:10px"/>` : ""}
         <h1>${companyName}</h1>
         ${tagline ? `<p>${tagline}</p>` : ""}
         ${addressLine1 ? `<p style="margin-top:6px;font-size:12px;opacity:.75">${[addressLine1, addressLine2, city, country].filter(Boolean).join(", ")}</p>` : ""}
-        ${taxId ? `<p style="font-size:12px;opacity:.75;margin-top:2px">Tax ID: ${taxId}</p>` : ""}
+        ${taxId ? `<p style="font-size:12px;opacity:.75;margin-top:2px">${t("invoice.tax_id", lang)}: ${taxId}</p>` : ""}
       </div>
       <div class="header-right">
-        <div class="inv-num">INVOICE #GL-2024-0001</div>
-        <div class="inv-date">Issued: ${today}</div>
-        <div class="inv-date">Due: ${new Intl.DateTimeFormat("en-GB",{day:"2-digit",month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(Date.now() + 7*864e5))}</div>
-        <div style="margin-top:10px"><span class="badge">SAMPLE</span></div>
+        <div class="inv-num">${t("invoice.title", lang)} #GL-2024-0001</div>
+        <div class="inv-date">${labels.issued}: ${today}</div>
+        <div class="inv-date">${labels.due}: ${dueDate}</div>
+        <div style="margin-top:10px"><span class="badge">${labels.sample}</span></div>
       </div>
     </div>
     <div class="body">
       <div class="grid-2">
         <div class="box">
-          <h3>Bill To</h3>
-            <p><strong>Jane Member</strong><br/>123 Sample Street<br/>Budapest, Hungary<br/>jane@example.com</p>
+          <h3>${t("label.bill_to_member", lang)}</h3>
+          <p><strong>${sampleMember}</strong><br/>${sampleStreet}<br/>${sampleCity}<br/>jane@example.com</p>
         </div>
         <div class="box">
-          <h3>Provider</h3>
-          <p><strong>Dr. Sample Provider</strong><br/>Physiotherapy</p>
+          <h3>${t("label.provider", lang)}</h3>
+          <p><strong>${sampleProvider}</strong><br/>${sampleSpec}</p>
         </div>
       </div>
       <table>
-        <thead><tr><th>Description</th><th>Visit Type</th><th>Date</th><th class="amount">Amount</th></tr></thead>
+        <thead><tr><th>${t("label.description", lang)}</th><th>${labels.visitType}</th><th>${t("label.date", lang)}</th><th class="amount">${t("label.amount", lang)}</th></tr></thead>
         <tbody>
-          <tr><td>Physiotherapy session</td><td>In-clinic</td><td>${today}</td><td class="amount">USD 65.00</td></tr>
-          <tr><td>Home visit nursing</td><td>Home visit</td><td>${today}</td><td class="amount">USD 45.00</td></tr>
-          <tr><td>Platform service fee</td><td>—</td><td>—</td><td class="amount">USD 5.50</td></tr>
+          <tr><td>${item1}</td><td>${vtClinic}</td><td>${today}</td><td class="amount">${fmtSample(65)}</td></tr>
+          <tr><td>${item2}</td><td>${vtHome}</td><td>${today}</td><td class="amount">${fmtSample(45)}</td></tr>
+          <tr><td>${item3}</td><td>—</td><td>—</td><td class="amount">${fmtSample(5.5)}</td></tr>
         </tbody>
       </table>
       <div class="totals">
-        <div class="total-row"><span>Subtotal</span><span>USD 110.00</span></div>
-        <div class="total-row"><span>Platform fee</span><span>USD 5.50</span></div>
-          <div class="total-row"><span>Service tax (0%)</span><span>USD 0.00</span></div>
-          <div class="total-row"><span>Platform tax (5%)</span><span>USD 5.50</span></div>
-          <div class="total-row"><span>Total tax</span><span>USD 5.50</span></div>
-        <div class="total-row grand"><span>Total</span><span>USD 121.00</span></div>
+        <div class="total-row"><span>${t("invoice.subtotal", lang)}</span><span>${fmtSample(110)}</span></div>
+        <div class="total-row"><span>${t("invoice.platform_fee", lang)}</span><span>${fmtSample(5.5)}</span></div>
+        <div class="total-row"><span>${t("invoice.service_tax", lang, { rate: "0" })}</span><span>${fmtSample(0)}</span></div>
+        <div class="total-row"><span>${t("invoice.platform_tax", lang, { rate: "5" })}</span><span>${fmtSample(5.5)}</span></div>
+        <div class="total-row"><span>${t("invoice.total_tax", lang)}</span><span>${fmtSample(5.5)}</span></div>
+        <div class="total-row grand"><span>${t("label.total", lang)}</span><span>${fmtSample(121)}</span></div>
       </div>
-      ${paymentInstructions ? `<div class="section"><h4>Payment Instructions</h4><p>${paymentInstructions}</p></div>` : ""}
-      ${termsText ? `<div class="section"><h4>Terms</h4><p>${termsText}</p></div>` : ""}
-      ${email || phone || website ? `<div class="section"><h4>Contact</h4><p>${[email, phone, website].filter(Boolean).join(" · ")}</p></div>` : ""}
+      ${paymentInstructions ? `<div class="section"><h4>${t("invoice.payment_instructions", lang)}</h4><p>${paymentInstructions}</p></div>` : ""}
+      ${termsText ? `<div class="section"><h4>${labels.terms}</h4><p>${termsText}</p></div>` : ""}
+      ${email || phone || website ? `<div class="section"><h4>${labels.contact}</h4><p>${[email, phone, website].filter(Boolean).join(" · ")}</p></div>` : ""}
     </div>
     <div class="footer">${footerText}</div>
   </div>

@@ -31,6 +31,7 @@ import { SoapNotesPanel } from "./SoapNotesPanel";
 import { DiagnosesPanel } from "./DiagnosesPanel";
 import { TreatmentPlansPanel } from "./TreatmentPlansPanel";
 import { ClinicalAttachmentsPanel } from "./ClinicalAttachmentsPanel";
+import { localizePersonName } from "@shared/display-localization";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -346,7 +347,8 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
   appointmentId: string;
   appointmentStatus: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lng = (i18n.language || "en").split("-")[0];
   const { toast } = useToast();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
@@ -561,7 +563,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
                     size="sm"
                     variant="ghost"
                     className="h-7 w-7 p-0"
-                    onClick={() => window.open(`/api/provider/prescriptions/${rx.id}/pdf`, "_blank")}
+                    onClick={() => window.open(`/api/provider/prescriptions/${rx.id}/pdf?lang=${encodeURIComponent(lng)}`, "_blank")}
                     title={t("clinical.download_pdf", "Download PDF")}
                     data-testid={`button-rx-pdf-${rx.id}`}
                   >
@@ -1088,11 +1090,13 @@ interface ClinicalWorkspacePanelProps {
 }
 
 export function ClinicalWorkspacePanel({ open, onClose, appointment }: ClinicalWorkspacePanelProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lng = (i18n.language || "en").split("-")[0];
   const [activeTab, setActiveTab] = useState("intake");
   const [isDirty, setIsDirty] = useState(false);
 
-  const patientName = `${appointment.patient?.firstName ?? ""} ${appointment.patient?.lastName ?? ""}`.trim() || t("clinical.patient", "Member");
+  const rawPatientName = `${appointment.patient?.firstName ?? ""} ${appointment.patient?.lastName ?? ""}`.trim();
+  const patientName = rawPatientName ? localizePersonName(rawPatientName, lng) : t("clinical.patient", "Member");
 
   // ── Intake schema for label resolution (Section B) ──────────────────────────
   const { data: intakeSchemaData } = useQuery<{ schema: IntakeField[] }>({

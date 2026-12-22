@@ -1628,7 +1628,10 @@
       "delete_package_confirm": "{{name}} برای همیشه حذف شود؟ این عمل قابل بازگشت نیست.",
       "archive_instead": "بایگانی به جای حذف",
       "role_patient": "بیمار",
-      "role_provider": "ارائه‌دهنده"
+      "role_provider": "ارائه‌دهنده",
+      "rows_will_be_affected_count": "{{count}} ردیف تحت تأثیر قرار خواهد گرفت.",
+      "rows_removed_in_count": "{{count}} ردیف در {{time}} میلی‌ثانیه حذف شد.",
+      "alerts_generated_count": "{{count}} هشدار ایجاد شد"
     },
     "environment": "محیط",
     "sandbox": "آزمایشی",
@@ -2040,7 +2043,8 @@
     "bug_cat_performance_issue": "مشکل عملکرد",
     "bug_cat_feature_request": "درخواست قابلیت",
     "bug_cat_service_issue": "مشکل خدمت",
-    "bug_cat_other": "سایر"
+    "bug_cat_other": "سایر",
+    "document_status_toast": "سند: {{status}}"
   },
   "booking": {
     "confirmed_title": "رزرو تایید شد!",
@@ -2936,11 +2940,11 @@
     "patient": "بیمار",
     "title": "بیماران ما چه می‌گویند",
     "items": {
-      "t1_name": "Sarah Mitchell",
+      "t1_name": "سارا میچل",
       "t1_comment": "گلدن لایف یافتن فیزیوتراپیست را پس از جراحی برایم بسیار آسان کرد. ویزیت‌های در منزل فوق‌العاده راحت بودند و بهبودی من سریع‌تر از حد انتظار بود.",
-      "t2_name": "James Peterson",
+      "t2_name": "جیمز پیترسون",
       "t2_comment": "حضور یک پرستار برای معاینات منظم در منزل مادر سالخورده‌ام، آرامش خاطر را به خانواده ما می‌دهد. فرایند رزرو ساده است و کادر همیشه حرفه‌ای هستند.",
-      "t3_name": "Emily Chen",
+      "t3_name": "امیلی چن",
       "t3_comment": "زمانی که فرزندم بیمار شد، توانستم در عرض چند ساعت ویزیت پزشک در منزل را رزرو کنم. پزشک دقیق و دلسوز بود. این خدمات را به‌شدت توصیه می‌کنم!"
     }
   },
@@ -3869,10 +3873,10 @@
     "tz_istanbul": "Europe/Istanbul — ترکیه (TRT)",
     "tz_dubai": "Asia/Dubai — امارات / خلیج فارس (GST)",
     "tz_riyadh": "Asia/Riyadh — عربستان سعودی (AST)",
-    "tz_kolkata": "Asia/Kolkata — هند (IST)",
+    "tz_kolkata": "آسیا/کلکته — هند (IST)",
     "tz_singapore": "Asia/Singapore — سنگاپور / مالزی (SGT)",
     "tz_tokyo": "Asia/Tokyo — ژاپن (JST)",
-    "tz_sydney": "Australia/Sydney — سیدنی (AEDT/AEST)",
+    "tz_sydney": "استرالیا/سیدنی — سیدنی (AEDT/AEST)",
     "tz_new_york": "America/New_York — شرق آمریکا (ET)",
     "tz_chicago": "America/Chicago — مرکز آمریکا (CT)",
     "tz_denver": "America/Denver — کوهستان آمریکا (MT)",
@@ -6105,7 +6109,8 @@
       "to": "برای:",
       "personal": "شخصی",
       "active": "فعال",
-      "approx_in_currency": "≈ {{amount}} به ارز شما"
+      "approx_in_currency": "≈ {{amount}} به ارز شما",
+      "code_label": "کد: {{code}}"
     },
     "documents": {
       "title": "اسناد من",
@@ -7636,7 +7641,21 @@
       "pdf": "PDF",
       "status_paid": "پرداخت‌شده",
       "status_pending": "در انتظار",
-      "status_draft": "پیش‌نویس"
+      "status_draft": "پیش‌نویس",
+      "ph_company_name": "مرکز سلامت گلدن لایف",
+      "ph_tagline": "ارائه خدمات سلامت باکیفیت.",
+      "ph_address_line_1": "خیابان ولیعصر، پلاک ۱۲۳",
+      "ph_address_line_2": "طبقه ۲، واحد ۲۰۰",
+      "ph_city": "تهران",
+      "ph_country": "ایران",
+      "ph_footer_text": "از اینکه گلدن لایف را انتخاب کردید سپاسگزاریم.",
+      "ph_payment_instructions": "پرداخت از طریق بخش صورتحساب‌های من…",
+      "ph_terms_text": "مهلت پرداخت ۷ روز است…",
+      "status_due": "سررسید",
+      "status_overdue": "معوق",
+      "status_refunded": "بازپرداخت‌شده",
+      "status_cancelled": "لغوشده",
+      "status_void": "باطل‌شده"
     },
     "financial": {
       "gross_revenue": "درآمد ناخالص",
@@ -8136,7 +8155,12 @@
     "loc_online_only": "فقط آنلاین",
     "loc_clinic_online": "کلینیک و آنلاین",
     "loc_home_online": "منزل و آنلاین",
-    "loc_all": "کلینیک، منزل و آنلاین"
+    "loc_all": "کلینیک، منزل و آنلاین",
+    "upload_failed": "بارگذاری ناموفق بود",
+    "confirm_delete_category": "آیا از حذف دسته‌بندی «{{name}}» مطمئن هستید؟ این عمل قابل بازگشت نیست.",
+    "service_updated": "خدمت به‌روزرسانی شد",
+    "service_added": "خدمت اضافه شد",
+    "save_failed": "ذخیره ناموفق بود"
   },
   "post_appt": {
     "feedback_hint": "بازخورد شما به دیگران کمک می‌کند مراقبت مناسب را انتخاب کنند"

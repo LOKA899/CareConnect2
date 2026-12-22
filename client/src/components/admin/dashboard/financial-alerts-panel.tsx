@@ -124,7 +124,9 @@ export function FinancialAlertsPanel() {
   const generateMutation = useMutation({
     mutationFn: () => apiRequest("POST", "/api/admin/financial/alerts/generate", {}).then(r => r.json()),
     onSuccess: (d: any) => {
-       toast({ title: `${d.generated} ${t("admin.config.alerts_generated", "alerts generated")}` });
+      toast({
+        title: t("admin.config.alerts_generated_count", "{{count}} alerts generated", { count: d.generated }),
+      });
       qc.invalidateQueries({ queryKey: ["/api/admin/financial/alerts"] });
       qc.invalidateQueries({ queryKey: ["/api/admin/health/financial"] });
     },

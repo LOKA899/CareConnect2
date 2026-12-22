@@ -4,6 +4,7 @@ import { readFileSync } from "fs";
 import { DEFAULT_INVOICE_TEMPLATE, hexToRgb, type InvoiceTemplate } from "./invoice-template";
 import { CURRENCY_CONFIGS, formatCurrencyAmount, normalizeCurrencyCode } from "@shared/currency";
 import { localizeInvoiceMedicalTerm, normalizeLang, t, type Lang } from "../services/i18n";
+import { localizeClinicName, localizeDisplayName, localizePersonName, localizePlace } from "@shared/display-localization";
 import {
   hasRtlCharacters,
   logicalToVisualRtlLine,
@@ -235,21 +236,42 @@ export async function generateInvoicePDF(
 
   // Localize unmodified English template defaults when generating hu/fa invoices,
   // while preserving custom admin-configured template strings.
-  const resolvedCompanyName = (tpl.companyName || "Golden Life").trim();
+  const normCmp = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const rawCompanyName = (tpl.companyName || "Golden Life").trim();
+  const resolvedCompanyName = localizeClinicName(rawCompanyName, lang) || rawCompanyName;
   const rawTagline = (tpl.tagline || "").trim();
+  const knownDefaultTaglines = new Set([
+    normCmp(DEFAULT_INVOICE_TEMPLATE.tagline),
+    "quality healthcare delivered",
+    "quality healthcare delivered.",
+    "quality health care",
+    "healthcare platform",
+  ]);
   const resolvedTagline =
-    !rawTagline || rawTagline === DEFAULT_INVOICE_TEMPLATE.tagline
+    !rawTagline || knownDefaultTaglines.has(normCmp(rawTagline))
       ? invoiceText("invoice.default_tagline")
       : rawTagline;
   const rawInstructions = (tpl.paymentInstructions || "").trim();
+  const knownDefaultInstructions = new Set([
+    normCmp(DEFAULT_INVOICE_TEMPLATE.paymentInstructions),
+    "please complete payment by the due date shown above",
+    "please complete payment by the due date.",
+  ]);
   const resolvedInstructions =
-    !rawInstructions || rawInstructions === DEFAULT_INVOICE_TEMPLATE.paymentInstructions
+    !rawInstructions || knownDefaultInstructions.has(normCmp(rawInstructions))
       ? invoiceText("invoice.default_payment_instructions")
       : rawInstructions;
   const rawFooter = (tpl.footerText || "").trim();
+  const knownDefaultFooters = new Set([
+    normCmp(DEFAULT_INVOICE_TEMPLATE.footerText),
+    "thank you for choosing our services.",
+    "thank you for choosing our services",
+    "thank you for choosing golden life.",
+    "thank you for choosing goldenlife.",
+  ]);
   const resolvedFooterText = !rawFooter
     ? `${resolvedCompanyName} · ${invoiceText("invoice.platform_footer")}`
-    : rawFooter === DEFAULT_INVOICE_TEMPLATE.footerText
+    : knownDefaultFooters.has(normCmp(rawFooter))
       ? invoiceText("invoice.default_footer_text", {
           companyName: resolvedCompanyName,
           email: tpl.email || DEFAULT_INVOICE_TEMPLATE.email,
@@ -389,7 +411,10 @@ export async function generateInvoicePDF(
   doc.setFont(pdfFont, "bold");
   doc.setFontSize(11);
   doc.setTextColor(...TEXT);
-  const patientName = [patient?.firstName, patient?.lastName].filter(Boolean).join(" ") || patient?.email || invoiceText("label.member");
+  const rawPatientName = [patient?.firstName, patient?.lastName].filter(Boolean).join(" ").trim();
+  const patientName = rawPatientName
+    ? localizePersonName(rawPatientName, lang)
+    : patient?.email || invoiceText("label.member");
   const patientNameLines = pdfLines(patientName, colWidth - 8);
   drawText(patientNameLines, billTextX, bfY + 13, { align: panelAlign });
 
@@ -408,8 +433,8 @@ export async function generateInvoicePDF(
   };
   if (patient?.email) patientLine(String(patient.email));
   if (patient?.phone) patientLine(String(patient.phone));
-  if (patient?.address) patientLine(String(patient.address));
-  const cityLine = [patient?.zipCode, patient?.city].filter(Boolean).join(" ");
+  if (patient?.address) patientLine(localizePlace(String(patient.address), lang));
+  const cityLine = [patient?.zipCode, patient?.city ? localizePlace(String(patient.city), lang) : ""].filter(Boolean).join(" ");
   if (cityLine) patientLine(cityLine);
 
   // Provider panel
@@ -424,12 +449,15 @@ export async function generateInvoicePDF(
   doc.setFont(pdfFont, "bold");
   doc.setFontSize(11);
   doc.setTextColor(...TEXT);
-  const providerName = provider?.businessName
+  const rawProviderName = provider?.businessName
+    || provider?.clinicName
     || [provider?.firstName, provider?.lastName].filter(Boolean).join(" ").trim()
-    || [provider?.user?.firstName, provider?.user?.lastName].filter(Boolean).join(" ").trim()
-    || provider?.email
-    || provider?.user?.email
-    || invoiceText("invoice.provider_fallback");
+    || [provider?.user?.firstName, provider?.user?.lastName].filter(Boolean).join(" ").trim();
+  const providerName = rawProviderName
+    ? localizeDisplayName(String(rawProviderName), lang)
+    : provider?.email
+      || provider?.user?.email
+      || invoiceText("invoice.provider_fallback");
   const providerNameLines = pdfLines(String(providerName), colWidth - 8);
   drawText(providerNameLines, fromTextX, bfY + 13, { align: panelAlign });
 
@@ -453,8 +481,8 @@ export async function generateInvoicePDF(
   if (provider?.licenseNumber) {
     providerLine(`${invoiceText("label.license")}: ${provider.licenseNumber}`);
   }
-  if (provider?.address) providerLine(String(provider.address));
-  const provCityLine = [provider?.zipCode, provider?.city].filter(Boolean).join(" ");
+  if (provider?.address) providerLine(localizePlace(String(provider.address), lang));
+  const provCityLine = [provider?.zipCode, provider?.city ? localizePlace(String(provider.city), lang) : ""].filter(Boolean).join(" ");
   if (provCityLine) providerLine(provCityLine);
 
   // ---------- APPOINTMENT REF ROW ----------
@@ -804,7 +832,7 @@ export async function generateInvoicePDF(
       invoiceText("invoice.generated", {
         date: formatDate(new Date(), dateLocale),
         number: invoice.invoiceNumber || "",
-        currency: cfg.code,
+        currency: cfg.symbol ? `${cfg.symbol} (${cfg.code})` : cfg.code,
       }),
     ),
     pageW / 2,

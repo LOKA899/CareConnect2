@@ -22,8 +22,8 @@ const REPLIT_REGISTRY = "http://package-firewall.replit.local/npm/";
 const PUBLIC_REGISTRY = "https://registry.npmjs.org/";
 
 if (!fs.existsSync(LOCKFILE)) {
-  console.error("package-lock.json not found at", LOCKFILE);
-  process.exit(1);
+  console.log("package-lock.json not found — skipping lockfile sanitization.");
+  process.exit(0);
 }
 
 const original = fs.readFileSync(LOCKFILE, "utf8");

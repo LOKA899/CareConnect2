@@ -397,10 +397,10 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
       formData.append("file", file);
       const res = await fetch("/api/upload", { method: "POST", body: formData, credentials: "include" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Upload failed");
+      if (!res.ok) throw new Error(data.message || t("provider_forms.upload_failed", "Upload failed"));
       setImageUrl(data.url);
     } catch (err: any) {
-      showErrorModal({ title: "Upload failed", description: err?.message, context: "service-form.upload" });
+      showErrorModal({ title: t("provider_forms.upload_failed", "Upload failed"), description: err?.message, context: "service-form.upload" });
     } finally {
       setUploading(false);
     }
@@ -479,7 +479,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
   };
 
   const requestDeleteCategory = (s: SubService) => {
-    if (window.confirm(`Delete category "${s.name}"? This cannot be undone.`)) {
+    if (window.confirm(t("provider_forms.confirm_delete_category", 'Delete category "{{name}}"? This cannot be undone.', { name: s.name }))) {
       deleteCategoryMutation.mutate(s.id);
     }
   };
@@ -538,11 +538,19 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
       if (adminMode && providerId) {
         queryClient.invalidateQueries({ queryKey: [`/api/admin/providers/${providerId}/services`] });
       }
-      toast({ title: isEdit ? "Service updated" : "Service added" });
+      toast({
+        title: isEdit
+          ? t("provider_forms.service_updated", "Service updated")
+          : t("provider_forms.service_added", "Service added"),
+      });
       onOpenChange(false);
     },
     onError: (e: any) => {
-      showErrorModal({ title: "Save failed", description: e?.message || "Please try again", context: "service-form.save" });
+      showErrorModal({
+        title: t("provider_forms.save_failed", "Save failed"),
+        description: e?.message || t("common.try_again", "Please try again"),
+        context: "service-form.save",
+      });
     },
   });
 

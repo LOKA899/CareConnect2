@@ -3,6 +3,7 @@ import { CheckCircle2, Star, FileText, RefreshCw, MessageSquare, Heart } from "l
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
+import { localizePersonName } from "@shared/display-localization";
 
 interface Props {
   appointmentId: string;
@@ -31,7 +32,9 @@ export function PostAppointmentSummary({
   currency,
   className = "",
 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lng = (i18n.language || "en").split("-")[0];
+  const localizedProviderName = providerName ? localizePersonName(providerName, lng) : providerName;
   const total = Number(totalAmount ?? 0);
 
   return (
@@ -45,8 +48,8 @@ export function PostAppointmentSummary({
         </div>
         <div>
           <h4 className="font-semibold text-emerald-900 dark:text-emerald-200">{t("member_summary.session_completed", "Session completed")}</h4>
-          {providerName && (
-            <p className="text-xs text-emerald-700 dark:text-emerald-400">{t("member_summary.with_provider", "with {{name}}", { name: providerName })}</p>
+          {localizedProviderName && (
+            <p className="text-xs text-emerald-700 dark:text-emerald-400">{t("member_summary.with_provider", "with {{name}}", { name: localizedProviderName })}</p>
           )}
         </div>
       </div>
@@ -89,7 +92,7 @@ export function PostAppointmentSummary({
         )}
         {invoiceGenerated && (
           <Button size="sm" variant="outline" asChild data-testid="button-post-invoice">
-            <a href={`/api/invoices/by-appointment/${appointmentId}/download`} target="_blank" rel="noreferrer">
+            <a href={`/api/invoices/by-appointment/${appointmentId}/download?lang=${encodeURIComponent(lng)}`} target="_blank" rel="noreferrer">
               <FileText className="h-3.5 w-3.5 mr-1.5" />
               {t("member_summary.download_invoice", "Download invoice")}
             </a>

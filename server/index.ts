@@ -147,6 +147,8 @@ app.use(
 
 app.use(express.urlencoded({ limit: "50mb", extended: false }));
 
+import { localizeErrorMessage, normalizeErrorLang } from "@shared/error-localization";
+
 // Serve locally-uploaded avatar images (fallback when Cloudinary is not configured)
 import pathMod from "path";
 import fsMod from "fs";
@@ -175,12 +177,42 @@ app.use((req, res, next) => {
   let _capturedBytes = 0;
   const originalResJson = res.json;
   res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
+    let payload = bodyJson;
+    if (res.statusCode >= 400 && payload && typeof payload === "object" && !Array.isArray(payload)) {
+      const headerLang =
+        (typeof req.query?.lang === "string" ? req.query.lang : "") ||
+        (typeof req.headers["x-app-language"] === "string" ? req.headers["x-app-language"] : "") ||
+        (typeof req.headers["accept-language"] === "string" ? req.headers["accept-language"].split(",")[0] : "") ||
+        (typeof (req as any).user?.languagePreference === "string" ? (req as any).user.languagePreference : "");
+      const lang = normalizeErrorLang(headerLang);
+      if (lang !== "en") {
+        try {
+          const cloned: Record<string, any> = { ...payload };
+          if (typeof cloned.message === "string" && cloned.message.trim()) {
+            cloned.message = localizeErrorMessage(cloned.message, lang);
+          }
+          if (typeof cloned.error === "string" && cloned.error.trim()) {
+            cloned.error = localizeErrorMessage(cloned.error, lang);
+          }
+          if (Array.isArray(cloned.errors)) {
+            cloned.errors = cloned.errors.map((e: any) =>
+              e && typeof e === "object" && typeof e.message === "string"
+                ? { ...e, message: localizeErrorMessage(e.message, lang) }
+                : e,
+            );
+          }
+          payload = cloned;
+        } catch {
+          // Keep original payload if cloning fails
+        }
+      }
+    }
+    capturedJsonResponse = payload;
     try {
-      const serialized = JSON.stringify(bodyJson);
+      const serialized = JSON.stringify(payload);
       _capturedBytes = Buffer.byteLength(serialized, "utf8");
     } catch { _capturedBytes = 0; }
-    return originalResJson.apply(res, [bodyJson, ...args]);
+    return originalResJson.apply(res, [payload, ...args]);
   };
 
   res.on("finish", () => {

@@ -1,26 +1,47 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import i18n from "@/lib/i18n";
+import { localizeErrorMessage } from "@shared/error-localization";
+
+function getActiveClientLang(): string {
+  const raw =
+    i18n?.language ||
+    (typeof localStorage !== "undefined" ? localStorage.getItem("i18nextLng") : "") ||
+    (typeof document !== "undefined" ? document.documentElement.lang : "") ||
+    "en";
+  return String(raw).split("-")[0].toLowerCase() || "en";
+}
+
+function getLangHeaders(extra?: Record<string, string>): Record<string, string> {
+  const lang = getActiveClientLang();
+  return {
+    "X-App-Language": lang,
+    "Accept-Language": lang,
+    ...(extra || {}),
+  };
+}
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     const raw = (await res.text()) || res.statusText;
+    const lang = getActiveClientLang();
     let msg = raw;
     try {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
         if (typeof parsed.message === "string" && parsed.message.trim()) {
-          msg = parsed.message;
+          msg = localizeErrorMessage(parsed.message, lang);
         } else if (typeof parsed.error === "string" && parsed.error.trim()) {
-          msg = parsed.error;
+          msg = localizeErrorMessage(parsed.error, lang);
         }
         if (Array.isArray(parsed.errors) && parsed.errors.length > 0) {
           const first = parsed.errors[0];
-          if (first?.message) msg = `${msg} — ${first.message}`;
+          if (first?.message) msg = `${msg} — ${localizeErrorMessage(String(first.message), lang)}`;
         }
       }
     } catch {
-      /* not JSON, keep raw text */
+      msg = localizeErrorMessage(raw, lang);
     }
-    const err = new Error(msg) as Error & { status?: number; statusText?: string };
+    const err = new Error(localizeErrorMessage(msg, lang)) as Error & { status?: number; statusText?: string };
     err.status = res.status;
     err.statusText = res.statusText;
     throw err;
@@ -33,7 +54,7 @@ async function tryRefreshSession(): Promise<boolean> {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     try {
-      const r = await fetch("/api/auth/refresh", { method: "POST", credentials: "include" });
+      const r = await fetch("/api/auth/refresh", { method: "POST", credentials: "include", headers: getLangHeaders() });
       return r.ok;
     } catch {
       return false;
@@ -51,7 +72,7 @@ export async function apiRequest(
 ): Promise<Response> {
   const doFetch = () => fetch(url, {
     method,
-    headers: data ? { "Content-Type": "application/json" } : {},
+    headers: getLangHeaders(data ? { "Content-Type": "application/json" } : undefined),
     body: data ? JSON.stringify(data) : undefined,
     credentials: "include",
   });
@@ -75,7 +96,7 @@ export const getQueryFn: <T>(options: {
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
     const url = queryKey.join("/") as string;
-    const doFetch = () => fetch(url, { credentials: "include" });
+    const doFetch = () => fetch(url, { credentials: "include", headers: getLangHeaders() });
 
     let res = await doFetch();
     if (res.status === 401 && !url.includes("/api/auth/")) {

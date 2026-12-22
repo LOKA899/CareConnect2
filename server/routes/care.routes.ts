@@ -1140,69 +1140,217 @@ export function registerCareRoutes(app: Express): void {
 
       const rx = rows[0];
 
-      const doc = new PDFDocument({ margin: 50, size: "A4" });
+      const { jsPDF } = await import("jspdf");
+      const { readFileSync } = await import("fs");
+      const { normalizeLang } = await import("../services/i18n");
+      const { localizeClinicName, localizePersonName, localizePlace } = await import("@shared/display-localization");
+      const { hasRtlCharacters } = await import("../utils/pdf-bidi");
+      const headerLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").slice(0, 2);
+      const lang = normalizeLang((req.query.lang as string) || headerLang || req.user?.languagePreference);
+      const isRtl = lang === "fa";
+      const dateLocale = lang === "fa" ? "fa-IR" : lang === "hu" ? "hu-HU" : "en-US";
+      const L = lang === "fa" ? {
+        title: "نسخه پزشکی",
+        platform: "پلتفرم سلامت گلدن لایف",
+        prescribingProvider: "پزشک / ارائه‌دهنده تجویزکننده",
+        name: "نام",
+        clinic: "کلینیک",
+        licenseNo: "شماره نظام پزشکی / مجوز",
+        address: "نشانی",
+        memberInfo: "اطلاعات عضو",
+        dob: "تاریخ تولد",
+        phone: "تلفن",
+        medDetails: "جزئیات دارو",
+        frequency: "دفعات مصرف",
+        duration: "مدت مصرف",
+        instructions: "دستور مصرف",
+        rxDetails: "جزئیات نسخه",
+        rxId: "شناسه نسخه",
+        issueDate: "تاریخ صدور",
+        expiryDate: "تاریخ انقضا",
+        status: "وضعیت",
+        refill: "شماره تمدید",
+        signature: "امضا / مهر ارائه‌دهنده",
+        generated: "تاریخ تولید",
+        statusActive: "فعال",
+        statusCompleted: "تکمیل‌شده",
+        statusCancelled: "لغوشده",
+        statusExpired: "منقضی‌شده",
+      } : lang === "hu" ? {
+        title: "RECEPT",
+        platform: "GoldenLife Egészségügyi Platform",
+        prescribingProvider: "Felíró szolgáltató",
+        name: "Név",
+        clinic: "Rendelő",
+        licenseNo: "Engedélyszám",
+        address: "Cím",
+        memberInfo: "Tag adatai",
+        dob: "Születési dátum",
+        phone: "Telefon",
+        medDetails: "Gyógyszer adatai",
+        frequency: "Gyakoriság",
+        duration: "Időtartam",
+        instructions: "Utasítások",
+        rxDetails: "Recept részletei",
+        rxId: "Recept azonosító",
+        issueDate: "Kiállítás dátuma",
+        expiryDate: "Lejárat dátuma",
+        status: "Állapot",
+        refill: "Ismétlési szám",
+        signature: "Szolgáltató aláírása / pecsétje",
+        generated: "Létrehozva",
+        statusActive: "AKTÍV",
+        statusCompleted: "TELJESÍTVE",
+        statusCancelled: "LEMONDVA",
+        statusExpired: "LEJÁRT",
+      } : {
+        title: "PRESCRIPTION",
+        platform: "GoldenLife Health Platform",
+        prescribingProvider: "Prescribing Provider",
+        name: "Name",
+        clinic: "Clinic",
+        licenseNo: "License No",
+        address: "Address",
+        memberInfo: "Member Information",
+        dob: "Date of Birth",
+        phone: "Phone",
+        medDetails: "Medication Details",
+        frequency: "Frequency",
+        duration: "Duration",
+        instructions: "Instructions",
+        rxDetails: "Prescription Details",
+        rxId: "Prescription ID",
+        issueDate: "Issue Date",
+        expiryDate: "Expiry Date",
+        status: "Status",
+        refill: "Refill Number",
+        signature: "Provider Signature / Stamp",
+        generated: "Generated",
+        statusActive: "ACTIVE",
+        statusCompleted: "COMPLETED",
+        statusCancelled: "CANCELLED",
+        statusExpired: "EXPIRED",
+      };
+
+      const doc = new jsPDF({ unit: "mm", format: "a4" }) as any;
+      let pdfFont = "helvetica";
+      try {
+        const regular = readFileSync("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").toString("base64");
+        const bold = readFileSync("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf").toString("base64");
+        doc.addFileToVFS("DejaVuSans.ttf", regular);
+        doc.addFont("DejaVuSans.ttf", "DejaVuSans", "normal");
+        doc.addFileToVFS("DejaVuSans-Bold.ttf", bold);
+        doc.addFont("DejaVuSans-Bold.ttf", "DejaVuSans", "bold");
+        pdfFont = "DejaVuSans";
+      } catch {
+        // fall back to helvetica
+      }
+
+      const pageW = doc.internal.pageSize.getWidth();
+      const M = 18;
+      const anchorX = isRtl ? pageW - M : M;
+      const align = isRtl ? "right" : "left";
+      const draw = (text: string, x: number, y: number, extra: Record<string, any> = {}) => {
+        const rtl = isRtl && hasRtlCharacters(text);
+        return doc.text(String(text ?? ""), x, y, {
+          isInputVisual: false,
+          isOutputVisual: true,
+          isInputRtl: rtl,
+          isOutputRtl: false,
+          isSymmetricSwapping: rtl,
+          ...extra,
+        });
+      };
+      const fmtRxDate = (d: any) => {
+        if (!d) return "—";
+        try { return new Date(d).toLocaleDateString(dateLocale, { year: "numeric", month: "short", day: "numeric" }); }
+        catch { return String(d).slice(0, 10); }
+      };
+      const statusRaw = String(rx.status ?? "active").toLowerCase();
+      const statusLabel = statusRaw === "completed" ? L.statusCompleted
+        : statusRaw === "cancelled" ? L.statusCancelled
+        : statusRaw === "expired" ? L.statusExpired
+        : L.statusActive;
+
+      let y = 24;
+      doc.setFont(pdfFont, "bold");
+      doc.setFontSize(20);
+      draw(L.title, pageW / 2, y, { align: "center" });
+      y += 7;
+      doc.setFont(pdfFont, "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(102, 102, 102);
+      draw(L.platform, pageW / 2, y, { align: "center" });
+      y += 14;
+
+      const section = (title: string, lines: string[]) => {
+        doc.setTextColor(0, 0, 0);
+        doc.setFont(pdfFont, "bold");
+        doc.setFontSize(12);
+        draw(title, anchorX, y, { align });
+        y += 2;
+        doc.setDrawColor(221, 221, 221);
+        doc.line(M, y, pageW - M, y);
+        y += 6;
+        doc.setFont(pdfFont, "normal");
+        doc.setFontSize(10);
+        for (const line of lines) {
+          const wrapped = doc.splitTextToSize(line, pageW - 2 * M) as string[];
+          for (const wl of wrapped) {
+            draw(wl, anchorX, y, { align });
+            y += 5.5;
+          }
+        }
+        y += 6;
+      };
+
+      const provLines = [
+        `${L.name}: ${rx.provider_full_name ? localizePersonName(rx.provider_full_name, lang) : "—"}`,
+        ...(rx.clinic_name ? [`${L.clinic}: ${localizeClinicName(rx.clinic_name, lang)}`] : []),
+        ...(rx.license_number ? [`${L.licenseNo}: ${rx.license_number}`] : []),
+        ...(rx.clinic_address ? [`${L.address}: ${localizePlace(rx.clinic_address, lang)}`] : []),
+      ];
+      section(L.prescribingProvider, provLines);
+
+      const patLines = [
+        `${L.name}: ${rx.patient_name ? localizePersonName(rx.patient_name, lang) : "—"}`,
+        ...(rx.patient_dob ? [`${L.dob}: ${fmtRxDate(rx.patient_dob)}`] : []),
+        ...(rx.patient_phone ? [`${L.phone}: ${rx.patient_phone}`] : []),
+      ];
+      section(L.memberInfo, patLines);
+
+      const medLines = [
+        `${rx.medication_name ?? "—"}${rx.dosage ? ` — ${rx.dosage}` : ""}`,
+        `${L.frequency}: ${rx.frequency ?? "—"}`,
+        `${L.duration}: ${rx.duration ?? "—"}`,
+        ...(rx.instructions ? [`${L.instructions}: ${rx.instructions}`] : []),
+      ];
+      section(L.medDetails, medLines);
+
+      const rxLines = [
+        `${L.rxId}: ${rx.id}`,
+        `${L.issueDate}: ${fmtRxDate(rx.issued_at)}`,
+        ...(rx.expires_at ? [`${L.expiryDate}: ${fmtRxDate(rx.expires_at)}`] : []),
+        `${L.status}: ${statusLabel}`,
+        ...((rx.refill_count ?? 0) > 0 ? [`${L.refill}: ${rx.refill_count}`] : []),
+      ];
+      section(L.rxDetails, rxLines);
+
+      y += 14;
+      doc.setDrawColor(0, 0, 0);
+      if (isRtl) doc.line(M, y, M + 65, y);
+      else doc.line(pageW - M - 65, y, pageW - M, y);
+      y += 5;
+      doc.setFontSize(9);
+      doc.setTextColor(102, 102, 102);
+      draw(L.signature, isRtl ? M : pageW - M, y, { align: isRtl ? "left" : "right" });
+      y += 10;
+      doc.setFontSize(8);
+      draw(`${L.generated}: ${new Date().toISOString().replace("T", " ").slice(0, 19)} UTC  |  ${L.platform}`, pageW / 2, y, { align: "center" });
+
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `attachment; filename="prescription-${rx.id.slice(0, 8)}.pdf"`);
-      doc.pipe(res);
-
-      // ── Header ─────────────────────────────────────────────────────────────
-      doc.fontSize(20).font("Helvetica-Bold").text("PRESCRIPTION", { align: "center" });
-      doc.moveDown(0.3);
-      doc.fontSize(10).font("Helvetica").fillColor("#666").text("GoldenLife Health Platform", { align: "center" });
-      doc.moveDown(1);
-
-      // ── Provider Info ──────────────────────────────────────────────────────
-      doc.fillColor("#000").fontSize(12).font("Helvetica-Bold").text("Prescribing Provider");
-      doc.moveTo(50, doc.y).lineTo(545, doc.y).stroke("#ddd");
-      doc.moveDown(0.3);
-      doc.fontSize(10).font("Helvetica");
-      doc.text(`Name: ${rx.provider_full_name ?? "—"}`);
-      if (rx.clinic_name) doc.text(`Clinic: ${rx.clinic_name}`);
-      if (rx.license_number) doc.text(`License No: ${rx.license_number}`);
-      if (rx.clinic_address) doc.text(`Address: ${rx.clinic_address}`);
-      doc.moveDown(1);
-
-      // ── Patient Info ───────────────────────────────────────────────────────
-      doc.fontSize(12).font("Helvetica-Bold").text("Member Information");
-      doc.moveTo(50, doc.y).lineTo(545, doc.y).stroke("#ddd");
-      doc.moveDown(0.3);
-      doc.fontSize(10).font("Helvetica");
-      doc.text(`Name: ${rx.patient_name ?? "—"}`);
-      if (rx.patient_dob) doc.text(`Date of Birth: ${new Date(rx.patient_dob).toISOString().slice(0, 10)}`);
-      if (rx.patient_phone) doc.text(`Phone: ${rx.patient_phone}`);
-      doc.moveDown(1);
-
-      // ── Medication ─────────────────────────────────────────────────────────
-      doc.fontSize(12).font("Helvetica-Bold").text("Medication Details");
-      doc.moveTo(50, doc.y).lineTo(545, doc.y).stroke("#ddd");
-      doc.moveDown(0.3);
-      doc.fontSize(10).font("Helvetica");
-      doc.font("Helvetica-Bold").text(`${rx.medication_name}`, { continued: true }).font("Helvetica").text(rx.dosage ? ` — ${rx.dosage}` : "");
-      doc.text(`Frequency: ${rx.frequency ?? "—"}`);
-      doc.text(`Duration: ${rx.duration ?? "—"}`);
-      if (rx.instructions) doc.text(`Instructions: ${rx.instructions}`);
-      doc.moveDown(1);
-
-      // ── Dates & Reference ─────────────────────────────────────────────────
-      doc.fontSize(12).font("Helvetica-Bold").text("Prescription Details");
-      doc.moveTo(50, doc.y).lineTo(545, doc.y).stroke("#ddd");
-      doc.moveDown(0.3);
-      doc.fontSize(10).font("Helvetica");
-      doc.text(`Prescription ID: ${rx.id}`);
-      doc.text(`Issue Date: ${rx.issued_at ? new Date(rx.issued_at).toISOString().slice(0, 10) : "—"}`);
-      if (rx.expires_at) doc.text(`Expiry Date: ${new Date(rx.expires_at).toISOString().slice(0, 10)}`);
-      doc.text(`Status: ${(rx.status ?? "active").toUpperCase()}`);
-      if ((rx.refill_count ?? 0) > 0) doc.text(`Refill Number: ${rx.refill_count}`);
-      doc.moveDown(2);
-
-      // ── Signature line ─────────────────────────────────────────────────────
-      doc.moveTo(350, doc.y).lineTo(545, doc.y).stroke("#000");
-      doc.moveDown(0.3);
-      doc.fontSize(9).fillColor("#666").text("Provider Signature / Stamp", { align: "right" });
-      doc.moveDown(0.5);
-      doc.fontSize(8).text(`Generated: ${new Date().toISOString().replace("T", " ").slice(0, 19)} UTC  |  GoldenLife Health`, { align: "center" });
-
-      doc.end();
+      res.send(Buffer.from(doc.output("arraybuffer")));
     } catch (error: any) {
       if (!res.headersSent) {
         const pgCode = error?.code ?? error?.cause?.code;

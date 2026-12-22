@@ -15,7 +15,8 @@ import { FileText, Settings, Plus, Save, Loader2 } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
 function InvoiceTemplateEditor() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lng = (i18n.language || "en").split("-")[0];
   const tr = (key: string, fallback: string) =>
     String(t(`admin_extra.invoice.${key}`, { defaultValue: fallback }));
   const { toast } = useToast();
@@ -54,8 +55,8 @@ function InvoiceTemplateEditor() {
     try {
       const res = await apiRequest(
         "POST",
-        "/api/admin/invoice-template/preview",
-        form,
+        `/api/admin/invoice-template/preview?lang=${encodeURIComponent(lng)}`,
+        { ...form, lang: lng },
       );
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -85,18 +86,18 @@ function InvoiceTemplateEditor() {
     placeholder?: string;
     help?: string;
   }> = [
-    { key: "companyName", label: tr("company_name", "Company name"), placeholder: "Golden Life" },
+    { key: "companyName", label: tr("company_name", "Company name"), placeholder: tr("ph_company_name", "Golden Life") },
     {
       key: "tagline",
       label: tr("tagline", "Tagline / subtitle"),
-      placeholder: "Quality healthcare delivered.",
+      placeholder: tr("ph_tagline", "Quality healthcare delivered."),
     },
     { key: "brandColorHex", label: tr("brand_color", "Brand color"), type: "color" },
     { key: "accentColorHex", label: tr("accent_color", "Accent color"), type: "color" },
-    { key: "addressLine1", label: tr("address_line_1", "Address line 1"), placeholder: "123 Main St" },
-    { key: "addressLine2", label: tr("address_line_2", "Address line 2"), placeholder: "Suite 200" },
-    { key: "city", label: tr("city", "City"), placeholder: "Budapest" },
-    { key: "country", label: tr("country", "Country"), placeholder: "Hungary" },
+    { key: "addressLine1", label: tr("address_line_1", "Address line 1"), placeholder: tr("ph_address_line_1", "123 Main St") },
+    { key: "addressLine2", label: tr("address_line_2", "Address line 2"), placeholder: tr("ph_address_line_2", "Suite 200") },
+    { key: "city", label: tr("city", "City"), placeholder: tr("ph_city", "Budapest") },
+    { key: "country", label: tr("country", "Country"), placeholder: tr("ph_country", "Hungary") },
     {
       key: "email",
       label: tr("billing_email", "Billing email"),
@@ -109,19 +110,19 @@ function InvoiceTemplateEditor() {
       key: "footerText",
       label: tr("footer_text", "Footer text"),
       type: "textarea",
-      placeholder: "Thank you for choosing…",
+      placeholder: tr("ph_footer_text", "Thank you for choosing Golden Life Healthcare."),
     },
     {
       key: "paymentInstructions",
       label: tr("payment_instructions", "Payment instructions"),
       type: "textarea",
-      placeholder: "Pay via the My Invoices section…",
+      placeholder: tr("ph_payment_instructions", "Pay via the My Invoices section…"),
     },
     {
       key: "termsText",
       label: tr("terms_text", "Terms text"),
       type: "textarea",
-      placeholder: "Payment is due within 7 days…",
+      placeholder: tr("ph_terms_text", "Payment is due within 7 days…"),
     },
   ];
 
@@ -316,7 +317,8 @@ function InvoiceTemplateEditor() {
 
 export function InvoiceManagement() {
   const { format: fmtMoney } = useAdminCurrency();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lng = (i18n.language || "en").split("-")[0];
   const { toast } = useToast();
   const {
     data: invoices,
@@ -442,13 +444,13 @@ export function InvoiceManagement() {
                               invoice.status === "paid" ? "default" : "secondary"
                             }
                           >
-                             {String(t(`admin_extra.invoice.status_${invoice.status}`, invoice.status))}
+                             {String(t(`admin_extra.invoice.status_${invoice.status}`, { defaultValue: invoice.status }))}
                           </Badge>
                         </td>
                         <td className="p-4 text-right">
                           <Button variant="ghost" size="sm" asChild>
                             <a
-                              href={`/api/invoices/${invoice.id}/download`}
+                              href={`/api/invoices/${invoice.id}/download?lang=${encodeURIComponent(lng)}`}
                               target="_blank"
                               rel="noreferrer"
                             >

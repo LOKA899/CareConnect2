@@ -1628,7 +1628,10 @@
       "delete_package_confirm": "Véglegesen törli ezt: {{name}}? Ez a művelet nem vonható vissza.",
       "archive_instead": "Archiválás inkább",
       "role_patient": "Beteg",
-      "role_provider": "Szolgáltató"
+      "role_provider": "Szolgáltató",
+      "rows_will_be_affected_count": "{{count}} sor érintett lesz.",
+      "rows_removed_in_count": "{{count}} sor törölve {{time}} ms alatt.",
+      "alerts_generated_count": "{{count}} riasztás létrehozva"
     },
     "environment": "Környezet",
     "sandbox": "Tesztkörnyezet",
@@ -2040,7 +2043,8 @@
     "bug_cat_performance_issue": "Teljesítményprobléma",
     "bug_cat_feature_request": "Funkciókérés",
     "bug_cat_service_issue": "Szolgáltatási probléma",
-    "bug_cat_other": "Egyéb"
+    "bug_cat_other": "Egyéb",
+    "document_status_toast": "Dokumentum: {{status}}"
   },
   "booking": {
     "confirmed_title": "Foglalás visszaigazolva!",
@@ -2936,11 +2940,11 @@
     "patient": "Beteg",
     "title": "Mit mondanak a betegeink",
     "items": {
-      "t1_name": "Sarah Mitchell",
+      "t1_name": "Sára Mitchell",
       "t1_comment": "A Golden Life segítségével könnyedén találtam fizioterapeutát a műtétem után. Az otthoni vizitek hihetetlenül kényelmesek voltak, és a gyógyulásom gyorsabb volt a vártnál.",
-      "t2_name": "James Peterson",
+      "t2_name": "János Peterson",
       "t2_comment": "Megnyugtató, hogy egy nővér rendszeres ellenőrzésekre eljön az idős édesanyámhoz. A foglalási folyamat egyszerű, a személyzet pedig mindig profi.",
-      "t3_name": "Emily Chen",
+      "t3_name": "Emília Chen",
       "t3_comment": "Órákon belül tudtam orvosi otthoni vizitet foglalni, amikor a gyermekem megbetegedett. Az orvos alapos és gondoskodó volt. Erősen ajánlom ezt a szolgáltatást!"
     }
   },
@@ -4026,10 +4030,10 @@
     "tz_istanbul": "Europe/Istanbul — Törökország (TRT)",
     "tz_dubai": "Asia/Dubai — Egyesült Arab Emírségek / Öböl (GST)",
     "tz_riyadh": "Asia/Riyadh — Szaúd-Arábia (AST)",
-    "tz_kolkata": "Asia/Kolkata — India (IST)",
+    "tz_kolkata": "Ázsia/Kolkata — India (IST)",
     "tz_singapore": "Asia/Singapore — Szingapúr / Malajzia (SGT)",
     "tz_tokyo": "Asia/Tokyo — Japán (JST)",
-    "tz_sydney": "Australia/Sydney — Sydney (AEDT/AEST)",
+    "tz_sydney": "Ausztrália/Sydney — Sydney (AEDT/AEST)",
     "tz_new_york": "America/New_York — USA keleti idő (ET)",
     "tz_chicago": "America/Chicago — USA középső idő (CT)",
     "tz_denver": "America/Denver — USA hegyvidéki idő (MT)",
@@ -6105,7 +6109,8 @@
       "to": "Címzett:",
       "personal": "Saját",
       "active": "Aktív",
-      "approx_in_currency": "≈ {{amount}} az Ön pénznemében"
+      "approx_in_currency": "≈ {{amount}} az Ön pénznemében",
+      "code_label": "Kód: {{code}}"
     },
     "documents": {
       "title": "Dokumentumaim",
@@ -7636,7 +7641,21 @@
       "pdf": "PDF",
       "status_paid": "Fizetve",
       "status_pending": "Függőben",
-      "status_draft": "Piszkozat"
+      "status_draft": "Piszkozat",
+      "ph_company_name": "Golden Life Egészségközpont",
+      "ph_tagline": "Minőségi egészségügyi ellátás.",
+      "ph_address_line_1": "Fő utca 123.",
+      "ph_address_line_2": "2. emelet, 200. iroda",
+      "ph_city": "Budapest",
+      "ph_country": "Magyarország",
+      "ph_footer_text": "Köszönjük, hogy a Golden Life Egészségközpontot választotta.",
+      "ph_payment_instructions": "Fizessen a Számláim menüpontban…",
+      "ph_terms_text": "A fizetési határidő 7 nap…",
+      "status_due": "Fizetendő",
+      "status_overdue": "Lejárt",
+      "status_refunded": "Visszatérítve",
+      "status_cancelled": "Törölve",
+      "status_void": "Érvénytelen"
     },
     "financial": {
       "gross_revenue": "Bruttó bevétel",
@@ -8136,7 +8155,12 @@
     "loc_online_only": "Csak online",
     "loc_clinic_online": "Rendelő és online",
     "loc_home_online": "Otthoni és online",
-    "loc_all": "Rendelő, otthoni és online"
+    "loc_all": "Rendelő, otthoni és online",
+    "upload_failed": "A feltöltés sikertelen",
+    "confirm_delete_category": "Biztosan törli a(z) \"{{name}}\" kategóriát? A művelet nem vonható vissza.",
+    "service_updated": "Szolgáltatás frissítve",
+    "service_added": "Szolgáltatás hozzáadva",
+    "save_failed": "A mentés sikertelen"
   },
   "post_appt": {
     "feedback_hint": "Visszajelzése segít másoknak a megfelelő ellátás kiválasztásában"

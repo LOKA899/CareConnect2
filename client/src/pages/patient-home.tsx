@@ -47,6 +47,8 @@ import {
 import { useTranslation } from "react-i18next";
 import { formatDate as formatDateTz } from "@/lib/datetime";
 import { reportVisitTypeLabel } from "@/lib/report-localization";
+import { localizePersonName } from "@shared/display-localization";
+import { localizeMedicalTerm } from "@/lib/medical-localization";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -187,7 +189,7 @@ function HeroGreeting({ user, nextAppt }: { user: any; nextAppt?: AppointmentWit
 // ── Section 2 — Today's Care ──────────────────────────────────────────────────
 
 function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWithDetails[]; isLoading: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [, navigate] = useLocation();
 
   const upcoming = useMemo(
@@ -237,7 +239,8 @@ function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWit
     );
   }
 
-  const providerName = `${next.provider?.user?.firstName || ""} ${next.provider?.user?.lastName || ""}`.trim() || t("patient_home.your_provider", "Your Provider");
+  const rawProviderName = `${next.provider?.user?.firstName || ""} ${next.provider?.user?.lastName || ""}`.trim();
+  const providerName = rawProviderName ? localizePersonName(rawProviderName, (i18n.language || "en").split("-")[0]) : t("patient_home.your_provider", "Your Provider");
   const dateLabel = next.date
     ? formatDateTz(String(next.date).slice(0, 10) + "T12:00:00", {
         weekday: "long",
@@ -269,7 +272,7 @@ function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWit
           />
           <div className="min-w-0 flex-1">
             <h3 className="font-bold text-lg text-foreground leading-tight">{providerName}</h3>
-             <p className="text-muted-foreground text-sm mt-0.5">{next.service?.name || t("patient_home.consultation", "Consultation")}</p>
+             <p className="text-muted-foreground text-sm mt-0.5">{next.service?.name ? localizeMedicalTerm(next.service.name, t) : t("patient_home.consultation", "Consultation")}</p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-3 text-sm text-muted-foreground">
               <span className="flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5 text-primary/60" />
@@ -749,7 +752,8 @@ function BenefitsCenter({
 // ── Section 8 — Recent Activity Timeline ──────────────────────────────────────
 
 function RecentActivity({ appointments }: { appointments?: AppointmentWithDetails[] }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   const recent = useMemo(() => {
     const events: Array<{ id: string; label: string; sub: string; date: string; icon: React.ReactNode; color: string }> = [];
 
@@ -757,7 +761,8 @@ function RecentActivity({ appointments }: { appointments?: AppointmentWithDetail
       .filter((a) => a.status === "completed" || a.status === "cancelled" || a.status === "confirmed")
       .slice(0, 5)
       .forEach((a) => {
-         const provName = `${a.provider?.user?.firstName || ""} ${a.provider?.user?.lastName || ""}`.trim() || t("patient_home.provider", "Provider");
+         const rawProv = `${a.provider?.user?.firstName || ""} ${a.provider?.user?.lastName || ""}`.trim();
+         const provName = rawProv ? localizePersonName(rawProv, activeLng) : t("patient_home.provider", "Provider");
         const dateStr = a.updatedAt ? String(a.updatedAt) : String(a.date || "");
         if (a.status === "completed") {
           events.push({

@@ -4,6 +4,8 @@ import type {
   ToastActionElement,
   ToastProps,
 } from "@/components/ui/toast"
+import i18n from "@/lib/i18n"
+import { localizeErrorMessage } from "@shared/error-localization"
 
 const TOAST_LIMIT = 1
 const TOAST_REMOVE_DELAY = 1000000
@@ -141,18 +143,27 @@ type Toast = Omit<ToasterToast, "id">
 
 function toast({ ...props }: Toast) {
   const id = genId()
+  const activeLang = (i18n?.language || "en").split("-")[0]
+  const shouldLocalizeErr = props.variant === "destructive" && activeLang !== "en"
+  const normalizedProps: Toast = shouldLocalizeErr
+    ? {
+        ...props,
+        title: typeof props.title === "string" ? localizeErrorMessage(props.title, activeLang) : props.title,
+        description: typeof props.description === "string" ? localizeErrorMessage(props.description, activeLang) : props.description,
+      }
+    : props
 
-  const update = (props: ToasterToast) =>
+  const update = (next: ToasterToast) =>
     dispatch({
       type: "UPDATE_TOAST",
-      toast: { ...props, id },
+      toast: { ...next, id },
     })
   const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id })
 
   dispatch({
     type: "ADD_TOAST",
     toast: {
-      ...props,
+      ...normalizedProps,
       id,
       open: true,
       onOpenChange: (open) => {

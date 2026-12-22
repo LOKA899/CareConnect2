@@ -1628,7 +1628,10 @@
       "delete_package_confirm": "Permanently delete {{name}}? This cannot be undone.",
       "archive_instead": "Archive Instead",
       "role_patient": "Patient",
-      "role_provider": "Provider"
+      "role_provider": "Provider",
+      "rows_will_be_affected_count": "{{count}} rows will be affected.",
+      "rows_removed_in_count": "{{count}} rows removed in {{time}}ms.",
+      "alerts_generated_count": "{{count}} alerts generated"
     },
     "environment": "Environment",
     "sandbox": "Sandbox",
@@ -2040,7 +2043,8 @@
     "bug_cat_performance_issue": "Performance Issue",
     "bug_cat_feature_request": "Feature Request",
     "bug_cat_service_issue": "Service Issue",
-    "bug_cat_other": "Other"
+    "bug_cat_other": "Other",
+    "document_status_toast": "Document {{status}}"
   },
   "booking": {
     "confirmed_title": "Booking Confirmed!",
@@ -6105,7 +6109,8 @@
       "to": "To:",
       "personal": "Personal",
       "active": "Active",
-      "approx_in_currency": "≈ {{amount}} in your currency"
+      "approx_in_currency": "≈ {{amount}} in your currency",
+      "code_label": "Code: {{code}}"
     },
     "documents": {
       "title": "My Documents",
@@ -7636,7 +7641,21 @@
       "pdf": "PDF",
       "status_paid": "Paid",
       "status_pending": "Pending",
-      "status_draft": "Draft"
+      "status_draft": "Draft",
+      "ph_company_name": "Golden Life",
+      "ph_tagline": "Quality healthcare delivered.",
+      "ph_address_line_1": "123 Main St",
+      "ph_address_line_2": "Suite 200",
+      "ph_city": "Budapest",
+      "ph_country": "Hungary",
+      "ph_footer_text": "Thank you for choosing Golden Life Healthcare.",
+      "ph_payment_instructions": "Pay via the My Invoices section…",
+      "ph_terms_text": "Payment is due within 7 days…",
+      "status_due": "Due",
+      "status_overdue": "Overdue",
+      "status_refunded": "Refunded",
+      "status_cancelled": "Cancelled",
+      "status_void": "Void"
     },
     "financial": {
       "gross_revenue": "Gross Revenue",
@@ -8136,7 +8155,12 @@
     "loc_online_only": "Online only",
     "loc_clinic_online": "Clinic & Online",
     "loc_home_online": "Home & Online",
-    "loc_all": "Clinic, Home & Online"
+    "loc_all": "Clinic, Home & Online",
+    "upload_failed": "Upload failed",
+    "confirm_delete_category": "Delete category \"{{name}}\"? This cannot be undone.",
+    "service_updated": "Service updated",
+    "service_added": "Service added",
+    "save_failed": "Save failed"
   },
   "post_appt": {
     "feedback_hint": "Your feedback helps others choose the right care"
