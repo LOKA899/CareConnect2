@@ -231,16 +231,24 @@ function localizeBookingLine(label: string, t: BookingTranslate): string {
   const normalized = trimmed.toLowerCase();
   const exact: Record<string, [string, string]> = {
     "base price": ["patient_sweep.booking_base_price", "Base price"],
+    "package price": ["patient_sweep.booking_package_price", "Package price"],
     "platform fee": ["patient_sweep.booking_platform_fee", "Platform fee"],
     "service tax": ["patient_sweep.booking_service_tax_label", "Service tax"],
     "platform tax": ["patient_sweep.booking_platform_tax_label", "Platform tax"],
     "total tax": ["patient_sweep.booking_total_tax", "Total tax"],
+    tax: ["patient_sweep.booking_total_tax", "Tax"],
+    subtotal: ["patient_sweep.booking_subtotal", "Subtotal"],
     "member discount": ["patient_sweep.booking_member_discount", "Member discount"],
     "promo discount": ["patient_sweep.booking_promo_discount", "Promo discount"],
+    discount: ["patient_sweep.booking_discount", "Discount"],
     "visit type fee": ["patient_sweep.booking_visit_type_fee", "Visit type fee"],
     "clinic fee": ["patient_sweep.booking_clinic_fee", "Clinic fee"],
     "home visit fee": ["patient_sweep.booking_home_visit_fee", "Home visit fee"],
     "telemedicine fee": ["patient_sweep.booking_telemedicine_fee", "Telemedicine fee"],
+    "emergency fee": ["patient_sweep.booking_emergency_fee", "Emergency fee"],
+    "travel fee": ["patient_sweep.booking_travel_fee", "Travel fee"],
+    "payment surcharge": ["patient_sweep.booking_payment_surcharge", "Payment surcharge"],
+    "payment discount": ["patient_sweep.booking_payment_discount", "Payment discount"],
   };
   if (exact[normalized]) {
     const [key, fallback] = exact[normalized];
@@ -258,6 +266,10 @@ function localizeBookingLine(label: string, t: BookingTranslate): string {
   }
   const promo = trimmed.match(/^promo\s*\((.+)\)$/i);
   if (promo) return `${t("patient_sweep.booking_promo_discount", "Promo discount")} (${promo[1]})`;
+  const discount = trimmed.match(/^discount\s*\((.+)\)$/i);
+  if (discount) return `${t("patient_sweep.booking_discount", "Discount")} (${discount[1]})`;
+  const baseMulti = trimmed.match(/^base\s*\((.+)\)$/i);
+  if (baseMulti) return `${t("patient_sweep.booking_base_price", "Base price")} (${baseMulti[1]})`;
   return trimmed;
 }
 
@@ -909,14 +921,14 @@ export function BookingCanvas({
               key={vt}
               onClick={() => { setValues(v => ({ ...v, visitType: vt })); onVisitTypeChange?.(vt); }}
               className={cn(
-                "rounded-lg border py-2 px-3 text-xs font-medium capitalize transition-all",
+                "rounded-lg border py-2 px-3 text-xs font-medium transition-all",
                 values.visitType === vt
                   ? "border-primary bg-primary/10 text-primary"
                   : "border-border text-muted-foreground hover:border-primary/50",
               )}
               data-testid={`btn-visit-type-${vt}`}
             >
-              {vt}
+              {localizeBookingEnum(vt, t)}
             </button>
           ))}
         </div>

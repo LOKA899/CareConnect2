@@ -5,7 +5,7 @@ import { getStripe } from "./stripe";
 import { log } from "./index";
 import { notify, dispatchNotification } from "./services/notification-dispatcher";
 import { storage } from "./storage";
-import { normalizeLang } from "./services/i18n";
+import { formatLocalizedDate, normalizeLang } from "./services/i18n";
 import { withJobTracking } from "./lib/cronState";
 import { logScheduler } from "./lib/logger";
 import { scheduler } from "./lib/scheduler";
@@ -481,10 +481,11 @@ async function sendOverdueInvoiceReminders() {
     try {
       const dueIso = new Date(inv.dueDate).toISOString().slice(0, 10);
       const patientLang = normalizeLang(patient.languagePreference);
-      const dueDateLocalized = new Date(inv.dueDate).toLocaleDateString(
-        patientLang === "fa" ? "fa-IR" : patientLang === "hu" ? "hu-HU" : "en-US",
-        { year: "numeric", month: "short", day: "numeric" },
-      );
+      const dueDateLocalized = formatLocalizedDate(inv.dueDate, patientLang, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
       const remindersBefore = inv.reminderCount ?? 0;
       const ordinal = remindersBefore === 0 ? "" : ` (reminder #${remindersBefore + 1})`;
       // Invoice totals are already denominated in the booking/provider

@@ -3,7 +3,7 @@ import { autoTable } from "jspdf-autotable";
 import { readFileSync } from "fs";
 import { DEFAULT_INVOICE_TEMPLATE, hexToRgb, type InvoiceTemplate } from "./invoice-template";
 import { CURRENCY_CONFIGS, formatCurrencyAmount, normalizeCurrencyCode } from "@shared/currency";
-import { localizeInvoiceMedicalTerm, normalizeLang, t, type Lang } from "../services/i18n";
+import { formatLocalizedDate, localizeInvoiceMedicalTerm, normalizeLang, t, type Lang } from "../services/i18n";
 import { localizeClinicName, localizeDisplayName, localizePersonName, localizePlace } from "@shared/display-localization";
 import {
   hasRtlCharacters,
@@ -65,15 +65,8 @@ function makeFormatter(code: string | null | undefined) {
 
 function formatDate(d: any, locale = "en-US"): string {
   if (!d) return "—";
-  try {
-    return new Date(d).toLocaleDateString(locale, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  } catch {
-    return String(d);
-  }
+  const lang: Lang = locale.startsWith("fa") ? "fa" : locale.startsWith("hu") ? "hu" : "en";
+  return formatLocalizedDate(d, lang, { year: "numeric", month: "short", day: "numeric" });
 }
 
 function configurePdfLanguage(doc: any, _lang: Lang, _currencyCode: string): string {
@@ -195,7 +188,7 @@ export async function generateInvoicePDF(
   const cfg = getCurrency(currencyCode);
   const isRtl = lang === "fa";
   const invoiceText = (key: string, variables?: Record<string, unknown>) => t(key, lang, variables);
-  const dateLocale = lang === "fa" ? "fa-IR" : lang === "hu" ? "hu-HU" : "en-US";
+  const dateLocale = lang === "fa" ? "fa-IR-u-ca-persian" : lang === "hu" ? "hu-HU" : "en-US";
   const pdfFont = configurePdfLanguage(doc, lang, currencyCode);
 
   // IMPORTANT: jsPDF v4 runs its own Arabic shaper & UAX #9 bidi engine inside

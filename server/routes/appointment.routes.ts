@@ -1967,24 +1967,24 @@ export function registerAppointmentRoutes(app: Express): void {
           variables: { providerName, date, time: startTime },
           details: [
             ...(appointment.appointmentNumber
-              ? [{ label: "", labelKey: "label.reference", value: appointment.appointmentNumber }]
+              ? [{ label: "Reference #", labelKey: "label.reference", value: appointment.appointmentNumber }]
               : []),
-            { label: "", labelKey: "label.date", value: date },
-            { label: "", labelKey: "label.time", value: `${startTime} - ${endTime}` },
-            ...(service ? [{ label: "", labelKey: "label.service", value: service.name }] : []),
-            { label: "Visit Type", value: visitType },
+            { label: "Date", labelKey: "label.date", value: date },
+            { label: "Time", labelKey: "label.time", value: `${startTime} - ${endTime}` },
+            ...(service ? [{ label: "Service", labelKey: "label.service", value: service.name }] : []),
+            { label: "Visit Type", labelKey: "label.visit_type", value: visitType },
             ...(visitType === "home" && patientAddressLine
-              ? [{ label: "", labelKey: "label.visit_address", value: patientAddressLine }]
+              ? [{ label: "Visit Address", labelKey: "label.visit_address", value: patientAddressLine }]
               : []),
             ...(visitType === "clinic" && providerAddressLine
-              ? [{ label: "", labelKey: "label.clinic_address", value: providerAddressLine }]
+              ? [{ label: "Clinic Address", labelKey: "label.clinic_address", value: providerAddressLine }]
               : []),
             ...emailPricingLines.map((line: any) => ({
               label: line.label,
               value: `${Number(line.amount ?? 0) < 0 ? "-" : ""}${fmtEmailAmt(Math.abs(Number(line.amount ?? 0)))}`,
             })),
             {
-              label: "",
+              label: "Total amount",
               labelKey: "label.total_amount",
               value: fmtEmailAmt(Number(appointment.totalAmount ?? fee)),
             },

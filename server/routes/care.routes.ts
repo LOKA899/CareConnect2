@@ -1142,13 +1142,13 @@ export function registerCareRoutes(app: Express): void {
 
       const { jsPDF } = await import("jspdf");
       const { readFileSync } = await import("fs");
-      const { normalizeLang } = await import("../services/i18n");
+      const { formatLocalizedDate, normalizeLang } = await import("../services/i18n");
       const { localizeClinicName, localizePersonName, localizePlace } = await import("@shared/display-localization");
       const { hasRtlCharacters } = await import("../utils/pdf-bidi");
       const headerLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").slice(0, 2);
       const lang = normalizeLang((req.query.lang as string) || headerLang || req.user?.languagePreference);
       const isRtl = lang === "fa";
-      const dateLocale = lang === "fa" ? "fa-IR" : lang === "hu" ? "hu-HU" : "en-US";
+      const dateLocale = lang === "fa" ? "fa-IR-u-ca-persian" : lang === "hu" ? "hu-HU" : "en-US";
       const L = lang === "fa" ? {
         title: "نسخه پزشکی",
         platform: "پلتفرم سلامت گلدن لایف",
@@ -1263,8 +1263,7 @@ export function registerCareRoutes(app: Express): void {
       };
       const fmtRxDate = (d: any) => {
         if (!d) return "—";
-        try { return new Date(d).toLocaleDateString(dateLocale, { year: "numeric", month: "short", day: "numeric" }); }
-        catch { return String(d).slice(0, 10); }
+        return formatLocalizedDate(d, lang, { year: "numeric", month: "short", day: "numeric" });
       };
       const statusRaw = String(rx.status ?? "active").toLowerCase();
       const statusLabel = statusRaw === "completed" ? L.statusCompleted
