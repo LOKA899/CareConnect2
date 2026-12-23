@@ -254,7 +254,9 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
         : String(roundInvoice(0));
       const enrichedInvoiceRef = {
         ...invoiceWithRef,
+        serviceSubtotal: (booking as any).serviceSubtotal ?? (booking as any).service_subtotal ?? null,
         platformFee: (booking as any).platformFeeAmount ?? "0.00",
+        paymentSurcharge: (booking as any).paymentSurchargeAmount ?? (booking as any).payment_surcharge_amount ?? "0.00",
         serviceTaxRate: (booking as any).serviceTaxRate ?? "0.00",
         serviceTaxAmount: (booking as any).serviceTaxAmount ?? "0.00",
         platformTaxRate: (booking as any).platformTaxRate ?? "0.00",

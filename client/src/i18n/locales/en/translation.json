@@ -8368,6 +8368,7 @@
     "proposed_toast": "New time proposed — waiting for member response",
     "failed_toast": "Action failed",
     "refund_credited_desc": "{{amount}} has been credited to the member's wallet.",
+    "refund_failed_desc": "The appointment was cancelled, but the automatic refund could not be processed. Please contact support.",
     "no_refund_policy_desc": "No refund applies based on the cancellation policy."
   },
   "provider_sweep": {

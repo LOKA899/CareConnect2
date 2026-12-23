@@ -255,12 +255,22 @@ export function AppointmentActionDialog({
         no_show: t("appt_action.no_show_toast", "Marked as no-show"),
         propose: t("appt_action.proposed_toast", "New time proposed — waiting for member response"),
       };
-      const refundAmount = data?.refund?.amount ?? quote?.refund?.amount ?? 0;
+      const refundStatus = data?.refund?.status;
+      const refundAmount = typeof data?.refund?.amount === "number"
+        ? data.refund.amount
+        : (quote?.refund?.amount ?? 0);
+      const refundCurrency =
+        data?.refund?.displayCurrency ?? data?.refund?.currency ?? quote?.displayCurrency ?? "USD";
       toast({
         title: titleByAction[action],
-        description: action === "cancel" && refundAmount > 0
+        description: action === "cancel" && refundStatus === "failed"
+          ? t(
+              "appt_action.refund_failed_desc",
+              "The appointment was cancelled, but the automatic refund could not be processed. Please contact support.",
+            )
+          : action === "cancel" && refundAmount > 0
           ? t("appt_action.refund_credited_desc", "{{amount}} has been credited to the member's wallet.", {
-              amount: formatInCurrency(refundAmount, quote?.displayCurrency ?? "USD"),
+              amount: formatInCurrency(refundAmount, refundCurrency),
             })
           : action === "cancel"
           ? t("appt_action.no_refund_policy_desc", "No refund applies based on the cancellation policy.")

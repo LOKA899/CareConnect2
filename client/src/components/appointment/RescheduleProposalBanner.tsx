@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "react-i18next";
+import { formatInCurrency } from "@/lib/currency";
 
 interface ProposedTime {
   date: string;
@@ -59,10 +60,19 @@ export function RescheduleProposalBanner({ appointmentId, appointmentNumber, inv
       return res.json();
     },
     onSuccess: (data, accept) => {
+      const refundStatus = data?.refund?.status;
+      const refundAmount = Number(data?.refund?.amount ?? 0);
+      const refundCurrency = data?.refund?.displayCurrency ?? data?.refund?.currency ?? "USD";
       toast({
         title: accept ? t("member_reschedule.accepted", "Reschedule accepted") : t("member_reschedule.cancelled", "Appointment cancelled"),
         description: accept
           ? t("member_reschedule.accepted_desc", "Your appointment has been rescheduled to {{date}} at {{time}}.", { date: proposedTime?.date, time: proposedTime?.startTime })
+          : refundStatus === "failed"
+          ? t("appt_action.refund_failed_desc", "The appointment was cancelled, but the automatic refund could not be processed. Please contact support.")
+          : refundAmount > 0
+          ? t("appt_action.refund_credited_desc", "{{amount}} has been credited to the member's wallet.", {
+              amount: formatInCurrency(refundAmount, refundCurrency),
+            })
           : t("member_reschedule.declined_desc", "You declined the reschedule. The appointment has been cancelled and a full refund issued to your wallet."),
       });
       for (const key of invalidateKeys) {

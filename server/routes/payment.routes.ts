@@ -420,7 +420,9 @@ export function registerPaymentRoutes(app: Express): void {
         // column was added have NULL here, causing invoice-gen to fall back to USD.
         currency: invoiceCurrency,
         languagePreference: lang,
+        serviceSubtotal: (appointment as any).serviceSubtotal ?? (appointment as any).service_subtotal ?? null,
         platformFee: (appointment as any).platformFeeAmount ?? "0.00",
+        paymentSurcharge: (appointment as any).paymentSurchargeAmount ?? (appointment as any).payment_surcharge_amount ?? "0.00",
         serviceTaxRate: (appointment as any).serviceTaxRate ?? "0.00",
         serviceTaxAmount: (appointment as any).serviceTaxAmount ?? "0.00",
         platformTaxRate: (appointment as any).platformTaxRate ?? "0.00",

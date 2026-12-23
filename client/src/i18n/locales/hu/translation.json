@@ -8368,6 +8368,7 @@
     "proposed_toast": "Új időpont javasolva — várakozás a tag válaszára",
     "failed_toast": "A művelet sikertelen",
     "refund_credited_desc": "{{amount}} jóváírásra került a tag pénztárcájában.",
+    "refund_failed_desc": "Az időpont lemondásra került, de az automatikus visszatérítést nem sikerült feldolgozni. Kérjük, lépjen kapcsolatba az ügyfélszolgálattal.",
     "no_refund_policy_desc": "A lemondási feltételek alapján nem jár visszatérítés."
   },
   "provider_sweep": {
