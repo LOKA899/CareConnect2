@@ -31,11 +31,26 @@ jobs:
       - name: Build application
         run: npm run build
 
-      - name: Commit dist to deploy branch
+      - name: Publish dist to deploy branch (fast-forward)
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -B deploy
+          rm -rf /tmp/dist-build
+          cp -r dist /tmp/dist-build
+          if git ls-remote --exit-code --heads origin deploy >/dev/null 2>&1; then
+            git fetch origin deploy
+            git checkout -B deploy origin/deploy
+            git rm -rf . >/dev/null
+            git checkout "${GITHUB_SHA}" -- .
+            rm -rf dist
+            cp -r /tmp/dist-build dist
+          else
+            git checkout -B deploy
+          fi
           git add -f dist/
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+            exit 0
+          fi
           git commit -m "Build dist for ${GITHUB_SHA::7}"
-          git push -f origin deploy
+          git push origin deploy
