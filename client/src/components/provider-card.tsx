@@ -128,8 +128,11 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
   // Prepend short academic titles (e.g. "Dr.") to the name for a polished look
   const baseFullName = `${provider.user.firstName ?? ""} ${provider.user.lastName ?? ""}`.trim();
   const localizedPerson = localizePersonName(baseFullName, activeLng);
-  const prefixedName = cardDisplayTitle && cardDisplayTitle.length <= 8 && cardDisplayTitle.endsWith(".")
-    ? `${localize(cardDisplayTitle)} ${localizedPerson}`
+  const localizedTitlePrefix = cardDisplayTitle && cardDisplayTitle.length <= 10 && cardDisplayTitle.endsWith(".")
+    ? localizePersonName(localize(cardDisplayTitle), activeLng)
+    : "";
+  const prefixedName = localizedTitlePrefix && !localizedPerson.startsWith(localizedTitlePrefix)
+    ? `${localizedTitlePrefix} ${localizedPerson}`
     : localizedPerson;
   const displayName = isClinic && clinicName ? localizeClinicName(clinicName, activeLng) : prefixedName;
 

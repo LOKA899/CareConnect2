@@ -9,6 +9,7 @@ import {
   MEDICAL_TITLE_FA,
 } from "@/i18n/medical-catalog-data";
 import { lookupSharedMedicalTerm } from "@shared/medical-catalog";
+import { localizePersonName } from "@shared/display-localization";
 
 const CATEGORY_KEYS: Record<string, string> = {
   physician: "physician",
@@ -132,43 +133,74 @@ export function localizeMedicalTerm(value: unknown, t: TFunction): string {
     }
   }
 
-  // Translate Persian fallback descriptions using known keywords if phrase-level lookup missed
+  // Translate Persian fallback descriptions & doctor titles using known keywords if phrase-level lookup missed
   if (isFa) {
     const lower = fallback.toLowerCase();
-    if (lower.startsWith("consultation for ")) {
-      const topic = fallback.slice("consultation for ".length).trim();
-      const topicFa = localizeMedicalTerm(topic, t);
-      if (topicFa !== topic) return `مشاوره برای ${topicFa}`;
+    const prefixes: Array<[string, string]> = [
+      ["consultation for ", "مشاوره برای "],
+      ["assessment for ", "ارزیابی برای "],
+      ["screening for ", "غربالگری برای "],
+      ["therapy for ", "درمان برای "],
+      ["treatment for ", "درمان برای "],
+      ["evaluation for ", "ارزیابی برای "],
+      ["management of ", "مدیریت "],
+      ["initial ", "اولیه "],
+      ["comprehensive ", "جامع "],
+      ["general ", "عمومی "],
+      ["emergency ", "اورژانسی "],
+      ["urgent ", "فوری "],
+      ["online ", "آنلاین "],
+      ["virtual ", "آنلاین "],
+      ["home ", "در منزل "],
+      ["clinic ", "کلینیکی "],
+    ];
+    for (const [pfx, faPfx] of prefixes) {
+      if (lower.startsWith(pfx)) {
+        const rest = fallback.slice(pfx.length).trim();
+        const restFa = localizeMedicalTerm(rest, t);
+        if (restFa !== rest) return `${faPfx}${restFa}`;
+      }
     }
-    if (lower.startsWith("assessment for ")) {
-      const topic = fallback.slice("assessment for ".length).trim();
-      const topicFa = localizeMedicalTerm(topic, t);
-      if (topicFa !== topic) return `ارزیابی برای ${topicFa}`;
+    const suffixes: Array<[string, string]> = [
+      [" consultation", "مشاوره "],
+      [" assessment", "ارزیابی "],
+      [" evaluation", "ارزیابی "],
+      [" examination", "معاینه "],
+      [" exam", "معاینه "],
+      [" screening", "غربالگری "],
+      [" management", "مدیریت "],
+      [" treatment", "درمان "],
+      [" therapy", "درمان "],
+      [" rehabilitation", "توان‌بخشی "],
+      [" rehab", "توان‌بخشی "],
+      [" counseling", "مشاوره "],
+      [" counselling", "مشاوره "],
+      [" session", "جلسه "],
+      [" visit", "ویزیت "],
+      [" checkup", "معاینه "],
+      [" check-up", "معاینه "],
+      [" check up", "معاینه "],
+      [" review", "بررسی "],
+      [" test", "آزمایش "],
+      [" scan", "اسکن "],
+      [" plan", "برنامه "],
+      [" package", "بسته "],
+      [" care", "مراقبت "],
+      [" follow-up", "پیگیری "],
+      [" follow up", "پیگیری "],
+    ];
+    for (const [sfx, faSfx] of suffixes) {
+      if (lower.endsWith(sfx)) {
+        const topic = fallback.slice(0, -sfx.length).trim();
+        const topicFa = localizeMedicalTerm(topic, t);
+        if (topicFa !== topic) return `${faSfx}${topicFa}`;
+      }
     }
-    if (lower.endsWith(" consultation")) {
-      const topic = fallback.slice(0, -(" consultation".length)).trim();
-      const topicFa = localizeMedicalTerm(topic, t);
-      if (topicFa !== topic) return `مشاوره ${topicFa}`;
-    }
-    if (lower.endsWith(" assessment")) {
-      const topic = fallback.slice(0, -(" assessment".length)).trim();
-      const topicFa = localizeMedicalTerm(topic, t);
-      if (topicFa !== topic) return `ارزیابی ${topicFa}`;
-    }
-    if (lower.endsWith(" management")) {
-      const topic = fallback.slice(0, -(" management".length)).trim();
-      const topicFa = localizeMedicalTerm(topic, t);
-      if (topicFa !== topic) return `مدیریت ${topicFa}`;
-    }
-    if (lower.endsWith(" therapy")) {
-      const topic = fallback.slice(0, -(" therapy".length)).trim();
-      const topicFa = localizeMedicalTerm(topic, t);
-      if (topicFa !== topic) return `درمان ${topicFa}`;
-    }
-    if (lower.endsWith(" follow-up") || lower.endsWith(" follow up")) {
-      const topic = fallback.replace(/\s+follow[- ]up$/i, "").trim();
-      const topicFa = localizeMedicalTerm(topic, t);
-      if (topicFa !== topic) return `پیگیری ${topicFa}`;
+    // Fall back to shared doctor title / honorific / clinic / transliteration helper
+    // so Persian UI never leaves English doctor titles or medical role words raw.
+    const localizedFallback = localizePersonName(fallback, "fa");
+    if (localizedFallback && localizedFallback !== fallback) {
+      return localizedFallback;
     }
   }
 

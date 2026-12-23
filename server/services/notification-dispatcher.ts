@@ -33,6 +33,8 @@ import { sendWhatsApp } from "./channels/whatsapp";
 import { sendPush } from "./channels/push";
 import { renderEvent, type DetailRow } from "./email/templates";
 import { t, normalizeLang, type Lang } from "./i18n";
+import { localizeDisplayName, localizePlace } from "@shared/display-localization";
+import { localizeMedicalTermServer } from "./i18n-medical-catalog";
 
 export type EventKey =
   | "appointment.booked"
@@ -151,10 +153,30 @@ function localizeDetailValue(label: string, value: string, lang: Lang): string {
     if (normalized.includes("online")) return t("label.online_consultation", lang);
   }
   if (label === "Payment Method" || label === "Method") {
-    return t(`method.${normalized.replace(/\s+/g, "_")}`, lang);
+    const key = `method.${normalized.replace(/\s+/g, "_")}`;
+    const tr = t(key, lang);
+    return tr !== key ? tr : raw;
   }
   if (label === "Payment Status" || label === "Status") {
-    return t(`status.${normalized.replace(/\s+/g, "_")}`, lang);
+    const key = `status.${normalized.replace(/\s+/g, "_")}`;
+    const tr = t(key, lang);
+    return tr !== key ? tr : raw;
+  }
+  if (label === "Provider" || label === "Member Name") {
+    return localizeDisplayName(raw, lang);
+  }
+  if (
+    label === "Service" ||
+    label === "Category" ||
+    label === "Sub-Category" ||
+    label === "Specialization" ||
+    label === "Display Title"
+  ) {
+    const term = localizeMedicalTermServer(raw, lang);
+    return term !== raw ? term : (lang === "fa" ? localizeDisplayName(raw, lang) : raw);
+  }
+  if (label === "Clinic Address" || label === "Visit Address" || label === "Member Address" || label === "Address") {
+    return localizePlace(raw, lang);
   }
   if (/^\d+\s+min(?:ute)?s?$/i.test(raw)) {
     return t("label.minutes", lang, { count: raw.match(/^\d+/)?.[0] });
@@ -167,10 +189,19 @@ function localizeDetailValue(label: string, value: string, lang: Lang): string {
 function patientNotificationVars(data: Record<string, any>, lang: Lang): Record<string, unknown> {
   const rawMethod = data.method ? String(data.method).toLowerCase() : "";
   const methodKey = rawMethod.replace(/\s+/g, "_");
+  const localizedMethod = t(`method.${methodKey}`, lang);
   return {
     ...data,
+    providerName: data.providerName ? localizeDisplayName(String(data.providerName), lang) : data.providerName,
+    provider: data.provider ? localizeDisplayName(String(data.provider), lang) : data.provider,
+    memberName: data.memberName ? localizeDisplayName(String(data.memberName), lang) : data.memberName,
+    patientName: data.patientName ? localizeDisplayName(String(data.patientName), lang) : data.patientName,
+    senderName: data.senderName ? localizeDisplayName(String(data.senderName), lang) : data.senderName,
+    serviceName: data.serviceName
+      ? localizeMedicalTermServer(String(data.serviceName), lang)
+      : data.serviceName,
     methodSuffix: data.method
-      ? t("suffix.method", lang, { method: t(`method.${methodKey}`, lang) })
+      ? t("suffix.method", lang, { method: localizedMethod !== `method.${methodKey}` ? localizedMethod : data.method })
       : "",
     preferredDateSuffix: data.preferredDate ? t("suffix.preferred_date", lang, { date: data.preferredDate }) : "",
     dateSuffix: data.date ? t("suffix.date", lang, { date: data.date }) : "",
@@ -188,7 +219,7 @@ function localizePatientDispatch(opts: DispatchOptions, user: User, lang: Lang):
   if (user.role === "provider" && opts.eventKey === "appointment.booked") {
     const vars = {
       ...data,
-      memberName: data.memberName || "",
+      memberName: data.memberName ? localizeDisplayName(String(data.memberName), lang) : "",
       date: data.date || "",
       time: data.time || "",
     };
@@ -527,12 +558,14 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
   // 2. Email
   if (decision.email && user.email) {
     try {
+      const renderVars = patientNotificationVars((opts.data ?? {}) as Record<string, any>, lang);
       const html = renderEvent({
         lang,
         headingKey: opts.email?.headingKey || `${eventKey.replace(/\./g, "_")}.heading`,
         heading: opts.email?.heading,
         introKey: opts.email?.introKey,
         intro: opts.email?.intro || opts.body,
+        variables: renderVars,
         details: opts.email?.details?.map((detail) => ({
           ...detail,
           label: DETAIL_LABEL_KEYS[detail.label]
@@ -544,7 +577,7 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
           ? {
               ...opts.email.cta,
               label: opts.email.ctaKey
-                ? t(opts.email.ctaKey, lang, patientNotificationVars((opts.data ?? {}) as Record<string, any>, lang))
+                ? t(opts.email.ctaKey, lang, renderVars)
                 : opts.email.cta.label,
             }
           : undefined,

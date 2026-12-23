@@ -18,6 +18,8 @@ import { trackEvent } from "../../services/analyticsTracker";
 import { formatLocal } from "../../services/currency";
 import { renderEvent } from "../../services/email/templates";
 import { normalizeLang, t, type Lang } from "../../services/i18n";
+import { localizeDisplayName, localizePlace } from "@shared/display-localization";
+import { localizeMedicalTermServer } from "../../services/i18n-medical-catalog";
 
 // ── Email ──────────────────────────────────────────────────────────────────
 export const resend = process.env.RESEND_API_KEY
@@ -132,11 +134,33 @@ export async function sendAppointmentEmail(opts: {
         if (normalized.includes("online")) return t("label.online_consultation", lang);
       }
       if (label === "Payment Method" || label === "Method") {
-        const methodKey = normalized.replace(/\s+/g, "_");
-        return t(`method.${methodKey}`, lang);
+        const methodKey = `method.${normalized.replace(/\s+/g, "_")}`;
+        const tr = t(methodKey, lang);
+        return tr !== methodKey ? tr : raw;
       }
       if (label === "Payment Status" || label === "Status") {
-        return t(`status.${normalized.replace(/\s+/g, "_")}`, lang);
+        const statusKey = `status.${normalized.replace(/\s+/g, "_")}`;
+        const tr = t(statusKey, lang);
+        return tr !== statusKey ? tr : raw;
+      }
+      if (label === "Provider" || label === "Member Name" || label === "Name") {
+        return localizeDisplayName(raw, lang);
+      }
+      if (
+        label === "Service" ||
+        label === "Category" ||
+        label === "Sub-Category" ||
+        label === "Specialization" ||
+        label === "Display Title"
+      ) {
+        const term = localizeMedicalTermServer(raw, lang);
+        return term !== raw ? term : (lang === "fa" ? localizeDisplayName(raw, lang) : raw);
+      }
+      if (label === "Clinic Name") {
+        return localizeDisplayName(raw, lang);
+      }
+      if (label === "Clinic Address" || label === "Visit Address" || label === "Member Address" || label === "Address" || label === "City" || label === "Country") {
+        return localizePlace(raw, lang);
       }
       if (label === "Location Mode") {
         if (normalized.includes("home")) return t("label.home_visit", lang);

@@ -425,7 +425,7 @@ export default function ProviderHome() {
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl font-bold" data-testid="text-provider-greeting">
-                  {greetingWord((key, fallback, options) => String(t(key, fallback, options)))}, {providerProfile?.displayTitle?.endsWith(".") ? `${localizeMedicalTerm(providerProfile.displayTitle, t)} ${providerDisplayName}` : providerDisplayName}
+                  {greetingWord((key, fallback, options) => String(t(key, fallback, options)))}, {providerProfile?.displayTitle?.endsWith(".") ? `${localizePersonName(localizeMedicalTerm(providerProfile.displayTitle, t), activeLng)} ${providerDisplayName}` : providerDisplayName}
                 </h1>
                 {providerProfile?.isVerified && (
                   <Badge className="bg-white/20 text-white border-white/30 text-xs px-2 py-0.5" data-testid="badge-verified">

@@ -6,6 +6,7 @@ import { Resend } from "resend";
 import { formatCurrencyAmount, roundCurrencyAmount } from "@shared/currency";
 import { localizeInvoiceMedicalTerm, normalizeLang, t, type Lang } from "../services/i18n";
 import { renderEvent } from "../services/email/templates";
+import { localizeDisplayName } from "@shared/display-localization";
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 const FROM_EMAIL = process.env.GOLDENLIFE_FROM_EMAIL || "GoldenLife <no-reply@goldenlife.health>";
@@ -294,8 +295,8 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
         lang,
         invoiceNumber,
         appointmentNumber: (booking as any).appointmentNumber || null,
-        patientFirstName: appointment.patient.firstName,
-        providerName,
+        patientFirstName: localizeDisplayName(appointment.patient.firstName, lang),
+        providerName: localizeDisplayName(providerName, lang),
         serviceDescription: localizedServiceDescription,
         issueDate: invoice.issueDate || new Date(),
         dueDate: invoice.dueDate,

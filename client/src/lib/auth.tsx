@@ -3,6 +3,7 @@ import type { User } from "@shared/schema";
 import { apiRequest } from "./queryClient";
 import { changeAppLanguage, getPersistedLanguage } from "./i18n";
 import { setUserTimezone } from "./datetime";
+import { localizeErrorMessage } from "@shared/error-localization";
 
 function applyUserPreferences(user: Pick<User, "languagePreference" | "preferredCurrency" | "timezone"> | null) {
   if (!user) {
@@ -88,15 +89,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [checkAuth]);
 
   const login = async (email: string, password: string): Promise<{ mfaRequired: true; mfaToken: string } | void> => {
+    const activeLang = getPersistedLanguage() || "en";
     const response = await fetch("/api/auth/login", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-App-Language": activeLang,
+        "Accept-Language": activeLang,
+      },
       body: JSON.stringify({ email, password }),
       credentials: "include",
     });
     const data = await response.json().catch(() => ({} as any));
     if (!response.ok) {
-      const err = new Error(data?.message || "Login failed") as Error & {
+      const rawMsg = data?.message || data?.error || "Login failed";
+      const err = new Error(localizeErrorMessage(rawMsg, activeLang)) as Error & {
         code?: string;
         status?: string;
         reason?: string | null;
@@ -104,7 +111,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
       err.code = data?.code;
       err.status = data?.status;
-      err.reason = data?.reason;
+      err.reason = data?.reason ? localizeErrorMessage(data.reason, activeLang) : data?.reason;
       err.details = data;
       throw err;
     }
@@ -117,10 +124,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const register = async (data: RegisterData) => {
+    const activeLang = getPersistedLanguage() || "en";
     const response = await apiRequest("POST", "/api/auth/register", data);
     const result = await response.json();
     if (!response.ok) {
-      throw new Error(result.message || "Registration failed");
+      throw new Error(localizeErrorMessage(result.message || "Registration failed", activeLang));
     }
     // Return full result so callers can detect verification_required (Case B)
     // or read the new user from result.user (Case new registration).
@@ -128,18 +136,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const verifyEmail = async (userId: string, otp: string) => {
+    const activeLang = getPersistedLanguage() || "en";
     const response = await apiRequest("POST", "/api/auth/verify-email", { userId, otp });
     const data = await response.json();
     if (!response.ok) {
-      throw new Error(data.message || "Verification failed");
+      throw new Error(localizeErrorMessage(data.message || "Verification failed", activeLang));
     }
   };
 
   const resendOtp = async (userId: string) => {
+    const activeLang = getPersistedLanguage() || "en";
     const response = await apiRequest("POST", "/api/auth/resend-email-otp", { userId });
     const data = await response.json();
     if (!response.ok) {
-      throw new Error(data.message || "Failed to resend OTP");
+      throw new Error(localizeErrorMessage(data.message || "Failed to resend OTP", activeLang));
     }
   };
 

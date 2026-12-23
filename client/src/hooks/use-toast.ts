@@ -144,14 +144,14 @@ type Toast = Omit<ToasterToast, "id">
 function toast({ ...props }: Toast) {
   const id = genId()
   const activeLang = (i18n?.language || "en").split("-")[0]
-  const shouldLocalizeErr = props.variant === "destructive" && activeLang !== "en"
-  const normalizedProps: Toast = shouldLocalizeErr
-    ? {
-        ...props,
-        title: typeof props.title === "string" ? localizeErrorMessage(props.title, activeLang) : props.title,
-        description: typeof props.description === "string" ? localizeErrorMessage(props.description, activeLang) : props.description,
-      }
-    : props
+  const normalizedProps: Toast =
+    activeLang !== "en"
+      ? {
+          ...props,
+          title: typeof props.title === "string" ? localizeErrorMessage(props.title, activeLang) : props.title,
+          description: typeof props.description === "string" ? localizeErrorMessage(props.description, activeLang) : props.description,
+        }
+      : props
 
   const update = (next: ToasterToast) =>
     dispatch({

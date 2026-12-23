@@ -288,14 +288,91 @@ function transliterateTextToPersian(text: string): string {
     .join("");
 }
 
+const TITLE_WORD_MAP: Array<[RegExp, string, string]> = [
+  [/\bgeneral\s+practitioner\b/gi, "Háziorvos", "پزشک عمومی"],
+  [/\bfamily\s+physician\b/gi, "Családorvos", "پزشک خانواده"],
+  [/\bfamily\s+doctor\b/gi, "Családorvos", "پزشک خانواده"],
+  [/\bregistered\s+nurse\b/gi, "Bejegyzett ápoló", "پرستار رسمی"],
+  [/\bnurse\s+practitioner\b/gi, "Szakápoló", "پرستار متخصص"],
+  [/\bphysical\s+therapist\b/gi, "Gyógytornász", "فیزیوتراپیست"],
+  [/\boccupational\s+therapist\b/gi, "Foglalkozásterapeuta", "کاردرمانگر"],
+  [/\bspeech\s+therapist\b/gi, "Logopédus", "گفتاردرمانگر"],
+  [/\bclinical\s+psychologist\b/gi, "Klinikai szakpszichológus", "روان‌شناس بالینی"],
+  [/\borthopedic\s+surgeon\b/gi, "Ortopéd sebész", "جراح ارتوپد"],
+  [/\bboard[\s-]certified\b/gi, "Szakvizsgázott", "دارای بورد تخصصی"],
+  [/\bhead\s+of\b/gi, "Osztályvezető", "رئیس"],
+  [/\bsenior\b/gi, "Vezető", "ارشد"],
+  [/\bchief\b/gi, "Főorvos", "رئیس"],
+  [/\bconsultant\b/gi, "Konzulens", "مشاور تخصصی"],
+  [/\bspecialist\b/gi, "Szakorvos", "متخصص"],
+  [/\bsurgeon\b/gi, "Sebész", "جراح"],
+  [/\bphysician\b/gi, "Orvos", "پزشک"],
+  [/\bcardiologist\b/gi, "Kardiológus", "متخصص قلب و عروق"],
+  [/\bdermatologist\b/gi, "Bőrgyógyász", "متخصص پوست و مو"],
+  [/\bneurologist\b/gi, "Neurológus", "متخصص مغز و اعصاب"],
+  [/\bpediatrician\b/gi, "Gyermekorvos", "متخصص کودکان"],
+  [/\bgynecologist\b/gi, "Nőgyógyász", "متخصص زنان"],
+  [/\bobstetrician\b/gi, "Szülész", "متخصص زایمان"],
+  [/\bpsychiatrist\b/gi, "Pszichiáter", "روان‌پزشک"],
+  [/\bpsychologist\b/gi, "Pszichológus", "روان‌شناس"],
+  [/\bophthalmologist\b/gi, "Szemész", "چشم‌پزشک"],
+  [/\burologist\b/gi, "Urológus", "متخصص اورولوژی"],
+  [/\borthodontist\b/gi, "Fogszabályozó szakorvos", "متخصص ارتودنسی"],
+  [/\bdentist\b/gi, "Fogorvos", "دندان‌پزشک"],
+  [/\bendocrinologist\b/gi, "Endokrinológus", "متخصص غدد"],
+  [/\bgastroenterologist\b/gi, "Gasztroenterológus", "متخصص گوارش"],
+  [/\bpulmonologist\b/gi, "Tüdőgyógyász", "متخصص ریه"],
+  [/\brheumatologist\b/gi, "Reumatológus", "متخصص روماتولوژی"],
+  [/\bnephrologist\b/gi, "Nefrológus", "متخصص کلیه"],
+  [/\boncologist\b/gi, "Onkológus", "متخصص انکولوژی"],
+  [/\ballergist\b/gi, "Allergológus", "متخصص آلرژی"],
+  [/\bimmunologist\b/gi, "Immunológus", "متخصص ایمنی‌شناسی"],
+  [/\bradiologist\b/gi, "Radiológus", "متخصص رادیولوژی"],
+  [/\banesthesiologist\b/gi, "Aneszteziológus", "متخصص بیهوشی"],
+  [/\bpathologist\b/gi, "Patológus", "پاتولوژیست"],
+  [/\bphysiotherapist\b/gi, "Gyógytornász", "فیزیوتراپیست"],
+  [/\btherapist\b/gi, "Terapeuta", "درمانگر"],
+  [/\bdietitian\b/gi, "Dietetikus", "متخصص تغذیه"],
+  [/\bnutritionist\b/gi, "Táplálkozási szakember", "کارشناس تغذیه"],
+  [/\bpharmacist\b/gi, "Gyógyszerész", "داروساز"],
+  [/\bmidwife\b/gi, "Szülésznő", "ماما"],
+  [/\bcaregiver\b/gi, "Gondozó", "مراقب سلامت"],
+  [/\bnurse\b/gi, "Ápoló", "پرستار"],
+  [/\bdoctor\b/gi, "Orvos", "دکتر"],
+  [/\bpractitioner\b/gi, "Szakember", "متخصص"],
+  [/\bclinical\b/gi, "Klinikai", "بالینی"],
+  [/\blicensed\b/gi, "Engedélyezett", "دارای پروانه"],
+  [/\bM\.?D\.?\b/g, "MD", "پزشک (MD)"],
+  [/\bPh\.?D\.?\b/gi, "PhD", "دکتری تخصصی"],
+  [/\bD\.?O\.?\b/g, "DO", "پزشک استئوپات"],
+  [/\bMBBS\b/gi, "MBBS", "پزشک عمومی"],
+  [/\bD\.?D\.?S\.?\b/gi, "DDS", "دندان‌پزشک"],
+  [/\bD\.?M\.?D\.?\b/gi, "DMD", "دندان‌پزشک"],
+  [/\bPharm\.?D\.?\b/gi, "PharmD", "دکترای داروسازی"],
+  [/\bD\.?P\.?T\.?\b/gi, "DPT", "دکترای فیزیوتراپی"],
+  [/\bRN\b/g, "RN", "پرستار رسمی"],
+  [/\bNP\b/g, "NP", "پرستار متخصص"],
+  [/\bPA\b/g, "PA", "دستیار پزشک"],
+  [/\bENT\b/g, "Fül-orr-gégészet", "گوش، حلق و بینی"],
+  [/\bB\.?Sc\.?\b/gi, "BSc", "کارشناسی"],
+  [/\bM\.?Sc\.?\b/gi, "MSc", "کارشناسی ارشد"],
+];
+
 function replaceHonorifics(text: string, lang: DisplayLang): string {
-  if (lang !== "fa") return text;
-  return text
-    .replace(/\bDr\.\s*/gi, "دکتر ")
-    .replace(/\bProf\.\s*/gi, "پروفسور ")
-    .replace(/\bMr\.\s*/gi, "آقای ")
-    .replace(/\bMrs\.\s*/gi, "خانم ")
-    .replace(/\bMs\.\s*/gi, "خانم ");
+  if (lang === "en") return text;
+  let result = text;
+  if (lang === "fa") {
+    result = result
+      .replace(/\bDr\.?(?=\s|$)/gi, "دکتر")
+      .replace(/\bProf\.?(?=\s|$)/gi, "پروفسور")
+      .replace(/\bMr\.?(?=\s|$)/gi, "آقای")
+      .replace(/\bMrs\.?(?=\s|$)/gi, "خانم")
+      .replace(/\bMs\.?(?=\s|$)/gi, "خانم");
+  }
+  for (const [re, hu, fa] of TITLE_WORD_MAP) {
+    result = result.replace(re, lang === "hu" ? hu : fa);
+  }
+  return result;
 }
 
 /**

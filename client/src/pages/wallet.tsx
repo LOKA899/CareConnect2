@@ -159,7 +159,7 @@ export default function WalletPage() {
       <main className="flex-1 py-8" data-testid="page-wallet">
         <div className="container mx-auto px-4 max-w-5xl space-y-6">
           <PageBreadcrumbs
-            items={[{ label: "Home", href: "/" }, { label: t("wallet.title", "My Wallet") }]}
+            items={[{ label: t("common.home", "Home"), href: "/" }, { label: t("wallet.title", "My Wallet") }]}
             fallback="/"
           />
           <div className="flex flex-wrap items-start justify-between gap-3">

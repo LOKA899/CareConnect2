@@ -78,7 +78,35 @@ import {
   OTP_COOLDOWN,
 } from "./shared/helpers";
 import { isMfaRequired } from "../services/mfa.service";
-import { normalizeLang, t } from "../services/i18n";
+import { normalizeLang, t, type Lang } from "../services/i18n";
+import { renderEvent } from "../services/email/templates";
+
+function resolveAuthEmailLang(req: Request, userLang?: string | null): Lang {
+  const headerLang =
+    (typeof req.body?.language === "string" ? req.body.language : "") ||
+    (typeof req.headers["x-app-language"] === "string" ? req.headers["x-app-language"] : "") ||
+    (typeof req.headers["accept-language"] === "string" ? req.headers["accept-language"].split(",")[0] : "") ||
+    userLang ||
+    "en";
+  return normalizeLang(headerLang);
+}
+
+function buildAuthEmail(kind: "verify" | "reset" | "verified", lang: Lang, code?: string, minutes?: number) {
+  const subject = t(`auth.${kind}.subject`, lang);
+  const text = t(`auth.${kind}.text`, lang, code ? { code, minutes } : undefined);
+  const html = renderEvent({
+    lang,
+    headingKey: `auth.${kind}.heading`,
+    introKey: `auth.${kind}.intro`,
+    details: code
+      ? [{ label: t("auth.code_label", lang), value: code }]
+      : undefined,
+    notes: minutes
+      ? [t("auth.expires_note", lang, { minutes })]
+      : undefined,
+  });
+  return { subject, text, html };
+}
 
 const MFA_TOKEN_SECRET = process.env.SESSION_SECRET ?? "mfa-fallback-dev-secret";
 function issueMfaToken(userId: string): string {
@@ -150,12 +178,14 @@ export function registerAuthRoutes(app: Express): void {
         });
         if (resend) {
           try {
-            const lang = normalizeLang(existingUser.languagePreference);
+            const lang = resolveAuthEmailLang(req, existingUser.languagePreference);
+            const mail = buildAuthEmail("verify", lang, otp, 5);
             await resend.emails.send({
               from: FROM_EMAIL,
               to: existingUser.email,
-              subject: t("auth.verify.subject", lang),
-              text: t("auth.verify.text", lang, { code: otp, minutes: 5 }),
+              subject: mail.subject,
+              html: mail.html,
+              text: mail.text,
             });
           } catch (emailError) {
             console.error("Failed to resend verification email (case B):", emailError);
@@ -260,12 +290,14 @@ export function registerAuthRoutes(app: Express): void {
 
       if (resend) {
         try {
-          const lang = normalizeLang(user.languagePreference);
+          const lang = resolveAuthEmailLang(req, user.languagePreference);
+          const mail = buildAuthEmail("verify", lang, otp, 5);
           await resend.emails.send({
             from: FROM_EMAIL,
             to: user.email,
-            subject: t("auth.verify.subject", lang),
-            text: t("auth.verify.text", lang, { code: otp, minutes: 5 }),
+            subject: mail.subject,
+            html: mail.html,
+            text: mail.text,
           });
         } catch (emailError) {
           console.error("Failed to send verification email:", emailError);
@@ -525,12 +557,14 @@ export function registerAuthRoutes(app: Express): void {
 
       if (resend) {
         try {
-          const lang = normalizeLang(user.languagePreference);
+          const lang = resolveAuthEmailLang(req, user.languagePreference);
+          const mail = buildAuthEmail("verified", lang);
           await resend.emails.send({
             from: FROM_EMAIL,
             to: user.email,
-            subject: t("auth.verified.subject", lang),
-            text: t("auth.verified.text", lang),
+            subject: mail.subject,
+            html: mail.html,
+            text: mail.text,
           });
         } catch (e) { console.error("Verify confirmation email error", e); }
       }
@@ -582,12 +616,14 @@ export function registerAuthRoutes(app: Express): void {
       });
 
       if (resend) {
-        const lang = normalizeLang(user.languagePreference);
+        const lang = resolveAuthEmailLang(req, user.languagePreference);
+        const mail = buildAuthEmail("verify", lang, otp, 5);
         await resend.emails.send({
           from: FROM_EMAIL,
           to: user.email,
-          subject: t("auth.verify.subject", lang),
-          text: t("auth.verify.text", lang, { code: otp, minutes: 5 }),
+          subject: mail.subject,
+          html: mail.html,
+          text: mail.text,
         });
       }
 
@@ -645,12 +681,14 @@ export function registerAuthRoutes(app: Express): void {
 
       if (resend) {
         try {
-          const lang = normalizeLang(user.languagePreference);
+          const lang = resolveAuthEmailLang(req, user.languagePreference);
+          const mail = buildAuthEmail("reset", lang, resetCode, 15);
           await resend.emails.send({
             from: FROM_EMAIL,
             to: user.email,
-            subject: t("auth.reset.subject", lang),
-            text: t("auth.reset.text", lang, { code: resetCode, minutes: 15 }),
+            subject: mail.subject,
+            html: mail.html,
+            text: mail.text,
           });
         } catch (emailError) {
           console.error("Failed to send reset email:", emailError);

@@ -420,21 +420,37 @@ export type GooglePopupResultPayload =
       reason?: string | null;
     };
 
-export function renderGoogleOAuthPopupHtml(payload: GooglePopupResultPayload, fallbackRedirect = "/"): string {
+export function renderGoogleOAuthPopupHtml(
+  payload: GooglePopupResultPayload,
+  fallbackRedirect = "/",
+  lang: string = "en",
+): string {
   const safeJson = JSON.stringify(payload).replace(/</g, "\\u003c");
   const safeRedirect = JSON.stringify(sanitizeInternalRedirect(fallbackRedirect)).replace(/</g, "\\u003c");
+  const l = String(lang || "en").toLowerCase().slice(0, 2);
+  const isRtl = l === "fa";
+  const isSuccess = payload.type === "OAUTH_AUTH_SUCCESS";
   const message =
-    payload.type === "OAUTH_AUTH_SUCCESS"
+    l === "fa"
+      ? isSuccess
+        ? "ورود با گوگل با موفقیت انجام شد. این پنجره به‌طور خودکار بسته می‌شود."
+        : "ورود با گوگل انجام نشد. می‌توانید این پنجره را ببندید."
+      : l === "hu"
+      ? isSuccess
+        ? "A Google-bejelentkezés sikeres. Ez az ablak automatikusan bezáródik."
+        : "A Google-bejelentkezés nem sikerült. Bezárhatja ezt az ablakot."
+      : isSuccess
       ? "Google sign-in complete. This window will close automatically."
       : "Google sign-in could not be completed. You may close this window.";
+  const title = l === "fa" ? "ورود با گوگل" : l === "hu" ? "Google-bejelentkezés" : "Google Sign-In";
 
   return `<!doctype html>
-<html>
+<html lang="${l === "fa" || l === "hu" ? l : "en"}" dir="${isRtl ? "rtl" : "ltr"}">
   <head>
     <meta charset="utf-8" />
-    <title>Google Sign-In</title>
+    <title>${title}</title>
   </head>
-  <body style="font-family: system-ui, -apple-system, sans-serif; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; background:#09090b; color:#e4e4e7;">
+  <body style="font-family: ${isRtl ? "Tahoma, Vazirmatn, Arial, sans-serif" : "system-ui, -apple-system, sans-serif"}; direction:${isRtl ? "rtl" : "ltr"}; text-align:center; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; padding:24px; background:#09090b; color:#e4e4e7;">
     <p>${message}</p>
     <script>
       (function () {

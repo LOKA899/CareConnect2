@@ -2053,7 +2053,9 @@
     "bug_cat_feature_request": "Funkciókérés",
     "bug_cat_service_issue": "Szolgáltatási probléma",
     "bug_cat_other": "Egyéb",
-    "document_status_toast": "Dokumentum: {{status}}"
+    "document_status_toast": "Dokumentum: {{status}}",
+    "payment_ph_countries": "pl. HU, IR, US",
+    "payment_ph_currencies": "pl. IRR, HUF, USD"
   },
   "booking": {
     "confirmed_title": "Foglalás visszaigazolva!",
@@ -2584,7 +2586,9 @@
     "add_caption": "Felirat hozzáadása…",
     "preview": "Előnézet",
     "expand_sidebar": "Navigáció kibontása",
-    "collapse_sidebar": "Navigáció összecsukása"
+    "collapse_sidebar": "Navigáció összecsukása",
+    "more_count": "+{{count}} további",
+    "rx_freq_duration": "{{freq}}, {{duration}} időtartamig"
   },
   "appointments": {
     "my_appointments": "Időpontjaim",
@@ -8328,5 +8332,38 @@
     "dl_ip": "IP-cím",
     "dl_member": "Tag",
     "dl_exported_at": "Exportálva"
+  },
+  "appt_action": {
+    "cancel_title": "Időpont lemondása",
+    "reschedule_title": "Időpont átütemezése",
+    "no_show_title": "Meg nem jelenés rögzítése",
+    "propose_title": "Új időpont javaslása",
+    "cancel_desc": "Adja meg az okot, és ellenőrizze a visszatérítést megerősítés előtt.",
+    "reschedule_desc": "Válasszon új időpontot ehhez a foglaláshoz.",
+    "no_show_desc": "Rögzítse, hogy a tag nem jelent meg.",
+    "propose_desc": "Javasoljon új dátumot és időpontot. A tagnak el kell fogadnia vagy el kell utasítania a javaslatot.",
+    "checking_rules": "Szabályok ellenőrzése…",
+    "not_allowed": "Nem engedélyezett",
+    "refund_preview": "Visszatérítés előnézete",
+    "reason_label": "Ok",
+    "select_reason": "Válasszon okot",
+    "notes_label": "Megjegyzések (opcionális)",
+    "notes_placeholder": "Adjon meg minden olyan részletet, amely segíthet a másik félnek...",
+    "new_date": "Új dátum",
+    "available_slot": "Elérhető idősáv",
+    "loading_slots": "Elérhető idősávok betöltése…",
+    "select_slot": "Válasszon elérhető idősávot",
+    "no_slots": "Ezen a napon nincs elérhető idősáv. Válasszon másik dátumot.",
+    "slots_error": "Nem sikerült betölteni az elérhető idősávokat. Kérjük, válasszon másik dátumot.",
+    "cancelled_toast": "Időpont lemondva",
+    "rescheduled_toast": "Időpont átütemezve",
+    "no_show_toast": "Meg nem jelenésként rögzítve",
+    "proposed_toast": "Új időpont javasolva — várakozás a tag válaszára",
+    "failed_toast": "A művelet sikertelen",
+    "refund_credited_desc": "{{amount}} jóváírásra került a tag pénztárcájában.",
+    "no_refund_policy_desc": "A lemondási feltételek alapján nem jár visszatérítés."
+  },
+  "provider_sweep": {
+    "proposed_at": "Javasolt: {{date}}, {{time}}"
   }
 }

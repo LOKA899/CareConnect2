@@ -310,7 +310,7 @@ export default function ProviderProfile() {
                           {(provider as any).displayTitle && (
                             <div className="mt-1">
                               <Badge variant="secondary" className="text-sm" data-testid="badge-provider-displaytitle">
-                                {localize((provider as any).displayTitle)}
+                                {localizePersonName(localize((provider as any).displayTitle), activeLng)}
                               </Badge>
                             </div>
                           )}

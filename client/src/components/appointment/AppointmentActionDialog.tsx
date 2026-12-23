@@ -5,6 +5,7 @@ import { formatInCurrency } from "@/lib/currency";
 import { Loader2, AlertTriangle, RefreshCw, X, UserX, Wallet, Clock, CheckCircle2, CalendarDays } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { localizeErrorMessage } from "@shared/error-localization";
 import {
   Dialog,
   DialogContent,
@@ -92,11 +93,12 @@ const REASON_LABELS: Record<string, string> = {
   other: "Other",
 };
 
-const ACTION_META: Record<AppointmentAction, { titleKey: string; title: string; icon: any; confirmLabel: string; tone: "destructive" | "default" }> = {
+const ACTION_META: Record<AppointmentAction, { titleKey: string; title: string; icon: any; confirmKey: string; confirmLabel: string; tone: "destructive" | "default" }> = {
   cancel: {
     titleKey: "appt_action.cancel_title",
     title: "Cancel appointment",
     icon: X,
+    confirmKey: "provider_sweep.action.confirm_cancel",
     confirmLabel: "Confirm cancellation",
     tone: "destructive",
   },
@@ -104,6 +106,7 @@ const ACTION_META: Record<AppointmentAction, { titleKey: string; title: string; 
     titleKey: "appt_action.reschedule_title",
     title: "Reschedule appointment",
     icon: RefreshCw,
+    confirmKey: "provider_sweep.action.confirm_reschedule",
     confirmLabel: "Confirm reschedule",
     tone: "default",
   },
@@ -111,6 +114,7 @@ const ACTION_META: Record<AppointmentAction, { titleKey: string; title: string; 
     titleKey: "appt_action.no_show_title",
     title: "Mark as no-show",
     icon: UserX,
+    confirmKey: "provider_sweep.action.mark_no_show",
     confirmLabel: "Mark no-show",
     tone: "destructive",
   },
@@ -118,6 +122,7 @@ const ACTION_META: Record<AppointmentAction, { titleKey: string; title: string; 
     titleKey: "appt_action.propose_title",
     title: "Propose new time",
     icon: CalendarDays,
+    confirmKey: "provider_sweep.action.send_proposal",
     confirmLabel: "Send proposal",
     tone: "default",
   },
@@ -131,7 +136,8 @@ export function AppointmentActionDialog({
   invalidateKeys = [],
   onSuccess,
 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLang = (i18n.language || "en").split("-")[0];
   const { toast } = useToast();
   const meta = ACTION_META[action];
   const Icon = meta.icon;
@@ -169,9 +175,12 @@ export function AppointmentActionDialog({
     queryFn: async () => {
       const res = await fetch(
         `/api/appointments/${appointmentId}/action-quote?action=${action}`,
-        { credentials: "include" },
+        {
+          credentials: "include",
+          headers: { "X-App-Language": activeLang, "Accept-Language": activeLang },
+        },
       );
-      if (!res.ok) throw new Error("Failed to load quote");
+      if (!res.ok) throw new Error(localizeErrorMessage("Failed to load quote", activeLang));
       return res.json();
     },
     enabled: open && !!appointmentId,
@@ -203,9 +212,12 @@ export function AppointmentActionDialog({
       if (appointment?.patientLongitude != null) params.set("patientLongitude", String(appointment.patientLongitude));
       const res = await fetch(
         `/api/providers/${appointment!.providerId}/available-slots?${params.toString()}`,
-        { credentials: "include" },
+        {
+          credentials: "include",
+          headers: { "X-App-Language": activeLang, "Accept-Language": activeLang },
+        },
       );
-      if (!res.ok) throw new Error("Failed to load available slots");
+      if (!res.ok) throw new Error(localizeErrorMessage("Failed to load available slots", activeLang));
       return res.json();
     },
     enabled: open
@@ -247,9 +259,11 @@ export function AppointmentActionDialog({
       toast({
         title: titleByAction[action],
         description: action === "cancel" && refundAmount > 0
-          ? `${formatInCurrency(refundAmount, quote?.displayCurrency ?? "USD")} has been credited to the member's wallet.`
+          ? t("appt_action.refund_credited_desc", "{{amount}} has been credited to the member's wallet.", {
+              amount: formatInCurrency(refundAmount, quote?.displayCurrency ?? "USD"),
+            })
           : action === "cancel"
-          ? "No refund applies based on the cancellation policy."
+          ? t("appt_action.no_refund_policy_desc", "No refund applies based on the cancellation policy.")
           : undefined,
       });
       for (const key of invalidateKeys) {
@@ -262,7 +276,9 @@ export function AppointmentActionDialog({
     onError: (err: any) => {
       toast({
         title: t("appt_action.failed_toast", "Action failed"),
-        description: err?.message || "Please try again.",
+        description: err?.message
+          ? localizeErrorMessage(err.message, activeLang)
+          : t("common.try_again", "Please try again."),
         variant: "destructive",
       });
     },
@@ -279,8 +295,8 @@ export function AppointmentActionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" data-testid={`dialog-appt-action-${action}`}>
-        <DialogHeader>
+      <DialogContent dir={i18n.dir()} className="max-w-md" data-testid={`dialog-appt-action-${action}`}>
+        <DialogHeader className="text-start">
           <DialogTitle className="flex items-center gap-2">
             <Icon className="h-5 w-5" />
             {t(meta.titleKey, meta.title)}
@@ -305,7 +321,7 @@ export function AppointmentActionDialog({
             <Alert variant="destructive" data-testid="alert-cannot-perform">
               <AlertTriangle className="h-4 w-4" />
               <AlertTitle>{t("appt_action.not_allowed", "Not allowed")}</AlertTitle>
-              <AlertDescription>{quote.reason}</AlertDescription>
+              <AlertDescription>{quote.reason ? localizeErrorMessage(quote.reason, activeLang) : ""}</AlertDescription>
             </Alert>
           )}
 
@@ -347,7 +363,9 @@ export function AppointmentActionDialog({
                 )}
               </div>
 
-              <p className="text-xs text-muted-foreground border-t pt-2">{quote.refund.reason}</p>
+              <p className="text-xs text-muted-foreground border-t pt-2">
+                {quote.refund.reason ? localizeErrorMessage(quote.refund.reason, activeLang) : ""}
+              </p>
 
               {quote.refund.amount > 0 && (
                 <div className="flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 rounded-lg px-3 py-2">
@@ -476,8 +494,8 @@ export function AppointmentActionDialog({
             disabled={!canSubmit}
             data-testid="button-action-confirm"
           >
-            {mutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-            {meta.confirmLabel}
+            {mutation.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />}
+            {t(meta.confirmKey, meta.confirmLabel)}
           </Button>
         </DialogFooter>
       </DialogContent>

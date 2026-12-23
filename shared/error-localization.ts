@@ -179,6 +179,80 @@ const EXACT_ERRORS: Record<string, [string, string]> = {
   "failed to export earnings": ["Nem sikerült exportálni a bevételeket", "خروجی گرفتن از درآمدها ناموفق بود"],
   "failed to export cash-fee settlements": ["Nem sikerült exportálni a készpénzes díjelszámolásokat", "خروجی گرفتن از تسویه‌های نقدی ناموفق بود"],
   "failed to export platform revenue report": ["Nem sikerült exportálni a platform bevételi jelentését", "خروجی گرفتن از گزارش درآمد پلتفرم ناموفق بود"],
+  // Login, auth, lockout, suspension, OTP & account messages
+  "login failed": ["A bejelentkezés sikertelen", "ورود ناموفق بود"],
+  "logout failed": ["A kijelentkezés sikertelen", "خروج ناموفق بود"],
+  "verification failed": ["Az ellenőrzés sikertelen", "تأیید ناموفق بود"],
+  "failed to resend otp": ["Nem sikerült újraküldeni az ellenőrző kódot", "ارسال مجدد کد تأیید ناموفق بود"],
+  "too many failed attempts. account temporarily locked.": ["Túl sok sikertelen próbálkozás. A fiók ideiglenesen zárolva lett.", "تعداد تلاش‌های ناموفق بیش از حد است. حساب کاربری به‌طور موقت قفل شد."],
+  "too many failed attempts. try again later.": ["Túl sok sikertelen próbálkozás. Próbálja újra később.", "تعداد تلاش‌های ناموفق بیش از حد است. لطفاً بعداً دوباره تلاش کنید."],
+  "account will be temporarily locked": ["A fiók ideiglenesen zárolva lesz", "حساب کاربری به‌طور موقت قفل خواهد شد"],
+  "please verify your email before logging in": ["Bejelentkezés előtt erősítse meg az e-mail-címét.", "لطفاً پیش از ورود، ایمیل خود را تأیید کنید."],
+  "your provider account has been suspended.": ["A szolgáltatói fiókja fel van függesztve.", "حساب ارائه‌دهنده شما تعلیق شده است."],
+  "your account has been suspended.": ["A fiókja fel van függesztve.", "حساب کاربری شما تعلیق شده است."],
+  "no reason provided": ["Nincs megadott ok", "دلیلی ارائه نشده است"],
+  "email already verified": ["Az e-mail-cím már meg van erősítve", "این ایمیل قبلاً تأیید شده است"],
+  "no pending verification found for this email.": ["Nem található függőben lévő megerősítés ehhez az e-mail-címhez.", "درخواست تأیید فعالی برای این ایمیل یافت نشد."],
+  "lookup failed": ["A keresés sikertelen", "جستجو ناموفق بود"],
+  "email required": ["Az e-mail-cím megadása kötelező", "وارد کردن ایمیل الزامی است"],
+  "user id required": ["A felhasználói azonosító megadása kötelező", "شناسه کاربر الزامی است"],
+  "incorrect current password": ["A jelenlegi jelszó hibás", "رمز عبور فعلی نادرست است"],
+  "failed to update password": ["Nem sikerült frissíteni a jelszót", "به‌روزرسانی رمز عبور ناموفق بود"],
+  "failed to process forgot password request": ["Nem sikerült feldolgozni a jelszó-visszaállítási kérelmet", "پردازش درخواست بازیابی رمز عبور ناموفق بود"],
+  "missing required fields": ["Hiányzó kötelező mezők", "فیلدهای الزامی وارد نشده‌اند"],
+  "invalid or expired code": ["Érvénytelen vagy lejárt kód", "کد نامعتبر یا منقضی شده است"],
+  "invalid or expired otp": ["Érvénytelen vagy lejárt ellenőrző kód", "کد تأیید نامعتبر یا منقضی شده است"],
+  "code has expired": ["A kód lejárt", "کد منقضی شده است"],
+  "otp has expired": ["Az ellenőrző kód lejárt", "کد تأیید منقضی شده است"],
+  "invalid verification code": ["Érvénytelen ellenőrző kód", "کد تأیید نامعتبر است"],
+  "too many verification attempts": ["Túl sok ellenőrzési próbálkozás", "تعداد تلاش‌های تأیید بیش از حد مجاز است"],
+  "too many otp attempts": ["Túl sok ellenőrzési próbálkozás", "تعداد تلاش‌های وارد کردن کد بیش از حد مجاز است"],
+  "please wait 60s before resending": ["Várjon 60 másodpercet az újraküldés előtt", "لطفاً پیش از ارسال مجدد ۶۰ ثانیه صبر کنید"],
+  "mfa code required": ["Kétlépcsős azonosító kód szükséges", "وارد کردن کد تأیید دو مرحله‌ای الزامی است"],
+  "invalid mfa code": ["Érvénytelen kétlépcsős kód", "کد تأیید دو مرحله‌ای نامعتبر است"],
+  "invalid recovery code": ["Érvénytelen helyreállítási kód", "کد بازیابی نامعتبر است"],
+  "google sign-in failed": ["A Google-bejelentkezés sikertelen", "ورود با گوگل ناموفق بود"],
+  "a new verification code has been sent. please check your email.": ["Új ellenőrző kódot küldtünk. Ellenőrizze az e-mail-fiókját.", "کد تأیید جدید ارسال شد. لطفاً ایمیل خود را بررسی کنید."],
+  // Appointment, cancellation, reschedule & policy messages
+  "cannot cancel this appointment": ["Ez az időpont nem mondható le", "این نوبت قابل لغو نیست"],
+  "cannot reschedule this appointment": ["Ez az időpont nem ütemezhető át", "زمان این نوبت قابل تغییر نیست"],
+  "this appointment cannot be cancelled": ["Ez az időpont nem mondható le", "این نوبت قابل لغو نیست"],
+  "this appointment cannot be rescheduled": ["Ez az időpont nem ütemezhető át", "زمان این نوبت قابل تغییر نیست"],
+  "appointment already cancelled": ["Az időpont már le van mondva", "این نوبت قبلاً لغو شده است"],
+  "appointment already completed": ["Az időpont már befejeződött", "این نوبت قبلاً تکمیل شده است"],
+  "action not allowed for this status": ["Ez a művelet ebben az állapotban nem engedélyezett", "این عملیات در این وضعیت مجاز نیست"],
+  "action not allowed": ["A művelet nem engedélyezett", "این عملیات مجاز نیست"],
+  "no refund applies based on the cancellation policy.": ["A lemondási feltételek alapján nem jár visszatérítés.", "بر اساس قوانین لغو نوبت، بازپرداختی شامل حال این نوبت نمی‌شود."],
+  "time slot already booked": ["Ez az idősáv már foglalt", "این بازه زمانی قبلاً رزرو شده است"],
+  "selected time slot is no longer available": ["A kiválasztott idősáv már nem elérhető", "بازه زمانی انتخاب‌شده دیگر در دسترس نیست"],
+  "please select a date and time": ["Kérjük, válasszon dátumot és időpontot", "لطفاً تاریخ و ساعت را انتخاب کنید"],
+  "please select a reason": ["Kérjük, válasszon okot", "لطفاً یک دلیل انتخاب کنید"],
+  "date must be in the future": ["A dátumnak a jövőben kell lennie", "تاریخ باید در آینده باشد"],
+  "reschedule limit reached": ["Elérte az átütemezési limitet", "به سقف مجاز تغییر زمان رسیده‌اید"],
+  "cancellation window passed": ["A lemondási határidő lejárt", "مهلت لغو نوبت گذشته است"],
+  "already accepted": ["Már elfogadva", "قبلاً تأیید شده است"],
+  "request failed": ["A kérelem sikertelen", "درخواست ناموفق بود"],
+  "permission denied": ["Hozzáférés megtagadva", "اجازه دسترسی ندارید"],
+  "not allowed": ["Nem engedélyezett", "مجاز نیست"],
+  "try a different date.": ["Próbáljon másik dátumot.", "تاریخ دیگری را امتحان کنید."],
+  "try a different date": ["Próbáljon másik dátumot", "تاریخ دیگری را امتحان کنید"],
+  "try again": ["Próbálja újra", "دوباره تلاش کنید"],
+  "please try again.": ["Kérjük, próbálja újra.", "لطفاً دوباره تلاش کنید."],
+  "error": ["Hiba", "خطا"],
+  "warning": ["Figyelmeztetés", "هشدار"],
+  "success": ["Sikeres", "موفق"],
+  "saved": ["Mentve", "ذخیره شد"],
+  "updated": ["Frissítve", "به‌روزرسانی شد"],
+  "deleted": ["Törölve", "حذف شد"],
+  "copied": ["Másolva", "کپی شد"],
+  "cancelled": ["Lemondva", "لغو شد"],
+  "rescheduled": ["Átütemezve", "زمان‌بندی مجدد شد"],
+  "unexpected error": ["Váratlan hiba történt", "خطای غیرمنتظره رخ داد"],
+  "connection error": ["Kapcsolati hiba", "خطای اتصال"],
+  "request timed out": ["A kérés időtúllépés miatt megszakadt", "زمان انتظار درخواست به پایان رسید"],
+  "bad request": ["Hibás kérés", "درخواست نامعتبر"],
+  "conflict": ["Ütközés történt", "تداخل رخ داد"],
+  "service unavailable": ["A szolgáltatás átmenetileg nem elérhető", "سرویس موقتاً در دسترس نیست"],
 };
 
 const ENTITY_MAP: Record<string, [string, string]> = {
@@ -406,6 +480,47 @@ export function localizeErrorMessage(
   // "Cross-country..." prefix
   if (lower.startsWith("cross-country")) {
     return l === "hu" ? "Országok közötti művelet nem engedélyezett." : "عملیات بین‌کشوری مجاز نیست.";
+  }
+
+  // Dynamic lockout wait time: "Too many failed attempts. Please wait N minutes."
+  m = original.match(/too many failed attempts\.\s*please wait\s+(\d+)\s+minute/i);
+  if (m) {
+    return l === "hu"
+      ? `Túl sok sikertelen próbálkozás. Kérjük, várjon ${m[1]} percet.`
+      : `تعداد تلاش‌های ناموفق بیش از حد است. لطفاً ${m[1]} دقیقه صبر کنید.`;
+  }
+
+  // Dynamic suspension reason: "Your account has been suspended. Reason: ..."
+  m = original.match(/^your\s+(provider\s+)?account\s+has\s+been\s+suspended\.\s*reason:\s*(.*)$/i);
+  if (m) {
+    const rawReason = m[2].trim();
+    const localizedReason = rawReason
+      ? localizeErrorMessage(rawReason, l)
+      : (l === "hu" ? "Nincs megadott ok" : "دلیلی ارائه نشده است");
+    if (m[1]) {
+      return l === "hu"
+        ? `A szolgáltatói fiókja fel van függesztve. Ok: ${localizedReason}`
+        : `حساب ارائه‌دهنده شما تعلیق شده است. دلیل: ${localizedReason}`;
+    }
+    return l === "hu"
+      ? `A fiókja fel van függesztve. Ok: ${localizedReason}`
+      : `حساب کاربری شما تعلیق شده است. دلیل: ${localizedReason}`;
+  }
+
+  // Dynamic OTP resend wait: "Please wait Ns before resending"
+  m = original.match(/please wait\s+(\d+)\s*s(?:ec(?:ond)?s?)?\s+before resending/i);
+  if (m) {
+    return l === "hu"
+      ? `Kérjük, várjon ${m[1]} másodpercet az újraküldés előtt.`
+      : `لطفاً پیش از ارسال مجدد ${m[1]} ثانیه صبر کنید.`;
+  }
+
+  // Dynamic refund wallet credit message
+  m = original.match(/^(.+?)\s+has been credited to the member'?s wallet\.?$/i);
+  if (m) {
+    return l === "hu"
+      ? `${m[1]} jóváírásra került a tag pénztárcájában.`
+      : `مبلغ ${m[1]} به کیف پول عضو واریز شد.`;
   }
 
   // Generic HTTP fallback when still purely English technical message

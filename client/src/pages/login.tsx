@@ -26,9 +26,10 @@ import { Loader2, Stethoscope, Eye, EyeOff, ShieldCheck, ArrowLeft, Mail } from 
 import { useTranslation } from "react-i18next";
 import { AccountStatusModal, type AccountStatusKind } from "@/components/account-status-modal";
 import { GoogleAuthButton } from "@/components/google-auth-button";
+import { localizeErrorMessage } from "@shared/error-localization";
 
 export default function Login() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [, navigate] = useLocation();
   const searchParams = useSearch();
   const params = new URLSearchParams(searchParams);
@@ -115,9 +116,12 @@ export default function Login() {
       } else if (error.message?.includes("verify your email") || error.details?.isEmailVerified === false) {
         setUnverifiedModal({ open: true, email: data.email, userId: error.details?.userId });
       } else {
+        const activeLang = (i18n.language || "en").split("-")[0];
         showErrorModal({
           title: t("auth.login_failed"),
-          description: error.message || t("auth.invalid_credentials"),
+          description: error.message
+            ? localizeErrorMessage(error.message, activeLang)
+            : t("auth.invalid_credentials"),
           context: "login.invalidCredentials",
         });
       }
@@ -136,16 +140,26 @@ export default function Login() {
         ? { mfa_token: mfaState.mfaToken, recovery_code: mfaState.code.trim() }
         : { mfa_token: mfaState.mfaToken, code: mfaState.code.trim() };
 
+      const activeLang = (i18n.language || "en").split("-")[0];
       const res = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-App-Language": activeLang,
+          "Accept-Language": activeLang,
+        },
         body: JSON.stringify(body),
         credentials: "include",
       });
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setMfaState((s) => ({ ...s, submitting: false, error: data.error || t("admin.admin_login_invalid_code") }));
+        const rawErr = data?.error || data?.message;
+        setMfaState((s) => ({
+          ...s,
+          submitting: false,
+          error: rawErr ? localizeErrorMessage(rawErr, activeLang) : t("admin.admin_login_invalid_code"),
+        }));
         return;
       }
 

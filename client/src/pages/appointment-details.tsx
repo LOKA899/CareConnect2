@@ -576,7 +576,7 @@ export default function AppointmentDetails() {
             <div className="py-2" data-testid="section-telehealth-room">
               <TelehealthRoom
                 appointmentId={appointmentId!}
-                providerName={appt.provider?.name ?? undefined}
+                providerName={providerName || undefined}
                 scheduledAt={(appt as any).scheduledAt ?? (appt as any).startTime ?? undefined}
               />
             </div>

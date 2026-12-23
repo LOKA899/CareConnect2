@@ -2053,7 +2053,9 @@
     "bug_cat_feature_request": "Feature Request",
     "bug_cat_service_issue": "Service Issue",
     "bug_cat_other": "Other",
-    "document_status_toast": "Document {{status}}"
+    "document_status_toast": "Document {{status}}",
+    "payment_ph_countries": "e.g. HU, IR, US",
+    "payment_ph_currencies": "e.g. IRR, HUF, USD"
   },
   "booking": {
     "confirmed_title": "Booking Confirmed!",
@@ -2584,7 +2586,9 @@
     "add_caption": "Add caption…",
     "preview": "Preview",
     "expand_sidebar": "Expand navigation",
-    "collapse_sidebar": "Collapse navigation"
+    "collapse_sidebar": "Collapse navigation",
+    "more_count": "+{{count}} more",
+    "rx_freq_duration": "{{freq}} for {{duration}}"
   },
   "appointments": {
     "my_appointments": "My Appointments",
@@ -8328,5 +8332,38 @@
     "dl_ip": "IP Address",
     "dl_member": "Member",
     "dl_exported_at": "Exported At"
+  },
+  "appt_action": {
+    "cancel_title": "Cancel appointment",
+    "reschedule_title": "Reschedule appointment",
+    "no_show_title": "Mark as no-show",
+    "propose_title": "Propose new time",
+    "cancel_desc": "Tell us why and review the refund before confirming.",
+    "reschedule_desc": "Pick a new time for this appointment.",
+    "no_show_desc": "Record that the member did not attend.",
+    "propose_desc": "Suggest a new date and time. The member will need to accept or reject your proposal.",
+    "checking_rules": "Checking rules…",
+    "not_allowed": "Not allowed",
+    "refund_preview": "Refund preview",
+    "reason_label": "Reason",
+    "select_reason": "Select a reason",
+    "notes_label": "Notes (optional)",
+    "notes_placeholder": "Add any details that may help the other party...",
+    "new_date": "New date",
+    "available_slot": "Available time slot",
+    "loading_slots": "Loading available slots…",
+    "select_slot": "Select an available slot",
+    "no_slots": "No available slots on this date. Choose another date.",
+    "slots_error": "Could not load available slots. Please choose another date.",
+    "cancelled_toast": "Appointment cancelled",
+    "rescheduled_toast": "Appointment rescheduled",
+    "no_show_toast": "Marked as no-show",
+    "proposed_toast": "New time proposed — waiting for member response",
+    "failed_toast": "Action failed",
+    "refund_credited_desc": "{{amount}} has been credited to the member's wallet.",
+    "no_refund_policy_desc": "No refund applies based on the cancellation policy."
+  },
+  "provider_sweep": {
+    "proposed_at": "Proposed: {{date}} at {{time}}"
   }
 }

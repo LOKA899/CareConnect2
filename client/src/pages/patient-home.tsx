@@ -277,7 +277,7 @@ function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWit
               <span className="flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5 text-primary/60" />
                 {dateLabel}
-                {next.startTime ? ` at ${next.startTime}` : ""}
+                {next.startTime ? ` ${t("common.at", "at")} ${next.startTime}` : ""}
               </span>
               <span className="flex items-center gap-1.5">
                 {visitTypeIcon(next.visitType)}

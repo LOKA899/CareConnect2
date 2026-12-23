@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { localizeErrorMessage } from "@shared/error-localization";
 import {
   AlertTriangle,
   Clock,
@@ -52,7 +53,7 @@ export function AccountStatusModal({
   reason,
   email,
 }: AccountStatusModalProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { toast } = useToast();
   const [view, setView] = useState<"info" | "ticket">("info");
   const [subject, setSubject] = useState("");
@@ -179,7 +180,7 @@ export function AccountStatusModal({
         }
       }}
     >
-      <DialogContent className="sm:max-w-lg p-0 overflow-hidden" data-testid="dialog-account-status">
+      <DialogContent dir={i18n.dir()} className="sm:max-w-lg p-0 overflow-hidden" data-testid="dialog-account-status">
         <div className={`relative p-6 text-white bg-gradient-to-br ${config.gradient}`}>
           <div className="absolute -right-8 -top-8 h-32 w-32 rounded-full bg-white/10 blur-2xl" />
           <div className="absolute -bottom-10 -left-6 h-28 w-28 rounded-full bg-white/10 blur-2xl" />
@@ -191,7 +192,7 @@ export function AccountStatusModal({
               <Badge variant="outline" className={`mb-2 border-white/30 bg-white/20 text-white`}>
                 {config.badgeText}
               </Badge>
-              <DialogHeader className="text-left space-y-1">
+              <DialogHeader className="text-start space-y-1">
                 <DialogTitle className="text-white text-xl font-bold">
                   {config.title}
                 </DialogTitle>
@@ -209,7 +210,9 @@ export function AccountStatusModal({
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 {t("account_status.reason_label", "Reason provided")}
               </p>
-              <p className="text-sm mt-1" data-testid="text-status-reason">{reason}</p>
+              <p className="text-sm mt-1" data-testid="text-status-reason">
+                {localizeErrorMessage(reason, (i18n.language || "en").split("-")[0])}
+              </p>
             </div>
           )}
 

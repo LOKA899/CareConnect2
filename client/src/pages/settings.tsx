@@ -254,7 +254,7 @@ export default function Settings() {
       <Header />
       <main className="flex-1 container mx-auto px-4 py-8 max-w-2xl">
         <PageBreadcrumbs
-          items={[{ label: "Home", href: "/" }, { label: t("settings_page.title", "Settings") }]}
+          items={[{ label: t("common.home", "Home"), href: "/" }, { label: t("settings_page.title", "Settings") }]}
           fallback="/"
         />
         <div className="flex items-center justify-between mb-8 gap-4 flex-wrap">

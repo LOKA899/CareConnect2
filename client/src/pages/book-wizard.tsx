@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { localizeClinicName, localizePersonName, localizePlace } from "@shared/display-localization";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/hooks/use-toast";
@@ -88,12 +89,12 @@ function clearDraft() {
 }
 
 /* ── Helpers ─────────────────────────────────────────────────────── */
-function providerDisplayName(p?: Provider | null): string {
+function providerDisplayName(p?: Provider | null, lang = "en"): string {
   if (!p) return "";
-  if (p.accountType === "clinic" && p.clinicName) return p.clinicName;
+  if (p.accountType === "clinic" && p.clinicName) return localizeClinicName(p.clinicName, lang);
   const fn = p.firstName ?? p.user?.firstName ?? "";
   const ln = p.lastName ?? p.user?.lastName ?? "";
-  return `${fn} ${ln}`.trim();
+  return localizePersonName(`${fn} ${ln}`.trim(), lang);
 }
 
 function providerAvatarUrl(p?: Provider | null): string | undefined {
@@ -190,7 +191,8 @@ function StepBar({ step, t }: { step: number; t: (key: string, fallback: string)
 
 /* ── Main ────────────────────────────────────────────────────────── */
 export default function BookWizard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLng = (i18n.language || "en").split("-")[0];
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   usePageTitle(t("booking.wizard.step_booking", "Book Appointment"));
   const [, navigate] = useLocation();
@@ -708,7 +710,7 @@ export default function BookWizard() {
   const canvasProvider: CanvasProvider | undefined = selectedProvider
     ? {
         id: selectedProvider.id,
-        displayName: providerDisplayName(selectedProvider),
+        displayName: providerDisplayName(selectedProvider, activeLng),
         title: selectedProvider.professionalTitle ? localize(selectedProvider.professionalTitle) : undefined,
         specialization: selectedProvider.specialization ? localize(selectedProvider.specialization) : undefined,
         rating: selectedProvider.rating ?? undefined,
@@ -736,7 +738,7 @@ export default function BookWizard() {
                 { label: t("common.home", "Home"), href: "/" },
                 { label: t("booking.wizard.providers_breadcrumb", "Providers"), href: "/providers" },
                 ...(selectedProvider
-                  ? [{ label: providerDisplayName(selectedProvider), href: `/providers/${selectedProvider.id}` }]
+                  ? [{ label: providerDisplayName(selectedProvider, activeLng), href: `/providers/${selectedProvider.id}` }]
                   : []),
                 { label: t("booking.wizard.book_appointment_breadcrumb", "Book appointment") },
               ]}
@@ -782,7 +784,7 @@ export default function BookWizard() {
                 <div className="space-y-3">
                   {providers.map(p => {
                     const isSelected = selectedProvider?.id === p.id;
-                    const name   = providerDisplayName(p);
+                    const name   = providerDisplayName(p, activeLng);
                     const avatar = providerAvatarUrl(p);
                     const feeVal = Number((p as any).minServicePrice ?? 0);
                     const provCurrCode = getCurrencyConfigForCountry((p as any).countryCode)?.code ?? "USD";
@@ -848,7 +850,7 @@ export default function BookWizard() {
                           <div className="flex items-center gap-3 mt-1.5 text-xs text-muted-foreground flex-wrap">
                             {p.city && (
                               <span className="flex items-center gap-1">
-                                <MapPin className="h-3 w-3" />{p.city}
+                                <MapPin className="h-3 w-3" />{localizePlace(p.city, activeLng)}
                               </span>
                             )}
                             {p.rating && (
@@ -884,7 +886,7 @@ export default function BookWizard() {
                   {t(
                     "booking.wizard.choose_service_desc",
                     "Select the service you need from {{provider}}.",
-                    { provider: providerDisplayName(selectedProvider) },
+                    { provider: providerDisplayName(selectedProvider, activeLng) },
                   )}
                 </p>
               </div>

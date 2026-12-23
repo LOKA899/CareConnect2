@@ -195,6 +195,12 @@ app.use((req, res, next) => {
           if (typeof cloned.error === "string" && cloned.error.trim()) {
             cloned.error = localizeErrorMessage(cloned.error, lang);
           }
+          if (typeof cloned.willLockAfter === "string" && cloned.willLockAfter.trim()) {
+            cloned.willLockAfter = localizeErrorMessage(cloned.willLockAfter, lang);
+          }
+          if (typeof cloned.reason === "string" && cloned.reason.trim()) {
+            cloned.reason = localizeErrorMessage(cloned.reason, lang);
+          }
           if (Array.isArray(cloned.errors)) {
             cloned.errors = cloned.errors.map((e: any) =>
               e && typeof e === "object" && typeof e.message === "string"

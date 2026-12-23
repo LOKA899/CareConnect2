@@ -201,14 +201,14 @@ export function ErrorModalProvider({ children }: { children: ReactNode }) {
           }
         }}
       >
-        <DialogContent className="sm:max-w-lg p-0 overflow-hidden" data-testid="dialog-error-modal">
+        <DialogContent dir={i18n.dir()} className="sm:max-w-lg p-0 overflow-hidden" data-testid="dialog-error-modal">
           <div className="bg-gradient-to-br from-rose-500 via-red-500 to-orange-500 p-6 text-white">
             <div className="flex items-start gap-4">
               <div className="flex-shrink-0 w-12 h-12 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center ring-2 ring-white/30">
                 <AlertCircle className="h-6 w-6" />
               </div>
               <div className="flex-1 min-w-0">
-                <DialogHeader className="space-y-1 text-left">
+                <DialogHeader className="space-y-1 text-start">
                   <DialogTitle className="text-xl font-bold text-white" data-testid="text-error-title">
                     {payload.title || t("error_modal.default_title", "Something went wrong")}
                   </DialogTitle>

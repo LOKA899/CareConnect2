@@ -2053,7 +2053,9 @@
     "bug_cat_feature_request": "درخواست قابلیت",
     "bug_cat_service_issue": "مشکل خدمت",
     "bug_cat_other": "سایر",
-    "document_status_toast": "سند: {{status}}"
+    "document_status_toast": "سند: {{status}}",
+    "payment_ph_countries": "مثال: IR، HU، US",
+    "payment_ph_currencies": "مثال: IRR، HUF، USD"
   },
   "booking": {
     "confirmed_title": "رزرو تایید شد!",
@@ -2584,7 +2586,9 @@
     "add_caption": "افزودن عنوان…",
     "preview": "پیش‌نمایش",
     "expand_sidebar": "باز کردن منو",
-    "collapse_sidebar": "بستن منو"
+    "collapse_sidebar": "بستن منو",
+    "more_count": "+{{count}} مورد دیگر",
+    "rx_freq_duration": "{{freq}} به مدت {{duration}}"
   },
   "appointments": {
     "my_appointments": "نوبت‌های من",
@@ -8328,5 +8332,38 @@
     "dl_ip": "نشانی IP",
     "dl_member": "عضو",
     "dl_exported_at": "تاریخ خروجی"
+  },
+  "appt_action": {
+    "cancel_title": "لغو نوبت",
+    "reschedule_title": "تغییر زمان نوبت",
+    "no_show_title": "ثبت عدم حضور",
+    "propose_title": "پیشنهاد زمان جدید",
+    "cancel_desc": "لطفاً دلیل را انتخاب کرده و پیش از تأیید، مبلغ بازپرداخت را بررسی کنید.",
+    "reschedule_desc": "زمان جدیدی برای این نوبت انتخاب کنید.",
+    "no_show_desc": "ثبت کنید که عضو در نوبت حاضر نشده است.",
+    "propose_desc": "تاریخ و ساعت جدیدی پیشنهاد دهید. عضو باید پیشنهاد شما را بپذیرد یا رد کند.",
+    "checking_rules": "در حال بررسی قوانین…",
+    "not_allowed": "مجاز نیست",
+    "refund_preview": "پیش‌نمایش بازپرداخت",
+    "reason_label": "دلیل",
+    "select_reason": "یک دلیل انتخاب کنید",
+    "notes_label": "یادداشت (اختیاری)",
+    "notes_placeholder": "هر جزئیاتی که ممکن است برای طرف مقابل مفید باشد بنویسید...",
+    "new_date": "تاریخ جدید",
+    "available_slot": "بازه زمانی در دسترس",
+    "loading_slots": "در حال بارگذاری بازه‌های زمانی در دسترس…",
+    "select_slot": "یک بازه زمانی آزاد انتخاب کنید",
+    "no_slots": "در این تاریخ بازه زمانی آزاد وجود ندارد. تاریخ دیگری را انتخاب کنید.",
+    "slots_error": "بارگذاری بازه‌های زمانی در دسترس ناموفق بود. لطفاً تاریخ دیگری را انتخاب کنید.",
+    "cancelled_toast": "نوبت لغو شد",
+    "rescheduled_toast": "زمان نوبت تغییر یافت",
+    "no_show_toast": "به‌عنوان عدم حضور ثبت شد",
+    "proposed_toast": "زمان جدید پیشنهاد شد — در انتظار پاسخ عضو",
+    "failed_toast": "عملیات ناموفق بود",
+    "refund_credited_desc": "مبلغ {{amount}} به کیف پول عضو واریز شد.",
+    "no_refund_policy_desc": "بر اساس قوانین لغو نوبت، بازپرداختی شامل حال این نوبت نمی‌شود."
+  },
+  "provider_sweep": {
+    "proposed_at": "زمان پیشنهادی: {{date}} ساعت {{time}}"
   }
 }
