@@ -1043,7 +1043,6 @@ export default function BookWizard() {
                 </p>
                 <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
                   {calendarDays.map(day => {
-                    const d = new Date(day + "T12:00:00");
                     const isSelected = selectedDate === day;
                     const isToday = day === todayStr;
                     return (
@@ -1053,16 +1052,21 @@ export default function BookWizard() {
                         onClick={() => { setSelectedDate(day); setSelectedSlot(null); }}
                         data-testid={`date-btn-${day}`}
                         className={cn(
-                          "shrink-0 w-14 py-2 rounded-xl border text-center transition-all",
+                          "shrink-0 min-w-[3.75rem] px-2 py-2 rounded-xl border text-center transition-all",
                           isSelected
                             ? "bg-primary text-primary-foreground border-primary shadow-sm"
                             : "border-border hover:border-primary/50 bg-card",
                         )}
                       >
-                        <div className="text-[10px] uppercase font-medium opacity-70">
-                          {formatDate(d, { weekday: "short" })}
+                        <div className="text-[10px] uppercase font-medium opacity-70 whitespace-nowrap">
+                          {formatDate(day, { weekday: "short" })}
                         </div>
-                        <div className="text-base font-bold">{d.getDate()}</div>
+                        <div className="text-base font-bold">
+                          {formatDate(day, { day: "numeric" })}
+                        </div>
+                        <div className="text-[10px] opacity-75 whitespace-nowrap">
+                          {formatDate(day, { month: "short" })}
+                        </div>
                         {isToday && !isSelected && (
                           <div className="w-1.5 h-1.5 rounded-full bg-primary mx-auto mt-0.5" />
                         )}
@@ -1079,7 +1083,12 @@ export default function BookWizard() {
                     {t("booking.wizard.available_slots", "Available slots")}
                     {" — "}
                     <span className="normal-case font-normal">
-                      {formatDate(selectedDate + "T12:00:00", { weekday: "long", month: "long", day: "numeric" })}
+                      {formatDate(
+                        selectedDate,
+                        activeLng === "fa"
+                          ? { weekday: "long", year: "numeric", month: "long", day: "numeric" }
+                          : { weekday: "long", month: "long", day: "numeric" },
+                      )}
                     </span>
                   </p>
                   {loadingSlots ? (

@@ -8,11 +8,15 @@ function getDateLocale(): string | undefined {
       document.documentElement.lang?.split("-")[0] ||
       window.localStorage.getItem(LANGUAGE_STORAGE_KEY)?.split("-")[0];
     if (language === "hu") return "hu-HU";
-    if (language === "fa") return "fa-IR";
+    if (language === "fa") return "fa-IR-u-ca-persian";
   } catch {
     /* ignore */
   }
   return "en-US";
+}
+
+function isBareIsoDate(value: Date | string | number | null | undefined): boolean {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
 }
 
 export function getUserTimezone(): string {
@@ -42,6 +46,12 @@ export function setUserTimezone(tz: string | null | undefined): void {
 
 function toDate(value: Date | string | number | null | undefined): Date | null {
   if (value == null || value === "") return null;
+  if (typeof value === "string") {
+    const bare = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (bare) {
+      return new Date(Date.UTC(Number(bare[1]), Number(bare[2]) - 1, Number(bare[3]), 12, 0, 0));
+    }
+  }
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return null;
   return d;
@@ -53,8 +63,9 @@ export function formatDate(
 ): string {
   const d = toDate(value);
   if (!d) return "";
+  const timeZone = isBareIsoDate(value) ? "UTC" : (options.timeZone ?? getUserTimezone());
   try {
-    return d.toLocaleDateString(getDateLocale(), { ...options, timeZone: getUserTimezone() });
+    return d.toLocaleDateString(getDateLocale(), { ...options, timeZone });
   } catch {
     return d.toLocaleDateString(undefined, options);
   }

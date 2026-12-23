@@ -17,9 +17,15 @@ import { dispatchNotification } from "../../services/notification-dispatcher";
 import { trackEvent } from "../../services/analyticsTracker";
 import { formatLocal } from "../../services/currency";
 import { renderEvent } from "../../services/email/templates";
-import { normalizeLang, t, type Lang } from "../../services/i18n";
-import { localizeDisplayName, localizePlace } from "@shared/display-localization";
-import { localizeMedicalTermServer } from "../../services/i18n-medical-catalog";
+import {
+  formatLocalizedDate,
+  localizeEmailDetailLabel,
+  localizeEmailDetailValue,
+  normalizeLang,
+  t,
+  type Lang,
+} from "../../services/i18n";
+import { localizeDisplayName } from "@shared/display-localization";
 
 // ── Email ──────────────────────────────────────────────────────────────────
 export const resend = process.env.RESEND_API_KEY
@@ -47,137 +53,18 @@ export async function sendAppointmentEmail(opts: {
   try {
     const recipient = await storage.getUserByEmail(opts.to).catch(() => undefined);
     const lang = normalizeLang(recipient?.languagePreference || opts.lang);
-    const variables = opts.variables ?? {};
-    const detailLabelKeys: Record<string, string> = {
-      Date: "label.date",
-      Time: "label.time",
-      Provider: "label.provider",
-      Service: "label.service",
-      Amount: "label.amount",
-      Method: "label.method",
-      "Cancelled by": "label.cancelled_by",
-      Refund: "label.refund",
-      Invoice: "label.invoice",
-      "Reference #": "label.reference",
-      "Visit Type": "label.visit_type",
-      "Visit Address": "label.visit_address",
-      "Clinic Address": "label.clinic_address",
-      "Member Name": "label.member_name",
-      "Member Phone": "label.member_phone",
-      "Member Address": "label.member_address",
-      Address: "label.address",
-      "Payment Method": "label.payment_method",
-      "Payment Status": "label.payment_status",
-      "Provider Gross Earnings": "label.provider_gross",
-      "Provider-side Commission": "label.provider_commission",
-      "Provider Net Earnings": "label.provider_net",
-      "Platform fee": "invoice.platform_fee",
-      "Promo discount": "invoice.promo_discount",
-      "Membership discount": "invoice.member_discount",
-      "Wallet credits": "invoice.wallet_credits",
-      "Service tax": "label.service_tax",
-      "Platform tax": "label.platform_tax",
-      "Total tax": "invoice.total_tax",
-      Duration: "label.duration",
-      Price: "label.price",
-      Reason: "label.reason",
-    };
-    const localizedLabel = (label: string): string => {
-      const requested = label.match(/^Requested\s+(.+)$/i);
-      if (requested) {
-        return `${t("label.requested", lang)} ${localizedLabel(requested[1])}`;
-      }
-      const fieldLabels: Record<string, string> = {
-        Category: "label.category",
-        "Sub-Category": "label.subcategory",
-        Specialization: "label.specialization",
-        "Display Title": "label.display_title",
-        Name: "label.name",
-        Description: "label.description",
-        "First Name": "label.first_name",
-        "Last Name": "label.last_name",
-        Phone: "label.phone",
-        Email: "label.email",
-        City: "label.city",
-        Country: "label.country",
-        "Clinic Name": "label.clinic_name",
-        Bio: "label.bio",
-        Timezone: "label.timezone",
-        Currency: "label.currency",
-        "Sub Service Id": "label.subservice_id",
-        "Home Visit Fee": "label.home_visit_fee",
-        "Clinic Fee": "label.clinic_fee",
-        "Telemedicine Fee": "label.telemedicine_fee",
-        "Emergency Fee": "label.emergency_fee",
-        "Deposit Amount": "label.deposit_amount",
-        "Enable Deposit": "label.enable_deposit",
-        "Location Mode": "label.location_mode",
-        "Buffer Before": "label.buffer_before",
-        "Buffer After": "label.buffer_after",
-        "Availability Hours": "label.availability_hours",
-        "Time Slot Length": "label.time_slot_length",
-        "Hide Price": "label.hide_price",
-        "Hide Duration": "label.hide_duration",
-      };
-      return detailLabelKeys[label]
-        ? t(detailLabelKeys[label], lang)
-        : fieldLabels[label]
-        ? t(fieldLabels[label], lang)
-        : label;
-    };
-    const localizedValue = (label: string, value: string): string => {
-      const raw = String(value);
-      const normalized = raw.toLowerCase().replace(/[_-]+/g, " ").trim();
-      if (label === "Visit Type") {
-        if (normalized.includes("home")) return t("label.home_visit", lang);
-        if (normalized.includes("clinic")) return t("label.clinic_visit", lang);
-        if (normalized.includes("online")) return t("label.online_consultation", lang);
-      }
-      if (label === "Payment Method" || label === "Method") {
-        const methodKey = `method.${normalized.replace(/\s+/g, "_")}`;
-        const tr = t(methodKey, lang);
-        return tr !== methodKey ? tr : raw;
-      }
-      if (label === "Payment Status" || label === "Status") {
-        const statusKey = `status.${normalized.replace(/\s+/g, "_")}`;
-        const tr = t(statusKey, lang);
-        return tr !== statusKey ? tr : raw;
-      }
-      if (label === "Provider" || label === "Member Name" || label === "Name") {
-        return localizeDisplayName(raw, lang);
-      }
-      if (
-        label === "Service" ||
-        label === "Category" ||
-        label === "Sub-Category" ||
-        label === "Specialization" ||
-        label === "Display Title"
-      ) {
-        const term = localizeMedicalTermServer(raw, lang);
-        return term !== raw ? term : (lang === "fa" ? localizeDisplayName(raw, lang) : raw);
-      }
-      if (label === "Clinic Name") {
-        return localizeDisplayName(raw, lang);
-      }
-      if (label === "Clinic Address" || label === "Visit Address" || label === "Member Address" || label === "Address" || label === "City" || label === "Country") {
-        return localizePlace(raw, lang);
-      }
-      if (label === "Location Mode") {
-        if (normalized.includes("home")) return t("label.home_visit", lang);
-        if (normalized.includes("clinic")) return t("label.clinic_visit", lang);
-        if (normalized.includes("online") || normalized.includes("telemedicine")) {
-          return t("label.online_consultation", lang);
-        }
-      }
-      if (normalized === "true" || normalized === "false") {
-        return t(`value.${normalized}`, lang);
-      }
-      if (/^\d+\s+min(?:ute)?s?$/i.test(raw)) {
-        return t("label.minutes", lang, { count: raw.match(/^\d+/)?.[0] });
-      }
-      if (raw === "Online (link will be shared)") return t("value.online_link", lang);
-      if (raw === "Member will provide address") return t("value.member_address_pending", lang);
-      return raw;
+    const rawVars = opts.variables ?? {};
+    const variables: Record<string, unknown> = {
+      ...rawVars,
+      ...(rawVars.providerName ? { providerName: localizeDisplayName(String(rawVars.providerName), lang) } : {}),
+      ...(rawVars.provider ? { provider: localizeDisplayName(String(rawVars.provider), lang) } : {}),
+      ...(rawVars.name ? { name: localizeDisplayName(String(rawVars.name), lang) } : {}),
+      ...(typeof rawVars.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawVars.date.trim())
+        ? { date: formatLocalizedDate(rawVars.date.trim(), lang) }
+        : {}),
+      ...(typeof rawVars.dueDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawVars.dueDate.trim())
+        ? { dueDate: formatLocalizedDate(rawVars.dueDate.trim(), lang) }
+        : {}),
     };
     const html = renderEvent({
       lang,
@@ -188,8 +75,8 @@ export async function sendAppointmentEmail(opts: {
       variables,
       details: opts.details.map((detail) => ({
         ...detail,
-        label: detail.labelKey ? t(detail.labelKey, lang) : localizedLabel(detail.label),
-        value: localizedValue(detail.label, detail.value),
+        label: localizeEmailDetailLabel(detail.label, detail.labelKey, lang),
+        value: localizeEmailDetailValue(detail.label, detail.value, detail.labelKey, lang),
       })),
       cta: opts.cta || opts.ctaKey
         ? { label: opts.ctaKey ? t(opts.ctaKey, lang, variables) : opts.cta! }

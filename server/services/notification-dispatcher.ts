@@ -32,8 +32,15 @@ import { sendSms } from "./channels/sms";
 import { sendWhatsApp } from "./channels/whatsapp";
 import { sendPush } from "./channels/push";
 import { renderEvent, type DetailRow } from "./email/templates";
-import { t, normalizeLang, type Lang } from "./i18n";
-import { localizeDisplayName, localizePlace } from "@shared/display-localization";
+import {
+  formatLocalizedDate,
+  localizeEmailDetailLabel,
+  localizeEmailDetailValue,
+  t,
+  normalizeLang,
+  type Lang,
+} from "./i18n";
+import { localizeDisplayName } from "@shared/display-localization";
 import { localizeMedicalTermServer } from "./i18n-medical-catalog";
 
 export type EventKey =
@@ -102,96 +109,27 @@ export interface DispatchOptions {
   channelOverrides?: Partial<ChannelDecision>;
 }
 
-const DETAIL_LABEL_KEYS: Record<string, string> = {
-  Date: "label.date",
-  Time: "label.time",
-  Provider: "label.provider",
-  Service: "label.service",
-  "Visit Type": "label.visit_type",
-  "Visit Address": "label.visit_address",
-  "Clinic Address": "label.clinic_address",
-  "Member Name": "label.member_name",
-  "Member Phone": "label.member_phone",
-  "Member Address": "label.member_address",
-  Address: "label.address",
-  "Payment Method": "label.payment_method",
-  "Payment Status": "label.payment_status",
-  "Provider Gross Earnings": "label.provider_gross",
-  "Provider-side Commission": "label.provider_commission",
-  "Provider Net Earnings": "label.provider_net",
-  Amount: "label.amount",
-  Status: "label.status",
-  Method: "label.method",
-  Package: "label.package",
-  Plan: "label.plan",
-  "Amount paid": "label.amount_paid",
-  Renews: "label.renews",
-  "Valid until": "label.valid_until",
-  Sessions: "label.sessions",
-  "Platform fee": "invoice.platform_fee",
-  "Promo discount": "invoice.promo_discount",
-  "Membership discount": "invoice.member_discount",
-  "Wallet credits": "invoice.wallet_credits",
-  "Service tax": "label.service_tax",
-  "Platform tax": "label.platform_tax",
-  "Total tax": "invoice.total_tax",
-  Duration: "label.duration",
-  Price: "label.price",
-  Reason: "label.reason",
-  Category: "label.category",
-  "Sub-Category": "label.subcategory",
-  Specialization: "label.specialization",
-  "Display Title": "label.display_title",
-};
-
-function localizeDetailValue(label: string, value: string, lang: Lang): string {
-  const raw = String(value);
-  const normalized = raw.toLowerCase().replace(/[_-]+/g, " ").trim();
-  if (label === "Visit Type") {
-    if (normalized.includes("home")) return t("label.home_visit", lang);
-    if (normalized.includes("clinic")) return t("label.clinic_visit", lang);
-    if (normalized.includes("online")) return t("label.online_consultation", lang);
+function localizeIsoDateVar(value: unknown, lang: Lang): unknown {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value.trim())) {
+    return formatLocalizedDate(value.trim(), lang);
   }
-  if (label === "Payment Method" || label === "Method") {
-    const key = `method.${normalized.replace(/\s+/g, "_")}`;
-    const tr = t(key, lang);
-    return tr !== key ? tr : raw;
-  }
-  if (label === "Payment Status" || label === "Status") {
-    const key = `status.${normalized.replace(/\s+/g, "_")}`;
-    const tr = t(key, lang);
-    return tr !== key ? tr : raw;
-  }
-  if (label === "Provider" || label === "Member Name") {
-    return localizeDisplayName(raw, lang);
-  }
-  if (
-    label === "Service" ||
-    label === "Category" ||
-    label === "Sub-Category" ||
-    label === "Specialization" ||
-    label === "Display Title"
-  ) {
-    const term = localizeMedicalTermServer(raw, lang);
-    return term !== raw ? term : (lang === "fa" ? localizeDisplayName(raw, lang) : raw);
-  }
-  if (label === "Clinic Address" || label === "Visit Address" || label === "Member Address" || label === "Address") {
-    return localizePlace(raw, lang);
-  }
-  if (/^\d+\s+min(?:ute)?s?$/i.test(raw)) {
-    return t("label.minutes", lang, { count: raw.match(/^\d+/)?.[0] });
-  }
-  if (raw === "Online (link will be shared)") return t("value.online_link", lang);
-  if (raw === "Member will provide address") return t("value.member_address_pending", lang);
-  return raw;
+  return value;
 }
 
 function patientNotificationVars(data: Record<string, any>, lang: Lang): Record<string, unknown> {
   const rawMethod = data.method ? String(data.method).toLowerCase() : "";
   const methodKey = rawMethod.replace(/\s+/g, "_");
   const localizedMethod = t(`method.${methodKey}`, lang);
+  const localizedDate = localizeIsoDateVar(data.date, lang);
+  const localizedPreferredDate = localizeIsoDateVar(data.preferredDate, lang);
+  const localizedExpiresAt = localizeIsoDateVar(data.expiresAt, lang);
+  const localizedDueDate = localizeIsoDateVar(data.dueDate, lang);
   return {
     ...data,
+    date: localizedDate,
+    preferredDate: localizedPreferredDate,
+    expiresAt: localizedExpiresAt,
+    dueDate: localizedDueDate,
     providerName: data.providerName ? localizeDisplayName(String(data.providerName), lang) : data.providerName,
     provider: data.provider ? localizeDisplayName(String(data.provider), lang) : data.provider,
     memberName: data.memberName ? localizeDisplayName(String(data.memberName), lang) : data.memberName,
@@ -203,13 +141,13 @@ function patientNotificationVars(data: Record<string, any>, lang: Lang): Record<
     methodSuffix: data.method
       ? t("suffix.method", lang, { method: localizedMethod !== `method.${methodKey}` ? localizedMethod : data.method })
       : "",
-    preferredDateSuffix: data.preferredDate ? t("suffix.preferred_date", lang, { date: data.preferredDate }) : "",
-    dateSuffix: data.date ? t("suffix.date", lang, { date: data.date }) : "",
+    preferredDateSuffix: localizedPreferredDate ? t("suffix.preferred_date", lang, { date: localizedPreferredDate }) : "",
+    dateSuffix: localizedDate ? t("suffix.date", lang, { date: localizedDate }) : "",
     sessionsSuffix: data.sessionsIncluded
       ? t("suffix.sessions", lang, { count: data.sessionsIncluded })
       : "",
-    renewalSuffix: data.expiresAt ? t("suffix.renewal", lang, { date: data.expiresAt }) : "",
-    validUntilSuffix: data.expiresAt ? t("suffix.valid_until", lang, { date: data.expiresAt }) : "",
+    renewalSuffix: localizedExpiresAt ? t("suffix.renewal", lang, { date: localizedExpiresAt }) : "",
+    validUntilSuffix: localizedExpiresAt ? t("suffix.valid_until", lang, { date: localizedExpiresAt }) : "",
     reasonSuffix: data.reason ? t("suffix.reason", lang, { reason: data.reason }) : "",
   };
 }
@@ -220,7 +158,7 @@ function localizePatientDispatch(opts: DispatchOptions, user: User, lang: Lang):
     const vars = {
       ...data,
       memberName: data.memberName ? localizeDisplayName(String(data.memberName), lang) : "",
-      date: data.date || "",
+      date: localizeIsoDateVar(data.date, lang) || "",
       time: data.time || "",
     };
     return {
@@ -377,10 +315,8 @@ function localizePatientDispatch(opts: DispatchOptions, user: User, lang: Lang):
       : opts.email?.cta,
     details: opts.email?.details?.map((detail) => ({
       ...detail,
-          label: DETAIL_LABEL_KEYS[detail.label]
-            ? t(DETAIL_LABEL_KEYS[detail.label], lang)
-            : detail.label,
-          value: localizeDetailValue(detail.label, detail.value, lang),
+      label: localizeEmailDetailLabel(detail.label, detail.labelKey, lang),
+      value: localizeEmailDetailValue(detail.label, detail.value, detail.labelKey, lang),
     })),
   };
 
@@ -566,13 +502,7 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
         introKey: opts.email?.introKey,
         intro: opts.email?.intro || opts.body,
         variables: renderVars,
-        details: opts.email?.details?.map((detail) => ({
-          ...detail,
-          label: DETAIL_LABEL_KEYS[detail.label]
-            ? t(DETAIL_LABEL_KEYS[detail.label], lang)
-            : detail.label,
-          value: localizeDetailValue(detail.label, detail.value, lang),
-        })),
+        details: opts.email?.details,
         cta: opts.email?.cta?.label
           ? {
               ...opts.email.cta,

@@ -4,7 +4,7 @@ import { generateInvoicePDF } from "./invoice-gen";
 import { loadInvoiceTemplate } from "./invoice-template";
 import { Resend } from "resend";
 import { formatCurrencyAmount, roundCurrencyAmount } from "@shared/currency";
-import { localizeInvoiceMedicalTerm, normalizeLang, t, type Lang } from "../services/i18n";
+import { formatLocalizedDate, localizeInvoiceMedicalTerm, normalizeLang, t, type Lang } from "../services/i18n";
 import { renderEvent } from "../services/email/templates";
 import { localizeDisplayName } from "@shared/display-localization";
 
@@ -67,14 +67,7 @@ export function buildInvoiceEmailPayload(params: {
   invoiceStatus: string;
 }) {
   const { lang, invoiceNumber, appointmentNumber, patientFirstName, providerName, serviceDescription, issueDate, dueDate, formattedTotal, invoiceStatus } = params;
-  const dateLocale = lang === "fa" ? "fa-IR" : lang === "hu" ? "hu-HU" : "en-US";
-  const fmtDate = (d: Date | string) => {
-    try {
-      return new Date(d).toLocaleDateString(dateLocale, { year: "numeric", month: "short", day: "numeric" });
-    } catch {
-      return String(d);
-    }
-  };
+  const fmtDate = (d: Date | string) => formatLocalizedDate(d, lang, { year: "numeric", month: "short", day: "numeric" });
   const appointmentRef = appointmentNumber ? ` (${appointmentNumber})` : "";
   const greeting = t("email.greeting", lang, { name: patientFirstName || t("label.member", lang) });
   const introBody = t("invoice.email_intro", lang, { appointmentRef, providerName });

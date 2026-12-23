@@ -36,7 +36,7 @@ import { refundAppointmentPayment } from "../../services/payment.service";
 
 import { round2, roundToCents, roundBookingAmount } from "../../lib/math";
 import { currencyFractionDigits } from "@shared/currency";
-import { normalizeLang, t } from "../../services/i18n";
+import { formatLocalizedDate, normalizeLang, t } from "../../services/i18n";
 
 function toCsv(rows: any[], cols: string[]): string {
   const header = cols.join(",");
@@ -1223,7 +1223,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
       const headerLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").slice(0, 2);
       const lang = normalizeLang(tpl.lang || (req.query.lang as string) || headerLang || req.user?.languagePreference);
       const isRtl = lang === "fa";
-      const dateLocale = lang === "fa" ? "fa-IR" : lang === "hu" ? "hu-HU" : "en-US";
+      const dateLocale = lang === "fa" ? "fa-IR-u-ca-persian" : lang === "hu" ? "hu-HU" : "en-US";
       const curCode = lang === "fa" ? "IRR" : lang === "hu" ? "HUF" : "USD";
       const fmtSample = (usd: number) => {
         const mult = curCode === "IRR" ? 42000 : curCode === "HUF" ? 360 : 1;
@@ -1424,10 +1424,11 @@ export function registerAdminFinancialRoutes(app: Express): void {
         (inv as any).currency || countryCurrency((inv as any).countryCode) || "USD",
       );
       const formattedDueDate = (inv as any).dueDate
-        ? new Date((inv as any).dueDate).toLocaleDateString(
-            reminderLang === "fa" ? "fa-IR" : reminderLang === "hu" ? "hu-HU" : "en-US",
-            { year: "numeric", month: "short", day: "numeric" },
-          )
+        ? formatLocalizedDate((inv as any).dueDate, reminderLang, {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+          })
         : "";
       const localizedSubject = t("notify.invoice_overdue.subject", reminderLang, {
         invoiceNumber: (inv as any).invoiceNumber,

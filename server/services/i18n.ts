@@ -5,6 +5,7 @@
  */
 
 import { localizeMedicalTermServer } from "./i18n-medical-catalog";
+import { localizeDisplayName, localizePlace } from "@shared/display-localization";
 
 export type Lang = "en" | "hu" | "fa";
 
@@ -336,6 +337,23 @@ const STRINGS: Bundle = {
     "value.member_address_pending": "Member will provide address",
     "value.true": "Yes",
     "value.false": "No",
+    "label.base_price": "Base price",
+    "label.base_price_multi": "Base price ({{detail}})",
+    "label.package_price": "Package price",
+    "label.visit_type_fee": "Visit type fee",
+    "label.subtotal": "Subtotal",
+    "label.travel_fee": "Travel fee",
+    "label.surge": "Surge ({{factor}})",
+    "label.discount": "Discount",
+    "label.discount_code": "Discount ({{code}})",
+    "label.membership_tag": "{{label}} (membership)",
+    "label.tax": "Tax",
+    "label.payment_surcharge": "Payment surcharge",
+    "label.payment_discount": "Payment discount",
+    "actor.patient": "Member",
+    "actor.provider": "Provider",
+    "actor.admin": "Admin",
+    "actor.system": "System",
   },
   hu: {
     "footer.signature": "Köszönjük, hogy a GoldenLife-t választotta.",
@@ -659,6 +677,23 @@ const STRINGS: Bundle = {
     "value.member_address_pending": "A tag adja meg a címet",
     "value.true": "Igen",
     "value.false": "Nem",
+    "label.base_price": "Alapár",
+    "label.base_price_multi": "Alapár ({{detail}})",
+    "label.package_price": "Csomagár",
+    "label.visit_type_fee": "Vizittípus díja",
+    "label.subtotal": "Részösszeg",
+    "label.travel_fee": "Kiszállási díj",
+    "label.surge": "Csúcsidős felár ({{factor}})",
+    "label.discount": "Kedvezmény",
+    "label.discount_code": "Kedvezmény ({{code}})",
+    "label.membership_tag": "{{label}} (tagság)",
+    "label.tax": "Adó",
+    "label.payment_surcharge": "Fizetési felár",
+    "label.payment_discount": "Fizetési kedvezmény",
+    "actor.patient": "Tag",
+    "actor.provider": "Szolgáltató",
+    "actor.admin": "Adminisztrátor",
+    "actor.system": "Rendszer",
   },
   fa: {
     "footer.signature": "از انتخاب گلدن‌لایف سپاسگزاریم.",
@@ -982,6 +1017,23 @@ const STRINGS: Bundle = {
     "value.member_address_pending": "عضو آدرس را ارائه خواهد کرد",
     "value.true": "بله",
     "value.false": "خیر",
+    "label.base_price": "قیمت پایه",
+    "label.base_price_multi": "قیمت پایه ({{detail}})",
+    "label.package_price": "قیمت بسته",
+    "label.visit_type_fee": "هزینه نوع ویزیت",
+    "label.subtotal": "جمع جزء",
+    "label.travel_fee": "هزینه ایاب و ذهاب",
+    "label.surge": "افزایش نرخ پیک ({{factor}})",
+    "label.discount": "تخفیف",
+    "label.discount_code": "تخفیف ({{code}})",
+    "label.membership_tag": "{{label}} (عضویت)",
+    "label.tax": "مالیات",
+    "label.payment_surcharge": "کارمزد روش پرداخت",
+    "label.payment_discount": "تخفیف روش پرداخت",
+    "actor.patient": "عضو",
+    "actor.provider": "ارائه‌دهنده",
+    "actor.admin": "مدیر",
+    "actor.system": "سیستم",
   },
 };
 
@@ -1030,3 +1082,269 @@ export function localizeInvoiceMedicalTerm(
   const key = INVOICE_MEDICAL_TERM_KEYS[normalized];
   return key ? t(key, targetLang) : original;
 }
+
+/**
+ * Format a date consistently for en / hu / fa.
+ * - Uses explicit Iranian (Solar Hijri) calendar (`fa-IR-u-ca-persian`) for `fa`.
+ * - Anchors bare `YYYY-MM-DD` strings at UTC noon and formats in UTC so dates
+ *   never shift off by one day due to server timezone offsets.
+ */
+export function formatLocalizedDate(
+  value: Date | string | number | null | undefined,
+  lang: Lang | string | null | undefined = "en",
+  options: Intl.DateTimeFormatOptions = { year: "numeric", month: "long", day: "numeric" },
+): string {
+  if (value == null || value === "") return "";
+  const targetLang = normalizeLang(lang);
+  const locale =
+    targetLang === "fa"
+      ? "fa-IR-u-ca-persian"
+      : targetLang === "hu"
+        ? "hu-HU"
+        : "en-US";
+  const raw = typeof value === "string" ? value.trim() : "";
+  const bareMatch = raw ? raw.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+  const dateObj = bareMatch
+    ? new Date(Date.UTC(Number(bareMatch[1]), Number(bareMatch[2]) - 1, Number(bareMatch[3]), 12, 0, 0))
+    : value instanceof Date
+      ? value
+      : new Date(value);
+  if (Number.isNaN(dateObj.getTime())) return String(value);
+  const timeZone = bareMatch
+    ? "UTC"
+    : options.timeZone ?? (targetLang === "fa" ? "Asia/Tehran" : targetLang === "hu" ? "Europe/Budapest" : "UTC");
+  try {
+    return dateObj.toLocaleDateString(locale, { ...options, timeZone });
+  } catch {
+    return String(value);
+  }
+}
+
+const EXACT_EMAIL_LABEL_KEYS: Record<string, string> = {
+  date: "label.date",
+  time: "label.time",
+  provider: "label.provider",
+  service: "label.service",
+  "service name": "label.service",
+  amount: "label.amount",
+  status: "label.status",
+  method: "label.method",
+  package: "label.package",
+  plan: "label.plan",
+  "amount paid": "label.amount_paid",
+  renews: "label.renews",
+  "valid until": "label.valid_until",
+  "issue date": "label.issue_date",
+  "due date": "label.due_date",
+  sessions: "label.sessions",
+  "cancelled by": "label.cancelled_by",
+  refund: "label.refund",
+  invoice: "label.invoice",
+  "invoice no.": "label.invoice_number",
+  "reference #": "label.reference",
+  "visit type": "label.visit_type",
+  "visit address": "label.visit_address",
+  "clinic address": "label.clinic_address",
+  "member name": "label.member_name",
+  "member phone": "label.member_phone",
+  "member address": "label.member_address",
+  address: "label.address",
+  "payment method": "label.payment_method",
+  "payment status": "label.payment_status",
+  "provider gross earnings": "label.provider_gross",
+  "provider-side commission": "label.provider_commission",
+  "provider net earnings": "label.provider_net",
+  "base price": "label.base_price",
+  "package price": "label.package_price",
+  "platform fee": "invoice.platform_fee",
+  "visit type fee": "label.visit_type_fee",
+  "home visit fee": "label.home_visit_fee",
+  "clinic fee": "label.clinic_fee",
+  "telemedicine fee": "label.telemedicine_fee",
+  "online consultation fee": "label.telemedicine_fee",
+  "emergency fee": "label.emergency_fee",
+  "travel fee": "label.travel_fee",
+  "payment surcharge": "label.payment_surcharge",
+  "payment discount": "label.payment_discount",
+  subtotal: "label.subtotal",
+  "total amount": "label.total_amount",
+  "total": "label.total_amount",
+  "promo discount": "invoice.promo_discount",
+  "membership discount": "invoice.member_discount",
+  "member discount": "invoice.member_discount",
+  "wallet credits": "invoice.wallet_credits",
+  "service tax": "label.service_tax",
+  "platform tax": "label.platform_tax",
+  "total tax": "invoice.total_tax",
+  tax: "label.tax",
+  discount: "label.discount",
+  duration: "label.duration",
+  price: "label.price",
+  reason: "label.reason",
+  category: "label.category",
+  "sub-category": "label.subcategory",
+  subcategory: "label.subcategory",
+  specialization: "label.specialization",
+  "display title": "label.display_title",
+  name: "label.name",
+  description: "label.description",
+  "first name": "label.first_name",
+  "last name": "label.last_name",
+  phone: "label.phone",
+  email: "label.email",
+  city: "label.city",
+  country: "label.country",
+  "clinic name": "label.clinic_name",
+  bio: "label.bio",
+  timezone: "label.timezone",
+  currency: "label.currency",
+  "sub service id": "label.subservice_id",
+  "deposit amount": "label.deposit_amount",
+  "enable deposit": "label.enable_deposit",
+  "location mode": "label.location_mode",
+  "buffer before": "label.buffer_before",
+  "buffer after": "label.buffer_after",
+  "availability hours": "label.availability_hours",
+  "time slot length": "label.time_slot_length",
+  "hide price": "label.hide_price",
+  "hide duration": "label.hide_duration",
+};
+
+export function localizeEmailDetailLabel(
+  label: string,
+  labelKey: string | undefined,
+  lang: Lang | string | null | undefined,
+): string {
+  const targetLang = normalizeLang(lang);
+  if (labelKey) return t(labelKey, targetLang);
+  const raw = String(label ?? "").trim();
+  if (!raw) return "";
+
+  const requested = raw.match(/^Requested\s+(.+)$/i);
+  if (requested) {
+    return `${t("label.requested", targetLang)} ${localizeEmailDetailLabel(requested[1], undefined, targetLang)}`;
+  }
+
+  const normalized = raw.toLowerCase().replace(/\s+/g, " ");
+  if (EXACT_EMAIL_LABEL_KEYS[normalized]) {
+    return t(EXACT_EMAIL_LABEL_KEYS[normalized], targetLang);
+  }
+
+  const serviceTax = raw.match(/^service tax\s*\((.+?)\)$/i);
+  if (serviceTax) {
+    const rate = serviceTax[1].replace(/\s*[%٪]\s*$/g, "").trim();
+    return t("invoice.service_tax", targetLang, { rate });
+  }
+  const platformTax = raw.match(/^platform tax\s*\((.+?)\)$/i);
+  if (platformTax) {
+    const rate = platformTax[1].replace(/\s*[%٪]\s*$/g, "").trim();
+    return t("invoice.platform_tax", targetLang, { rate });
+  }
+  const baseMulti = raw.match(/^base\s*\((.+?)\)$/i);
+  if (baseMulti) {
+    return t("label.base_price_multi", targetLang, { detail: baseMulti[1].trim() });
+  }
+  const surge = raw.match(/^surge\s*\((.+?)\)$/i);
+  if (surge) {
+    return t("label.surge", targetLang, { factor: surge[1].trim() });
+  }
+  const promo = raw.match(/^promo\s*\((.+?)\)$/i);
+  if (promo) {
+    return `${t("invoice.promo_discount", targetLang)} (${promo[1].trim()})`;
+  }
+  const discount = raw.match(/^discount\s*\((.+?)\)$/i);
+  if (discount) {
+    return t("label.discount_code", targetLang, { code: discount[1].trim() });
+  }
+  const membership = raw.match(/^(.+?)\s*\(membership\)$/i);
+  if (membership) {
+    return t("label.membership_tag", targetLang, { label: membership[1].trim() });
+  }
+
+  return raw;
+}
+
+export function localizeEmailDetailValue(
+  label: string,
+  value: string,
+  labelKey: string | undefined,
+  lang: Lang | string | null | undefined,
+): string {
+  const targetLang = normalizeLang(lang);
+  const raw = String(value ?? "");
+  const normalizedLabel = String(label ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  const key = labelKey || EXACT_EMAIL_LABEL_KEYS[normalizedLabel] || "";
+  const normalized = raw.toLowerCase().replace(/[_-]+/g, " ").trim();
+
+  if (key === "label.visit_type" || key === "label.location_mode") {
+    if (normalized.includes("home")) return t("label.home_visit", targetLang);
+    if (normalized.includes("clinic")) return t("label.clinic_visit", targetLang);
+    if (normalized.includes("online") || normalized.includes("telemedicine")) {
+      return t("label.online_consultation", targetLang);
+    }
+  }
+  if (key === "label.payment_method" || key === "label.method") {
+    const methodKey = `method.${normalized.replace(/\s+/g, "_")}`;
+    const tr = t(methodKey, targetLang);
+    return tr !== methodKey ? tr : raw;
+  }
+  if (key === "label.payment_status" || key === "label.status") {
+    const statusKey = `status.${normalized.replace(/\s+/g, "_")}`;
+    const tr = t(statusKey, targetLang);
+    return tr !== statusKey ? tr : raw;
+  }
+  if (key === "label.cancelled_by") {
+    const actorKey = `actor.${normalized.replace(/\s+/g, "_")}`;
+    const tr = t(actorKey, targetLang);
+    return tr !== actorKey ? tr : raw;
+  }
+  if (
+    key === "label.date" ||
+    key === "label.issue_date" ||
+    key === "label.due_date" ||
+    key === "label.renews" ||
+    key === "label.valid_until" ||
+    key === "email.gift_card.valid_until"
+  ) {
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw.trim())) {
+      return formatLocalizedDate(raw.trim(), targetLang);
+    }
+    return raw;
+  }
+  if (key === "label.provider" || key === "label.member_name" || key === "label.name" || key === "label.clinic_name") {
+    return localizeDisplayName(raw, targetLang);
+  }
+  if (
+    key === "label.service" ||
+    key === "label.category" ||
+    key === "label.subcategory" ||
+    key === "label.specialization" ||
+    key === "label.display_title"
+  ) {
+    const term = localizeMedicalTermServer(raw, targetLang);
+    if (term !== raw) return term;
+    const invoiceTerm = localizeInvoiceMedicalTerm(raw, targetLang);
+    if (invoiceTerm !== raw) return invoiceTerm;
+    return targetLang === "fa" ? localizeDisplayName(raw, targetLang) : raw;
+  }
+  if (
+    key === "label.clinic_address" ||
+    key === "label.visit_address" ||
+    key === "label.member_address" ||
+    key === "label.address" ||
+    key === "label.city" ||
+    key === "label.country"
+  ) {
+    return localizePlace(raw, targetLang);
+  }
+  if (normalized === "true" || normalized === "false") {
+    return t(`value.${normalized}`, targetLang);
+  }
+  if (/^\d+\s+min(?:ute)?s?$/i.test(raw)) {
+    return t("label.minutes", targetLang, { count: raw.match(/^\d+/)?.[0] });
+  }
+  if (raw === "Online (link will be shared)") return t("value.online_link", targetLang);
+  if (raw === "Member will provide address") return t("value.member_address_pending", targetLang);
+  return raw;
+}
+
