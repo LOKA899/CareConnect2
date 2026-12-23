@@ -5,11 +5,7 @@ import { DEFAULT_INVOICE_TEMPLATE, hexToRgb, type InvoiceTemplate } from "./invo
 import { CURRENCY_CONFIGS, formatCurrencyAmount, normalizeCurrencyCode } from "@shared/currency";
 import { formatLocalizedDate, localizeInvoiceMedicalTerm, normalizeLang, t, type Lang } from "../services/i18n";
 import { localizeClinicName, localizeDisplayName, localizePersonName, localizePlace } from "@shared/display-localization";
-import {
-  hasRtlCharacters,
-  logicalToVisualRtlLine,
-  shapePdfText,
-} from "./pdf-bidi";
+import { hasRtlCharacters } from "./pdf-bidi";
 
 type CurrencyConfig = {
   code: string;
@@ -354,32 +350,47 @@ export async function generateInvoicePDF(
 
   // ---------- META PANEL ----------
   const metaY = 54;
-  const metaItems = [
-    { label: invoiceText("label.issue_date"), value: formatDate(invoice.issueDate || new Date(), dateLocale) },
-    { label: invoiceText("label.due_date"), value: formatDate(invoice.dueDate, dateLocale) },
-    { label: invoiceText("label.invoice_number"), value: invoice.invoiceNumber || "—" },
-    ...(invoice.appointmentNumber ? [{ label: invoiceText("label.appointment_reference"), value: invoice.appointmentNumber }] : []),
+  const metaItems: Array<{ label: string; value: string; weight: number }> = [
+    { label: invoiceText("label.issue_date"), value: formatDate(invoice.issueDate || new Date(), dateLocale), weight: 0.22 },
+    { label: invoiceText("label.due_date"), value: formatDate(invoice.dueDate, dateLocale), weight: 0.22 },
+    {
+      label: invoiceText("label.invoice_number"),
+      value: invoice.invoiceNumber || "—",
+      weight: invoice.appointmentNumber ? 0.36 : 0.56,
+    },
+    ...(invoice.appointmentNumber
+      ? [{ label: invoiceText("label.appointment_reference"), value: String(invoice.appointmentNumber), weight: 0.20 }]
+      : []),
   ];
-  const colW = (pageW - 2 * M) / metaItems.length;
-  metaItems.forEach((m, i) => {
-    const x = isRtl ? pageW - M - i * colW : M + i * colW;
+  const metaTotalW = pageW - 2 * M;
+  const weightSum = metaItems.reduce((sum, item) => sum + item.weight, 0) || 1;
+  let metaCursor = isRtl ? pageW - M : M;
+  metaItems.forEach((m) => {
+    const colW = (metaTotalW * m.weight) / weightSum;
+    const x = metaCursor;
+    metaCursor = isRtl ? metaCursor - colW : metaCursor + colW;
     const align = isRtl ? "right" : "left";
+    const maxTextW = Math.max(12, colW - 4);
     const labelStr = isRtl ? m.label : m.label.toLocaleUpperCase(dateLocale);
     doc.setFont(pdfFont, "normal");
-    doc.setFontSize(8);
+    let labelFontSize = 8;
+    doc.setFontSize(labelFontSize);
     doc.setTextColor(...SUBTLE);
     const labelVis = pdfText(labelStr);
-    // Fit slightly tighter if long translated meta header approaches next column
-    if (doc.getTextWidth(labelVis) > colW - 3) {
-      doc.setFontSize(7);
+    while (labelFontSize > 6.5 && doc.getTextWidth(labelVis) > maxTextW) {
+      labelFontSize -= 0.5;
+      doc.setFontSize(labelFontSize);
     }
     doc.text(labelVis, x, metaY, bidiOpts(labelVis, { align }));
+
     doc.setFont(pdfFont, "bold");
-    doc.setFontSize(11);
+    let valFontSize = 10.5;
+    doc.setFontSize(valFontSize);
     doc.setTextColor(...TEXT);
     const valVis = pdfText(String(m.value));
-    if (doc.getTextWidth(valVis) > colW - 3) {
-      doc.setFontSize(9.5);
+    while (valFontSize > 7 && doc.getTextWidth(valVis) > maxTextW) {
+      valFontSize -= 0.5;
+      doc.setFontSize(valFontSize);
     }
     drawText(valVis, x, metaY + 5.5, { align });
   });
@@ -513,6 +524,38 @@ export async function generateInvoicePDF(
     appointmentRefY = bfY + 48;
   }
 
+  // Pre-compute invoice totals before rendering the items table so a single
+  // line item originally stored at the tax-inclusive total displays its clean
+  // pre-tax, pre-platform-fee service price — matching the Subtotal row below.
+  const rawSubtotal = Number(invoice.subtotal || 0);
+  const tax = Number(invoice.taxAmount || 0);
+  const serviceTaxRate = Number(invoice.serviceTaxRate ?? 0);
+  const serviceTax = Number(invoice.serviceTaxAmount ?? 0);
+  const platformTaxRate = Number(invoice.platformTaxRate ?? 0);
+  const platformTax = Number(invoice.platformTaxAmount ?? 0);
+  const platformFee = Number(invoice.platformFee || 0);
+  const paymentSurcharge = Number(invoice.paymentSurcharge || 0);
+  const promoDiscount = Number(invoice.promoDiscount ?? invoice.discount ?? 0);
+  const pkgDiscount = Number(invoice.packageDiscountAmount || 0);
+  const totalDiscount = promoDiscount + pkgDiscount;
+  const promoCode = invoice.promoCode || null;
+  const membershipLabel = invoice.membershipLabel || null;
+  const total = Number(invoice.totalAmount || 0);
+
+  const explicitServiceSubtotal = Number(invoice.serviceSubtotal);
+  const hasExplicitServiceSubtotal =
+    Number.isFinite(explicitServiceSubtotal) && explicitServiceSubtotal > 0;
+  // Historical invoices store `subtotal = total - tax` (which already includes
+  // `platformFee`, `paymentSurcharge`, and net discounts). Back those out so
+  // every row adds up cleanly without double-counting the platform fee.
+  const subtotalIncludesFeeAndDiscounts =
+    Math.abs((rawSubtotal + tax) - total) <= 1 && (platformFee > 0 || paymentSurcharge !== 0 || totalDiscount > 0);
+  const displaySubtotal = hasExplicitServiceSubtotal
+    ? explicitServiceSubtotal + pkgDiscount
+    : subtotalIncludesFeeAndDiscounts
+      ? Math.max(0, rawSubtotal - platformFee - paymentSurcharge + totalDiscount)
+      : rawSubtotal;
+
   // ---------- ITEMS TABLE ----------
   const tableStartY = appointmentRefY + 4;
 
@@ -521,9 +564,21 @@ export async function generateInvoicePDF(
     const localizedDesc = rawDesc
       ? localizeInvoiceMedicalTerm(rawDesc, lang)
       : invoiceText("invoice.healthcare_service");
+    const qtyNum = Math.max(1, Number(item.quantity ?? 1) || 1);
     const qty = String(item.quantity ?? 1);
-    const unit = fmt(item.unitPrice);
-    const totalVal = fmt(item.totalPrice);
+    const rawItemTotal = Number(item.totalPrice ?? 0);
+    const usePreTaxServicePrice =
+      items.length === 1
+      && total > 0
+      && Math.abs(rawItemTotal - total) <= 1
+      && displaySubtotal > 0
+      && displaySubtotal < total;
+    const itemTotal = usePreTaxServicePrice ? displaySubtotal : rawItemTotal;
+    const itemUnit = usePreTaxServicePrice
+      ? displaySubtotal / qtyNum
+      : Number(item.unitPrice ?? itemTotal);
+    const unit = fmt(itemUnit);
+    const totalVal = fmt(itemTotal);
     return isRtl
       ? [totalVal, unit, qty, localizedDesc]
       : [localizedDesc, qty, unit, totalVal];
@@ -581,19 +636,13 @@ export async function generateInvoicePDF(
         },
     didParseCell: (data: any) => {
       if (!isRtl) return;
-      if (Array.isArray(data.cell.text)) {
-        data.cell.text = data.cell.text.map((line: string) => shapePdfText(doc, line));
-      }
+      // Keep cell text in logical order: jsPDF v4 runs its own Arabic shaper &
+      // UAX #9 bidi engine inside doc.text(...). Manually shaping/reversing here
+      // double-reverses Persian headers and service names.
       if (data.section === "head") {
         if (data.column.index === 0 || data.column.index === 1) data.cell.styles.halign = "left";
         else if (data.column.index === 2) data.cell.styles.halign = "center";
         else data.cell.styles.halign = "right";
-      }
-    },
-    willDrawCell: (data: any) => {
-      if (!isRtl) return;
-      if (Array.isArray(data.cell.text)) {
-        data.cell.text = data.cell.text.map((line: string) => logicalToVisualRtlLine(line));
       }
     },
     didDrawPage: () => {
@@ -618,20 +667,6 @@ export async function generateInvoicePDF(
   const payW = pageW - 2 * M - totalsW - 6;
   const totalsX = isRtl ? M : pageW - M - totalsW;
   const payX = isRtl ? pageW - M - payW : M;
-
-  const subtotal = Number(invoice.subtotal || 0);
-  const tax = Number(invoice.taxAmount || 0);
-  const serviceTaxRate = Number(invoice.serviceTaxRate ?? 0);
-  const serviceTax = Number(invoice.serviceTaxAmount ?? 0);
-  const platformTaxRate = Number(invoice.platformTaxRate ?? 0);
-  const platformTax = Number(invoice.platformTaxAmount ?? 0);
-  const platformFee = Number(invoice.platformFee || 0);
-  const promoDiscount = Number(invoice.promoDiscount ?? invoice.discount ?? 0);
-  const pkgDiscount = Number(invoice.packageDiscountAmount || 0);
-  const totalDiscount = promoDiscount + pkgDiscount;
-  const promoCode = invoice.promoCode || null;
-  const membershipLabel = invoice.membershipLabel || null;
-  const total = Number(invoice.totalAmount || 0);
 
   let rowY = totalsY + 5;
   const GREEN: RGB = [22, 101, 52];
@@ -664,10 +699,18 @@ export async function generateInvoicePDF(
     rowY += rowHeight + 1;
   };
 
-  drawTotalsRow(invoiceText("invoice.subtotal"), fmt(subtotal));
+  drawTotalsRow(invoiceText("invoice.subtotal"), fmt(displaySubtotal));
 
   if (platformFee > 0) {
     drawTotalsRow(invoiceText("invoice.platform_fee"), fmt(platformFee));
+  }
+
+  if (paymentSurcharge !== 0) {
+    const pmLabel = paymentSurcharge > 0
+      ? invoiceText("label.payment_surcharge")
+      : invoiceText("label.payment_discount");
+    const pmValue = paymentSurcharge > 0 ? fmt(paymentSurcharge) : `-${fmt(Math.abs(paymentSurcharge))}`;
+    drawTotalsRow(pmLabel, pmValue);
   }
 
   if (promoDiscount > 0) {
@@ -706,7 +749,10 @@ export async function generateInvoicePDF(
 
   drawTotalsRow(invoiceText("invoice.service_tax", { rate: String(serviceTaxRate).replace(/\s*[%٪]\s*$/g, "") }), fmt(serviceTax));
   drawTotalsRow(invoiceText("invoice.platform_tax", { rate: String(platformTaxRate).replace(/\s*[%٪]\s*$/g, "") }), fmt(platformTax));
-  drawTotalsRow(invoiceText("invoice.total_tax"), fmt(tax));
+  doc.setDrawColor(...LINE);
+  doc.setLineWidth(0.25);
+  doc.line(totalsX + 4, rowY - 4.2, totalsX + totalsW - 4, rowY - 4.2);
+  drawTotalsRow(invoiceText("invoice.total_tax"), fmt(tax), { color: TEXT, valueColor: TEXT, bold: true });
 
   // Total — highlighted bar (gold)
   const totalBarY = rowY + 1;
@@ -795,27 +841,29 @@ export async function generateInvoicePDF(
   }
 
   // ---------- FOOTER ----------
-  const footerLineY = pageH - 7.5;
+  const footerLineY = pageH - 6.5;
   doc.setDrawColor(...LINE);
   doc.setLineWidth(0.3);
-  doc.line(M, pageH - 19, pageW - M, pageH - 19);
+  doc.line(M, pageH - 21, pageW - M, pageH - 21);
 
   doc.setFont(pdfFont, "normal");
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.2);
   doc.setTextColor(...MUTED);
-  const footerLines = pdfLines(resolvedFooterText, pageW - 2 * M - 70).slice(0, 2);
-  const footerTextY = footerLines.length > 1 ? pageH - 15.2 : pageH - 13.5;
+  const contactFooter = [tpl.website, tpl.email].filter(Boolean).join(" · ");
+  const rightFooterW = contactFooter ? Math.min(64, Math.ceil(doc.getTextWidth(contactFooter) + 4)) : 0;
+  const leftFooterMaxW = Math.max(60, pageW - 2 * M - rightFooterW - 6);
+  const footerLines = pdfLines(resolvedFooterText, leftFooterMaxW).slice(0, 2);
+  const footerTextY = footerLines.length > 1 ? pageH - 16.5 : pageH - 14;
   drawText(
     footerLines.length ? footerLines : pdfText(resolvedFooterText),
     isRtl ? pageW - M : M,
     footerTextY,
-    { align: isRtl ? "right" : "left", lineHeightFactor: 1.2 },
+    { align: isRtl ? "right" : "left", lineHeightFactor: 1.25 },
   );
 
-  const contactFooter = [tpl.website, tpl.email].filter(Boolean).join(" · ");
   if (contactFooter) {
-    const contactFitted = pdfLines(contactFooter, 66)[0] || pdfText(contactFooter);
-    drawText(contactFitted, isRtl ? M : pageW - M, pageH - 13.5, { align: isRtl ? "left" : "right" });
+    const contactFitted = pdfLines(contactFooter, Math.max(40, rightFooterW))[0] || pdfText(contactFooter);
+    drawText(contactFitted, isRtl ? M : pageW - M, footerTextY, { align: isRtl ? "left" : "right" });
   }
 
   doc.setTextColor(...SUBTLE);

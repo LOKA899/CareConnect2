@@ -1537,28 +1537,40 @@ export function registerAdminFinancialRoutes(app: Express): void {
       const bookingCurrency = String(
         appt.booking_currency || appt.display_currency || payment.display_currency || "USD",
       ).toUpperCase();
-      const exchangeRate = Number(
-        payment.exchange_rate_used || appt.exchange_rate_used || 1,
+      const paymentTotalUsd = Number(payment.amount ?? 0);
+      const paymentDisplayAmt = Number(payment.display_amount ?? appt.total_amount ?? 0);
+      const rawRate = Number(payment.exchange_rate_used || appt.exchange_rate_used || 1);
+      // payments.exchange_rate_used is stored as USD per 1 local unit (e.g. 0.002740 for HUF).
+      // Prefer the exact booking snapshot ratio (display_amount / amount) when available.
+      const localPerUsd = (() => {
+        if (bookingCurrency === "USD") return 1;
+        if (Number.isFinite(paymentTotalUsd) && paymentTotalUsd > 0 && Number.isFinite(paymentDisplayAmt) && paymentDisplayAmt > 0) {
+          return paymentDisplayAmt / paymentTotalUsd;
+        }
+        if (!Number.isFinite(rawRate) || rawRate <= 0) return 1;
+        if ((bookingCurrency === "HUF" || bookingCurrency === "IRR" || bookingCurrency === "JPY" || bookingCurrency === "KRW") && rawRate < 1) {
+          return 1 / rawRate;
+        }
+        return rawRate;
+      })();
+      const totalPaid = Math.max(
+        0,
+        round2(Number(payment.paid_amount_usd ?? 0) - Number(payment.refunded_amount ?? 0)),
       );
-      const safeRate = Number.isFinite(exchangeRate) && exchangeRate > 0 ? exchangeRate : 1;
-       const totalPaid = Math.max(
-         0,
-         Number(payment.paid_amount_usd ?? 0) -
-         Number(payment.refunded_amount ?? 0),
-       );
       let refundAmt = 0;
       if (action === "approve") {
         const requestedLocal = Number(appt.refund_amount);
         refundAmt = Number.isFinite(requestedLocal) && requestedLocal > 0
-          ? round2(toUSDSync(requestedLocal, bookingCurrency, { [bookingCurrency]: safeRate, USD: 1 }))
+          ? (paymentTotalUsd > 0 && paymentDisplayAmt > 0 && Math.abs(requestedLocal - paymentDisplayAmt) <= 1
+              ? totalPaid
+              : round2(toUSDSync(requestedLocal, bookingCurrency, { [bookingCurrency]: localPerUsd, USD: 1 })))
           : totalPaid;
       }
       else if (action === "partial" || action === "manual") refundAmt = Math.min(Number(amount ?? 0), totalPaid);
       refundAmt = Math.min(refundAmt, totalPaid);
-      const refundAmountLocal = roundBookingAmount(
-        refundAmt * safeRate,
-        bookingCurrency,
-      );
+      const refundAmountLocal = paymentTotalUsd > 0 && paymentDisplayAmt > 0 && Math.abs(refundAmt - paymentTotalUsd) <= 0.01
+        ? roundBookingAmount(paymentDisplayAmt, bookingCurrency)
+        : roundBookingAmount(refundAmt * localPerUsd, bookingCurrency);
 
       const newStatus = action === "reject" ? "none" : (refundAmt > 0 ? "processed" : "none");
 

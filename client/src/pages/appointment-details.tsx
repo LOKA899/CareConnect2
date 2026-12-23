@@ -1034,7 +1034,7 @@ export default function AppointmentDetails() {
         <RescheduleHistory appt={appt} events={events} loading={eventsLoading} />
       )}
 
-      <EventsTimeline events={events} loading={eventsLoading} />
+      <EventsTimeline events={events} loading={eventsLoading} currency={bookingCurrency} />
 
       {/* Dispute dialog */}
       <Dialog open={disputeOpen} onOpenChange={setDisputeOpen}>
@@ -1286,11 +1286,12 @@ function parseRescheduleMeta(metadata: string | null): string | null {
 function EventsTimeline({
   events,
   loading,
+  currency,
 }: {
   events: AppointmentEventRow[] | undefined;
   loading: boolean;
+  currency: string;
 }) {
-  const { format: fmtMoney } = useCurrency();
   const { t } = useTranslation();
   return (
     <Card className="mt-6" data-testid="card-appointment-timeline">
@@ -1375,7 +1376,7 @@ function EventsTimeline({
                       className="text-xs mt-1 text-emerald-700 dark:text-emerald-400"
                       data-testid={`timeline-refund-${ev.id}`}
                     >
-                      {t("appt_details.refund_issued", "Refund issued")}: {fmtMoney(refund)}
+                      {t("appt_details.refund_issued", "Refund issued")}: {formatInCurrency(refund, currency)}
                     </div>
                   )}
                 </li>
