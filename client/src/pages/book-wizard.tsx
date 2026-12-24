@@ -269,6 +269,13 @@ export default function BookWizard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedService?.id]);
 
+  // Cash payment is not allowed for online consultations.
+  useEffect(() => {
+    if (visitType === "online" && quotePaymentMethod === "cash") {
+      setQuotePaymentMethod("card");
+    }
+  }, [visitType, quotePaymentMethod]);
+
   /* ── Auto-practitioner background fetch ─────────────────────────── */
   useEffect(() => {
     if (!selectedService?.id || autoPractitioner) return;

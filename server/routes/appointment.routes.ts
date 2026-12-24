@@ -674,6 +674,11 @@ export function registerAppointmentRoutes(app: Express): void {
         return res.status(404).json({ message: "Provider not found" });
       }
       const selectedPaymentMethod = resolvePaymentMethod(paymentMethod);
+      if (String(visitType || "").toLowerCase() === "online" && selectedPaymentMethod === "cash") {
+        return res.status(400).json({
+          message: "Cash payment is not available for online consultations. Please choose card, wallet, or bank transfer.",
+        });
+      }
 
       // Approval gate: only fully approved providers may receive new bookings.
       const providerStatus = (provider as any).status;
