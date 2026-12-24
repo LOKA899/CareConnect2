@@ -162,6 +162,33 @@ const _uploadsDir = pathMod.join(process.cwd(), "uploads");
 if (!fsMod.existsSync(_uploadsDir)) fsMod.mkdirSync(_uploadsDir, { recursive: true });
 app.use("/uploads", express.static(_uploadsDir));
 
+// Prevent browsers/CDNs (e.g. Cloudflare) from serving stale 304 cached
+// responses for private user data across logins or after updates.
+const NO_STORE_API_PREFIXES = [
+  "/api/auth",
+  "/api/appointments",
+  "/api/wallet",
+  "/api/notifications",
+  "/api/reviews/mine",
+  "/api/family-members",
+  "/api/health-metrics",
+  "/api/medications",
+  "/api/patient/",
+  "/api/provider/",
+  "/api/chat",
+  "/api/video",
+];
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (NO_STORE_API_PREFIXES.some((prefix) => req.path.startsWith(prefix))) {
+    res.setHeader("Cache-Control", "private, no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    delete req.headers["if-none-match"];
+    delete req.headers["if-modified-since"];
+  }
+  next();
+});
+
 // Global rate limit — applied to all /api routes.
 // Stripe webhooks are skipped inside the limiter (they have signature auth).
 app.use("/api", globalApiLimiter);
