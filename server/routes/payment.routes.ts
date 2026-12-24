@@ -335,6 +335,117 @@ export function registerPaymentRoutes(app: Express): void {
     }
   });
 
+  async function streamAppointmentInvoicePdf(opts: {
+    req: AuthRequest;
+    res: Response;
+    appointment: any;
+    invoice: any;
+    filenamePrefix?: "invoice" | "receipt";
+  }) {
+    const { req, res, appointment, invoice, filenamePrefix = "invoice" } = opts;
+    const rawHeaderLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").toLowerCase();
+    const headerLang = ["en", "hu", "fa"].find((l) => rawHeaderLang.startsWith(l)) ?? null;
+    const requestedLang =
+      typeof req.query.lang === "string" && ["en", "hu", "fa"].includes(req.query.lang.toLowerCase().slice(0, 2))
+        ? req.query.lang
+        : null;
+    const patientProfile = await storage.getUser(invoice.patientId).catch(() => undefined);
+    const lang = normalizeLang(
+      requestedLang
+        || headerLang
+        || patientProfile?.languagePreference
+        || (appointment as any).patient?.languagePreference
+        || (appointment as any).patient?.language_preference,
+    );
+    const { resolveLocalizedServiceDescription } = await import("../utils/invoice-helper");
+    const localizedServiceName = await resolveLocalizedServiceDescription(
+      (appointment as any).service,
+      lang,
+    );
+    const dbItems = invoice.id ? await storage.getInvoiceItems(invoice.id) : [];
+    const items = dbItems.length
+      ? dbItems.map((i: any) => {
+          const rawDesc = String(i.description || "").trim();
+          const translatedDesc = rawDesc ? localizeInvoiceMedicalTerm(rawDesc, lang) : "";
+          const description =
+            translatedDesc && translatedDesc !== rawDesc
+              ? translatedDesc
+              : dbItems.length === 1 && (appointment as any).service?.subServiceId && localizedServiceName
+                ? localizedServiceName
+                : translatedDesc || localizedServiceName;
+          return {
+            description,
+            quantity: i.quantity ?? 1,
+            unitPrice: i.unitPrice,
+            totalPrice: i.totalPrice,
+          };
+        })
+      : [{
+          description: localizedServiceName || t("invoice.healthcare_service", lang),
+          quantity: 1,
+          unitPrice: (appointment as any).serviceSubtotal ?? appointment.totalAmount,
+          totalPrice: (appointment as any).serviceSubtotal ?? appointment.totalAmount,
+        }];
+    const membershipLabel = (appointment as any).packageIdUsed
+      ? t("invoice.member_discount", lang)
+      : null;
+    const _ccFallback = String(
+      (invoice as any).countryCode
+        || (appointment as any).countryCode
+        || (appointment as any).provider?.countryCode
+        || "",
+    ).toUpperCase();
+    const invoiceCurrency =
+      (invoice as any).currency
+      || (appointment as any).bookingCurrency
+      || (appointment as any).booking_currency
+      || (appointment as any).displayCurrency
+      || (appointment as any).display_currency
+      || (appointment as any).provider?.currency
+      || (_ccFallback === "IR" ? "IRR" : _ccFallback === "HU" ? "HUF" : "USD");
+    const _snapshotRate = (appointment as any).exchangeRateUsed || (appointment as any).exchange_rate_used;
+    const _exchangeRate = _snapshotRate ? Number(_snapshotRate) : 1;
+    const _rawWalletUSD = Number((appointment as any).walletAmountUsed ?? 0);
+    const _walletDisplay =
+      _rawWalletUSD > 0
+        ? String(roundCurrencyAmount(_rawWalletUSD * _exchangeRate, invoiceCurrency))
+        : String(roundCurrencyAmount(0, invoiceCurrency));
+    const enrichedInvoice = {
+      ...invoice,
+      currency: invoiceCurrency,
+      languagePreference: lang,
+      serviceSubtotal: (appointment as any).serviceSubtotal ?? (appointment as any).service_subtotal ?? null,
+      platformFee: (appointment as any).platformFeeAmount ?? "0.00",
+      paymentSurcharge: (appointment as any).paymentSurchargeAmount ?? (appointment as any).payment_surcharge_amount ?? "0.00",
+      serviceTaxRate: (appointment as any).serviceTaxRate ?? "0.00",
+      serviceTaxAmount: (appointment as any).serviceTaxAmount ?? "0.00",
+      platformTaxRate: (appointment as any).platformTaxRate ?? "0.00",
+      platformTaxAmount: (appointment as any).platformTaxAmount ?? "0.00",
+      promoDiscount: (appointment as any).promoDiscount ?? "0.00",
+      promoCode: (appointment as any).promoCode ?? null,
+      packageDiscountAmount: (appointment as any).packageDiscountAmount ?? "0.00",
+      membershipLabel,
+      walletAmountUsed: _walletDisplay,
+      appointmentNumber: (appointment as any).appointmentNumber ?? null,
+      appointmentDate: appointment.date ?? null,
+      visitType: appointment.visitType ?? null,
+    };
+    const { loadInvoiceTemplate } = await import("../utils/invoice-template");
+    const template = await loadInvoiceTemplate();
+    const { generateInvoicePDF } = await import("../utils/invoice-gen");
+    const pdfBuffer = await generateInvoicePDF(
+      enrichedInvoice,
+      (appointment as any).patient,
+      (appointment as any).provider,
+      items,
+      { template, lang },
+    );
+    const safeFilename = `${filenamePrefix}-${String(invoice.invoiceNumber || appointment.id).replace(/[^a-zA-Z0-9._-]/g, "")}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename=${safeFilename}`);
+    res.send(pdfBuffer);
+  }
+
   app.get("/api/invoices/:id/download", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       const invoice = await storage.getInvoice(req.params.id);
@@ -350,105 +461,7 @@ export function registerPaymentRoutes(app: Express): void {
           return res.status(403).json({ message: "Access denied" });
         }
       }
-      const rawHeaderLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").toLowerCase();
-      const headerLang = ["en", "hu", "fa"].find((l) => rawHeaderLang.startsWith(l)) ?? null;
-      const requestedLang = typeof req.query.lang === "string" && ["en", "hu", "fa"].includes(req.query.lang.toLowerCase().slice(0, 2))
-        ? req.query.lang
-        : null;
-      const patientProfile = await storage.getUser(invoice.patientId).catch(() => undefined);
-      const lang = normalizeLang(
-        requestedLang
-          || headerLang
-          || patientProfile?.languagePreference
-          || (appointment as any).patient?.languagePreference
-          || (appointment as any).patient?.language_preference
-      );
-      const { resolveLocalizedServiceDescription } = await import("../utils/invoice-helper");
-      const localizedServiceName = await resolveLocalizedServiceDescription(
-        (appointment as any).service,
-        lang,
-      );
-      const dbItems = await storage.getInvoiceItems(invoice.id);
-      const items = dbItems.length
-        ? dbItems.map((i: any) => {
-            const rawDesc = String(i.description || "").trim();
-            const translatedDesc = rawDesc ? localizeInvoiceMedicalTerm(rawDesc, lang) : "";
-            const description =
-              translatedDesc && translatedDesc !== rawDesc
-                ? translatedDesc
-                : (dbItems.length === 1 && (appointment as any).service?.subServiceId && localizedServiceName)
-                  ? localizedServiceName
-                  : (translatedDesc || localizedServiceName);
-            return {
-              description,
-              quantity: i.quantity ?? 1,
-              unitPrice: i.unitPrice,
-              totalPrice: i.totalPrice,
-            };
-          })
-        : [{
-            description: localizedServiceName || t("invoice.healthcare_service", lang),
-            quantity: 1,
-            unitPrice: appointment.totalAmount,
-            totalPrice: appointment.totalAmount,
-          }];
-      const membershipLabel = (appointment as any).packageIdUsed
-        ? t("invoice.member_discount", lang)
-        : null;
-      const _ccFallback = String(
-        (invoice as any).countryCode
-          || (appointment as any).countryCode
-          || (appointment as any).provider?.countryCode
-          || "",
-      ).toUpperCase();
-      const invoiceCurrency = (invoice as any).currency
-        || (appointment as any).bookingCurrency
-        || (appointment as any).booking_currency
-        || (appointment as any).displayCurrency
-        || (appointment as any).display_currency
-        || (appointment as any).provider?.currency
-        || (_ccFallback === "IR" ? "IRR" : _ccFallback === "HU" ? "HUF" : "USD");
-      const _snapshotRate = (appointment as any).exchangeRateUsed || (appointment as any).exchange_rate_used;
-      const _exchangeRate = _snapshotRate ? Number(_snapshotRate) : 1;
-      const _rawWalletUSD = Number((appointment as any).walletAmountUsed ?? 0);
-      const _walletDisplay = _rawWalletUSD > 0
-        ? String(roundCurrencyAmount(_rawWalletUSD * _exchangeRate, invoiceCurrency))
-        : String(roundCurrencyAmount(0, invoiceCurrency));
-      const enrichedInvoice = {
-        ...invoice,
-        // Ensure currency is always set — DB rows created before the currency
-        // column was added have NULL here, causing invoice-gen to fall back to USD.
-        currency: invoiceCurrency,
-        languagePreference: lang,
-        serviceSubtotal: (appointment as any).serviceSubtotal ?? (appointment as any).service_subtotal ?? null,
-        platformFee: (appointment as any).platformFeeAmount ?? "0.00",
-        paymentSurcharge: (appointment as any).paymentSurchargeAmount ?? (appointment as any).payment_surcharge_amount ?? "0.00",
-        serviceTaxRate: (appointment as any).serviceTaxRate ?? "0.00",
-        serviceTaxAmount: (appointment as any).serviceTaxAmount ?? "0.00",
-        platformTaxRate: (appointment as any).platformTaxRate ?? "0.00",
-        platformTaxAmount: (appointment as any).platformTaxAmount ?? "0.00",
-        promoDiscount: (appointment as any).promoDiscount ?? "0.00",
-        promoCode: (appointment as any).promoCode ?? null,
-        packageDiscountAmount: (appointment as any).packageDiscountAmount ?? "0.00",
-        membershipLabel,
-        walletAmountUsed: _walletDisplay,
-        appointmentNumber: (appointment as any).appointmentNumber ?? null,
-        appointmentDate: appointment.date ?? null,
-        visitType: appointment.visitType ?? null,
-      };
-      const { loadInvoiceTemplate } = await import("../utils/invoice-template");
-      const template = await loadInvoiceTemplate();
-      const { generateInvoicePDF } = await import("../utils/invoice-gen");
-      const pdfBuffer = await generateInvoicePDF(
-        enrichedInvoice,
-        (appointment as any).patient,
-        (appointment as any).provider,
-        items,
-        { template, lang }
-      );
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `attachment; filename=invoice-${invoice.invoiceNumber}.pdf`);
-      res.send(pdfBuffer);
+      await streamAppointmentInvoicePdf({ req, res, appointment, invoice, filenamePrefix: "invoice" });
     } catch (error) {
       console.error("Invoice download error:", error);
       res.status(500).json({ message: "Failed to generate invoice PDF" });
@@ -488,12 +501,65 @@ export function registerPaymentRoutes(app: Express): void {
 
   app.get("/api/invoices/by-appointment/:appointmentId/download", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const invoice = await storage.getInvoiceByAppointment(req.params.appointmentId);
-      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
-      const qLang = typeof req.query.lang === "string" && ["en", "hu", "fa"].includes(req.query.lang.toLowerCase().slice(0, 2))
-        ? `?lang=${encodeURIComponent(req.query.lang.toLowerCase().slice(0, 2))}`
-        : "";
-      return res.redirect(`/api/invoices/${invoice.id}/download${qLang}`);
+      const appointment = await storage.getAppointmentWithDetails(req.params.appointmentId);
+      if (!appointment) return res.status(404).json({ message: "Appointment not found" });
+      if (req.user?.role === "patient" && appointment.patientId !== req.user.id) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+      if (req.user?.role === "provider") {
+        const prov = await storage.getProviderByUserId(req.user.id);
+        if (!prov || prov.id !== appointment.providerId) {
+          return res.status(403).json({ message: "Access denied" });
+        }
+      }
+
+      const invoice = await storage.getInvoiceByAppointment(appointment.id);
+      if (invoice) {
+        await streamAppointmentInvoicePdf({ req, res, appointment, invoice, filenamePrefix: "invoice" });
+        return;
+      }
+
+      // No official invoice exists yet (appointments generate accounting invoices on completion).
+      // Provide an on-the-fly booking receipt PDF for active/newly booked appointments.
+      if (["cancelled", "rejected", "expired"].includes(String(appointment.status))) {
+        return res.status(404).json({ message: "No invoice is available for this appointment." });
+      }
+
+      const payment = await storage.getPaymentByAppointment(appointment.id).catch(() => undefined);
+      const paymentPaid = ["paid", "partially_refunded", "refunded", "disputed"].includes(String(payment?.status));
+      const refNum = String((appointment as any).appointmentNumber || appointment.id.slice(0, 8)).toUpperCase();
+      const receiptCurrency =
+        (appointment as any).bookingCurrency
+        || (appointment as any).booking_currency
+        || (appointment as any).displayCurrency
+        || (appointment as any).display_currency
+        || (payment as any)?.displayCurrency
+        || (payment as any)?.currency
+        || (appointment as any).provider?.currency;
+
+      const receiptPayload = {
+        id: null,
+        invoiceNumber: `REC-${refNum}`,
+        appointmentId: appointment.id,
+        patientId: appointment.patientId,
+        providerId: appointment.providerId,
+        countryCode: (appointment as any).countryCode ?? (appointment as any).provider?.countryCode ?? null,
+        currency: receiptCurrency,
+        status: paymentPaid ? "paid" : "due",
+        subtotal: (appointment as any).serviceSubtotal ?? appointment.totalAmount ?? "0.00",
+        taxAmount: (appointment as any).taxAmount ?? "0.00",
+        totalAmount: appointment.totalAmount ?? "0.00",
+        issuedAt: (appointment as any).createdAt ?? new Date(),
+        createdAt: (appointment as any).createdAt ?? new Date(),
+      };
+
+      await streamAppointmentInvoicePdf({
+        req,
+        res,
+        appointment,
+        invoice: receiptPayload,
+        filenamePrefix: "receipt",
+      });
     } catch (err) {
       console.error("Invoice by-appointment download error:", err);
       res.status(500).json({ message: "Failed to download invoice" });

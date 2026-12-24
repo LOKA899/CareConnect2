@@ -343,9 +343,18 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
 
   const AppointmentRow = ({ appointment }: { appointment: AppointmentWithDetails }) => {
     const a: any = appointment;
-    const lat = a.patientLatitude;
-    const lng = a.patientLongitude;
-    const hasCoords = typeof lat === "number" && typeof lng === "number";
+    const rawLat = a.patientLatitude;
+    const rawLng = a.patientLongitude;
+    const lat = rawLat != null ? Number(rawLat) : NaN;
+    const lng = rawLng != null ? Number(rawLng) : NaN;
+    const hasCoords =
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lng >= -180 &&
+      lng <= 180 &&
+      !(lat === 0 && lng === 0);
     const directionsUrl = hasCoords
       ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
       : a.patientAddress
@@ -498,6 +507,38 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 </Button>
               </>
             )}
+            {appointment.visitType === "online" &&
+              ["confirmed", "approved", "rescheduled", "in_progress"].includes(appointment.status) && (
+                <Button
+                  size="sm"
+                  className="bg-cyan-600 hover:bg-cyan-700 text-white"
+                  data-testid={`button-join-video-${appointment.id}`}
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(`/api/video/room/${encodeURIComponent(appointment.id)}`, {
+                        credentials: "include",
+                      });
+                      const j = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(j.message || "Could not open video call");
+                      const target = j.joinUrl || j.roomUrl || j.url;
+                      if (typeof target === "string" && target.startsWith("https://")) {
+                        window.open(target, "_blank", "noopener,noreferrer");
+                      } else {
+                        throw new Error("Invalid video room URL");
+                      }
+                    } catch (e: any) {
+                      toast({
+                        title: t("appointments.join_call_failed", "Could not open video call"),
+                        description: e?.message,
+                        variant: "destructive",
+                      });
+                    }
+                  }}
+                >
+                  <Video className="h-3 w-3 me-1" />
+                  {t("appointments.join_call", "Join Call")}
+                </Button>
+              )}
             {isConfirmed && (
               <Button size="sm" disabled={isUpdating}
                 onClick={() => updateStatusMutation.mutate({ id: appointment.id, status: "in_progress" })}

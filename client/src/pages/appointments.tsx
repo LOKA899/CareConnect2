@@ -352,10 +352,15 @@ export default function Appointments() {
                             data-testid={`button-join-call-${appointment.id}`}
                             onClick={async () => {
                               try {
-                                const res = await fetch(`/api/video/room/${appointment.id}`, { credentials: "include" });
-                                const j = await res.json();
-                                if (j.url) window.open(j.url, "_blank", "noopener,noreferrer");
-                                else throw new Error(j.message || "Could not open call");
+                                const res = await fetch(`/api/video/room/${encodeURIComponent(appointment.id)}`, { credentials: "include" });
+                                const j = await res.json().catch(() => ({}));
+                                if (!res.ok) throw new Error(j.message || "Could not open call");
+                                const target = j.joinUrl || j.roomUrl || j.url;
+                                if (typeof target === "string" && target.startsWith("https://")) {
+                                  window.open(target, "_blank", "noopener,noreferrer");
+                                } else {
+                                  throw new Error(j.message || "Could not open call");
+                                }
                               } catch (e: any) {
                                 showErrorModal({
                                   title: t("appointments.join_call_failed"),

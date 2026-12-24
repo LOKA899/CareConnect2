@@ -250,8 +250,8 @@ export default function AppointmentDetails() {
 
   const meetingLink = useMemo(() => {
     if (appt?.visitType !== "online" || !appointmentId) return null;
-    if (typeof window === "undefined") return `/api/video/room/${appointmentId}`;
-    return `${window.location.origin}/api/video/room/${appointmentId}`;
+    if (typeof window === "undefined") return `/appointments/${appointmentId}`;
+    return `${window.location.origin}/appointments/${appointmentId}`;
   }, [appt, appointmentId]);
 
   /* ── Pricing breakdown (mirrors booking-confirmation logic) ────── */
@@ -572,7 +572,7 @@ export default function AppointmentDetails() {
             />
           )}
 
-          {meetingLink && appt && ["confirmed", "approved", "in_progress"].includes(appt.status) && (
+          {meetingLink && appt && ["confirmed", "approved", "rescheduled", "in_progress"].includes(appt.status) && (
             <div className="py-2" data-testid="section-telehealth-room">
               <TelehealthRoom
                 appointmentId={appointmentId!}
@@ -581,43 +581,17 @@ export default function AppointmentDetails() {
               />
             </div>
           )}
-          {meetingLink && appt && !["confirmed", "approved", "in_progress"].includes(appt.status) && (
+          {meetingLink && appt && !["confirmed", "approved", "rescheduled", "in_progress"].includes(appt.status) && (
             <DetailRow
               icon={Video}
-              label={t("appt_details.meeting_link", "Meeting link")}
+              label={t("appt_details.meeting_link", "Video consultation")}
               testId="row-meeting-link"
               value={
-                <div className="flex items-center gap-2 flex-wrap">
-                  <a
-                    href={meetingLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-primary underline break-all"
-                    data-testid="link-meeting"
-                  >
-                    {meetingLink}
-                    <ExternalLink className="inline-block h-3 w-3 ml-1" />
-                  </a>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(meetingLink);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
-                      } catch {
-                        toast({
-                          title: t("appt_details.copy_failed", "Could not copy link"),
-                          variant: "destructive",
-                        });
-                      }
-                    }}
-                    data-testid="button-copy-link"
-                  >
-                    {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  </Button>
-                </div>
+                <span className="text-sm text-muted-foreground">
+                  {["completed", "cancelled", "rejected", "expired", "no_show"].includes(appt.status)
+                    ? t("telehealth.session_ended", "Video session is no longer active for this appointment.")
+                    : t("telehealth.available_when_confirmed", "Video room will open here once the appointment is confirmed.")}
+                </span>
               }
             />
           )}
@@ -733,17 +707,38 @@ export default function AppointmentDetails() {
             {appt.status === "completed" && (
               <Button
                 variant="outline"
-                asChild
                 data-testid="button-download-invoice"
+                onClick={async () => {
+                  try {
+                    const url = `/api/invoices/by-appointment/${encodeURIComponent(appt.id)}/download?lang=${encodeURIComponent(activeLng)}`;
+                    const res = await fetch(url, { credentials: "include" });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      throw new Error(err?.message || "Failed to download invoice");
+                    }
+                    const blob = await res.blob();
+                    const cd = res.headers.get("content-disposition") || "";
+                    const match = cd.match(/filename=([^;\s]+)/i);
+                    const filename = match ? match[1].replace(/["']/g, "") : `invoice-${appt.id.slice(0, 8)}.pdf`;
+                    const blobUrl = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = blobUrl;
+                    link.download = filename;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    URL.revokeObjectURL(blobUrl);
+                  } catch (e: any) {
+                    toast({
+                      title: t("booking_confirmation.download_failed", "Download failed"),
+                      description: e?.message || t("common.try_again", "Please try again."),
+                      variant: "destructive",
+                    });
+                  }
+                }}
               >
-                <a
-                  href={`/api/invoices/by-appointment/${appt.id}/download?lang=${encodeURIComponent(activeLng)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <Download className="h-4 w-4 mr-2" />
-                  {t("appt_details.download_invoice", "Download invoice")}
-                </a>
+                <Download className="h-4 w-4 me-2" />
+                {t("appt_details.download_invoice", "Download invoice")}
               </Button>
             )}
             {canRebook && appt.providerId && appt.serviceId && (

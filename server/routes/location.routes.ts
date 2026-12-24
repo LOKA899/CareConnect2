@@ -7,23 +7,32 @@
  * DELETE /api/locations/saved-addresses/:id      — delete saved address
  * POST   /api/locations/saved-addresses/:id/set-default  — set as default
  *
- * POST   /api/locations/geocode                  — server-side geocode (requires key)
+ * POST   /api/locations/geocode                  — server-side geocode (Google or free OSM)
+ * GET    /api/locations/autocomplete             — free address autocomplete (OSM Photon)
  * GET    /api/locations/distance                 — compute patient↔provider distance
  * GET    /api/locations/check-coverage           — home visit eligibility check
- * GET    /api/locations/maps-status              — whether Google Maps API is configured
+ * GET    /api/locations/maps-status              — whether Google Maps / free OSM is configured
  */
 
 import type { Express, Response } from "express";
 import { pool } from "../db";
 import { authenticateToken, type AuthRequest } from "../middleware/auth";
 import {
+  autocompleteAddress,
   calculateDistance,
   checkHomeVisitCoverage,
   geocodeAddress,
   isMapsConfigured,
   isValidCoordinates,
   normalizeAddress,
+  type StructuredAddress,
 } from "../services/location.service";
+
+// Simple bounded in-memory cache + per-user throttle for public OSM autocomplete
+const AUTOCOMPLETE_CACHE_TTL_MS = 5 * 60 * 1000;
+const AUTOCOMPLETE_CACHE_MAX = 300;
+const autocompleteCache = new Map<string, { expiresAt: number; results: StructuredAddress[] }>();
+const autocompleteLastReq = new Map<string, number>();
 
 /** Convert a single snake_case DB row to camelCase for the frontend. */
 function snakeToCamel(str: string): string {
@@ -40,9 +49,15 @@ function rowToCamel(row: Record<string, unknown>): Record<string, unknown> {
 export function registerLocationRoutes(app: Express): void {
 
   // ── GET /api/locations/maps-status ─────────────────────────────────────────
-  // Returns whether Google Maps API is configured on the server.
+  // Reports whether Google Maps API is configured and which free fallback is active.
   app.get("/api/locations/maps-status", authenticateToken, (_req, res) => {
-    res.json({ configured: isMapsConfigured() });
+    const googleConfigured = isMapsConfigured();
+    res.json({
+      configured: googleConfigured,
+      googleConfigured,
+      provider: googleConfigured ? "google" : "osm",
+      geocodingAvailable: true,
+    });
   });
 
   // ── GET /api/locations/saved-addresses ─────────────────────────────────────
@@ -274,22 +289,72 @@ export function registerLocationRoutes(app: Express): void {
     },
   );
 
+  // ── GET /api/locations/autocomplete ────────────────────────────────────────
+  // Free address autocomplete backed by OpenStreetMap Photon (no API key needed).
+  app.get(
+    "/api/locations/autocomplete",
+    authenticateToken,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+        const lang = typeof req.query.lang === "string" ? req.query.lang.trim() : undefined;
+        if (q.length < 3 || q.length > 200) {
+          return res.json({ results: [] });
+        }
+
+        const cacheKey = `${(lang ?? "").split("-")[0]}|${q.toLowerCase()}`;
+        const cached = autocompleteCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          return res.json({ results: cached.results });
+        }
+
+        // Light per-user throttle so public Photon endpoint stays well-behaved
+        const userId = req.user!.id;
+        const now = Date.now();
+        const last = autocompleteLastReq.get(userId) ?? 0;
+        if (now - last < 250) {
+          return res.json({ results: [] });
+        }
+        autocompleteLastReq.set(userId, now);
+
+        const results = await autocompleteAddress(q, lang, 6);
+
+        if (autocompleteCache.size >= AUTOCOMPLETE_CACHE_MAX) {
+          const oldestKey = autocompleteCache.keys().next().value;
+          if (oldestKey) autocompleteCache.delete(oldestKey);
+        }
+        autocompleteCache.set(cacheKey, {
+          expiresAt: now + AUTOCOMPLETE_CACHE_TTL_MS,
+          results,
+        });
+
+        res.json({ results });
+      } catch (err: any) {
+        console.error("autocomplete error:", err);
+        res.json({ results: [] });
+      }
+    },
+  );
+
   // ── POST /api/locations/geocode ─────────────────────────────────────────────
-  // Server-side geocoding — returns structured address. Requires GOOGLE_MAPS_API_KEY.
+  // Server-side geocoding — uses Google if GOOGLE_MAPS_API_KEY is set, else free OSM.
   app.post(
     "/api/locations/geocode",
     authenticateToken,
     async (req: AuthRequest, res: Response) => {
       try {
-        const { address } = req.body;
-        if (!address?.trim()) {
+        const { address, lang } = req.body ?? {};
+        if (typeof address !== "string" || !address.trim()) {
           return res.status(400).json({ message: "address is required" });
         }
-        const result = await geocodeAddress(address.trim());
+        const result = await geocodeAddress(
+          address.trim(),
+          typeof lang === "string" ? lang.trim() : undefined,
+        );
         if (!result) {
           return res
             .status(422)
-            .json({ message: "Could not geocode address — check GOOGLE_MAPS_API_KEY" });
+            .json({ message: "Could not find coordinates for that address." });
         }
         res.json(result);
       } catch (err: any) {
@@ -318,7 +383,7 @@ export function registerLocationRoutes(app: Express): void {
         const pLat = parseFloat(patientLat);
         const pLng = parseFloat(patientLng);
 
-        if (!isValidCoordinates(pLat, pLng)) {
+        if (!Number.isFinite(pLat) || !Number.isFinite(pLng) || !isValidCoordinates(pLat, pLng)) {
           return res.status(400).json({ message: "Invalid member coordinates" });
         }
 
@@ -335,7 +400,7 @@ export function registerLocationRoutes(app: Express): void {
         const provLat = parseFloat(prov.latitude);
         const provLng = parseFloat(prov.longitude);
 
-        if (!isValidCoordinates(provLat, provLng)) {
+        if (!Number.isFinite(provLat) || !Number.isFinite(provLng) || !isValidCoordinates(provLat, provLng)) {
           return res.status(422).json({
             message: "Provider has no coordinates set. Contact them to update their location.",
           });
@@ -378,7 +443,7 @@ export function registerLocationRoutes(app: Express): void {
         const pLat = parseFloat(patientLat);
         const pLng = parseFloat(patientLng);
 
-        if (!isValidCoordinates(pLat, pLng)) {
+        if (!Number.isFinite(pLat) || !Number.isFinite(pLng) || !isValidCoordinates(pLat, pLng)) {
           return res.status(400).json({ message: "Invalid member coordinates" });
         }
 
@@ -406,7 +471,7 @@ export function registerLocationRoutes(app: Express): void {
         const provLat = parseFloat(prov.latitude);
         const provLng = parseFloat(prov.longitude);
 
-        if (!isValidCoordinates(provLat, provLng)) {
+        if (!Number.isFinite(provLat) || !Number.isFinite(provLng) || !isValidCoordinates(provLat, provLng)) {
           return res.json({
             isEligible: true,
             distanceKm: 0,
@@ -416,20 +481,20 @@ export function registerLocationRoutes(app: Express): void {
         }
 
         const radiusKm =
-          parseInt(prov.max_travel_distance_km ?? "0") ||
-          parseInt(prov.service_radius_km ?? "0") ||
+          parseInt(prov.max_travel_distance_km ?? "0", 10) ||
+          parseInt(prov.service_radius_km ?? "0", 10) ||
           0;
 
         // No radius set means no coverage restriction — booking is allowed.
         // This is the correct behaviour: a provider who enables home visits
         // without specifying a radius accepts all home visits regardless of distance.
         if (radiusKm === 0) {
-          const distanceKm = isValidCoordinates(provLat, provLng)
-            ? (await import("../services/location.service").then(m => m.haversineDistance(
-                { latitude: pLat, longitude: pLng },
-                { latitude: provLat, longitude: provLng },
-              )))
-            : 0;
+          const distanceKm = (await import("../services/location.service").then((m) =>
+            m.haversineDistance(
+              { latitude: pLat, longitude: pLng },
+              { latitude: provLat, longitude: provLng },
+            ),
+          ));
           return res.json({
             isEligible: true,
             distanceKm,
@@ -464,47 +529,51 @@ export function registerLocationRoutes(app: Express): void {
           return res.status(403).json({ message: "Forbidden" });
         }
 
-        const countryFilter =
-          role === "global_admin"
-            ? ""
-            : `WHERE a.country_code::text = '${req.user!.countryCode}'`;
+        const isGlobal = role === "global_admin";
+        const countryParams = isGlobal ? [] : [req.user!.countryCode ?? ""];
+        const apptCountryWhere = isGlobal ? "" : `WHERE a.country_code::text = $1`;
+        const provCountryWhere = isGlobal ? "" : `WHERE p.country_code::text = $1`;
+        const statsCountryWhere = isGlobal ? "" : `WHERE country_code::text = $1`;
 
-        const bookingsByCity = await pool.query(`
-          SELECT
+        const bookingsByCity = await pool.query(
+          `SELECT
             COALESCE(u.city, 'Unknown') AS city,
             a.country_code,
             COUNT(*) AS booking_count,
             SUM(CASE WHEN a.status = 'completed' THEN 1 ELSE 0 END) AS completed_count
           FROM appointments a
           LEFT JOIN users u ON u.id = a.patient_id
-          ${countryFilter}
+          ${apptCountryWhere}
           GROUP BY COALESCE(u.city, 'Unknown'), a.country_code
           ORDER BY booking_count DESC
-          LIMIT 20
-        `);
+          LIMIT 20`,
+          countryParams,
+        );
 
-        const providerDistribution = await pool.query(`
-          SELECT
+        const providerDistribution = await pool.query(
+          `SELECT
             COALESCE(p.city, 'Unknown') AS city,
             p.country_code,
             COUNT(*) AS provider_count,
             SUM(CASE WHEN p.home_visit_enabled THEN 1 ELSE 0 END) AS home_visit_count
           FROM providers p
-          ${role !== "global_admin" ? `WHERE p.country_code::text = '${req.user!.countryCode}'` : ""}
+          ${provCountryWhere}
           GROUP BY COALESCE(p.city, 'Unknown'), p.country_code
           ORDER BY provider_count DESC
-          LIMIT 20
-        `);
+          LIMIT 20`,
+          countryParams,
+        );
 
-        const homeVisitStats = await pool.query(`
-          SELECT
+        const homeVisitStats = await pool.query(
+          `SELECT
             COUNT(*) FILTER (WHERE visit_type = 'home') AS home_visit_bookings,
             COUNT(*) FILTER (WHERE visit_type = 'clinic') AS clinic_bookings,
             COUNT(*) FILTER (WHERE visit_type = 'online') AS online_bookings,
             COUNT(*) AS total_bookings
           FROM appointments
-          ${countryFilter}
-        `);
+          ${statsCountryWhere}`,
+          countryParams,
+        );
 
         res.json({
           bookingsByCity: bookingsByCity.rows,

@@ -22,7 +22,10 @@ export interface GoogleAuthButtonProps {
   variant?: "dark" | "light";
   disabled?: boolean;
   onBeforeStart?: () => boolean;
-  onMfaRequired?: (mfaToken: string) => void;
+  onMfaRequired?: (
+    mfaToken: string,
+    meta?: { mfaMethods?: Array<"totp" | "email">; mfaSetupRequired?: boolean },
+  ) => void;
   onBlockedStatus?: (info: { code: string; reason?: string | null }) => void;
   onSuccess?: (info: { isNewUser?: boolean; redirectTo: string }) => void;
   onError?: (message: string) => void;
@@ -167,6 +170,8 @@ export function GoogleAuthButton({
     const finishWithSuccess = async (payload: {
       mfaRequired?: boolean;
       mfaToken?: string;
+      mfaMethods?: Array<"totp" | "email">;
+      mfaSetupRequired?: boolean;
       redirectTo?: string;
       isNewUser?: boolean;
     }) => {
@@ -176,7 +181,10 @@ export function GoogleAuthButton({
       setIsConnecting(false);
 
       if (payload.mfaRequired && payload.mfaToken) {
-        onMfaRequired?.(payload.mfaToken);
+        onMfaRequired?.(payload.mfaToken, {
+          mfaMethods: payload.mfaMethods,
+          mfaSetupRequired: payload.mfaSetupRequired,
+        });
         return;
       }
 
@@ -219,6 +227,8 @@ export function GoogleAuthButton({
         void finishWithSuccess({
           mfaRequired: Boolean(data.mfaRequired),
           mfaToken: typeof data.mfaToken === "string" ? data.mfaToken : undefined,
+          mfaMethods: Array.isArray(data.mfaMethods) ? data.mfaMethods : undefined,
+          mfaSetupRequired: Boolean(data.mfaSetupRequired),
           redirectTo: typeof data.redirectTo === "string" ? data.redirectTo : redirectTo,
           isNewUser: Boolean(data.isNewUser),
         });

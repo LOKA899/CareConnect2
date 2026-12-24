@@ -12,6 +12,17 @@ interface Props {
   isLoading?: boolean;
 }
 
+const LEAFLET_CSS_ID = "leaflet-css-cdn";
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 // Fallback city coordinates for common Hungarian / Iranian cities
 const CITY_COORDS: Record<string, [number, number]> = {
   budapest: [47.4979, 19.0402],
@@ -30,9 +41,13 @@ const CITY_COORDS: Record<string, [number, number]> = {
   tehran: [35.6892, 51.389],
   تهران: [35.6892, 51.389],
   isfahan: [32.6539, 51.6660],
+  اصفهان: [32.6539, 51.6660],
   mashhad: [36.2605, 59.6168],
+  مشهد: [36.2605, 59.6168],
   shiraz: [29.5918, 52.5837],
+  شیراز: [29.5918, 52.5837],
   tabriz: [38.0962, 46.2738],
+  تبریز: [38.0962, 46.2738],
 };
 
 function getCityCoords(city?: string | null): [number, number] | null {
@@ -42,33 +57,53 @@ function getCityCoords(city?: string | null): [number, number] | null {
 }
 
 function getProviderCoords(p: ProviderWithUser): [number, number] | null {
-  const lat = (p as any).latitude;
-  const lng = (p as any).longitude;
-  if (lat && lng && !isNaN(Number(lat)) && !isNaN(Number(lng))) {
-    return [Number(lat), Number(lng)];
+  const rawLat = (p as any).latitude;
+  const rawLng = (p as any).longitude;
+  if (rawLat !== null && rawLat !== undefined && rawLng !== null && rawLng !== undefined) {
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lng >= -180 &&
+      lng <= 180 &&
+      !(lat === 0 && lng === 0)
+    ) {
+      return [lat, lng];
+    }
   }
   const userCity = (p.user as any)?.city ?? (p as any).city;
   return getCityCoords(userCity);
+}
+
+function ensureLeafletCss() {
+  if (document.getElementById(LEAFLET_CSS_ID)) return;
+  const link = document.createElement("link");
+  link.id = LEAFLET_CSS_ID;
+  link.rel = "stylesheet";
+  link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+  document.head.appendChild(link);
 }
 
 export function ProviderMapView({ providers, isLoading }: Props) {
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markersRef = useRef<any[]>([]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { format: formatAmount } = useCurrency();
   const [selectedProvider, setSelectedProvider] = useState<ProviderWithUser | null>(null);
+  const [mapReady, setMapReady] = useState(false);
 
   useEffect(() => {
     if (!mapRef.current || mapInstanceRef.current) return;
+    let cancelled = false;
+
+    ensureLeafletCss();
 
     import("leaflet").then((L) => {
-      if (!mapRef.current || mapInstanceRef.current) return;
-
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
-      document.head.appendChild(link);
+      if (cancelled || !mapRef.current || mapInstanceRef.current) return;
 
       const map = L.map(mapRef.current, { zoomControl: true, scrollWheelZoom: false }).setView(
         [47.4979, 19.0402],
@@ -80,20 +115,25 @@ export function ProviderMapView({ providers, isLoading }: Props) {
       }).addTo(map);
 
       mapInstanceRef.current = map;
+      setMapReady(true);
     });
 
     return () => {
+      cancelled = true;
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
+      setMapReady(false);
     };
   }, []);
 
   useEffect(() => {
-    if (!mapInstanceRef.current) return;
+    if (!mapReady || !mapInstanceRef.current) return;
+    let cancelled = false;
 
     import("leaflet").then((L) => {
+      if (cancelled) return;
       const map = mapInstanceRef.current;
       if (!map) return;
 
@@ -122,25 +162,35 @@ export function ProviderMapView({ providers, isLoading }: Props) {
       };
 
       const bounds: [number, number][] = [];
+      const dir = i18n.dir();
+      const viewProfileLabel = escapeHtml(t("common.view_profile", "View Profile"));
+      const defaultProviderLabel = escapeHtml(t("common.provider", "Provider"));
 
       for (const p of providers) {
         const coords = getProviderCoords(p);
         if (!coords) continue;
 
-        const color = typeColors[(p as any).providerType ?? (p as any).provider_type ?? "physician"] ?? "#2563eb";
-        const name = `${p.user?.firstName ?? ""} ${p.user?.lastName ?? ""}`.trim() || "Provider";
-        const city = (p.user as any)?.city ?? (p as any).city ?? "";
+        const providerType = String((p as any).providerType ?? (p as any).provider_type ?? "physician");
+        const color = typeColors[providerType] ?? "#2563eb";
+        const rawName = `${p.user?.firstName ?? ""} ${p.user?.lastName ?? ""}`.trim();
+        const name = escapeHtml(rawName || t("common.provider", "Provider"));
+        const city = escapeHtml((p.user as any)?.city ?? (p as any).city ?? "");
+        const typeLabel = escapeHtml(providerType.replace(/_/g, " ")) || defaultProviderLabel;
         const rating = Number((p as any).rating ?? 0).toFixed(1);
         const fee = (p as any).consultationFee ?? (p as any).consultation_fee;
+        const feeLabel = fee
+          ? escapeHtml(t("providers.map_from_fee", "From {{amount}}", { amount: formatAmount(Number(fee)) }))
+          : "";
+        const profileHref = `/provider/${encodeURIComponent(String(p.id))}`;
 
         const marker = L.marker(coords, { icon: pinIcon(color) })
           .bindPopup(
-            `<div style="min-width:180px;font-family:sans-serif;">
+            `<div dir="${dir}" style="min-width:180px;font-family:sans-serif;">
                <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${name}</div>
-               <div style="font-size:12px;color:#555;margin-bottom:4px;text-transform:capitalize;">${(p as any).providerType ?? "Provider"}${city ? ` • ${city}` : ""}</div>
-               <div style="font-size:12px;color:#f59e0b;margin-bottom:6px;">★ ${rating}</div>
-               ${fee ? `<div style="font-size:12px;margin-bottom:8px;">From ${formatAmount(Number(fee))}</div>` : ""}
-               <a href="/provider/${p.id}" style="display:block;background:#2563eb;color:white;text-align:center;padding:6px 10px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:600;">View Profile</a>
+               <div style="font-size:12px;color:#555;margin-bottom:4px;text-transform:capitalize;">${typeLabel}${city ? ` • ${city}` : ""}</div>
+               <div style="font-size:12px;color:#f59e0b;margin-bottom:6px;">★ ${escapeHtml(rating)}</div>
+               ${feeLabel ? `<div style="font-size:12px;margin-bottom:8px;">${feeLabel}</div>` : ""}
+               <a href="${profileHref}" style="display:block;background:#2563eb;color:white;text-align:center;padding:6px 10px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:600;">${viewProfileLabel}</a>
              </div>`,
             { maxWidth: 240 },
           )
@@ -151,11 +201,17 @@ export function ProviderMapView({ providers, isLoading }: Props) {
         bounds.push(coords);
       }
 
-      if (bounds.length > 0) {
+      if (bounds.length === 1) {
+        map.setView(bounds[0], 12);
+      } else if (bounds.length > 1) {
         map.fitBounds(bounds as any, { padding: [40, 40], maxZoom: 13 });
       }
     });
-  }, [providers, formatAmount]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mapReady, providers, formatAmount, i18n, t]);
 
   const providersWithCoords = providers.filter((p) => getProviderCoords(p) !== null);
 
@@ -169,14 +225,14 @@ export function ProviderMapView({ providers, isLoading }: Props) {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between text-sm text-muted-foreground">
-        <span className="flex items-center gap-1.5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm text-muted-foreground">
+        <span className="flex items-center gap-1.5 shrink-0">
           <MapPin className="h-4 w-4" />
           {providersWithCoords.length > 0
             ? t("providers.map_showing", "Showing {{n}} provider(s) on map", { n: providersWithCoords.length })
             : t("providers.map_no_coords", "No provider locations available yet")}
         </span>
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
           {[
             { label: t("common.physicians", "Physicians"), color: "#2563eb" },
             { label: t("common.mental_health_pros", "Mental Health"), color: "#7c3aed" },
@@ -203,18 +259,18 @@ export function ProviderMapView({ providers, isLoading }: Props) {
 
       {selectedProvider && (
         <div className="rounded-lg border bg-card p-4 flex items-start justify-between gap-4">
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <p className="font-semibold">
               {`${selectedProvider.user?.firstName ?? ""} ${selectedProvider.user?.lastName ?? ""}`.trim()}
             </p>
             <p className="text-sm text-muted-foreground capitalize">
-              {(selectedProvider as any).providerType ?? "Provider"}
+              {String((selectedProvider as any).providerType ?? t("common.provider", "Provider")).replace(/_/g, " ")}
               {(selectedProvider.user as any)?.city ? ` • ${(selectedProvider.user as any).city}` : ""}
             </p>
             <div className="flex items-center gap-1 mt-1">
               <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
               <span className="text-sm">{Number((selectedProvider as any).rating ?? 0).toFixed(1)}</span>
-              <Badge variant="outline" className="text-xs ml-2">
+              <Badge variant="outline" className="text-xs ms-2">
                 {(selectedProvider as any).status}
               </Badge>
             </div>

@@ -33,6 +33,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { QK } from "@/lib/query-keys";
+import { normalizePhoneNumber, samePhoneNumber } from "@shared/phone";
+import { MobileOtpVerify } from "@/components/mobile-otp-verify";
 
 
 type FormState = {
@@ -100,16 +102,16 @@ type FormErrors = Partial<Record<keyof FormState, string>>;
 
 const PHONE_RE = /^[+\d][\d\s\-().]{4,}$/;
 
-function validateProfile(data: FormState): FormErrors {
+function validateProfile(data: FormState, countryHint?: string | null): FormErrors {
   const errors: FormErrors = {};
   if (!data.firstName.trim()) errors.firstName = "First name is required.";
   if (!data.lastName.trim()) errors.lastName = "Last name is required.";
-  if (data.phone && !PHONE_RE.test(data.phone.trim()))
-    errors.phone = "Enter a valid phone number (digits, spaces, + and - allowed).";
+  if (data.phone.trim() && !normalizePhoneNumber(data.phone, countryHint))
+    errors.phone = "Enter a valid phone number including country code (e.g. +36201234567 or +989123456789).";
   if (!data.mobileNumber.trim())
     errors.mobileNumber = "Mobile number is required.";
-  else if (!PHONE_RE.test(data.mobileNumber.trim()))
-    errors.mobileNumber = "Enter a valid mobile number.";
+  else if (!normalizePhoneNumber(data.mobileNumber, countryHint))
+    errors.mobileNumber = "Enter a valid mobile number including country code (e.g. +36201234567 or +989123456789).";
   if (!data.emergencyContactName.trim())
     errors.emergencyContactName = "Emergency contact name is required.";
   if (!data.emergencyContactPhone.trim())
@@ -306,11 +308,18 @@ export default function Profile() {
     mutationFn: async (data: FormState) => {
       // Send only the user-profile fields (not provider-specific ones — those are
       // managed in the provider dashboard).
+      const countryHint = (user as any)?.countryCode || "HU";
+      const normalizedPhone = data.phone.trim()
+        ? normalizePhoneNumber(data.phone, countryHint) || data.phone.trim()
+        : "";
+      const normalizedMobile = data.mobileNumber.trim()
+        ? normalizePhoneNumber(data.mobileNumber, countryHint) || data.mobileNumber.trim()
+        : "";
       const payload: any = {
         firstName: data.firstName,
         lastName: data.lastName,
-        phone: data.phone,
-        mobileNumber: data.mobileNumber,
+        phone: normalizedPhone,
+        mobileNumber: normalizedMobile,
         address: data.address,
         city: data.city,
         state: data.state,
@@ -346,11 +355,12 @@ export default function Profile() {
       const response = await apiRequest("PATCH", "/api/auth/profile", payload);
       return response.json();
     },
-    onSuccess: (_data, variables: any) => {
+    onSuccess: (data: any, variables: any) => {
       // Refresh the auth context user (useState) so the form re-populates with
       // saved values instead of reverting to stale pre-save state.
       void refreshUser();
       queryClient.invalidateQueries({ queryKey: QK.authMe() });
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/verify-mobile/status"] });
       // Apply the new preferred language right away so the UI reflects it
       // without forcing a refresh.
       if (variables?.languagePreference) {
@@ -358,7 +368,12 @@ export default function Profile() {
       }
       toast({
         title: t("profile_page.toast_profile_updated", "Profile updated"),
-        description: t("profile_page.toast_profile_updated_desc", "Your profile has been updated successfully."),
+        description: data?.mobileVerificationReset
+          ? t(
+              "mobile_verify.reset_notice",
+              "Your previous verification was reset because you changed your number. Please verify the new number.",
+            )
+          : t("profile_page.toast_profile_updated_desc", "Your profile has been updated successfully."),
       });
     },
     onError: (err: any) => {
@@ -400,7 +415,7 @@ export default function Profile() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const errors = validateProfile(formData);
+    const errors = validateProfile(formData, (user as any)?.countryCode);
     setFormErrors(errors);
     if (Object.keys(errors).length > 0) {
       // Mark all errored fields as touched so they all turn red
@@ -434,7 +449,7 @@ export default function Profile() {
       next.add(k);
       return next;
     });
-    setFormErrors((prev) => ({ ...prev, ...validateProfile(formData) }));
+    setFormErrors(validateProfile(formData, (user as any)?.countryCode));
   };
 
   // Helper: error message for a field (only shown after it's been touched)
@@ -848,14 +863,29 @@ export default function Profile() {
                       </Label>
                       <div className="relative">
                         <Phone className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                        <Input id="mobileNumber" type="tel" className={`pl-10 ${errClass("mobileNumber")}`}
+                        <Input id="mobileNumber" type="tel" dir="ltr" className={`ps-10 ${errClass("mobileNumber")}`}
                           value={formData.mobileNumber}
                           onChange={(e) => set("mobileNumber", e.target.value)}
                           onBlur={() => touch("mobileNumber")}
-                          placeholder={t("profile_page.mobile_placeholder", "Mobile number")}
+                          placeholder={(user as any)?.countryCode === "IR" ? "+98 912 345 6789" : "+36 20 000 0000"}
                           data-testid="input-mobile" />
                       </div>
                       {fieldError("mobileNumber")}
+                      {(user as any)?.mobileNumber && (
+                        <MobileOtpVerify
+                          savedMobileNumber={(user as any).mobileNumber}
+                          isVerified={Boolean((user as any).mobileVerified)}
+                          hasUnsavedChanges={
+                            !samePhoneNumber(
+                              (user as any).mobileNumber,
+                              formData.mobileNumber,
+                              (user as any)?.countryCode,
+                            )
+                          }
+                          onVerified={async () => { await refreshUser(); }}
+                          compact
+                        />
+                      )}
                     </div>
                   </div>
                 </CardContent>

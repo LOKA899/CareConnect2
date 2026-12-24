@@ -65,7 +65,8 @@ export async function sendPush(sub: PushSubscription, payload: PushPayload): Pro
     title: payload.title,
     body: payload.body,
     url: payload.url ?? "/",
-    icon: payload.icon ?? "/logo.png",
+    icon: payload.icon ?? "/icon-192.png",
+    badge: "/icon-192.png",
     tag: payload.tag ?? "goldenlife",
   });
 

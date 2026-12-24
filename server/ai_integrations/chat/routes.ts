@@ -1,22 +1,120 @@
 import type { Express, Response } from "express";
 import OpenAI from "openai";
 import { chatStorage } from "./storage";
+import { answerWithFreeAssistant } from "./free-assistant";
+import {
+  lookupProvidersAndPrices,
+  lookupUserAppointments,
+  lookupUserWallet,
+  type AssistantUserContext,
+} from "./assistant-data";
 import { authenticateToken, type AuthRequest } from "../../middleware/auth";
 
+const OPENAI_KEY = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
 let openai: OpenAI | null = null;
 
-if (process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
+if (OPENAI_KEY) {
   openai = new OpenAI({
-    apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+    apiKey: OPENAI_KEY,
+    baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || undefined,
   });
 }
 
+const MAX_MESSAGE_CHARS = 2000;
+const MAX_HISTORY_MESSAGES = 20;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_PER_WINDOW = 20;
+const requestBuckets = new Map<string, number[]>();
+
+function isRateLimited(bucketKey: string): boolean {
+  const now = Date.now();
+  const timestamps = (requestBuckets.get(bucketKey) ?? []).filter(
+    (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
+  );
+  if (timestamps.length >= RATE_LIMIT_MAX_PER_WINDOW) {
+    requestBuckets.set(bucketKey, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  requestBuckets.set(bucketKey, timestamps);
+  if (requestBuckets.size > 1000) {
+    for (const [k, v] of requestBuckets) {
+      if (v.every((ts) => now - ts >= RATE_LIMIT_WINDOW_MS)) {
+        requestBuckets.delete(k);
+      }
+    }
+  }
+  return false;
+}
+
+function parsePositiveId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function streamSingleReply(res: Response, content: string, escalate: boolean): void {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.write(`data: ${JSON.stringify({ content })}\n\n`);
+  res.write(`data: ${JSON.stringify({ done: true, escalate })}\n\n`);
+  res.end();
+}
+
+async function resolveScopedLiveLookup(
+  user: AssistantUserContext,
+  content: string,
+  lang?: string,
+): Promise<{ content: string; escalate: boolean } | null> {
+  const check = answerWithFreeAssistant(content, lang, true);
+  if (check.intent === "my_appointments") {
+    const text = await lookupUserAppointments(user, check.lang);
+    return { content: text, escalate: false };
+  }
+  if (check.intent === "my_wallet") {
+    const text = await lookupUserWallet(user, check.lang);
+    return { content: text, escalate: false };
+  }
+  if (check.intent === "live_prices") {
+    const text = await lookupProvidersAndPrices(user, content, check.lang, "prices");
+    return { content: text, escalate: false };
+  }
+  if (check.intent === "live_providers") {
+    const text = await lookupProvidersAndPrices(user, content, check.lang, "providers");
+    return { content: text, escalate: false };
+  }
+  return null;
+}
+
 export function registerChatRoutes(app: Express): void {
-  // Get all conversations
+  // Public status endpoint so the widget knows whether full LLM or free assistant is active
+  app.get("/api/ai/status", (_req, res) => {
+    res.json({
+      available: true,
+      mode: openai ? "ai" : "assistant",
+    });
+  });
+
+  // Free public quick-reply endpoint for logged-out visitors (general platform info only)
+  app.post("/api/ai/quick-reply", (req, res) => {
+    const clientKey = `guest:${req.ip || "unknown"}`;
+    if (isRateLimited(clientKey)) {
+      return res.status(429).json({ error: "Too many messages. Please wait a moment." });
+    }
+    const rawContent = req.body?.content;
+    const lang = typeof req.body?.lang === "string" ? req.body.lang : undefined;
+    if (typeof rawContent !== "string" || !rawContent.trim() || rawContent.length > MAX_MESSAGE_CHARS) {
+      return res.status(400).json({ error: "Invalid message content" });
+    }
+    const reply = answerWithFreeAssistant(rawContent.trim(), lang, false);
+    res.json({ content: reply.content, escalate: reply.escalate });
+  });
+
+  // Get only the authenticated user's conversations
   app.get("/api/conversations", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const conversations = await chatStorage.getAllConversations();
+      const conversations = await chatStorage.getConversationsByUser(req.user!.id);
       res.json(conversations);
     } catch (error) {
       console.error("Error fetching conversations:", error);
@@ -24,12 +122,15 @@ export function registerChatRoutes(app: Express): void {
     }
   });
 
-  // Get single conversation with messages
+  // Get single conversation with messages (owner only)
   app.get("/api/conversations/:id", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parsePositiveId(req.params.id);
+      if (!id) {
+        return res.status(400).json({ error: "Invalid conversation ID" });
+      }
       const conversation = await chatStorage.getConversation(id);
-      if (!conversation) {
+      if (!conversation || conversation.userId !== req.user!.id) {
         return res.status(404).json({ error: "Conversation not found" });
       }
       const messages = await chatStorage.getMessagesByConversation(id);
@@ -40,11 +141,12 @@ export function registerChatRoutes(app: Express): void {
     }
   });
 
-  // Create new conversation
+  // Create new conversation bound strictly to the authenticated user
   app.post("/api/conversations", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const { title, userId } = req.body;
-      const conversation = await chatStorage.createConversation(title || "New Chat", userId);
+      const rawTitle = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+      const title = (rawTitle || "New Chat").slice(0, 120);
+      const conversation = await chatStorage.createConversation(title, req.user!.id);
       res.status(201).json(conversation);
     } catch (error) {
       console.error("Error creating conversation:", error);
@@ -52,11 +154,17 @@ export function registerChatRoutes(app: Express): void {
     }
   });
 
-  // Delete conversation
+  // Delete conversation (owner only)
   app.delete("/api/conversations/:id", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
-      await chatStorage.deleteConversation(id);
+      const id = parsePositiveId(req.params.id);
+      if (!id) {
+        return res.status(400).json({ error: "Invalid conversation ID" });
+      }
+      const removed = await chatStorage.deleteConversation(id, req.user!.id);
+      if (!removed) {
+        return res.status(404).json({ error: "Conversation not found" });
+      }
       res.status(204).send();
     } catch (error) {
       console.error("Error deleting conversation:", error);
@@ -64,129 +172,136 @@ export function registerChatRoutes(app: Express): void {
     }
   });
 
-  // Send message and get AI response (streaming)
+  // Send message and get reply (strictly platform-only + safe user-scoped live lookups)
   app.post("/api/conversations/:id/messages", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const conversationId = parseInt(req.params.id);
-      const { content } = req.body;
-
-      // Check if OpenAI is configured
-      if (!openai) {
-        return res.status(503).json({ error: "AI chat is not configured. Please set up the OpenAI integration." });
+      const userId = req.user!.id;
+      if (isRateLimited(`user:${userId}`)) {
+        return res.status(429).json({ error: "Too many messages. Please wait a moment." });
       }
 
-      // Handle support chat that isn't in DB yet
-      if (req.params.id.startsWith("support-")) {
-        // Just stream the response for support chats
-        const assistantContent = "I'm the GoldenLife AI Assistant. How can I help you today?";
-        res.setHeader("Content-Type", "text/event-stream");
-        res.write(`data: ${JSON.stringify({ content: assistantContent })}\n\n`);
-        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
-        res.end();
-        return;
+      const conversationId = parsePositiveId(req.params.id);
+      if (!conversationId) {
+        return res.status(400).json({ error: "Invalid conversation ID" });
       }
 
-      // Save user message
+      const rawContent = req.body?.content;
+      const lang = typeof req.body?.lang === "string" ? req.body.lang : undefined;
+      if (typeof rawContent !== "string" || !rawContent.trim()) {
+        return res.status(400).json({ error: "Message content is required" });
+      }
+      const content = rawContent.trim();
+      if (content.length > MAX_MESSAGE_CHARS) {
+        return res.status(400).json({ error: "Message is too long" });
+      }
+
+      const conversation = await chatStorage.getConversation(conversationId);
+      if (!conversation || conversation.userId !== userId) {
+        return res.status(404).json({ error: "Conversation not found" });
+      }
+
       await chatStorage.createMessage(conversationId, "user", content);
 
-      // ── Fast keyword guard: instantly escalate clearly off-topic / human-help requests
-      const lower = (content || "").toLowerCase().trim();
-      const humanTriggers = [
-        "human", "agent", "real person", "speak to support", "talk to support",
-        "talk to someone", "talk to a person", "live agent", "customer service",
-        "complaint", "refund my", "report a", "report bug", "speak with support",
-      ];
-      const offTopic = [
-        "weather", "stock price", "joke", "recipe", "football", "soccer",
-        "movie", "song", "lyrics", "math problem", "code in ", "write code",
-        "homework", "translate this", "diagnose me", "prescribe", "medication dose",
-      ];
-      const wantsHuman = humanTriggers.some((k) => lower.includes(k));
-      const isOffTopic = offTopic.some((k) => lower.includes(k));
+      const userCtx: AssistantUserContext = {
+        id: userId,
+        role: String(req.user!.role || "patient"),
+        countryCode: req.user!.countryCode,
+      };
 
-      if (wantsHuman || isOffTopic) {
-        const reason = wantsHuman
-          ? "Sure — let me connect you with the GoldenLife Support team."
-          : "That's outside what I can help with here. Let me hand you over to GoldenLife Support.";
-        const escalateMsg = `[REDIRECT_SUPPORT] ${reason}`;
-        await chatStorage.createMessage(conversationId, "assistant", escalateMsg);
-        res.setHeader("Content-Type", "text/event-stream");
-        res.setHeader("Cache-Control", "no-cache");
-        res.setHeader("Connection", "keep-alive");
-        res.write(`data: ${JSON.stringify({ content: escalateMsg })}\n\n`);
-        res.write(`data: ${JSON.stringify({ done: true, escalate: true })}\n\n`);
-        res.end();
+      // 1. Live, read-only, strictly scoped DB lookups (appointments, wallet, providers, prices)
+      const liveReply = await resolveScopedLiveLookup(userCtx, content, lang);
+      if (liveReply) {
+        await chatStorage.createMessage(conversationId, "assistant", liveReply.content);
+        streamSingleReply(res, liveReply.content, liveReply.escalate);
         return;
       }
 
-      // Get conversation history for context
-      const messages = await chatStorage.getMessagesByConversation(conversationId);
+      // 2. Zero-billing mode: free built-in platform-only assistant
+      const freeReply = answerWithFreeAssistant(content, lang, true);
+      if (!openai) {
+        await chatStorage.createMessage(conversationId, "assistant", freeReply.content);
+        streamSingleReply(res, freeReply.content, freeReply.escalate);
+        return;
+      }
+
+      // 3. Even when OpenAI is configured, enforce platform-only/safety guards immediately
+      const lower = content.toLowerCase();
+      const hitImmediateGuard =
+        freeReply.escalate &&
+        /human|agent|real person|support|complaint|refund my|report a|report bug|ügyfélszolgálat|panasz|پشتیبانی|اپراتور|شکایت/i.test(lower);
+      if (hitImmediateGuard) {
+        await chatStorage.createMessage(conversationId, "assistant", freeReply.content);
+        streamSingleReply(res, freeReply.content, true);
+        return;
+      }
+
+      const allMessages = await chatStorage.getMessagesByConversation(conversationId);
+      const recentMessages = allMessages.slice(-MAX_HISTORY_MESSAGES);
+
       const systemPrompt = [
-        "You are the GoldenLife AI Assistant for the GoldenLife healthcare marketplace.",
+        "You are the GoldenLife Assistant for the GoldenLife healthcare marketplace.",
         "",
-        "You ONLY answer questions about the GoldenLife platform. Topics you CAN help with:",
-        "• Booking, rescheduling, or cancelling appointments with physicians, specialists, mental health professionals, rehabilitation therapists, nurses, dentists, and other healthcare providers",
-        "• Finding the right provider in a city or area",
-        "• Visit types (in-person, video call, home visit), pricing, and how payments work",
-        "• Wallet, refunds (general flow only), invoices",
+        "You ONLY answer general questions about the GoldenLife platform. Topics you CAN help with:",
+        "• Booking, rescheduling, or cancelling appointments",
+        "• Finding providers in a city or specialty",
+        "• Visit types (clinic, video call, home visit), general pricing, payments, wallet, and invoices",
         "• Account, password, language, notifications, and privacy settings",
         "• Becoming a provider on GoldenLife",
         "",
         "STRICT RULES:",
-        "1. Never give medical diagnoses, prescriptions, dosage advice, or emergency medical guidance — for medical emergencies tell the user to call local emergency services.",
-        "2. Never invent or guess answers, never look up specific account data (specific bookings, refunds, invoices, names, prices for individual cases).",
-        "3. If the user asks about anything OFF-TOPIC, asks for a human/agent/real person, asks about a SPECIFIC account/booking/refund issue, or you are not confident, you MUST respond with EXACTLY one line and nothing else, using this format:",
+        "1. NEVER answer off-topic or non-platform questions (weather, coding, recipes, sports, trivia, news, etc.). Politely state you only answer GoldenLife platform questions.",
+        "2. NEVER give medical diagnoses, prescriptions, dosage advice, or emergency medical guidance — for emergencies tell the user to call local emergency services (112/115).",
+        "3. NEVER invent or guess specific account data, appointments, prices, or refunds.",
+        "4. If the user asks for a human/agent, asks about a SPECIFIC account issue, or you are not confident, respond with EXACTLY one line:",
         "   [REDIRECT_SUPPORT] <one short friendly sentence telling them you'll connect them with GoldenLife Support>",
-        "4. Otherwise, answer in 1–4 short sentences, friendly, professional, and concise. No markdown headings, no long lists.",
-        "5. Reply in the same language the user wrote in (English, Hungarian, or Persian).",
+        "5. Keep replies to 1–4 short sentences in the user's language (English, Hungarian, or Persian).",
       ].join("\n");
 
       const chatMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
         { role: "system", content: systemPrompt },
-        ...messages.map((m) => ({
+        ...recentMessages.map((m) => ({
           role: m.role as "user" | "assistant",
           content: m.content,
-        }))
+        })),
       ];
 
-      // Set up SSE
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
 
-      // Stream response from OpenAI
       const stream = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: "gpt-4o-mini",
         messages: chatMessages,
         stream: true,
-        max_completion_tokens: 2048,
+        max_completion_tokens: 512,
       });
 
       let fullResponse = "";
-
       for await (const chunk of stream) {
-        const content = chunk.choices[0]?.delta?.content || "";
-        if (content) {
-          fullResponse += content;
-          res.write(`data: ${JSON.stringify({ content })}\n\n`);
+        const delta = chunk.choices[0]?.delta?.content || "";
+        if (delta) {
+          fullResponse += delta;
+          res.write(`data: ${JSON.stringify({ content: delta })}\n\n`);
         }
       }
 
-      // Save assistant message
-      await chatStorage.createMessage(conversationId, "assistant", fullResponse);
+      if (fullResponse) {
+        await chatStorage.createMessage(conversationId, "assistant", fullResponse);
+      }
 
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
     } catch (error) {
       console.error("Error sending message:", error);
-      // Check if headers already sent (SSE streaming started)
-      if (res.headersSent) {
+      if (!res.headersSent) {
+        const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+        const lang = typeof req.body?.lang === "string" ? req.body.lang : undefined;
+        const fallback = answerWithFreeAssistant(content, lang, true);
+        streamSingleReply(res, fallback.content, fallback.escalate);
+      } else {
         res.write(`data: ${JSON.stringify({ error: "Failed to send message" })}\n\n`);
         res.end();
-      } else {
-        res.status(500).json({ error: "Failed to send message" });
       }
     }
   });
 }
-

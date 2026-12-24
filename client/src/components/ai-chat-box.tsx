@@ -28,6 +28,20 @@ function uid() {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+function stripRedirectPrefix(text: string): { clean: string; hasToken: boolean; hidingPartial: boolean } {
+  if (text.startsWith(REDIRECT_TOKEN)) {
+    return {
+      clean: text.slice(REDIRECT_TOKEN.length).trim(),
+      hasToken: true,
+      hidingPartial: false,
+    };
+  }
+  if (text.length > 0 && text.length < REDIRECT_TOKEN.length && REDIRECT_TOKEN.startsWith(text)) {
+    return { clean: "", hasToken: false, hidingPartial: true };
+  }
+  return { clean: text, hasToken: false, hidingPartial: false };
+}
+
 export function AIChatBox() {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
@@ -41,10 +55,12 @@ export function AIChatBox() {
   const [busy, setBusy] = useState(false);
   const [escalating, setEscalating] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([]);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const isRtl = i18n.language === "fa";
+  const isRtl = i18n.language?.split("-")[0] === "fa";
+  const currentLang = i18n.language?.split("-")[0] || "en";
 
   const quickPrompts: { key: string; text: string }[] = [
     { key: "qp_book", text: t("ai_chat.qp_book") },
@@ -53,39 +69,49 @@ export function AIChatBox() {
     { key: "qp_cancel", text: t("ai_chat.qp_cancel") },
   ];
 
-  // Auto-scroll on new messages
+  // Auto-scroll reliably using a bottom sentinel inside Radix ScrollArea
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages, busy]);
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, busy, isOpen, isMinimized]);
 
   // Focus input when opened
   useEffect(() => {
     if (isOpen && !isMinimized) {
-      setTimeout(() => inputRef.current?.focus(), 250);
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 250);
+      return () => window.clearTimeout(timer);
     }
   }, [isOpen, isMinimized]);
 
+  // Reset conversation binding when auth user changes
+  useEffect(() => {
+    abortRef.current?.abort();
+    setConversationId(null);
+  }, [user?.id]);
+
   // Listen for global "open-ai-chat" so other components can open it
   useEffect(() => {
-    const handler = () => { setIsOpen(true); setIsMinimized(false); };
+    const handler = () => {
+      setIsOpen(true);
+      setIsMinimized(false);
+    };
     window.addEventListener("open-ai-chat", handler);
     return () => window.removeEventListener("open-ai-chat", handler);
   }, []);
 
   async function ensureConversation(): Promise<number> {
     if (conversationId) return conversationId;
-    const res = await apiRequest("POST", "/api/conversations", { title: "AI Chat" });
+    const res = await apiRequest("POST", "/api/conversations", { title: "GoldenLife Assistant" });
     const data: any = await res.json();
     setConversationId(data.id);
     return data.id;
   }
 
   function resetChat() {
+    abortRef.current?.abort();
     setMessages([]);
     setConversationId(null);
     setInput("");
+    setBusy(false);
   }
 
   async function send(text: string) {
@@ -93,18 +119,48 @@ export function AIChatBox() {
     if (!trimmed || busy) return;
     setInput("");
 
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     const userMsg: Msg = { id: uid(), role: "user", content: trimmed };
     const placeholder: Msg = { id: uid(), role: "assistant", content: "", streaming: true };
     setMessages((m) => [...m, userMsg, placeholder]);
     setBusy(true);
 
     try {
+      // Logged-out visitors use the free public assistant endpoint (no 401 errors)
+      if (!user) {
+        const resp = await fetch("/api/ai/quick-reply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: trimmed, lang: currentLang }),
+          signal: controller.signal,
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = (await resp.json()) as { content?: string; escalate?: boolean };
+        setMessages((m) =>
+          m.map((msg) =>
+            msg.id === placeholder.id
+              ? {
+                  ...msg,
+                  content: data.content || t("ai_chat.empty_reply"),
+                  streaming: false,
+                  escalate: !!data.escalate,
+                }
+              : msg,
+          ),
+        );
+        return;
+      }
+
       const convId = await ensureConversation();
       const resp = await fetch(`/api/conversations/${convId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ content: trimmed }),
+        body: JSON.stringify({ content: trimmed, lang: currentLang }),
+        signal: controller.signal,
       });
 
       if (!resp.ok || !resp.body) {
@@ -116,6 +172,7 @@ export function AIChatBox() {
       let buffer = "";
       let acc = "";
       let escalate = false;
+      let streamError: string | null = null;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -128,38 +185,50 @@ export function AIChatBox() {
           if (!line.startsWith("data:")) continue;
           const json = line.slice(5).trim();
           if (!json) continue;
+
+          let evt: any;
           try {
-            const evt = JSON.parse(json);
-            if (evt.content) {
-              acc += evt.content;
+            evt = JSON.parse(json);
+          } catch {
+            continue;
+          }
+
+          if (evt.error) {
+            streamError = String(evt.error);
+            break;
+          }
+          if (evt.content) {
+            acc += evt.content;
+            const { clean, hasToken, hidingPartial } = stripRedirectPrefix(acc);
+            if (hasToken) escalate = true;
+            if (!hidingPartial) {
               setMessages((m) =>
                 m.map((msg) =>
-                  msg.id === placeholder.id ? { ...msg, content: acc } : msg
-                )
+                  msg.id === placeholder.id ? { ...msg, content: clean } : msg,
+                ),
               );
             }
-            if (evt.escalate) escalate = true;
-            if (evt.error) throw new Error(evt.error);
-          } catch {
-            /* ignore malformed chunk */
           }
+          if (evt.escalate) escalate = true;
+        }
+        if (streamError) {
+          throw new Error(streamError);
         }
       }
 
-      // Detect escalation token in the final text as well
-      if (acc.startsWith(REDIRECT_TOKEN)) {
-        escalate = true;
-        acc = acc.slice(REDIRECT_TOKEN.length).trim() || t("ai_chat.escalate_default");
-      }
+      const finalParsed = stripRedirectPrefix(acc);
+      if (finalParsed.hasToken) escalate = true;
+      const finalText = finalParsed.clean || (escalate ? t("ai_chat.escalate_default") : t("ai_chat.empty_reply"));
 
       setMessages((m) =>
         m.map((msg) =>
           msg.id === placeholder.id
-            ? { ...msg, content: acc || t("ai_chat.empty_reply"), streaming: false, escalate }
-            : msg
-        )
+            ? { ...msg, content: finalText, streaming: false, escalate }
+            : msg,
+        ),
       );
     } catch (e: any) {
+      if (e?.name === "AbortError") return;
       setMessages((m) =>
         m.map((msg) =>
           msg.id === placeholder.id
@@ -169,10 +238,13 @@ export function AIChatBox() {
                 streaming: false,
                 escalate: true,
               }
-            : msg
-        )
+            : msg,
+        ),
       );
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setBusy(false);
     }
   }
@@ -190,7 +262,6 @@ export function AIChatBox() {
     setEscalating(true);
     try {
       await apiRequest("POST", "/api/support/contact", {});
-      // Open the user-to-user ChatBox so they land on the live support thread.
       window.dispatchEvent(new Event("open-chat"));
       setIsOpen(false);
       toast({
@@ -242,7 +313,7 @@ export function AIChatBox() {
                     <div className="h-10 w-10 rounded-2xl bg-white/20 backdrop-blur grid place-items-center ring-1 ring-white/30">
                       <Bot className="h-5 w-5" />
                     </div>
-                    <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white animate-pulse" />
+                    <span className="absolute -bottom-0.5 -end-0.5 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white animate-pulse" />
                   </div>
                   <div className={isRtl ? "text-right" : ""}>
                     <div className="flex items-center gap-1.5 font-semibold leading-tight">
@@ -289,7 +360,7 @@ export function AIChatBox() {
               <>
                 {/* Messages */}
                 <ScrollArea className="flex-1 px-4 py-4">
-                  <div ref={scrollRef} className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-4">
                     {/* Welcome bubble */}
                     {messages.length === 0 && (
                       <>
@@ -315,11 +386,7 @@ export function AIChatBox() {
                           <BubbleUser text={m.content} isRtl={isRtl} />
                         ) : (
                           <BubbleAssistant
-                            text={
-                              m.content.startsWith(REDIRECT_TOKEN)
-                                ? m.content.slice(REDIRECT_TOKEN.length).trim()
-                                : m.content
-                            }
+                            text={stripRedirectPrefix(m.content).clean}
                             streaming={m.streaming}
                           />
                         )}
@@ -331,7 +398,7 @@ export function AIChatBox() {
                       <motion.div
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
-                        className="ml-10 -mt-1"
+                        className="ms-10 -mt-1"
                       >
                         <Button
                           onClick={connectToSupport}
@@ -349,6 +416,8 @@ export function AIChatBox() {
                         </Button>
                       </motion.div>
                     )}
+
+                    <div ref={bottomRef} />
                   </div>
                 </ScrollArea>
 
@@ -379,7 +448,7 @@ export function AIChatBox() {
                       className="rounded-full bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow hover:shadow-md hover:opacity-95"
                       data-testid="button-ai-send"
                     >
-                      <Send className="h-4 w-4" />
+                      <Send className={`h-4 w-4 ${isRtl ? "rotate-180" : ""}`} />
                     </Button>
                   </div>
                   <div className="mt-2 text-center text-[10px] text-muted-foreground">
@@ -408,7 +477,7 @@ export function AIChatBox() {
         <span className="relative">
           {isOpen ? <X className="h-6 w-6" /> : <MessageCircle className="h-6 w-6" />}
         </span>
-        <span className="absolute -top-1 -right-1 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white" />
+        <span className="absolute -top-1 -end-1 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white" />
       </motion.button>
     </div>
   );
@@ -420,12 +489,12 @@ function BubbleAssistant({ text, streaming }: { text: string; streaming?: boolea
       <div className="h-8 w-8 shrink-0 rounded-full grid place-items-center bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow ring-1 ring-white/30">
         <Bot className="h-4 w-4" />
       </div>
-      <div className="max-w-[78%] rounded-2xl rounded-bl-md bg-muted text-foreground px-3.5 py-2.5 text-sm leading-relaxed shadow-sm">
+      <div className="max-w-[78%] rounded-2xl rounded-es-md bg-muted text-foreground px-3.5 py-2.5 text-sm leading-relaxed shadow-sm whitespace-pre-line">
         {streaming && !text ? <TypingDots /> : (
           <>
             {text}
             {streaming && text && (
-              <span className="inline-block w-1.5 h-3 align-middle ml-0.5 bg-foreground/70 animate-pulse" />
+              <span className="inline-block w-1.5 h-3 align-middle ms-0.5 bg-foreground/70 animate-pulse" />
             )}
           </>
         )}
@@ -434,13 +503,13 @@ function BubbleAssistant({ text, streaming }: { text: string; streaming?: boolea
   );
 }
 
-function BubbleUser({ text, isRtl }: { text: string; isRtl: boolean }) {
+function BubbleUser({ text }: { text: string; isRtl?: boolean }) {
   return (
-    <div className={`flex items-end gap-2 ${isRtl ? "flex-row" : "flex-row-reverse"}`}>
+    <div className="flex items-end gap-2 flex-row-reverse">
       <div className="h-8 w-8 shrink-0 rounded-full grid place-items-center bg-foreground/10 text-foreground">
         <UserIcon className="h-4 w-4" />
       </div>
-      <div className="max-w-[78%] rounded-2xl rounded-br-md bg-gradient-to-br from-sky-500 to-indigo-600 text-white px-3.5 py-2.5 text-sm leading-relaxed shadow-sm">
+      <div className="max-w-[78%] rounded-2xl rounded-ee-md bg-gradient-to-br from-sky-500 to-indigo-600 text-white px-3.5 py-2.5 text-sm leading-relaxed shadow-sm whitespace-pre-line">
         {text}
       </div>
     </div>

@@ -15,6 +15,9 @@
  * POST  /api/auth/forgot-password
  * POST  /api/auth/complete-reset-password
  * PATCH /api/auth/profile
+ * GET   /api/auth/verify-mobile/status
+ * POST  /api/auth/verify-mobile/send
+ * POST  /api/auth/verify-mobile/confirm
  * GET   /api/auth/google/config
  * GET   /api/auth/google/url
  * GET   /api/auth/google/callback
@@ -77,9 +80,22 @@ import {
   generateOtp,
   OTP_COOLDOWN,
 } from "./shared/helpers";
-import { isMfaRequired } from "../services/mfa.service";
+import {
+  evaluateLoginMfa,
+  issueMfaChallengeToken,
+  issueMfaSetupToken,
+  type MfaMethod,
+} from "../services/mfa.service";
 import { normalizeLang, t, type Lang } from "../services/i18n";
 import { renderEvent } from "../services/email/templates";
+import { normalizePhoneNumber, samePhoneNumber } from "@shared/phone";
+import {
+  clearPendingMobileOtp,
+  confirmMobileOtp,
+  getMobileVerificationStatus,
+  sendMobileOtp,
+  type MobileOtpChannel,
+} from "../services/mobile-otp.service";
 
 function resolveAuthEmailLang(req: Request, userLang?: string | null): Lang {
   const headerLang =
@@ -106,15 +122,6 @@ function buildAuthEmail(kind: "verify" | "reset" | "verified", lang: Lang, code?
       : undefined,
   });
   return { subject, text, html };
-}
-
-const MFA_TOKEN_SECRET = process.env.SESSION_SECRET ?? "mfa-fallback-dev-secret";
-function issueMfaToken(userId: string): string {
-  return require("jsonwebtoken").sign(
-    { mfa_challenge: true, userId },
-    MFA_TOKEN_SECRET,
-    { expiresIn: "15m" }
-  );
 }
 
 // ── Zod schema for registration — backend-enforced minimum ────────────────
@@ -160,6 +167,17 @@ export function registerAuthRoutes(app: Express): void {
       }
 
       const resolvedCountry: CountryCode = (countryCode as CountryCode) || "HU";
+
+      let normalizedRegisterPhone: string | undefined = undefined;
+      if (typeof phone === "string" && phone.trim().length > 0) {
+        const parsedPhone = normalizePhoneNumber(phone, resolvedCountry);
+        if (!parsedPhone) {
+          return res.status(400).json({
+            message: "Enter a valid phone number including country code (e.g. +36201234567 or +989123456789).",
+          });
+        }
+        normalizedRegisterPhone = parsedPhone;
+      }
 
       const existingUser = await storage.getUserByEmail(email);
       if (existingUser) {
@@ -217,7 +235,7 @@ export function registerAuthRoutes(app: Express): void {
         password: hashedPassword,
         firstName,
         lastName,
-        phone,
+        phone: normalizedRegisterPhone,
         role: safeRole,
         countryCode: resolvedCountry,
         isEmailVerified: false,
@@ -381,11 +399,25 @@ export function registerAuthRoutes(app: Express): void {
       await clearLoginAttempts(email, pool);
       await recordLoginAttempt(email, clientIp, true, pool);
 
-      // ── MFA challenge intercept ───────────────────────────────────────────
-      const mfaEnabled = await isMfaRequired(user.id);
-      if (mfaEnabled) {
-        const mfaToken = issueMfaToken(user.id);
-        return res.json({ mfa_required: true, mfa_token: mfaToken });
+      // ── MFA challenge / forced enrollment intercept ───────────────────────
+      const mfaDecision = await evaluateLoginMfa(user.id, user.role);
+      if (mfaDecision.action === "setup_required") {
+        const mfaToken = issueMfaSetupToken(user.id);
+        return res.json({
+          mfa_required: true,
+          mfa_setup_required: true,
+          mfa_token: mfaToken,
+          mfa_methods: mfaDecision.methods,
+        });
+      }
+      if (mfaDecision.action === "challenge") {
+        const mfaToken = issueMfaChallengeToken(user.id);
+        return res.json({
+          mfa_required: true,
+          mfa_setup_required: false,
+          mfa_token: mfaToken,
+          mfa_methods: mfaDecision.methods,
+        });
       }
       // ─────────────────────────────────────────────────────────────────────
 
@@ -771,6 +803,15 @@ export function registerAuthRoutes(app: Express): void {
         "countryCode",
       ] as const;
 
+      let currentUser: any = undefined;
+      const needsCurrentUser =
+        req.body.countryCode !== undefined ||
+        req.body.phone !== undefined ||
+        req.body.mobileNumber !== undefined;
+      if (needsCurrentUser) {
+        currentUser = await storage.getUser(req.user!.id);
+      }
+
       if (req.body.countryCode !== undefined) {
         if (isAdminRole(req.user!.role)) {
           return res.status(403).json({ message: "Admins cannot change their own country" });
@@ -778,7 +819,6 @@ export function registerAuthRoutes(app: Express): void {
         if (!isCountryCode(req.body.countryCode)) {
           return res.status(400).json({ message: "Invalid country" });
         }
-        const currentUser = await storage.getUser(req.user!.id);
         const currentCountry = (currentUser as any)?.countryCode as CountryCode | undefined;
         if (currentCountry && req.body.countryCode !== currentCountry) {
           const [appts, invs, prov] = await Promise.all([
@@ -802,6 +842,56 @@ export function registerAuthRoutes(app: Express): void {
           updateData[field] = req.body[field];
         }
       }
+
+      const effectiveCountry: CountryCode =
+        (req.body.countryCode as CountryCode) ||
+        (currentUser?.countryCode as CountryCode) ||
+        (req.user!.countryCode as CountryCode) ||
+        "HU";
+
+      if (updateData.phone !== undefined) {
+        const rawPhone = updateData.phone === null ? "" : String(updateData.phone).trim();
+        if (!rawPhone) {
+          updateData.phone = null;
+        } else {
+          const normalized = normalizePhoneNumber(rawPhone, effectiveCountry);
+          if (!normalized) {
+            return res.status(400).json({
+              message: "Enter a valid phone number including country code (e.g. +36201234567 or +989123456789).",
+              field: "phone",
+            });
+          }
+          updateData.phone = normalized;
+        }
+      }
+
+      let mobileChanged = false;
+      let mobileVerificationReset = false;
+      if (updateData.mobileNumber !== undefined) {
+        const rawMobile = updateData.mobileNumber === null ? "" : String(updateData.mobileNumber).trim();
+        if (!rawMobile) {
+          updateData.mobileNumber = null;
+        } else {
+          const normalized = normalizePhoneNumber(rawMobile, effectiveCountry);
+          if (!normalized) {
+            return res.status(400).json({
+              message: "Enter a valid mobile number including country code (e.g. +36201234567 or +989123456789).",
+              field: "mobileNumber",
+            });
+          }
+          updateData.mobileNumber = normalized;
+        }
+
+        const prevMobile = (currentUser as any)?.mobileNumber ?? null;
+        const nextMobile = updateData.mobileNumber ?? null;
+        if (!samePhoneNumber(prevMobile, nextMobile, effectiveCountry)) {
+          mobileChanged = true;
+          updateData.mobileVerified = false;
+          updateData.mobileVerifiedAt = null;
+          mobileVerificationReset = Boolean((currentUser as any)?.mobileVerified);
+        }
+      }
+
       if (typeof updateData.dateOfBirth === "string" && updateData.dateOfBirth) {
         updateData.dateOfBirth = new Date(updateData.dateOfBirth);
       } else if (updateData.dateOfBirth === "") {
@@ -834,18 +924,81 @@ export function registerAuthRoutes(app: Express): void {
         const user = await storage.getUser(req.user!.id);
         if (!user) return res.status(404).json({ message: "User not found" });
         const { password: _, ...userWithoutPassword } = user;
-        return res.json({ user: userWithoutPassword });
+        return res.json({ user: userWithoutPassword, mobileVerificationReset: false });
       }
 
       const user = await storage.updateUser(req.user!.id, updateData);
       if (!user) return res.status(404).json({ message: "User not found" });
 
+      if (mobileChanged) {
+        await clearPendingMobileOtp(req.user!.id).catch((err) => {
+          console.warn("[mobile-otp] failed to clear pending OTP:", err?.message || err);
+        });
+      }
+
       invalidateAuthCache(req.user!.id);
       const { password: _, ...userWithoutPassword } = user;
-      res.json({ user: userWithoutPassword });
+      res.json({ user: userWithoutPassword, mobileVerificationReset });
     } catch (error) {
       console.error("Profile update error:", error);
       res.status(500).json({ message: "Failed to update profile" });
+    }
+  });
+
+  // ── GET /api/auth/verify-mobile/status ──────────────────────────────────
+  app.get("/api/auth/verify-mobile/status", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const status = await getMobileVerificationStatus(req.user!.id);
+      res.json(status);
+    } catch (error) {
+      console.error("[GET /api/auth/verify-mobile/status] error:", error);
+      res.status(500).json({ message: "Failed to fetch mobile verification status" });
+    }
+  });
+
+  // ── POST /api/auth/verify-mobile/send ───────────────────────────────────
+  app.post("/api/auth/verify-mobile/send", authenticateToken, otpLimiter, async (req: AuthRequest, res: Response) => {
+    try {
+      const rawChannel = req.body?.channel;
+      if (rawChannel !== undefined && rawChannel !== "sms" && rawChannel !== "whatsapp") {
+        return res.status(400).json({ message: "Invalid channel. Use 'sms' or 'whatsapp'." });
+      }
+      const lang = resolveAuthEmailLang(req, (req.user as any)?.languagePreference);
+      const result = await sendMobileOtp({
+        userId: req.user!.id,
+        rawMobileNumber: req.body?.mobileNumber,
+        channel: rawChannel as MobileOtpChannel | undefined,
+        countryHint: req.user?.countryCode,
+        lang,
+      });
+      if (result.ok) {
+        invalidateAuthCache(req.user!.id);
+      }
+      return res.status(result.status).json({
+        ...result,
+        smsConfigured: result.channels.sms,
+        whatsappConfigured: result.channels.whatsapp,
+      });
+    } catch (error) {
+      console.error("[POST /api/auth/verify-mobile/send] error:", error);
+      res.status(500).json({ message: "Failed to send verification code" });
+    }
+  });
+
+  // ── POST /api/auth/verify-mobile/confirm ────────────────────────────────
+  app.post("/api/auth/verify-mobile/confirm", authenticateToken, otpLimiter, async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await confirmMobileOtp({
+        userId: req.user!.id,
+        code: req.body?.code,
+      });
+      if (result.ok) {
+        invalidateAuthCache(req.user!.id);
+      }
+      return res.status(result.status).json(result);
+    } catch (error) {
+      console.error("[POST /api/auth/verify-mobile/confirm] error:", error);
+      res.status(500).json({ message: "Failed to confirm verification code" });
     }
   });
 
@@ -964,6 +1117,8 @@ export function registerAuthRoutes(app: Express): void {
         ok: true;
         mfaRequired: true;
         mfaToken: string;
+        mfaMethods: MfaMethod[];
+        mfaSetupRequired: boolean;
         redirectTo: string;
       }
     | {
@@ -1038,13 +1193,24 @@ export function registerAuthRoutes(app: Express): void {
         if (updated) user = updated;
       }
 
-      const mfaEnabled = await isMfaRequired(user.id);
-      if (mfaEnabled) {
-        const mfaToken = issueMfaToken(user.id);
+      const mfaDecision = await evaluateLoginMfa(user.id, user.role);
+      if (mfaDecision.action === "setup_required") {
         return {
           ok: true,
           mfaRequired: true,
-          mfaToken,
+          mfaSetupRequired: true,
+          mfaToken: issueMfaSetupToken(user.id),
+          mfaMethods: mfaDecision.methods,
+          redirectTo: safeRedirect,
+        };
+      }
+      if (mfaDecision.action === "challenge") {
+        return {
+          ok: true,
+          mfaRequired: true,
+          mfaSetupRequired: false,
+          mfaToken: issueMfaChallengeToken(user.id),
+          mfaMethods: mfaDecision.methods,
           redirectTo: safeRedirect,
         };
       }
@@ -1275,6 +1441,8 @@ export function registerAuthRoutes(app: Express): void {
             type: "OAUTH_AUTH_SUCCESS",
             mfaRequired: true,
             mfaToken: result.mfaToken,
+            mfaMethods: result.mfaMethods,
+            mfaSetupRequired: result.mfaSetupRequired,
             redirectTo: result.redirectTo,
           }, result.redirectTo),
         );
@@ -1348,7 +1516,12 @@ export function registerAuthRoutes(app: Express): void {
       }
 
       if (result.mfaRequired) {
-        return res.json({ mfa_required: true, mfa_token: result.mfaToken });
+        return res.json({
+          mfa_required: true,
+          mfa_setup_required: result.mfaSetupRequired,
+          mfa_token: result.mfaToken,
+          mfa_methods: result.mfaMethods,
+        });
       }
 
       res.json({

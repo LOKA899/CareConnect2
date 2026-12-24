@@ -859,7 +859,7 @@ export interface IStorage {
   upsertNotificationPreferences(userId: string, data: Partial<InsertNotificationPreferences>): Promise<NotificationPreferences>;
   // Push subscriptions
   addPushSubscription(data: InsertPushSubscription): Promise<PushSubscription>;
-  removePushSubscription(endpoint: string): Promise<void>;
+  removePushSubscription(endpoint: string, userId?: string): Promise<void>;
   getPushSubscriptions(userId: string): Promise<PushSubscription[]>;
   // Provider office hours
   getProviderOfficeHours(providerUserId: string): Promise<ProviderOfficeHours | undefined>;
@@ -3935,7 +3935,13 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     const [created] = await db.insert(pushSubscriptions).values(data).returning();
     return created;
   }
-  async removePushSubscription(endpoint: string): Promise<void> {
+  async removePushSubscription(endpoint: string, userId?: string): Promise<void> {
+    if (userId) {
+      await db
+        .delete(pushSubscriptions)
+        .where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.userId, userId)));
+      return;
+    }
     await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint));
   }
   async getPushSubscriptions(userId: string): Promise<PushSubscription[]> {

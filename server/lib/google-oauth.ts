@@ -410,6 +410,8 @@ export type GooglePopupResultPayload =
       type: "OAUTH_AUTH_SUCCESS";
       mfaRequired?: boolean;
       mfaToken?: string;
+      mfaMethods?: Array<"totp" | "email">;
+      mfaSetupRequired?: boolean;
       redirectTo: string;
       isNewUser?: boolean;
     }
