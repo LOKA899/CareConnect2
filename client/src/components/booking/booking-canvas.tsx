@@ -595,6 +595,16 @@ export function BookingCanvas({
     setValues(v => ({ ...v, visitType: initialVisitType }));
   }, [initialVisitType]);
 
+  // Cash payment is not allowed for online consultations — auto-switch away.
+  useEffect(() => {
+    if (values.visitType === "online" && values.payMethod === "cash") {
+      const fallback: BookingCanvasValues["payMethod"] =
+        walletBalance > 0 && totalDue > 0 ? "wallet" : "card";
+      setValues(v => ({ ...v, payMethod: fallback }));
+      onPaymentMethodChange?.(fallback);
+    }
+  }, [values.visitType, values.payMethod, walletBalance, totalDue, onPaymentMethodChange]);
+
   // Fire onHoldExpired 2.5 s after the hold expires
   const expiredFiredRef = useRef(false);
   useEffect(() => {
@@ -1632,7 +1642,8 @@ export function BookingCanvas({
           if (isWallet && !(walletBalance > 0 && discountedTotal > 0)) return null;
 
           const payKey = isWallet ? "wallet" : isCash ? "cash" : isBankTransfer ? "bank_transfer" : "card";
-          const isSelected = values.payMethod === payKey;
+          const isCashDisabled = isCash && values.visitType === "online";
+          const isSelected = values.payMethod === payKey && !isCashDisabled;
 
           const Icon = isWallet ? Wallet : isCard ? CreditCard : isCash ? Tag : AlertCircle;
           const title = isWallet
@@ -1655,7 +1666,9 @@ export function BookingCanvas({
             : isCard
             ? t("patient_sweep.booking_secure_checkout", "Secure checkout")
             : isCash
-            ? t("patient_sweep.booking_cash_subtitle", "Pay at appointment — provider confirms receipt")
+            ? isCashDisabled
+              ? t("patient_sweep.booking_cash_online_disabled", "Not available for online consultations")
+              : t("patient_sweep.booking_cash_subtitle", "Pay at appointment — provider confirms receipt")
             : isBankTransfer
             ? t("patient_sweep.booking_bank_transfer_subtitle", "Direct bank transfer — confirmed after verification")
             : provider.description;
@@ -1663,13 +1676,19 @@ export function BookingCanvas({
           return (
             <button
               key={provider.key}
+              type="button"
+              disabled={isCashDisabled}
+              aria-disabled={isCashDisabled}
               onClick={() => {
+                if (isCashDisabled) return;
                 setValues(v => ({ ...v, payMethod: payKey }));
                 onPaymentMethodChange?.(payKey);
               }}
               className={cn(
                 "w-full rounded-xl border p-4 flex items-center gap-3 text-left transition-all",
-                isSelected
+                isCashDisabled
+                  ? "border-border bg-muted/40 text-muted-foreground opacity-60 cursor-not-allowed"
+                  : isSelected
                   ? "border-primary bg-primary/5 ring-1 ring-primary"
                   : "border-border hover:border-primary/50",
               )}
@@ -1874,7 +1893,14 @@ export function BookingCanvas({
             <Button
               size="sm"
               onClick={() => onConfirm(values)}
-               disabled={isSubmitting || holdExpired || quoteLoading || !breakdown || totalDue <= 0}
+               disabled={
+                 isSubmitting ||
+                 holdExpired ||
+                 quoteLoading ||
+                 !breakdown ||
+                 totalDue <= 0 ||
+                 (values.visitType === "online" && values.payMethod === "cash")
+               }
               data-testid="btn-booking-confirm"
             >
                {isSubmitting
