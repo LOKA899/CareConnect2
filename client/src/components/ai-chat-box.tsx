@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/auth";
+import { useCurrency } from "@/lib/currency";
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { apiRequest } from "@/lib/queryClient";
@@ -45,6 +46,7 @@ function stripRedirectPrefix(text: string): { clean: string; hasToken: boolean; 
 export function AIChatBox() {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
+  const { code: activeCurrency } = useCurrency();
   const { toast } = useToast();
   const [, navigate] = useLocation();
 
@@ -159,7 +161,7 @@ export function AIChatBox() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ content: trimmed, lang: currentLang }),
+        body: JSON.stringify({ content: trimmed, lang: currentLang, currency: activeCurrency }),
         signal: controller.signal,
       });
 
