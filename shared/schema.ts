@@ -1390,6 +1390,13 @@ export const videoSessions = pgTable("video_sessions", {
   expiresAt: timestamp("expires_at"),
   startedAt: timestamp("started_at"),
   endedAt: timestamp("ended_at"),
+  guestShareCode: text("guest_share_code").unique(),
+  guestPasscodeHash: text("guest_passcode_hash"),
+  guestShareLabel: text("guest_share_label"),
+  guestShareCreatedBy: varchar("guest_share_created_by"),
+  guestShareCreatedAt: timestamp("guest_share_created_at"),
+  guestShareExpiresAt: timestamp("guest_share_expires_at"),
+  guestShareRevokedAt: timestamp("guest_share_revoked_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 

@@ -16,15 +16,106 @@
  *   TURN_USERNAME   = ...
  *   TURN_CREDENTIAL = ...
  */
-import { randomBytes } from "crypto";
-import { db } from "../db";
+import { randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from "crypto";
+import { promisify } from "util";
+import { db, pool } from "../db";
 import { videoSessions, type VideoSession } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import {
   getVideoRoomSnapshot,
+  revokeGuestShareCode,
   signVideoRoomToken,
   type VideoRoomStateSnapshot,
 } from "../video/ws";
+
+const scryptAsync = promisify(scryptCb);
+
+let guestSchemaPromise: Promise<void> | null = null;
+
+/**
+ * Ensures guest share columns exist on video_sessions even if startup migration
+ * fingerprint caching skipped db.ts migrations. Safe & idempotent.
+ */
+export async function ensureVideoGuestSchema(): Promise<void> {
+  if (!guestSchemaPromise) {
+    guestSchemaPromise = (async () => {
+      await pool.query(`
+        ALTER TABLE video_sessions
+          ADD COLUMN IF NOT EXISTS guest_share_code TEXT UNIQUE,
+          ADD COLUMN IF NOT EXISTS guest_passcode_hash TEXT,
+          ADD COLUMN IF NOT EXISTS guest_share_label TEXT,
+          ADD COLUMN IF NOT EXISTS guest_share_created_by VARCHAR,
+          ADD COLUMN IF NOT EXISTS guest_share_created_at TIMESTAMP,
+          ADD COLUMN IF NOT EXISTS guest_share_expires_at TIMESTAMP,
+          ADD COLUMN IF NOT EXISTS guest_share_revoked_at TIMESTAMP
+      `);
+    })().catch((err) => {
+      guestSchemaPromise = null;
+      throw err;
+    });
+  }
+  return guestSchemaPromise;
+}
+
+const PASSCODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateReadablePasscode(): string {
+  const part = (len: number) =>
+    Array.from({ length: len }, () => PASSCODE_ALPHABET[randomInt(0, PASSCODE_ALPHABET.length)]).join("");
+  return `GL-${part(4)}-${part(4)}`;
+}
+
+async function hashGuestPasscode(passcode: string): Promise<string> {
+  const salt = randomBytes(16).toString("hex");
+  const derived = (await scryptAsync(passcode, salt, 64)) as Buffer;
+  return `scrypt:${salt}:${derived.toString("hex")}`;
+}
+
+async function verifyGuestPasscode(passcode: string, stored: string | null | undefined): Promise<boolean> {
+  if (!stored || typeof stored !== "string") return false;
+  const parts = stored.split(":");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, hex] = parts;
+  if (!salt || !hex) return false;
+  try {
+    const expected = Buffer.from(hex, "hex");
+    const derived = (await scryptAsync(passcode, salt, expected.length)) as Buffer;
+    return expected.length === derived.length && timingSafeEqual(expected, derived);
+  } catch {
+    return false;
+  }
+}
+
+const MAX_GUEST_FAILURES = 10;
+const GUEST_LOCKOUT_MS = 10 * 60 * 1000;
+const guestFailureTracker = new Map<string, { count: number; lockedUntil: number }>();
+
+function checkGuestLockout(code: string): number {
+  const entry = guestFailureTracker.get(code);
+  if (!entry) return 0;
+  if (entry.lockedUntil > Date.now()) {
+    return Math.ceil((entry.lockedUntil - Date.now()) / 1000);
+  }
+  if (entry.lockedUntil && entry.lockedUntil <= Date.now()) {
+    guestFailureTracker.delete(code);
+  }
+  return 0;
+}
+
+function recordGuestFailure(code: string): void {
+  const now = Date.now();
+  const entry = guestFailureTracker.get(code) ?? { count: 0, lockedUntil: 0 };
+  entry.count += 1;
+  if (entry.count >= MAX_GUEST_FAILURES) {
+    entry.lockedUntil = now + GUEST_LOCKOUT_MS;
+    entry.count = 0;
+  }
+  guestFailureTracker.set(code, entry);
+}
+
+function clearGuestFailures(code: string): void {
+  guestFailureTracker.delete(code);
+}
 
 const DAILY_KEY = process.env.DAILY_API_KEY;
 const DAILY_DOMAIN = process.env.DAILY_DOMAIN;
@@ -127,6 +218,7 @@ async function createDailyMeetingToken(
 }
 
 export async function getOrCreateVideoSession(appointmentId: string): Promise<VideoSession> {
+  await ensureVideoGuestSchema();
   const activeProvider = resolveVideoProvider();
   const [existing] = await db
     .select()
@@ -240,6 +332,8 @@ export interface VideoJoinPayload {
   startedAt: string | null;
   endedAt: string | null;
   isHost: boolean;
+  isGuest?: boolean;
+  shareCode?: string;
   displayName?: string;
   peerName?: string;
   wsToken?: string;
@@ -251,6 +345,8 @@ export async function getVideoJoinPayload(opts: {
   appointmentId: string;
   userId: string;
   isHost: boolean;
+  isGuest?: boolean;
+  shareCode?: string;
   displayName?: string;
   peerName?: string;
 }): Promise<VideoJoinPayload> {
@@ -278,6 +374,8 @@ export async function getVideoJoinPayload(opts: {
         userId: opts.userId,
         isHost: opts.isHost,
         displayName: opts.displayName,
+        isGuest: opts.isGuest,
+        shareCode: opts.shareCode,
       })
     : undefined;
 
@@ -293,6 +391,8 @@ export async function getVideoJoinPayload(opts: {
     startedAt: state.startedAt,
     endedAt: state.endedAt,
     isHost: opts.isHost,
+    ...(opts.isGuest ? { isGuest: true } : {}),
+    ...(opts.shareCode ? { shareCode: opts.shareCode } : {}),
     displayName: opts.displayName,
     peerName: opts.peerName,
     wsToken,
@@ -322,3 +422,196 @@ export async function persistVideoSessionEnded(appointmentId: string): Promise<D
     .catch(() => null);
   return now;
 }
+
+export interface GuestShareMeta {
+  active: boolean;
+  shareCode: string | null;
+  sharePath: string | null;
+  label: string | null;
+  createdAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+function toGuestShareMeta(session: VideoSession | undefined): GuestShareMeta {
+  if (!session || !session.guestShareCode || !session.guestPasscodeHash) {
+    return {
+      active: false,
+      shareCode: null,
+      sharePath: null,
+      label: null,
+      createdAt: null,
+      expiresAt: null,
+      revokedAt: null,
+    };
+  }
+  const now = Date.now();
+  const expired = Boolean(session.guestShareExpiresAt && new Date(session.guestShareExpiresAt).getTime() <= now);
+  const revoked = Boolean(session.guestShareRevokedAt);
+  const active = !expired && !revoked;
+  return {
+    active,
+    shareCode: active ? session.guestShareCode : null,
+    sharePath: active ? `/join-video/${session.guestShareCode}` : null,
+    label: session.guestShareLabel ?? null,
+    createdAt: session.guestShareCreatedAt ? new Date(session.guestShareCreatedAt).toISOString() : null,
+    expiresAt: session.guestShareExpiresAt ? new Date(session.guestShareExpiresAt).toISOString() : null,
+    revokedAt: session.guestShareRevokedAt ? new Date(session.guestShareRevokedAt).toISOString() : null,
+  };
+}
+
+export async function getGuestShareMeta(appointmentId: string): Promise<GuestShareMeta> {
+  await ensureVideoGuestSchema();
+  const [session] = await db
+    .select()
+    .from(videoSessions)
+    .where(eq(videoSessions.appointmentId, appointmentId));
+  return toGuestShareMeta(session);
+}
+
+export async function createOrRotateGuestShare(opts: {
+  appointmentId: string;
+  createdByUserId: string;
+  customPassword?: string;
+  label?: string;
+  appointmentScheduledAt?: Date | string | null;
+}): Promise<{ meta: GuestShareMeta; passcode: string }> {
+  const session = await getOrCreateVideoSession(opts.appointmentId);
+
+  // Immediately revoke any previously active guest share code so old links stop working.
+  if (session.guestShareCode) {
+    revokeGuestShareCode(opts.appointmentId, session.guestShareCode);
+    clearGuestFailures(session.guestShareCode);
+  }
+
+  const rawCustom = String(opts.customPassword || "").trim();
+  const passcode = rawCustom ? rawCustom : generateReadablePasscode();
+  if (passcode.length < 6 || passcode.length > 64) {
+    throw new Error("Password must be between 6 and 64 characters.");
+  }
+
+  const shareCode = randomBytes(16).toString("base64url");
+  const passcodeHash = await hashGuestPasscode(passcode);
+  const label = String(opts.label || "").trim().slice(0, 60) || null;
+  const now = new Date();
+  const scheduledMs = opts.appointmentScheduledAt ? new Date(opts.appointmentScheduledAt).getTime() : NaN;
+  // Expire 24h after the appointment (or 48h from now if further ahead / missing), capped nicely.
+  const baseExpiryMs = Number.isFinite(scheduledMs)
+    ? Math.max(now.getTime() + 24 * 60 * 60 * 1000, scheduledMs + 24 * 60 * 60 * 1000)
+    : now.getTime() + 48 * 60 * 60 * 1000;
+  const expiresAt = new Date(baseExpiryMs);
+
+  const [updated] = await db
+    .update(videoSessions)
+    .set({
+      guestShareCode: shareCode,
+      guestPasscodeHash: passcodeHash,
+      guestShareLabel: label,
+      guestShareCreatedBy: opts.createdByUserId,
+      guestShareCreatedAt: now,
+      guestShareExpiresAt: expiresAt,
+      guestShareRevokedAt: null as any,
+    })
+    .where(eq(videoSessions.id, session.id))
+    .returning();
+
+  return {
+    meta: toGuestShareMeta(updated),
+    passcode,
+  };
+}
+
+export async function revokeGuestShare(appointmentId: string): Promise<GuestShareMeta> {
+  await ensureVideoGuestSchema();
+  const [session] = await db
+    .select()
+    .from(videoSessions)
+    .where(eq(videoSessions.appointmentId, appointmentId));
+  if (!session) {
+    return toGuestShareMeta(undefined);
+  }
+  if (session.guestShareCode) {
+    revokeGuestShareCode(appointmentId, session.guestShareCode);
+    clearGuestFailures(session.guestShareCode);
+  }
+  const [updated] = await db
+    .update(videoSessions)
+    .set({
+      guestShareRevokedAt: new Date(),
+    })
+    .where(eq(videoSessions.id, session.id))
+    .returning();
+  return toGuestShareMeta(updated);
+}
+
+export async function findVideoSessionByGuestCode(code: string): Promise<VideoSession | null> {
+  await ensureVideoGuestSchema();
+  const cleaned = String(code || "").trim();
+  if (!cleaned || cleaned.length < 16 || cleaned.length > 64) return null;
+  const [session] = await db
+    .select()
+    .from(videoSessions)
+    .where(eq(videoSessions.guestShareCode, cleaned));
+  return session ?? null;
+}
+
+export function isGuestShareSessionActive(session: VideoSession | null): {
+  active: boolean;
+  reason?: "not_found" | "revoked" | "expired";
+} {
+  if (!session || !session.guestShareCode || !session.guestPasscodeHash) {
+    return { active: false, reason: "not_found" };
+  }
+  if (session.guestShareRevokedAt) {
+    return { active: false, reason: "revoked" };
+  }
+  if (session.guestShareExpiresAt && new Date(session.guestShareExpiresAt).getTime() <= Date.now()) {
+    return { active: false, reason: "expired" };
+  }
+  return { active: true };
+}
+
+export async function verifyGuestPasscodeAndBuildPayload(opts: {
+  session: VideoSession;
+  password: string;
+  displayName: string;
+  providerName?: string;
+}): Promise<{ ok: true; payload: VideoJoinPayload } | { ok: false; status: number; message: string }> {
+  const code = opts.session.guestShareCode!;
+  const lockedSec = checkGuestLockout(code);
+  if (lockedSec > 0) {
+    const mins = Math.ceil(lockedSec / 60);
+    return {
+      ok: false,
+      status: 429,
+      message: `Too many incorrect attempts. Please wait ${mins} minute${mins === 1 ? "" : "s"} and try again.`,
+    };
+  }
+
+  const candidate = String(opts.password || "").trim();
+  if (!candidate) {
+    return { ok: false, status: 400, message: "Password is required." };
+  }
+
+  const match = await verifyGuestPasscode(candidate, opts.session.guestPasscodeHash);
+  if (!match) {
+    recordGuestFailure(code);
+    return { ok: false, status: 401, message: "Incorrect password. Please double-check and try again." };
+  }
+
+  clearGuestFailures(code);
+  const safeName = String(opts.displayName || "").trim().slice(0, 60) || "Guest";
+
+  const payload = await getVideoJoinPayload({
+    appointmentId: opts.session.appointmentId,
+    userId: `guest:${code.slice(0, 12)}`,
+    isHost: false,
+    isGuest: true,
+    shareCode: code,
+    displayName: safeName,
+    peerName: opts.providerName,
+  });
+
+  return { ok: true, payload };
+}
+

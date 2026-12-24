@@ -8,22 +8,15 @@ import {
   Video, VideoOff, Mic, MicOff, PhoneOff,
   Maximize2, Minimize2, Shield, Loader2, ExternalLink, Copy, Check,
   AlertCircle, Monitor, MonitorOff, Bell, Clock, Users, RefreshCw,
-  SwitchCamera, Volume2, WifiOff,
+  SwitchCamera, Volume2, WifiOff, Share2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatTime } from "@/lib/datetime";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { ShareVideoLinkDialog } from "./ShareVideoLinkDialog";
 
-interface TelehealthRoomProps {
-  appointmentId: string;
-  providerName?: string;
-  patientName?: string;
-  scheduledAt?: string;
-  onLeave?: () => void;
-}
-
-interface VideoRoomState {
+export interface VideoRoomState {
   appointmentId: string;
   status: "idle" | "waiting" | "live" | "ended";
   hostStarted: boolean;
@@ -31,12 +24,13 @@ interface VideoRoomState {
   patientPresent: boolean;
   patientWaiting: boolean;
   patientWaitingAt: string | null;
+  activeGuestName?: string | null;
   startedAt: string | null;
   endedAt: string | null;
   updatedAt: number;
 }
 
-interface VideoSessionPayload {
+export interface VideoSessionPayload {
   provider: string;
   roomName: string | null;
   roomUrl: string;
@@ -44,9 +38,23 @@ interface VideoSessionPayload {
   displayName?: string;
   peerName?: string;
   isHost?: boolean;
+  isGuest?: boolean;
+  shareCode?: string;
   wsToken?: string;
   iceServers?: RTCIceServer[];
   state?: VideoRoomState;
+}
+
+interface TelehealthRoomProps {
+  appointmentId: string;
+  providerName?: string;
+  patientName?: string;
+  scheduledAt?: string;
+  guestContext?: {
+    shareCode: string;
+    session: VideoSessionPayload;
+  };
+  onLeave?: () => void;
 }
 
 function isSafeHttpsUrl(raw: string | null | undefined): boolean {
@@ -100,6 +108,7 @@ export function TelehealthRoom({
   providerName,
   patientName,
   scheduledAt,
+  guestContext,
   onLeave,
 }: TelehealthRoomProps) {
   const { t, i18n } = useTranslation();
@@ -130,6 +139,7 @@ export function TelehealthRoom({
   const [needsTapToPlay, setNeedsTapToPlay] = useState(false);
   const [slowConnectHint, setSlowConnectHint] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [waitingNotified, setWaitingNotified] = useState(false);
 
@@ -812,6 +822,21 @@ export function TelehealthRoom({
         return;
       }
 
+      if (msg.type === "share-revoked") {
+        closePeerConnection();
+        closeWebSocket();
+        stopLocalMedia();
+        setMobileExpanded(false);
+        setPhase("ended");
+        setError(t("telehealth.share_revoked_live", "This guest invite link has been revoked by the host."));
+        toast({
+          title: t("telehealth.share_revoked", "Guest link revoked"),
+          description: t("telehealth.share_revoked_live", "This guest invite link has been revoked by the host."),
+          variant: "destructive",
+        });
+        return;
+      }
+
       if (msg.type === "call-ended") {
         if (msg.state) setRoomState(msg.state);
         closePeerConnection();
@@ -835,8 +860,14 @@ export function TelehealthRoom({
       }
       setWsConnected(false);
 
-      // Do not reconnect if we intentionally closed or a newer tab replaced this socket.
-      if (intentionalCloseRef.current || !mountedRef.current || ev.code === 4000 || phaseRef.current === "ended") {
+      // Do not reconnect if we intentionally closed, were revoked, or a newer tab replaced this socket.
+      if (
+        intentionalCloseRef.current ||
+        !mountedRef.current ||
+        ev.code === 4000 ||
+        ev.code === 4003 ||
+        phaseRef.current === "ended"
+      ) {
         return;
       }
 
@@ -891,6 +922,19 @@ export function TelehealthRoom({
   const loadRoom = useCallback(async () => {
     setInitializing(true);
     setError(null);
+    if (guestContext?.session) {
+      const data = guestContext.session;
+      setSession(data);
+      if (data.state) {
+        setRoomState(data.state);
+        if (data.state.patientWaiting) setWaitingNotified(true);
+      }
+      if (data.provider === "webrtc") {
+        connectSignaling(data);
+      }
+      setInitializing(false);
+      return;
+    }
     try {
       const res = await apiRequest("GET", `/api/video/room/${encodeURIComponent(appointmentId)}`);
       const data = (await res.json()) as VideoSessionPayload;
@@ -909,7 +953,7 @@ export function TelehealthRoom({
     } finally {
       if (mountedRef.current) setInitializing(false);
     }
-  }, [appointmentId, connectSignaling, t]);
+  }, [appointmentId, connectSignaling, guestContext, t]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -927,9 +971,13 @@ export function TelehealthRoom({
     if (!session || session.provider !== "webrtc" || phase === "live" || phase === "ended") return;
     const id = window.setInterval(async () => {
       try {
-        const res = await fetch(`/api/video/status/${encodeURIComponent(appointmentId)}`, {
-          credentials: "include",
-        });
+        const res = guestContext?.shareCode && session.wsToken
+          ? await fetch(`/api/video/guest/${encodeURIComponent(guestContext.shareCode)}/status`, {
+              headers: { Authorization: `Bearer ${session.wsToken}` },
+            })
+          : await fetch(`/api/video/status/${encodeURIComponent(appointmentId)}`, {
+              credentials: "include",
+            });
         if (!res.ok) return;
         const j = await res.json();
         const next = j?.state as VideoRoomState | undefined;
@@ -944,7 +992,7 @@ export function TelehealthRoom({
       }
     }, 4000);
     return () => window.clearInterval(id);
-  }, [appointmentId, enterLiveCall, phase, session]);
+  }, [appointmentId, enterLiveCall, guestContext, phase, session]);
 
   // Actions
   const handleEnablePreview = async () => {
@@ -1011,7 +1059,20 @@ export function TelehealthRoom({
     try {
       await acquireLocalMedia(camOn, micOn);
       connectSignaling(session);
-      const res = await apiRequest("POST", `/api/video/waiting/${encodeURIComponent(appointmentId)}`, {});
+      const res = guestContext?.shareCode && session.wsToken
+        ? await fetch(`/api/video/guest/${encodeURIComponent(guestContext.shareCode)}/waiting`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.wsToken}`,
+            },
+            body: JSON.stringify({}),
+          })
+        : await apiRequest("POST", `/api/video/waiting/${encodeURIComponent(appointmentId)}`, {});
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.message || t("telehealth.waiting_failed", "Could not enter the waiting room."));
+      }
       const data = await res.json();
       if (data?.state) setRoomState(data.state);
       setWaitingNotified(true);
@@ -1150,8 +1211,9 @@ export function TelehealthRoom({
     }
   };
 
+  const isGuestMode = Boolean(guestContext || session?.isGuest);
   const rawOtherName = session?.isHost
-    ? (session.peerName || patientName)
+    ? (roomState?.activeGuestName ? `${roomState.activeGuestName} (${t("telehealth.guest_tag", "Guest")})` : (session.peerName || patientName))
     : (session?.peerName || providerName);
   const otherPerson = rawOtherName ? localizePersonName(rawOtherName, activeLng) : t("telehealth.participant", "Participant");
 
@@ -1273,16 +1335,32 @@ export function TelehealthRoom({
             >
               <RefreshCw className={cn("h-4 w-4", connState === "reconnecting" && "animate-spin")} />
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 text-slate-200 hover:text-white hover:bg-slate-800 hidden sm:inline-flex"
-              onClick={copyMeetingLink}
-              aria-label={t("telehealth.copy_link", "Copy link")}
-            >
-              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-            </Button>
+            {!isGuestMode && (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-9 w-9 text-slate-200 hover:text-white hover:bg-slate-800"
+                  onClick={() => setShareDialogOpen(true)}
+                  title={t("telehealth.share_with_password", "Share with password")}
+                  aria-label={t("telehealth.share_with_password", "Share with password")}
+                  data-testid="button-share-video-live"
+                >
+                  <Share2 className="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-9 w-9 text-slate-200 hover:text-white hover:bg-slate-800 hidden sm:inline-flex"
+                  onClick={copyMeetingLink}
+                  aria-label={t("telehealth.copy_link", "Copy link")}
+                >
+                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                </Button>
+              </>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -1494,6 +1572,14 @@ export function TelehealthRoom({
             </Button>
           )}
         </div>
+        {!isGuestMode && (
+          <ShareVideoLinkDialog
+            open={shareDialogOpen}
+            onOpenChange={setShareDialogOpen}
+            appointmentId={appointmentId}
+            providerName={providerName || session.peerName}
+          />
+        )}
       </div>
     );
   }
@@ -1726,20 +1812,44 @@ export function TelehealthRoom({
               </Button>
             )}
 
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              onClick={copyMeetingLink}
-              className="gap-1.5 h-11 sm:w-auto w-full"
-              data-testid="button-copy-video-link"
-            >
-              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-              <span>{t("telehealth.copy_link", "Copy link")}</span>
-            </Button>
+            {!isGuestMode && (
+              <div className="flex gap-2 sm:w-auto w-full">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={() => setShareDialogOpen(true)}
+                  className="gap-1.5 h-11 flex-1 sm:flex-initial"
+                  data-testid="button-share-video-link"
+                >
+                  <Share2 className="h-4 w-4" />
+                  <span>{t("telehealth.share_guest_link", "Share link")}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={copyMeetingLink}
+                  className="gap-1.5 h-11 shrink-0"
+                  data-testid="button-copy-video-link"
+                  aria-label={t("telehealth.copy_link", "Copy link")}
+                >
+                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <span className="hidden sm:inline">{t("telehealth.copy_link", "Copy link")}</span>
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </CardContent>
+      {!isGuestMode && (
+        <ShareVideoLinkDialog
+          open={shareDialogOpen}
+          onOpenChange={setShareDialogOpen}
+          appointmentId={appointmentId}
+          providerName={providerName || session?.peerName}
+        />
+      )}
     </Card>
   );
 }
