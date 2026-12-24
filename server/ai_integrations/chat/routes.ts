@@ -10,6 +10,9 @@ import {
 } from "./assistant-data";
 import { authenticateToken, type AuthRequest } from "../../middleware/auth";
 import { isOpenAIConnectionError, resolveOpenAIConfig } from "../../lib/openai-config";
+import { storage } from "../../storage";
+import { countryToCurrency } from "./assistant-data";
+import { CURRENCY_CONFIGS } from "@shared/currency";
 
 const openAIConfig = resolveOpenAIConfig();
 let openai: OpenAI | null = null;
@@ -209,10 +212,20 @@ export function registerChatRoutes(app: Express): void {
 
       await chatStorage.createMessage(conversationId, "user", content);
 
+      const rawReqCurrency = typeof req.body?.currency === "string" ? req.body.currency.trim().toUpperCase() : "";
+      const safeReqCurrency = rawReqCurrency && rawReqCurrency in CURRENCY_CONFIGS ? rawReqCurrency : undefined;
+      const profile = await storage.getUser(userId).catch(() => undefined);
+      const userCountry = req.user!.countryCode || profile?.countryCode || undefined;
+      const preferredCurrency =
+        safeReqCurrency ||
+        (profile?.preferredCurrency ? profile.preferredCurrency.toUpperCase() : undefined) ||
+        countryToCurrency(userCountry);
+
       const userCtx: AssistantUserContext = {
         id: userId,
         role: String(req.user!.role || "patient"),
-        countryCode: req.user!.countryCode,
+        countryCode: userCountry,
+        preferredCurrency,
       };
 
       // 1. Live, read-only, strictly scoped DB lookups (appointments, wallet, providers, prices)
@@ -261,7 +274,8 @@ export function registerChatRoutes(app: Express): void {
         "3. NEVER invent or guess specific account data, appointments, prices, or refunds.",
         "4. If the user asks for a human/agent, asks about a SPECIFIC account issue, or you are not confident, respond with EXACTLY one line:",
         "   [REDIRECT_SUPPORT] <one short friendly sentence telling them you'll connect them with GoldenLife Support>",
-        "5. Keep replies to 1–4 short sentences in the user's language (English, Hungarian, or Persian).",
+        `5. The user's preferred currency is ${preferredCurrency}. Never assume USD ($) when referring to amounts.`,
+        "6. Keep replies to 1–4 short sentences in the user's language (English, Hungarian, or Persian).",
       ].join("\n");
 
       const chatMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
