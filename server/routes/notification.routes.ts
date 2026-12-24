@@ -220,7 +220,14 @@ export function registerNotificationRoutes(app: Express): void {
   app.post("/api/push/subscribe", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       const { endpoint, keys, userAgent } = req.body || {};
-      if (!endpoint || !keys?.p256dh || !keys?.auth) {
+      if (
+        typeof endpoint !== "string" ||
+        !endpoint.startsWith("https://") ||
+        typeof keys?.p256dh !== "string" ||
+        !keys.p256dh ||
+        typeof keys?.auth !== "string" ||
+        !keys.auth
+      ) {
         return res.status(400).json({ message: "Invalid subscription" });
       }
       const sub = await storage.addPushSubscription({
@@ -228,7 +235,7 @@ export function registerNotificationRoutes(app: Express): void {
         endpoint,
         p256dh: keys.p256dh,
         authKey: keys.auth,
-        userAgent: userAgent || req.headers["user-agent"] || null,
+        userAgent: typeof userAgent === "string" ? userAgent : req.headers["user-agent"] || null,
       } as any);
       res.json(sub);
     } catch {
@@ -239,8 +246,11 @@ export function registerNotificationRoutes(app: Express): void {
   // ── POST /api/push/unsubscribe ──────────────────────────────────────────
   app.post("/api/push/unsubscribe", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      if (!req.body?.endpoint) return res.status(400).json({ message: "endpoint required" });
-      await storage.removePushSubscription(req.body.endpoint);
+      const endpoint = req.body?.endpoint;
+      if (typeof endpoint !== "string" || !endpoint) {
+        return res.status(400).json({ message: "endpoint required" });
+      }
+      await storage.removePushSubscription(endpoint, req.user!.id);
       res.json({ ok: true });
     } catch {
       res.status(500).json({ message: "Failed to unsubscribe" });

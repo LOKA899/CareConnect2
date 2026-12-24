@@ -45,6 +45,7 @@ import {
   AlertCircle,
   Banknote,
   Landmark,
+  Loader2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
@@ -179,6 +180,7 @@ export default function BookingConfirmation() {
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { format: fmtMoney, formatConverted } = useCurrency();
   const [copied, setCopied] = useState(false);
+  const [downloadingInvoice, setDownloadingInvoice] = useState(false);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -346,15 +348,25 @@ export default function BookingConfirmation() {
     return null;
   }, [appt, activeLng]);
 
-  const lat: number | null = appt?.patientLatitude ?? null;
-  const lng: number | null = appt?.patientLongitude ?? null;
-  const hasMap = appt?.visitType === "home" && typeof lat === "number" && typeof lng === "number";
+  const rawLat = appt?.patientLatitude;
+  const rawLng = appt?.patientLongitude;
+  const lat: number | null = rawLat != null && Number.isFinite(Number(rawLat)) ? Number(rawLat) : null;
+  const lng: number | null = rawLng != null && Number.isFinite(Number(rawLng)) ? Number(rawLng) : null;
+  const hasMap =
+    appt?.visitType === "home" &&
+    lat !== null &&
+    lng !== null &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180 &&
+    !(lat === 0 && lng === 0);
 
   const meetingLink: string | null = useMemo(() => {
     if (appt?.visitType !== "online") return null;
     if (!appointmentId) return null;
-    if (typeof window === "undefined") return `/api/video/room/${appointmentId}`;
-    return `${window.location.origin}/api/video/room/${appointmentId}`;
+    if (typeof window === "undefined") return `/appointments/${appointmentId}`;
+    return `${window.location.origin}/appointments/${appointmentId}`;
   }, [appt, appointmentId]);
 
   /* ── Pricing breakdown ─────────────────────────────────────────── */
@@ -754,9 +766,7 @@ export default function BookingConfirmation() {
                   testId="row-meeting-link"
                   value={
                     <a
-                      href={meetingLink || "#"}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={appointmentId ? `/appointments/${appointmentId}` : "#"}
                       className="text-primary hover:underline break-all"
                       data-testid="link-meeting"
                     >
@@ -909,15 +919,53 @@ export default function BookingConfirmation() {
                 <X className="h-4 w-4 mr-2" /> {t("common.cancel", "Cancel")}
               </Button>
             )}
-            <Button asChild variant="outline" data-testid="button-download-invoice">
-              <a
-                href={`/api/invoices/by-appointment/${appt.id}/download?lang=${encodeURIComponent(activeLng)}`}
-                target="_blank"
-                rel="noopener noreferrer"
+            {!["cancelled", "rejected", "expired"].includes(String(appt.status)) && (
+              <Button
+                variant="outline"
+                disabled={downloadingInvoice}
+                data-testid="button-download-invoice"
+                onClick={async () => {
+                  setDownloadingInvoice(true);
+                  try {
+                    const url = `/api/invoices/by-appointment/${encodeURIComponent(appt.id)}/download?lang=${encodeURIComponent(activeLng)}`;
+                    const res = await fetch(url, { credentials: "include" });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      throw new Error(err?.message || "Failed to download PDF");
+                    }
+                    const blob = await res.blob();
+                    const cd = res.headers.get("content-disposition") || "";
+                    const match = cd.match(/filename=([^;\s]+)/i);
+                    const filename = match ? match[1].replace(/["']/g, "") : `booking-${appt.id.slice(0, 8)}.pdf`;
+                    const blobUrl = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = blobUrl;
+                    link.download = filename;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    URL.revokeObjectURL(blobUrl);
+                  } catch (e: any) {
+                    toast({
+                      title: t("booking_confirmation.download_failed", "Download failed"),
+                      description: e?.message || t("common.try_again", "Please try again."),
+                      variant: "destructive",
+                    });
+                  } finally {
+                    setDownloadingInvoice(false);
+                  }
+                }}
               >
-                <Download className="h-4 w-4 mr-2" /> {t("booking_confirmation.download_invoice", "Download invoice")}
-              </a>
-            </Button>
+                {downloadingInvoice ? (
+                  <Loader2 className="h-4 w-4 me-2 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4 me-2" />
+                )}
+                {appt.invoiceGenerated || appt.status === "completed"
+                  ? t("booking_confirmation.download_invoice", "Download invoice")
+                  : t("booking_confirmation.download_receipt", "Download receipt")}
+              </Button>
+            )}
           </CardContent>
         </Card>
       </main>

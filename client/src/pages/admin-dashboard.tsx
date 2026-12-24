@@ -27,7 +27,7 @@ import { ServiceCatalogHierarchy } from "@/components/service-catalog-hierarchy"
 import { useLocation } from "wouter";
 import type { ProviderWithUser } from "@shared/schema";
 import {
-  Shield, Users, Building, Calendar, FileText, Settings, MessageSquare,
+  Shield, ShieldCheck, Users, Building, Calendar, FileText, Settings, MessageSquare,
   Activity, BarChart3, Tag, DollarSign, ListTree, UserCheck,
   Wallet as WalletIcon, Banknote, Gift, TrendingUp, Lock,
   Globe, Percent, Clock, ChevronRight, Wallet, Zap, BookOpen, MapPin, Layers,
@@ -93,6 +93,7 @@ const AdminCategoryRequests = lazy(() =>
 const ProviderFinancialReports = lazy(() => import("@/components/admin/provider-financial-reports"));
 const MonitoringPanel = lazy(() => import("@/components/admin/monitoring-panel"));
 const RbacPermissionsMatrix = lazy(() => import("@/components/admin/rbac-permissions-matrix"));
+const AdminMfaPanel = lazy(() => import("@/components/admin/AdminMfaPanel"));
 const ReviewModerationPanel = lazy(() => import("@/components/admin/dashboard/review-moderation"));
 const PlatformRevenueReport = lazy(() => import("@/components/admin/dashboard/platform-revenue-report"));
 const CustomReportsBuilder = lazy(() =>
@@ -232,6 +233,7 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
         { value: "legal-compliance", label: t("admin.legal_compliance", "Legal & Compliance"), icon: BookOpen },
         { value: "circuit-breaker", label: t("admin.circuit_breaker", "Circuit Breaker"), icon: Zap },
         { value: "admin-access", label: t("admin.admin_access", "Admin Access"), icon: Shield },
+        { value: "security-mfa", label: t("admin_mfa.nav_label", "Security & MFA"), icon: ShieldCheck },
         { value: "rbac-matrix", label: t("admin.tab_permissions", "Permissions"), icon: Lock },
         { value: "integrations", label: t("admin.external_services", "External Services"), icon: Globe },
         { value: "audit-enhanced", label: t("admin.audit_logs", "Audit Logs"), icon: Activity },
@@ -794,6 +796,14 @@ export default function AdminDashboard() {
               <PanelErrorBoundary>
                 <Suspense fallback={<PanelSkeleton />}>
                   <RbacPermissionsMatrix />
+                </Suspense>
+              </PanelErrorBoundary>
+            )}
+
+            {activeTab === "security-mfa" && (
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelSkeleton />}>
+                  <AdminMfaPanel />
                 </Suspense>
               </PanelErrorBoundary>
             )}

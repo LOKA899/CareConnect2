@@ -18,7 +18,7 @@ import { showErrorModal } from "@/components/error-modal";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { changeAppLanguage } from "@/lib/i18n";
-import { subscribeToPush, unsubscribeFromPush, getPushCapability } from "@/lib/push";
+import { subscribeToPush, unsubscribeFromPush, getPushCapability, getCurrentPushSubscription } from "@/lib/push";
 import { Bell, Lock, Shield, Eye, EyeOff, Smartphone, MessageSquare, Mail, Monitor, Globe, Banknote, Clock, User as UserIcon } from "lucide-react";
 import { QK } from "@/lib/query-keys";
 
@@ -82,12 +82,7 @@ export default function Settings() {
 
   useEffect(() => {
     getPushCapability().then((c) => setPushCap({ supported: c.supported, configured: c.configured }));
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.getRegistration().then(async (reg) => {
-        const sub = await reg?.pushManager.getSubscription();
-        setPushSubscribed(!!sub);
-      });
-    }
+    getCurrentPushSubscription().then((sub) => setPushSubscribed(!!sub));
   }, []);
 
   const updatePrefs = useMutation({

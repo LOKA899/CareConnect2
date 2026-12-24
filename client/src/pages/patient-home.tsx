@@ -308,12 +308,19 @@ function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWit
               </a>
             </Button>
           )}
-          {(next.visitType === "home" || next.visitType === "clinic") && (
+          {next.visitType === "clinic" && (
             <Button asChild size="sm" variant="outline" className="rounded-xl gap-1.5 border-border/60" data-testid="btn-directions">
               <a
-                href={`https://maps.google.com/?q=${encodeURIComponent(
-                  next.provider?.clinicFormattedAddress || next.provider?.clinicName || providerName
-                )}`}
+                href={(() => {
+                  const pLat = Number((next.provider as any)?.clinicLatitude ?? (next.provider as any)?.latitude);
+                  const pLng = Number((next.provider as any)?.clinicLongitude ?? (next.provider as any)?.longitude);
+                  if (Number.isFinite(pLat) && Number.isFinite(pLng) && !(pLat === 0 && pLng === 0)) {
+                    return `https://www.google.com/maps/dir/?api=1&destination=${pLat},${pLng}`;
+                  }
+                  return `https://maps.google.com/?q=${encodeURIComponent(
+                    next.provider?.clinicFormattedAddress || next.provider?.clinicName || providerName,
+                  )}`;
+                })()}
                 target="_blank"
                 rel="noopener noreferrer"
               >

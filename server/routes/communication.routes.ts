@@ -18,7 +18,7 @@ import {
 } from "../middleware/auth";
 import { isAdminRole } from "../middleware/country";
 import { saveChatUpload } from "../services/uploads";
-import { getOrCreateVideoSession } from "../services/video";
+import { getVideoJoinPayload } from "../services/video";
 import { canUseDirectPatientProviderChat } from "../services/chat-access";
 import { isUserOnline, pushToUser } from "../chat/ws";
 import { db, pool } from "../db";
@@ -385,25 +385,30 @@ export function registerCommunicationRoutes(app: Express): void {
   // ── GET /api/video/token — query-param alias for video room access ─────────
   app.get("/api/video/token", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const appointmentId = String(req.query.appointmentId ?? "");
+      const appointmentId = String(req.query.appointmentId ?? "").trim();
       if (!appointmentId) return res.status(400).json({ message: "appointmentId is required" });
       const appt = await storage.getAppointment(appointmentId);
       if (!appt) return res.status(404).json({ message: "Appointment not found" });
       const provUser = await storage.getProviderWithUser(appt.providerId);
-      const isParticipant =
-        appt.patientId === req.user!.id ||
-        (provUser && provUser.userId === req.user!.id) ||
-        isAdminRole(req.user!.role);
+      const isProvider = Boolean(provUser && provUser.userId === req.user!.id);
+      const isAdmin = isAdminRole(req.user!.role);
+      const isParticipant = appt.patientId === req.user!.id || isProvider || isAdmin;
       if (!isParticipant) return res.status(403).json({ message: "Not a participant" });
       if (appt.visitType !== "online") {
         return res.status(400).json({ message: "Video token only available for online visits" });
       }
-      // Block video room creation for terminal statuses (cancelled, rejected, expired, no_show, completed)
       if (isTerminalStatus(appt.status)) {
         return res.status(409).json({ message: `Video session unavailable — appointment is ${appt.status}.` });
       }
-      const session = await getOrCreateVideoSession(appt.id);
-      res.json(session);
+      const caller = await storage.getUser(req.user!.id).catch(() => undefined);
+      const displayName =
+        [caller?.firstName, caller?.lastName].filter(Boolean).join(" ").trim() || undefined;
+      const payload = await getVideoJoinPayload({
+        appointmentId: appt.id,
+        isHost: isProvider || isAdmin,
+        displayName,
+      });
+      res.json(payload);
     } catch (e: any) {
       res.status(500).json({ message: "Failed to generate video token" });
     }
@@ -412,23 +417,30 @@ export function registerCommunicationRoutes(app: Express): void {
   // ── Video sessions for telemedicine appointments ───────────────────────────
   app.get("/api/video/room/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const appt = await storage.getAppointment(req.params.appointmentId);
+      const appointmentId = String(req.params.appointmentId ?? "").trim();
+      if (!appointmentId) return res.status(400).json({ message: "appointmentId is required" });
+      const appt = await storage.getAppointment(appointmentId);
       if (!appt) return res.status(404).json({ message: "Appointment not found" });
       const provUser = await storage.getProviderWithUser(appt.providerId);
-      const isParticipant =
-        appt.patientId === req.user!.id ||
-        (provUser && provUser.userId === req.user!.id) ||
-        isAdminRole(req.user!.role);
+      const isProvider = Boolean(provUser && provUser.userId === req.user!.id);
+      const isAdmin = isAdminRole(req.user!.role);
+      const isParticipant = appt.patientId === req.user!.id || isProvider || isAdmin;
       if (!isParticipant) return res.status(403).json({ message: "Not allowed" });
       if (appt.visitType !== "online") {
         return res.status(400).json({ message: "Video room only available for online visits" });
       }
-      // Block video room creation for terminal statuses (cancelled, rejected, expired, no_show, completed)
       if (isTerminalStatus(appt.status)) {
         return res.status(409).json({ message: `Video session unavailable — appointment is ${appt.status}.` });
       }
-      const session = await getOrCreateVideoSession(appt.id);
-      res.json(session);
+      const caller = await storage.getUser(req.user!.id).catch(() => undefined);
+      const displayName =
+        [caller?.firstName, caller?.lastName].filter(Boolean).join(" ").trim() || undefined;
+      const payload = await getVideoJoinPayload({
+        appointmentId: appt.id,
+        isHost: isProvider || isAdmin,
+        displayName,
+      });
+      res.json(payload);
     } catch (e: any) {
       console.error("video room error", e);
       res.status(500).json({ message: "Failed to create video session" });

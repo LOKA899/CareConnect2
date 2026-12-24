@@ -33,7 +33,15 @@ function applyUserPreferences(user: Pick<User, "languagePreference" | "preferred
 interface AuthContextType {
   user: User | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<{ mfaRequired: true; mfaToken: string } | void>;
+  login: (email: string, password: string) => Promise<
+    | {
+        mfaRequired: true;
+        mfaToken: string;
+        mfaMethods?: Array<"totp" | "email">;
+        mfaSetupRequired?: boolean;
+      }
+    | void
+  >;
   register: (data: RegisterData) => Promise<User>;
   verifyEmail: (userId: string, otp: string) => Promise<void>;
   resendOtp: (userId: string) => Promise<void>;
@@ -88,7 +96,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     checkAuth();
   }, [checkAuth]);
 
-  const login = async (email: string, password: string): Promise<{ mfaRequired: true; mfaToken: string } | void> => {
+  const login = async (email: string, password: string): Promise<
+    | {
+        mfaRequired: true;
+        mfaToken: string;
+        mfaMethods?: Array<"totp" | "email">;
+        mfaSetupRequired?: boolean;
+      }
+    | void
+  > => {
     const activeLang = getPersistedLanguage() || "en";
     const response = await fetch("/api/auth/login", {
       method: "POST",
@@ -115,9 +131,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       err.details = data;
       throw err;
     }
-    // MFA challenge — caller must show TOTP screen
+    // MFA challenge or forced Google Authenticator enrollment
     if (data.mfa_required) {
-      return { mfaRequired: true, mfaToken: data.mfa_token as string };
+      return {
+        mfaRequired: true,
+        mfaToken: data.mfa_token as string,
+        mfaMethods: Array.isArray(data.mfa_methods) ? data.mfa_methods : ["totp"],
+        mfaSetupRequired: Boolean(data.mfa_setup_required),
+      };
     }
     setUser(data.user);
     applyUserPreferences(data.user);

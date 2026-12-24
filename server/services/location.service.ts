@@ -3,16 +3,20 @@
  *
  * Provides:
  *  - Haversine distance calculation (pure math, no API key needed)
- *  - Google Geocoding API wrapper (optional — requires GOOGLE_MAPS_API_KEY)
+ *  - Address autocomplete via free OpenStreetMap Photon API (no API key needed)
+ *  - Geocoding / reverse geocoding via Google Geocoding API when GOOGLE_MAPS_API_KEY
+ *    is set, with automatic fallback to free OpenStreetMap Nominatim (no billing)
  *  - Address normalization
  *  - Home visit coverage validation
- *  - Place details lookup
+ *  - Place details lookup (when Google key is configured)
  *
- * All Google Maps API calls are centralised here.
- * Never call Google APIs directly from routes or components.
+ * All external geocoding/autocomplete calls are centralised here.
+ * Never call Google or OSM APIs directly from components.
  */
 
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
+const OSM_USER_AGENT = "GoldenLife-CareConnect/1.0 (https://goldenlife.health)";
+const FETCH_TIMEOUT_MS = 6000;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -148,61 +152,262 @@ interface GoogleGeocodingResponse {
 
 /**
  * Geocode a free-text address string.
- * Returns null when no API key is configured or the request fails.
+ * Uses Google Geocoding API when GOOGLE_MAPS_API_KEY is set, otherwise falls
+ * back to the free OpenStreetMap Nominatim API (no billing required).
  */
 export async function geocodeAddress(
   address: string,
+  lang?: string,
 ): Promise<GeocodeResult | null> {
-  if (!GOOGLE_MAPS_API_KEY) {
-    console.warn("[location] GOOGLE_MAPS_API_KEY not set — geocoding disabled");
-    return null;
+  if (GOOGLE_MAPS_API_KEY) {
+    try {
+      const url = new URL(
+        "https://maps.googleapis.com/maps/api/geocode/json",
+      );
+      url.searchParams.set("address", address);
+      url.searchParams.set("key", GOOGLE_MAPS_API_KEY);
+      if (lang) url.searchParams.set("language", lang);
+
+      const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      if (resp.ok) {
+        const data = (await resp.json()) as GoogleGeocodingResponse;
+        if (data.status === "OK" && data.results.length) {
+          return parseGeocodeResult(data.results[0]);
+        }
+      }
+    } catch (err) {
+      console.error("[location] geocodeAddress (Google) error:", err);
+    }
   }
 
-  try {
-    const url = new URL(
-      "https://maps.googleapis.com/maps/api/geocode/json",
-    );
-    url.searchParams.set("address", address);
-    url.searchParams.set("key", GOOGLE_MAPS_API_KEY);
-
-    const resp = await fetch(url.toString());
-    if (!resp.ok) return null;
-
-    const data = (await resp.json()) as GoogleGeocodingResponse;
-    if (data.status !== "OK" || !data.results.length) return null;
-
-    const result = data.results[0];
-    return parseGeocodeResult(result);
-  } catch (err) {
-    console.error("[location] geocodeAddress error:", err);
-    return null;
-  }
+  return geocodeWithNominatim(address, lang);
 }
 
 /**
  * Reverse geocode a lat/lng pair to a structured address.
+ * Uses Google when configured, otherwise falls back to free OSM Nominatim.
  */
 export async function reverseGeocode(
   coords: Coordinates,
+  lang?: string,
 ): Promise<GeocodeResult | null> {
-  if (!GOOGLE_MAPS_API_KEY) return null;
+  if (GOOGLE_MAPS_API_KEY) {
+    try {
+      const url = new URL(
+        "https://maps.googleapis.com/maps/api/geocode/json",
+      );
+      url.searchParams.set("latlng", `${coords.latitude},${coords.longitude}`);
+      url.searchParams.set("key", GOOGLE_MAPS_API_KEY);
+      if (lang) url.searchParams.set("language", lang);
+
+      const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      if (resp.ok) {
+        const data = (await resp.json()) as GoogleGeocodingResponse;
+        if (data.status === "OK" && data.results.length) {
+          return parseGeocodeResult(data.results[0]);
+        }
+      }
+    } catch (err) {
+      console.error("[location] reverseGeocode (Google) error:", err);
+    }
+  }
+
+  return reverseGeocodeWithNominatim(coords, lang);
+}
+
+// ── Free OpenStreetMap Fallbacks (Photon + Nominatim, no API key / billing) ───
+
+interface PhotonFeature {
+  geometry?: { coordinates?: [number, number] };
+  properties?: {
+    osm_type?: string;
+    osm_id?: number;
+    name?: string;
+    housenumber?: string;
+    street?: string;
+    city?: string;
+    town?: string;
+    village?: string;
+    district?: string;
+    county?: string;
+    state?: string;
+    postcode?: string;
+    country?: string;
+  };
+}
+
+/**
+ * Free address autocomplete backed by Photon (Komoot / OpenStreetMap).
+ * Returns structured addresses with coordinates — no API key or billing needed.
+ */
+export async function autocompleteAddress(
+  query: string,
+  lang?: string,
+  limit = 6,
+): Promise<GeocodeResult[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 3) return [];
 
   try {
-    const url = new URL(
-      "https://maps.googleapis.com/maps/api/geocode/json",
-    );
-    url.searchParams.set("latlng", `${coords.latitude},${coords.longitude}`);
-    url.searchParams.set("key", GOOGLE_MAPS_API_KEY);
+    const url = new URL("https://photon.komoot.io/api/");
+    url.searchParams.set("q", trimmed);
+    url.searchParams.set("limit", String(Math.min(Math.max(limit, 1), 10)));
+    // Photon supports en, de, fr natively; omit others to keep multilingual results
+    const normalizedLang = lang?.split("-")[0].toLowerCase();
+    if (normalizedLang === "en" || normalizedLang === "de" || normalizedLang === "fr") {
+      url.searchParams.set("lang", normalizedLang);
+    }
 
-    const resp = await fetch(url.toString());
+    const resp = await fetch(url.toString(), {
+      headers: { "User-Agent": OSM_USER_AGENT },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!resp.ok) return [];
+
+    const data = (await resp.json()) as { features?: PhotonFeature[] };
+    const features = data.features ?? [];
+
+    const results: GeocodeResult[] = [];
+    for (const f of features) {
+      const coords = f.geometry?.coordinates;
+      const p = f.properties;
+      if (!coords || coords.length < 2 || !p) continue;
+      const [lng, lat] = coords;
+      if (!isValidCoordinates(lat, lng)) continue;
+
+      const streetPart = [p.street, p.housenumber].filter(Boolean).join(" ").trim();
+      const addressLine1 = streetPart || p.name || undefined;
+      const city = p.city || p.town || p.village || p.district || p.county || undefined;
+      const formattedParts = [
+        p.name && p.name !== streetPart ? p.name : undefined,
+        streetPart || undefined,
+        city,
+        p.state && p.state !== city ? p.state : undefined,
+        p.postcode,
+        p.country,
+      ].filter(Boolean);
+      const formattedAddress = formattedParts.join(", ");
+      if (!formattedAddress) continue;
+
+      results.push({
+        addressLine1,
+        city,
+        state: p.state || undefined,
+        postalCode: p.postcode || undefined,
+        country: p.country || undefined,
+        latitude: lat,
+        longitude: lng,
+        formattedAddress,
+        placeId: p.osm_id ? `osm:${p.osm_type ?? "N"}:${p.osm_id}` : undefined,
+      });
+    }
+    return results;
+  } catch (err) {
+    console.error("[location] autocompleteAddress (Photon) error:", err);
+    return [];
+  }
+}
+
+interface NominatimAddress {
+  house_number?: string;
+  road?: string;
+  pedestrian?: string;
+  city?: string;
+  town?: string;
+  village?: string;
+  municipality?: string;
+  suburb?: string;
+  state?: string;
+  postcode?: string;
+  country?: string;
+}
+
+interface NominatimResult {
+  lat: string;
+  lon: string;
+  display_name: string;
+  osm_type?: string;
+  osm_id?: number;
+  address?: NominatimAddress;
+}
+
+function parseNominatimResult(r: NominatimResult): GeocodeResult | null {
+  const lat = parseFloat(r.lat);
+  const lng = parseFloat(r.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isValidCoordinates(lat, lng)) {
+    return null;
+  }
+  const a = r.address ?? {};
+  const street = a.road || a.pedestrian;
+  const addressLine1 = [street, a.house_number].filter(Boolean).join(" ").trim() || undefined;
+  const city = a.city || a.town || a.village || a.municipality || a.suburb || undefined;
+
+  return {
+    addressLine1,
+    city,
+    state: a.state || undefined,
+    postalCode: a.postcode || undefined,
+    country: a.country || undefined,
+    latitude: lat,
+    longitude: lng,
+    formattedAddress: r.display_name,
+    placeId: r.osm_id ? `osm:${r.osm_type ?? "N"}:${r.osm_id}` : undefined,
+  };
+}
+
+async function geocodeWithNominatim(
+  address: string,
+  lang?: string,
+): Promise<GeocodeResult | null> {
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.searchParams.set("q", address);
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("addressdetails", "1");
+    url.searchParams.set("limit", "1");
+
+    const headers: Record<string, string> = { "User-Agent": OSM_USER_AGENT };
+    if (lang) headers["Accept-Language"] = lang;
+
+    const resp = await fetch(url.toString(), {
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
     if (!resp.ok) return null;
 
-    const data = (await resp.json()) as GoogleGeocodingResponse;
-    if (data.status !== "OK" || !data.results.length) return null;
-
-    return parseGeocodeResult(data.results[0]);
+    const data = (await resp.json()) as NominatimResult[];
+    if (!data.length) return null;
+    return parseNominatimResult(data[0]);
   } catch (err) {
-    console.error("[location] reverseGeocode error:", err);
+    console.error("[location] geocodeWithNominatim error:", err);
+    return null;
+  }
+}
+
+async function reverseGeocodeWithNominatim(
+  coords: Coordinates,
+  lang?: string,
+): Promise<GeocodeResult | null> {
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/reverse");
+    url.searchParams.set("lat", String(coords.latitude));
+    url.searchParams.set("lon", String(coords.longitude));
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("addressdetails", "1");
+
+    const headers: Record<string, string> = { "User-Agent": OSM_USER_AGENT };
+    if (lang) headers["Accept-Language"] = lang;
+
+    const resp = await fetch(url.toString(), {
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!resp.ok) return null;
+
+    const data = (await resp.json()) as NominatimResult;
+    return parseNominatimResult(data);
+  } catch (err) {
+    console.error("[location] reverseGeocodeWithNominatim error:", err);
     return null;
   }
 }

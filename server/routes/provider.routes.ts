@@ -54,6 +54,8 @@ import {
 import { dispatchNotification } from "../services/notification-dispatcher";
 import { trackEvent } from "../services/analyticsTracker";
 import { getRates, fromUSDSync, toUSDSync, formatSync } from "../services/currency";
+import { otpLimiter } from "../middleware/rateLimiter";
+import { sendMobileOtp, confirmMobileOtp, type MobileOtpChannel } from "../services/mobile-otp.service";
 import {
   uploadAvatarImage,
   uploadGalleryImage,
@@ -2255,33 +2257,35 @@ export function registerProviderRoutes(app: Express): void {
   });
 
   // ── POST /api/provider/verify-mobile/send ────────────────────────────────
-  // Stubs OTP dispatch for mobile number verification.
-  // Responds with 503 until a real SMS provider (Twilio) is configured.
-  app.post("/api/provider/verify-mobile/send", authenticateToken, async (req: AuthRequest, res: Response) => {
+  // Dispatches a 6-digit OTP via SMS or WhatsApp using the shared OTP service.
+  app.post("/api/provider/verify-mobile/send", authenticateToken, otpLimiter, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "provider") {
         return res.status(403).json({ message: "Provider access required" });
       }
-      const { mobileNumber } = req.body;
-      if (!mobileNumber || typeof mobileNumber !== "string" || mobileNumber.trim().length < 7) {
-        return res.status(400).json({ message: "A valid mobile number is required" });
+      const rawChannel = req.body?.channel;
+      if (rawChannel !== undefined && rawChannel !== "sms" && rawChannel !== "whatsapp") {
+        return res.status(400).json({ message: "Invalid channel. Use 'sms' or 'whatsapp'." });
       }
-
-      const hasTwilio =
-        process.env.TWILIO_ACCOUNT_SID &&
-        process.env.TWILIO_AUTH_TOKEN &&
-        process.env.TWILIO_FROM_NUMBER;
-
-      if (!hasTwilio) {
-        return res.status(503).json({
-          message: "SMS verification is not yet configured on this server. Your number has been saved and will be verified when this feature is enabled.",
-          smsConfigured: false,
-        });
+      const lang =
+        (typeof req.headers["x-app-language"] === "string" ? req.headers["x-app-language"] : "") ||
+        (req.user as any)?.languagePreference ||
+        "en";
+      const result = await sendMobileOtp({
+        userId: req.user.id,
+        rawMobileNumber: req.body?.mobileNumber,
+        channel: rawChannel as MobileOtpChannel | undefined,
+        countryHint: req.user.countryCode,
+        lang,
+      });
+      if (result.ok) {
+        invalidateAuthCache(req.user.id);
       }
-
-      // When Twilio is configured: generate and dispatch an OTP here.
-      // (Implementation pending SMS provider integration)
-      return res.status(503).json({ message: "SMS verification not yet active", smsConfigured: false });
+      return res.status(result.status).json({
+        ...result,
+        smsConfigured: result.channels.sms,
+        whatsappConfigured: result.channels.whatsapp,
+      });
     } catch (error: any) {
       console.error("[POST /api/provider/verify-mobile/send] error:", error);
       res.status(500).json({ message: "Failed to send verification code" });
@@ -2289,16 +2293,20 @@ export function registerProviderRoutes(app: Express): void {
   });
 
   // ── POST /api/provider/verify-mobile/confirm ─────────────────────────────
-  // Stubs OTP confirmation. Returns 503 until SMS provider is live.
-  app.post("/api/provider/verify-mobile/confirm", authenticateToken, async (req: AuthRequest, res: Response) => {
+  // Confirms the 6-digit OTP and marks users.mobile_verified = true.
+  app.post("/api/provider/verify-mobile/confirm", authenticateToken, otpLimiter, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "provider") {
         return res.status(403).json({ message: "Provider access required" });
       }
-      return res.status(503).json({
-        message: "SMS verification is not yet configured. This endpoint will become active once an SMS provider is connected.",
-        smsConfigured: false,
+      const result = await confirmMobileOtp({
+        userId: req.user.id,
+        code: req.body?.code,
       });
+      if (result.ok) {
+        invalidateAuthCache(req.user.id);
+      }
+      return res.status(result.status).json(result);
     } catch (error: any) {
       console.error("[POST /api/provider/verify-mobile/confirm] error:", error);
       res.status(500).json({ message: "Failed to confirm verification code" });

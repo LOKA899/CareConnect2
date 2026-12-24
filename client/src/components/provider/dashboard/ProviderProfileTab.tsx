@@ -30,7 +30,9 @@ import { ProviderDocumentsPanel } from "@/components/provider-documents-panel";
 import { ProviderKYC } from "@/components/provider/dashboard/ProviderKYC";
 import { showErrorModal } from "@/components/error-modal";
 import { QK } from "@/lib/query-keys";
-import { subscribeToPush, unsubscribeFromPush, getPushCapability } from "@/lib/push";
+import { subscribeToPush, unsubscribeFromPush, getPushCapability, getCurrentPushSubscription } from "@/lib/push";
+import { normalizePhoneNumber } from "@shared/phone";
+import { MobileOtpVerify } from "@/components/mobile-otp-verify";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const LANGUAGE_OPTIONS = ["English", "Hungarian", "Persian", "Arabic", "German", "French", "Spanish", "Turkish", "Russian"];
@@ -586,12 +588,7 @@ export function ProviderProfileTab({
 
   useEffect(() => {
     getPushCapability().then((c) => setPushCap({ supported: c.supported, configured: c.configured }));
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.getRegistration().then(async (reg) => {
-        const sub = await reg?.pushManager.getSubscription();
-        setPushSubscribed(!!sub);
-      });
-    }
+    getCurrentPushSubscription().then((sub) => setPushSubscribed(!!sub));
   }, []);
 
   // ── Queries ───────────────────────────────────────────────────────────────
@@ -636,37 +633,52 @@ export function ProviderProfileTab({
   // Stored separately on users.mobileNumber (required before submit-review)
   // ═══════════════════════════════════════════════════════════════════════════
   const [mobileDraft, setMobileDraft] = useState<string | null>(null);
-  const [mobileStatus, setMobileStatus] = useState<"idle" | "saved" | "sms_unavailable">("idle");
+  const [mobileValidationError, setMobileValidationError] = useState<string | null>(null);
   const currentMobile = (user as any)?.mobileNumber ?? "";
+  const currentMobileVerified = Boolean((user as any)?.mobileVerified);
+  const userCountryHint = (user as any)?.countryCode || "HU";
   const mobileValue = mobileDraft !== null ? mobileDraft : currentMobile;
 
   const saveMobileMutation = useMutation({
-    mutationFn: async (mobileNumber: string) => {
-      const res = await apiRequest("PATCH", "/api/auth/profile", { mobileNumber });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err?.message || "Failed to save mobile number");
+    mutationFn: async (rawMobileNumber: string) => {
+      const normalized = normalizePhoneNumber(rawMobileNumber, userCountryHint);
+      if (!normalized) {
+        throw new Error(
+          t(
+            "mobile_verify.invalid_format",
+            "Enter a valid mobile number including country code (e.g. +36201234567 or +989123456789).",
+          ),
+        );
       }
-      // Try to trigger SMS — gracefully ignore 503 (Twilio not configured)
-      try {
-        const smsRes = await apiRequest("POST", "/api/provider/verify-mobile/send", { mobileNumber });
-        if (smsRes.status === 503) {
-          setMobileStatus("sms_unavailable");
-        } else {
-          setMobileStatus("saved");
-        }
-      } catch {
-        setMobileStatus("sms_unavailable");
-      }
+      const res = await apiRequest("PATCH", "/api/auth/profile", { mobileNumber: normalized });
       return res.json();
     },
-    onSuccess: async () => {
+    onSuccess: async (data: any) => {
       await refreshUser();
       queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/verify-mobile/status"] });
       setMobileDraft(null);
-      toast({ title: t("provider_dashboard.mobile_saved", "Mobile number saved") });
+      setMobileValidationError(null);
+      if (data?.mobileVerificationReset) {
+        toast({
+          title: t("provider_dashboard.mobile_saved", "Mobile number saved"),
+          description: t(
+            "mobile_verify.reset_notice",
+            "Your previous verification was reset because you changed your number. Please verify the new number.",
+          ),
+        });
+      } else {
+        toast({ title: t("provider_dashboard.mobile_saved", "Mobile number saved") });
+      }
     },
-    onError: (e: any) => toast({ title: t("provider_dashboard.mobile_save_failed", "Couldn't save mobile number"), description: e?.message, variant: "destructive" }),
+    onError: (e: any) => {
+      setMobileValidationError(e?.message || null);
+      toast({
+        title: t("provider_dashboard.mobile_save_failed", "Couldn't save mobile number"),
+        description: e?.message,
+        variant: "destructive",
+      });
+    },
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -1803,44 +1815,67 @@ export function ProviderProfileTab({
               <Smartphone className="h-4 w-4 text-primary" />
             </div>
             <div className="flex-1 min-w-0">
-               <p className="text-sm font-semibold">{t("provider_dashboard.mobile_number", "Mobile Number")}</p>
-               <p className="text-xs text-muted-foreground">{t("provider_dashboard.mobile_number_help", "Required before submitting for review. Used for appointment alerts and compliance notifications.")}</p>
+              <p className="text-sm font-semibold">{t("provider_dashboard.mobile_number", "Mobile Number")}</p>
+              <p className="text-xs text-muted-foreground">{t("provider_dashboard.mobile_number_help", "Required before submitting for review. Used for appointment alerts and compliance notifications.")}</p>
             </div>
-            {currentMobile && mobileDraft === null && (
-              <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 gap-1 text-xs shrink-0">
-                 <CheckCircle className="h-3 w-3" />{t("common.saved", "Saved")}
+            {currentMobile && mobileDraft === null && currentMobileVerified && (
+              <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 gap-1 text-xs shrink-0">
+                <CheckCircle className="h-3 w-3" />{t("mobile_verify.verified", "Verified")}
               </Badge>
             )}
           </div>
 
           <div className="flex gap-2">
             <Input
+              type="tel"
+              dir="ltr"
               value={mobileValue}
-              onChange={(e) => { setMobileDraft(e.target.value); setMobileStatus("idle"); }}
-              placeholder="+36 20 000 0000"
-              className="flex-1"
+              onChange={(e) => {
+                setMobileDraft(e.target.value);
+                setMobileValidationError(null);
+              }}
+              placeholder={userCountryHint === "IR" ? "+98 912 345 6789" : "+36 20 000 0000"}
+              className={`flex-1 ${mobileValidationError ? "border-destructive focus-visible:ring-destructive" : ""}`}
               data-testid="input-mobile-number"
             />
             <Button
               size="sm"
-              onClick={() => { if (mobileValue.trim().length >= 7) saveMobileMutation.mutate(mobileValue.trim()); }}
-              disabled={saveMobileMutation.isPending || mobileValue.trim().length < 7 || (mobileDraft === null && !!currentMobile && mobileValue === currentMobile)}
+              onClick={() => {
+                const normalized = normalizePhoneNumber(mobileValue, userCountryHint);
+                if (!normalized) {
+                  setMobileValidationError(
+                    t(
+                      "mobile_verify.invalid_format",
+                      "Enter a valid mobile number including country code (e.g. +36201234567 or +989123456789).",
+                    ),
+                  );
+                  return;
+                }
+                saveMobileMutation.mutate(normalized);
+              }}
+              disabled={
+                saveMobileMutation.isPending ||
+                !mobileValue.trim() ||
+                (mobileDraft === null && !!currentMobile && mobileValue === currentMobile)
+              }
               data-testid="button-save-mobile"
             >
-               {saveMobileMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : t("common.save", "Save")}
+              {saveMobileMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : t("common.save", "Save")}
             </Button>
           </div>
 
-          {mobileStatus === "sms_unavailable" && (
-            <div className="flex items-start gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-              <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-               <span>{t("provider_dashboard.mobile_sms_unavailable", "Number saved. SMS verification is not yet active on this server — your number is on file and will be verified automatically when the feature is enabled.")}</span>
-            </div>
+          {mobileValidationError && (
+            <p className="text-xs text-destructive" data-testid="error-mobile-format">{mobileValidationError}</p>
           )}
-          {mobileStatus === "saved" && (
-            <p className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-               <CheckCircle className="h-3.5 w-3.5" />{t("provider_dashboard.verification_code_sent", "A verification code has been sent to your number.")}
-            </p>
+
+          {currentMobile && (
+            <MobileOtpVerify
+              savedMobileNumber={currentMobile}
+              isVerified={currentMobileVerified}
+              hasUnsavedChanges={mobileDraft !== null && mobileDraft.trim() !== currentMobile.trim()}
+              onVerified={async () => { await refreshUser(); }}
+              compact
+            />
           )}
         </div>
 
