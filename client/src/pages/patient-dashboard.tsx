@@ -1421,6 +1421,14 @@ export default function PatientDashboard() {
                     <Skeleton key={i} className="h-32 w-full rounded-lg" />
                   ))}
                 </div>
+              ) : isErrorAppointments ? (
+                <Card data-testid="error-appointments-upcoming">
+                  <CardContent className="py-8 text-center flex flex-col items-center gap-2">
+                    <AlertCircle className="h-8 w-8 text-destructive opacity-60" />
+                    <p className="text-sm text-destructive font-medium">{t("dashboard.failed_load_appointments", "Failed to load appointments")}</p>
+                    <Button size="sm" variant="outline" onClick={() => queryClient.invalidateQueries({ queryKey: QK.patientAppointments() })}>{t("dashboard.retry", "Retry")}</Button>
+                  </CardContent>
+                </Card>
               ) : filterList(upcomingAppointments).length > 0 ? (
                 <div className="space-y-4">
                   {filterList(upcomingAppointments).map((appointment) => (
@@ -1436,7 +1444,15 @@ export default function PatientDashboard() {
             </TabsContent>
 
             <TabsContent value="completed" className="mt-2">
-              {filterList(completedAppointments).length > 0 ? (
+              {isErrorAppointments ? (
+                <Card data-testid="error-appointments-completed">
+                  <CardContent className="py-8 text-center flex flex-col items-center gap-2">
+                    <AlertCircle className="h-8 w-8 text-destructive opacity-60" />
+                    <p className="text-sm text-destructive font-medium">{t("dashboard.failed_load_appointments", "Failed to load appointments")}</p>
+                    <Button size="sm" variant="outline" onClick={() => queryClient.invalidateQueries({ queryKey: QK.patientAppointments() })}>{t("dashboard.retry", "Retry")}</Button>
+                  </CardContent>
+                </Card>
+              ) : filterList(completedAppointments).length > 0 ? (
                 <div className="space-y-4">
                   {filterList(completedAppointments).map((appointment) => (
                     <AppointmentCard key={appointment.id} appointment={appointment} />
@@ -1451,7 +1467,15 @@ export default function PatientDashboard() {
             </TabsContent>
 
             <TabsContent value="cancelled" className="mt-2">
-              {filterList(cancelledAppointments).length > 0 ? (
+              {isErrorAppointments ? (
+                <Card data-testid="error-appointments-cancelled">
+                  <CardContent className="py-8 text-center flex flex-col items-center gap-2">
+                    <AlertCircle className="h-8 w-8 text-destructive opacity-60" />
+                    <p className="text-sm text-destructive font-medium">{t("dashboard.failed_load_appointments", "Failed to load appointments")}</p>
+                    <Button size="sm" variant="outline" onClick={() => queryClient.invalidateQueries({ queryKey: QK.patientAppointments() })}>{t("dashboard.retry", "Retry")}</Button>
+                  </CardContent>
+                </Card>
+              ) : filterList(cancelledAppointments).length > 0 ? (
                 <div className="space-y-4">
                   {filterList(cancelledAppointments).map((appointment) => (
                     <AppointmentCard key={appointment.id} appointment={appointment} />
@@ -1466,7 +1490,15 @@ export default function PatientDashboard() {
             </TabsContent>
 
             <TabsContent value="past" className="mt-2">
-              {filterList(pastAppointments).length > 0 ? (
+              {isErrorAppointments ? (
+                <Card data-testid="error-appointments-past">
+                  <CardContent className="py-8 text-center flex flex-col items-center gap-2">
+                    <AlertCircle className="h-8 w-8 text-destructive opacity-60" />
+                    <p className="text-sm text-destructive font-medium">{t("dashboard.failed_load_appointments", "Failed to load appointments")}</p>
+                    <Button size="sm" variant="outline" onClick={() => queryClient.invalidateQueries({ queryKey: QK.patientAppointments() })}>{t("dashboard.retry", "Retry")}</Button>
+                  </CardContent>
+                </Card>
+              ) : filterList(pastAppointments).length > 0 ? (
                 <div className="space-y-4">
                   {filterList(pastAppointments).map((appointment) => (
                     <AppointmentCard key={appointment.id} appointment={appointment} />

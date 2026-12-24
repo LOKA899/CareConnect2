@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
-import { Calendar, Clock, User, MapPin, Video, Building, Star, MessageSquare, RefreshCw } from "lucide-react";
+import { Calendar, Clock, User, MapPin, Video, Building, Star, MessageSquare, RefreshCw, AlertCircle } from "lucide-react";
 import { formatDate } from "@/lib/datetime";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
@@ -152,7 +152,13 @@ export default function Appointments() {
     }
   }, [isAuthenticated, authLoading, user?.role, navigate]);
 
-  const { data: appointments, isLoading } = useQuery<Appointment[]>({
+  const {
+    data: appointments,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery<Appointment[]>({
     queryKey: QK.patientAppointments(),
     enabled: isAuthenticated && user?.role === "patient",
   });
@@ -237,6 +243,22 @@ export default function Appointments() {
               <Skeleton key={i} className="h-32 w-full" />
             ))}
           </div>
+        ) : isError ? (
+          <Card data-testid="error-appointments">
+            <CardContent className="py-10 text-center flex flex-col items-center gap-3">
+              <AlertCircle className="h-8 w-8 text-destructive opacity-70" />
+              <p className="font-medium text-destructive">
+                {t("dashboard.failed_load_appointments", "Failed to load appointments")}
+              </p>
+              {error instanceof Error && error.message && (
+                <p className="text-sm text-muted-foreground max-w-md">{error.message}</p>
+              )}
+              <Button size="sm" variant="outline" onClick={() => refetch()} data-testid="button-retry-appointments">
+                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                {t("dashboard.retry", "Retry")}
+              </Button>
+            </CardContent>
+          </Card>
         ) : appointments && appointments.length > 0 ? (
           <div className="space-y-4">
             {appointments.map((appointment) => (

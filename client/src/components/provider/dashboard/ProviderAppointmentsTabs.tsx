@@ -33,7 +33,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import {
   Clock, Home, Video, Building2, CreditCard, Banknote, Bitcoin, FileText, CheckCircle, CheckCircle2,
   Download, Navigation, MapPin, Loader2, X, Star, CalendarDays, CalendarClock, MessageSquare,
-  CalendarIcon, ChevronLeft, ChevronRight, Stethoscope,
+  CalendarIcon, ChevronLeft, ChevronRight, Stethoscope, AlertCircle,
 } from "lucide-react";
 import { ClinicalWorkspacePanel } from "@/components/provider/ClinicalWorkspacePanel";
 import { localizePersonName, localizePlace } from "@shared/display-localization";
@@ -76,11 +76,34 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
   const { format: fmtMoney } = useCurrency();
   const { user } = useAuth();
 
-  const { data: appointments, isLoading: isLoadingAppointments } = useQuery<AppointmentWithDetails[]>({
+  const {
+    data: appointments,
+    isLoading: isLoadingAppointments,
+    isError: isErrorAppointments,
+    error: appointmentsError,
+    refetch: refetchAppointments,
+  } = useQuery<AppointmentWithDetails[]>({
     queryKey: ["/api/appointments/provider"],
     enabled: !!providerData?.id,
     staleTime: 30_000,
   });
+
+  const renderAppointmentsError = (testId: string) => (
+    <Card data-testid={testId}>
+      <CardContent className="py-8 text-center flex flex-col items-center gap-2">
+        <AlertCircle className="h-8 w-8 text-destructive opacity-70" />
+        <p className="text-sm font-medium text-destructive">
+          {t("dashboard.failed_load_appointments", "Failed to load appointments")}
+        </p>
+        {appointmentsError instanceof Error && appointmentsError.message && (
+          <p className="text-xs text-muted-foreground max-w-md">{appointmentsError.message}</p>
+        )}
+        <Button size="sm" variant="outline" onClick={() => refetchAppointments()}>
+          {t("dashboard.retry", "Retry")}
+        </Button>
+      </CardContent>
+    </Card>
+  );
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -778,6 +801,8 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             </>
           ) : isLoadingAppointments ? (
             <AppointmentsListSkeleton />
+          ) : isErrorAppointments ? (
+            renderAppointmentsError("error-provider-appointments-upcoming")
           ) : (
             <SmartEmptyState
               context="provider_pending"
@@ -797,7 +822,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
           const isBulking = bulkStatusMutation.isPending;
           const isEmpty = inProgressList.length === 0 && todayActionable.length === 0;
           if (isEmpty) {
-            return isLoadingAppointments ? <AppointmentsListSkeleton /> : (
+            return isLoadingAppointments ? <AppointmentsListSkeleton /> : isErrorAppointments ? renderAppointmentsError("error-provider-appointments-active") : (
               <SmartEmptyState
                 context="provider_today"
                 hasFilter={!!(searchQuery.trim() || visitTypeFilter !== "all")}
@@ -914,7 +939,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
       <TabsContent value="history" className="mt-2 space-y-3">
         {(() => {
           const list = sortByDateDesc(filterAppointments(historyAppointments));
-          return list.length > 0 ? list.map((a) => <AppointmentRow key={a.id} appointment={a} />) : isLoadingAppointments ? <AppointmentsListSkeleton /> : (
+          return list.length > 0 ? list.map((a) => <AppointmentRow key={a.id} appointment={a} />) : isLoadingAppointments ? <AppointmentsListSkeleton /> : isErrorAppointments ? renderAppointmentsError("error-provider-appointments-history") : (
             <SmartEmptyState
               context="provider_history"
               hasFilter={!!(searchQuery.trim() || statusFilter !== "all" || visitTypeFilter !== "all")}

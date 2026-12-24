@@ -234,23 +234,29 @@ async function getProviderFinancialSnapshots(
   const snapshots = new Map<string, Record<string, unknown>>();
   if (appointmentIds.length === 0) return snapshots;
 
-  const result = await pool.query(`
-    SELECT
-      a.id,
-      a.country_code,
-      a.provider_gross_earnings_snapshot,
-      a.provider_net_earnings_snapshot,
-      a.commission_amount,
-      pe.display_currency,
-      pe.status AS earning_status,
-      pe.gross_provider_payout_usd,
-      pe.settlement_amount_usd,
-      pe.provider_net_earnings_amount_usd,
-      pe.provider_net_earnings_amount_local
-    FROM appointments a
-    LEFT JOIN provider_earnings pe ON pe.appointment_id = a.id
-    WHERE a.id = ANY($1::text[])
-  `, [appointmentIds]);
+  let result;
+  try {
+    result = await pool.query(`
+      SELECT
+        a.id,
+        a.country_code,
+        a.provider_gross_earnings_snapshot,
+        a.provider_net_earnings_snapshot,
+        a.commission_amount,
+        pe.display_currency,
+        pe.status AS earning_status,
+        pe.gross_provider_payout_usd,
+        pe.settlement_amount_usd,
+        pe.provider_net_earnings_amount_usd,
+        pe.provider_net_earnings_amount_local
+      FROM appointments a
+      LEFT JOIN provider_earnings pe ON pe.appointment_id = a.id
+      WHERE a.id = ANY($1::text[])
+    `, [appointmentIds]);
+  } catch (err: any) {
+    console.warn("[appointments] getProviderFinancialSnapshots fallback:", err?.message || err);
+    return snapshots;
+  }
 
   for (const row of result.rows) {
     const currency = row.display_currency || countryCurrency(row.country_code as CountryCode);

@@ -346,10 +346,22 @@ app.use((req, res, next) => {
         }
       }
 
-      await runBookingPricingSnapshotMigration();
-      await runProviderSettlementMigration();
-      await runPaymentArchitectureMigration();
-      await runStartupMigrations();
+      const migrationSteps: Array<[string, () => Promise<void>]> = [
+        ["booking_pricing_snapshot", runBookingPricingSnapshotMigration],
+        ["provider_settlement", runProviderSettlementMigration],
+        ["payment_architecture", runPaymentArchitectureMigration],
+        ["startup_migrations", runStartupMigrations],
+      ];
+      let firstMigrationError: Error | null = null;
+      for (const [name, runStep] of migrationSteps) {
+        try {
+          await runStep();
+        } catch (err: any) {
+          const e = err instanceof Error ? err : new Error(String(err));
+          if (!firstMigrationError) firstMigrationError = e;
+          console.error(`[db] migration step "${name}" failed:`, e.message);
+        }
+      }
 
       if (isOfflineFallbackActive()) {
         markReady();
@@ -357,19 +369,23 @@ app.use((req, res, next) => {
         return;
       }
 
-      if (fingerprint) {
-        await pool.query(
-          `INSERT INTO app_startup_migration_state (id, db_ts_sha256, applied_at)
-           VALUES (1, $1, NOW())
-           ON CONFLICT (id) DO UPDATE SET db_ts_sha256 = EXCLUDED.db_ts_sha256, applied_at = NOW()`,
-          [fingerprint],
-        ).catch((err: any) => {
-          console.warn("[db] failed to store migration fingerprint:", err?.message);
-        });
+      if (firstMigrationError && isProd) {
+        markReadinessFailed(firstMigrationError);
+        console.warn("[db] one or more startup migrations failed — continuing with partial readiness:", firstMigrationError.message);
+      } else {
+        if (fingerprint && !firstMigrationError) {
+          await pool.query(
+            `INSERT INTO app_startup_migration_state (id, db_ts_sha256, applied_at)
+             VALUES (1, $1, NOW())
+             ON CONFLICT (id) DO UPDATE SET db_ts_sha256 = EXCLUDED.db_ts_sha256, applied_at = NOW()`,
+            [fingerprint],
+          ).catch((err: any) => {
+            console.warn("[db] failed to store migration fingerprint:", err?.message);
+          });
+        }
+        markReady();
+        log("[startup] database migrations ready");
       }
-
-      markReady();
-      log("[startup] database migrations ready");
       runCatalogSeed().catch((e: Error) =>
         console.warn("[db:catalog] seed error:", e.message),
       );
