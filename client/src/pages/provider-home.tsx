@@ -278,7 +278,13 @@ export default function ProviderHome() {
     enabled: !!user,
   });
 
-  const { data: appointments = [], isLoading: apptLoading } = useQuery<Appointment[]>({
+  const {
+    data: appointments = [],
+    isLoading: apptLoading,
+    isError: apptError,
+    error: apptErrObj,
+    refetch: refetchAppts,
+  } = useQuery<Appointment[]>({
     queryKey: ["/api/appointments/provider"],
     enabled: !!user,
   });
@@ -503,6 +509,19 @@ export default function ProviderHome() {
             {apptLoading ? (
               <div className="space-y-2">
                 {[1, 2, 3].map(i => <Skeleton key={i} className="h-16 rounded-xl" />)}
+              </div>
+            ) : apptError ? (
+              <div className="py-8 text-center space-y-2" data-testid="error-provider-home-appointments">
+                <AlertTriangle className="w-8 h-8 text-destructive/70 mx-auto" />
+                <p className="text-sm font-medium text-destructive">
+                  {t("dashboard.failed_load_appointments", "Failed to load appointments")}
+                </p>
+                {apptErrObj instanceof Error && apptErrObj.message && (
+                  <p className="text-xs text-muted-foreground max-w-sm mx-auto">{apptErrObj.message}</p>
+                )}
+                <Button variant="outline" size="sm" onClick={() => refetchAppts()} className="mt-2 rounded-xl gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5" /> {t("dashboard.retry", "Retry")}
+                </Button>
               </div>
             ) : upcomingAppts.length === 0 && completedToday.length === 0 ? (
               <div className="py-8 text-center">

@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import type { User } from "@shared/schema";
-import { apiRequest } from "./queryClient";
+import { apiRequest, queryClient } from "./queryClient";
 import { changeAppLanguage, getPersistedLanguage } from "./i18n";
 import { setUserTimezone } from "./datetime";
 import { localizeErrorMessage } from "@shared/error-localization";
@@ -140,6 +140,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         mfaSetupRequired: Boolean(data.mfa_setup_required),
       };
     }
+    queryClient.clear();
     setUser(data.user);
     applyUserPreferences(data.user);
   };
@@ -176,6 +177,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = async () => {
     await apiRequest("POST", "/api/auth/logout", {});
+    queryClient.clear();
     setUser(null);
   };
 

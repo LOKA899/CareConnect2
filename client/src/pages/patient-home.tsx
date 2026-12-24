@@ -188,7 +188,17 @@ function HeroGreeting({ user, nextAppt }: { user: any; nextAppt?: AppointmentWit
 
 // ── Section 2 — Today's Care ──────────────────────────────────────────────────
 
-function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWithDetails[]; isLoading: boolean }) {
+function TodaysCare({
+  appointments,
+  isLoading,
+  isError,
+  onRetry,
+}: {
+  appointments?: AppointmentWithDetails[];
+  isLoading: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const [, navigate] = useLocation();
 
@@ -214,6 +224,24 @@ function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWit
           <Skeleton className="h-8 w-64" />
           <Skeleton className="h-4 w-48" />
           <Skeleton className="h-10 w-32" />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (isError) {
+    return (
+      <Card className="rounded-2xl border border-destructive/30" data-testid="error-todays-care">
+        <CardContent className="p-6 flex flex-col items-center text-center gap-3 py-8">
+          <AlertCircle className="h-8 w-8 text-destructive opacity-70" />
+          <p className="text-sm font-medium text-destructive">
+            {t("dashboard.failed_load_appointments", "Failed to load appointments")}
+          </p>
+          {onRetry && (
+            <Button variant="outline" size="sm" onClick={onRetry} className="rounded-xl">
+              {t("dashboard.retry", "Retry")}
+            </Button>
+          )}
         </CardContent>
       </Card>
     );
@@ -931,7 +959,12 @@ export default function PatientHome() {
   usePageTitle("Home · Golden Life");
   const { user } = useAuth();
 
-  const { data: appointments, isLoading: isLoadingAppts } = useQuery<AppointmentWithDetails[]>({
+  const {
+    data: appointments,
+    isLoading: isLoadingAppts,
+    isError: isErrorAppts,
+    refetch: refetchAppts,
+  } = useQuery<AppointmentWithDetails[]>({
     queryKey: QK.patientAppointments(),
     enabled: !!user,
     staleTime: 30 * 1000,
@@ -1005,7 +1038,12 @@ export default function PatientHome() {
           />
 
           {/* 2 — Today's Care */}
-          <TodaysCare appointments={appointments} isLoading={isLoadingAppts} />
+          <TodaysCare
+            appointments={appointments}
+            isLoading={isLoadingAppts}
+            isError={isErrorAppts}
+            onRetry={() => refetchAppts()}
+          />
 
           {/* 4 — Health Snapshot */}
           <HealthSnapshot
