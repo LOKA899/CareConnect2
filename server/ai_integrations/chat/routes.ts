@@ -9,15 +9,22 @@ import {
   type AssistantUserContext,
 } from "./assistant-data";
 import { authenticateToken, type AuthRequest } from "../../middleware/auth";
+import { isOpenAIConnectionError, resolveOpenAIConfig } from "../../lib/openai-config";
 
-const OPENAI_KEY = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
+const openAIConfig = resolveOpenAIConfig();
 let openai: OpenAI | null = null;
+let openAIBackoffUntil = 0;
+const OPENAI_BACKOFF_MS = 10 * 60_000;
 
-if (OPENAI_KEY) {
+if (openAIConfig) {
   openai = new OpenAI({
-    apiKey: OPENAI_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || undefined,
+    apiKey: openAIConfig.apiKey,
+    baseURL: openAIConfig.baseURL,
   });
+}
+
+function isOpenAIReady(): boolean {
+  return Boolean(openai && Date.now() >= openAIBackoffUntil);
 }
 
 const MAX_MESSAGE_CHARS = 2000;
@@ -92,7 +99,7 @@ export function registerChatRoutes(app: Express): void {
   app.get("/api/ai/status", (_req, res) => {
     res.json({
       available: true,
-      mode: openai ? "ai" : "assistant",
+      mode: isOpenAIReady() ? "ai" : "assistant",
     });
   });
 
@@ -216,9 +223,9 @@ export function registerChatRoutes(app: Express): void {
         return;
       }
 
-      // 2. Zero-billing mode: free built-in platform-only assistant
+      // 2. Zero-billing mode or temporarily backed off after connection failure
       const freeReply = answerWithFreeAssistant(content, lang, true);
-      if (!openai) {
+      if (!isOpenAIReady()) {
         await chatStorage.createMessage(conversationId, "assistant", freeReply.content);
         streamSingleReply(res, freeReply.content, freeReply.escalate);
         return;
@@ -269,7 +276,7 @@ export function registerChatRoutes(app: Express): void {
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
 
-      const stream = await openai.chat.completions.create({
+      const stream = await openai!.chat.completions.create({
         model: "gpt-4o-mini",
         messages: chatMessages,
         stream: true,
@@ -292,7 +299,12 @@ export function registerChatRoutes(app: Express): void {
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
     } catch (error) {
-      console.error("Error sending message:", error);
+      if (isOpenAIConnectionError(error)) {
+        openAIBackoffUntil = Date.now() + OPENAI_BACKOFF_MS;
+        console.warn("[ai-chat] OpenAI unreachable — switching to free built-in assistant for 10 minutes.");
+      } else {
+        console.error("[ai-chat] Error sending message:", error instanceof Error ? error.message : String(error));
+      }
       if (!res.headersSent) {
         const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
         const lang = typeof req.body?.lang === "string" ? req.body.lang : undefined;

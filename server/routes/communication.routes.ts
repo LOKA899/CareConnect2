@@ -18,7 +18,19 @@ import {
 } from "../middleware/auth";
 import { isAdminRole } from "../middleware/country";
 import { saveChatUpload } from "../services/uploads";
-import { getVideoJoinPayload } from "../services/video";
+import {
+  getVideoJoinPayload,
+  getOrCreateVideoSession,
+  persistVideoSessionStarted,
+  persistVideoSessionEnded,
+} from "../services/video";
+import {
+  getVideoRoomSnapshot,
+  markPatientWaiting,
+  markHostStarted,
+  markHostEnded,
+} from "../video/ws";
+import { dispatchNotification } from "../services/notification-dispatcher";
 import { canUseDirectPatientProviderChat } from "../services/chat-access";
 import { isUserOnline, pushToUser } from "../chat/ws";
 import { db, pool } from "../db";
@@ -382,68 +394,192 @@ export function registerCommunicationRoutes(app: Express): void {
     },
   );
 
+  async function resolveVideoParticipant(req: AuthRequest, rawAppointmentId: string) {
+    const appointmentId = String(rawAppointmentId ?? "").trim();
+    if (!appointmentId) return { error: { status: 400, message: "appointmentId is required" } };
+    const appt = await storage.getAppointment(appointmentId);
+    if (!appt) return { error: { status: 404, message: "Appointment not found" } };
+    const provUser = await storage.getProviderWithUser(appt.providerId);
+    const isProvider = Boolean(provUser && provUser.userId === req.user!.id);
+    const isAdmin = isAdminRole(req.user!.role);
+    const isPatient = appt.patientId === req.user!.id;
+    if (!isPatient && !isProvider && !isAdmin) {
+      return { error: { status: 403, message: "Not allowed" } };
+    }
+    if (appt.visitType !== "online") {
+      return { error: { status: 400, message: "Video room only available for online visits" } };
+    }
+    if (isTerminalStatus(appt.status)) {
+      return { error: { status: 409, message: `Video session unavailable — appointment is ${appt.status}.` } };
+    }
+    const [caller, patientUser] = await Promise.all([
+      storage.getUser(req.user!.id).catch(() => undefined),
+      storage.getUser(appt.patientId).catch(() => undefined),
+    ]);
+    const isHost = isProvider || isAdmin;
+    const callerName = [caller?.firstName, caller?.lastName].filter(Boolean).join(" ").trim() || undefined;
+    const providerDisplay = [provUser?.user?.firstName, provUser?.user?.lastName].filter(Boolean).join(" ").trim() || undefined;
+    const patientDisplay = [patientUser?.firstName, patientUser?.lastName].filter(Boolean).join(" ").trim() || undefined;
+    return {
+      appt,
+      provUser,
+      isHost,
+      isProvider,
+      isPatient,
+      displayName: callerName,
+      peerName: isHost ? patientDisplay : providerDisplay,
+      providerDisplay,
+      patientDisplay,
+    };
+  }
+
   // ── GET /api/video/token — query-param alias for video room access ─────────
   app.get("/api/video/token", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const appointmentId = String(req.query.appointmentId ?? "").trim();
-      if (!appointmentId) return res.status(400).json({ message: "appointmentId is required" });
-      const appt = await storage.getAppointment(appointmentId);
-      if (!appt) return res.status(404).json({ message: "Appointment not found" });
-      const provUser = await storage.getProviderWithUser(appt.providerId);
-      const isProvider = Boolean(provUser && provUser.userId === req.user!.id);
-      const isAdmin = isAdminRole(req.user!.role);
-      const isParticipant = appt.patientId === req.user!.id || isProvider || isAdmin;
-      if (!isParticipant) return res.status(403).json({ message: "Not a participant" });
-      if (appt.visitType !== "online") {
-        return res.status(400).json({ message: "Video token only available for online visits" });
+      const ctx = await resolveVideoParticipant(req, String(req.query.appointmentId ?? ""));
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
       }
-      if (isTerminalStatus(appt.status)) {
-        return res.status(409).json({ message: `Video session unavailable — appointment is ${appt.status}.` });
-      }
-      const caller = await storage.getUser(req.user!.id).catch(() => undefined);
-      const displayName =
-        [caller?.firstName, caller?.lastName].filter(Boolean).join(" ").trim() || undefined;
       const payload = await getVideoJoinPayload({
-        appointmentId: appt.id,
-        isHost: isProvider || isAdmin,
-        displayName,
+        appointmentId: ctx.appt!.id,
+        userId: req.user!.id,
+        isHost: Boolean(ctx.isHost),
+        displayName: ctx.displayName,
+        peerName: ctx.peerName,
       });
       res.json(payload);
-    } catch (e: any) {
+    } catch {
       res.status(500).json({ message: "Failed to generate video token" });
     }
   });
 
-  // ── Video sessions for telemedicine appointments ───────────────────────────
+  // ── GET /api/video/room/:appointmentId — room state + signed WS token ─────
   app.get("/api/video/room/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const appointmentId = String(req.params.appointmentId ?? "").trim();
-      if (!appointmentId) return res.status(400).json({ message: "appointmentId is required" });
-      const appt = await storage.getAppointment(appointmentId);
-      if (!appt) return res.status(404).json({ message: "Appointment not found" });
-      const provUser = await storage.getProviderWithUser(appt.providerId);
-      const isProvider = Boolean(provUser && provUser.userId === req.user!.id);
-      const isAdmin = isAdminRole(req.user!.role);
-      const isParticipant = appt.patientId === req.user!.id || isProvider || isAdmin;
-      if (!isParticipant) return res.status(403).json({ message: "Not allowed" });
-      if (appt.visitType !== "online") {
-        return res.status(400).json({ message: "Video room only available for online visits" });
+      const ctx = await resolveVideoParticipant(req, req.params.appointmentId);
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
       }
-      if (isTerminalStatus(appt.status)) {
-        return res.status(409).json({ message: `Video session unavailable — appointment is ${appt.status}.` });
-      }
-      const caller = await storage.getUser(req.user!.id).catch(() => undefined);
-      const displayName =
-        [caller?.firstName, caller?.lastName].filter(Boolean).join(" ").trim() || undefined;
       const payload = await getVideoJoinPayload({
-        appointmentId: appt.id,
-        isHost: isProvider || isAdmin,
-        displayName,
+        appointmentId: ctx.appt!.id,
+        userId: req.user!.id,
+        isHost: Boolean(ctx.isHost),
+        displayName: ctx.displayName,
+        peerName: ctx.peerName,
       });
       res.json(payload);
     } catch (e: any) {
       console.error("video room error", e);
       res.status(500).json({ message: "Failed to create video session" });
+    }
+  });
+
+  // ── GET /api/video/status/:appointmentId — lightweight fallback polling ───
+  app.get("/api/video/status/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const ctx = await resolveVideoParticipant(req, req.params.appointmentId);
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
+      }
+      const session = await getOrCreateVideoSession(ctx.appt!.id);
+      const state = getVideoRoomSnapshot(ctx.appt!.id, {
+        startedAt: session.startedAt ?? null,
+        endedAt: session.endedAt ?? null,
+      });
+      res.json({ state, isHost: ctx.isHost, provider: session.provider });
+    } catch {
+      res.status(500).json({ message: "Failed to fetch video status" });
+    }
+  });
+
+  // ── POST /api/video/waiting/:appointmentId — member enters waiting room ───
+  app.post("/api/video/waiting/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const ctx = await resolveVideoParticipant(req, req.params.appointmentId);
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
+      }
+      const { state, shouldNotify } = markPatientWaiting(ctx.appt!.id);
+      if (shouldNotify && ctx.provUser?.userId && !ctx.isHost) {
+        const memberLabel = ctx.patientDisplay || "Your client";
+        const link = `/appointments/${ctx.appt!.id}#video`;
+        dispatchNotification({
+          userId: ctx.provUser.userId,
+          eventKey: "video.patient_waiting",
+          title: `${memberLabel} is waiting for your video call`,
+          body: `${memberLabel} has joined the waiting room and is ready to start the video consultation.`,
+          push: { url: link, tag: `video-waiting-${ctx.appt!.id}` },
+          data: { link, appointmentId: ctx.appt!.id, type: "video_patient_waiting" },
+          email: {
+            subject: `${memberLabel} is waiting for your video consultation`,
+            heading: "Member waiting in video room",
+            intro: `${memberLabel} is in the waiting room and ready for their online consultation.`,
+            cta: { label: "Start video consultation", url: `${process.env.APP_URL || ""}${link}` },
+          },
+          urgent: true,
+        }).catch((err) => console.warn("[video] waiting notification failed:", err?.message || err));
+      }
+      res.json({ ok: true, notified: shouldNotify && Boolean(ctx.provUser?.userId) && !ctx.isHost, state });
+    } catch (e: any) {
+      console.error("video waiting error", e);
+      res.status(500).json({ message: "Failed to join waiting room" });
+    }
+  });
+
+  // ── POST /api/video/start/:appointmentId — host starts the consultation ───
+  app.post("/api/video/start/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const ctx = await resolveVideoParticipant(req, req.params.appointmentId);
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
+      }
+      if (!ctx.isHost) {
+        return res.status(403).json({ message: "Only the provider can start the video consultation" });
+      }
+      const startedAt = await persistVideoSessionStarted(ctx.appt!.id);
+      const { state, shouldNotify } = markHostStarted(ctx.appt!.id, startedAt);
+      if (shouldNotify && ctx.appt!.patientId) {
+        const providerLabel = ctx.providerDisplay || "Your provider";
+        const link = `/appointments/${ctx.appt!.id}#video`;
+        dispatchNotification({
+          userId: ctx.appt!.patientId,
+          eventKey: "video.session_started",
+          title: `${providerLabel} started your video consultation`,
+          body: `Your video consultation with ${providerLabel} is live now. Tap to join.`,
+          push: { url: link, tag: `video-started-${ctx.appt!.id}` },
+          data: { link, appointmentId: ctx.appt!.id, type: "video_session_started" },
+          email: {
+            subject: `${providerLabel} started your video consultation`,
+            heading: "Your video consultation is live",
+            intro: `${providerLabel} has started your online consultation and is waiting for you to join.`,
+            cta: { label: "Join video consultation", url: `${process.env.APP_URL || ""}${link}` },
+          },
+          urgent: true,
+        }).catch((err) => console.warn("[video] started notification failed:", err?.message || err));
+      }
+      res.json({ ok: true, notified: shouldNotify, state });
+    } catch (e: any) {
+      console.error("video start error", e);
+      res.status(500).json({ message: "Failed to start video consultation" });
+    }
+  });
+
+  // ── POST /api/video/end/:appointmentId — host ends consultation for all ───
+  app.post("/api/video/end/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const ctx = await resolveVideoParticipant(req, req.params.appointmentId);
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
+      }
+      if (!ctx.isHost) {
+        return res.status(403).json({ message: "Only the provider can end the video consultation" });
+      }
+      const endedAt = await persistVideoSessionEnded(ctx.appt!.id);
+      const state = markHostEnded(ctx.appt!.id, endedAt);
+      res.json({ ok: true, state });
+    } catch (e: any) {
+      console.error("video end error", e);
+      res.status(500).json({ message: "Failed to end video consultation" });
     }
   });
 }

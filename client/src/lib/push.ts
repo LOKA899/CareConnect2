@@ -2,18 +2,51 @@
 import { apiRequest } from "./queryClient";
 
 function urlBase64ToUint8Array(base64String: string) {
-  // Trim whitespace/newlines that can sneak in from env var handling
-  const cleaned = base64String.trim().replace(/\s+/g, "");
+  // Trim quotes/whitespace/newlines that can sneak in from env var handling
+  const cleaned = base64String.trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "").replace(/=+$/g, "");
   const padding = "=".repeat((4 - (cleaned.length % 4)) % 4);
   const base64 = (cleaned + padding).replace(/-/g, "+").replace(/_/g, "/");
   try {
     const raw = atob(base64);
     const out = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; ++i) out[i] = raw.charCodeAt(i);
+    if (out.byteLength !== 65 || out[0] !== 0x04) {
+      throw new Error(`Unexpected key length (${out.byteLength} bytes)`);
+    }
     return out;
   } catch (e) {
     throw new Error(`Invalid VAPID public key format — check VAPID_PUBLIC_KEY env var: ${e}`);
   }
+}
+
+async function isBraveBrowser(): Promise<boolean> {
+  try {
+    const brave = (navigator as any).brave;
+    if (brave && typeof brave.isBrave === "function") {
+      return Boolean(await brave.isBrave());
+    }
+  } catch {
+    // Ignore detection errors
+  }
+  return false;
+}
+
+function isPushServiceError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { name?: string; message?: string };
+  const text = `${e.name || ""} ${e.message || ""}`;
+  return /push service error|Registration failed|AbortError/i.test(text);
+}
+
+async function formatPushSubscribeError(err: unknown): Promise<string> {
+  if (isPushServiceError(err)) {
+    if (await isBraveBrowser()) {
+      return "Brave blocks browser push notifications by default. Open Brave Settings → Privacy and security, turn on \"Use Google services for push messaging\", restart Brave, and try again. Email and in-app notifications still work.";
+    }
+    return "Your browser couldn't connect to the push notification service. This commonly happens in Incognito/private mode, when a VPN, firewall, or ad-blocker blocks browser push services, or when browser push messaging is turned off. Email and in-app notifications still work.";
+  }
+  if (err instanceof Error && err.message) return err.message;
+  return "Could not enable browser push notifications on this device.";
 }
 
 function keysMatch(a: ArrayBuffer | null, b: Uint8Array): boolean {
@@ -65,14 +98,29 @@ export async function getCurrentPushSubscription(): Promise<PushSubscription | n
 
 export async function subscribeToPush(): Promise<{ ok: boolean; reason?: string }> {
   const cap = await getPushCapability();
-  if (!cap.supported) return { ok: false, reason: "Push not supported in this browser" };
-  if (!cap.configured || !cap.vapid) return { ok: false, reason: "Server not configured for push" };
-  const perm = await Notification.requestPermission();
-  if (perm !== "granted") return { ok: false, reason: "Permission denied" };
-  const reg = await ensureServiceWorker();
-  if (!reg) return { ok: false, reason: "Service worker unavailable" };
+  if (!cap.supported) return { ok: false, reason: "Push notifications are not supported in this browser." };
+  if (!cap.configured || !cap.vapid) {
+    return { ok: false, reason: "Browser push notifications are not configured on the server yet." };
+  }
 
-  const applicationServerKey = urlBase64ToUint8Array(cap.vapid);
+  let applicationServerKey: Uint8Array;
+  try {
+    applicationServerKey = urlBase64ToUint8Array(cap.vapid);
+  } catch {
+    return { ok: false, reason: "Push notification key on the server is invalid. Please contact support." };
+  }
+
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") {
+    return {
+      ok: false,
+      reason: "Notification permission was denied. Allow notifications for this site in your browser settings and try again.",
+    };
+  }
+
+  const reg = await ensureServiceWorker();
+  if (!reg) return { ok: false, reason: "Service worker is unavailable in this browser window (e.g. private/incognito mode)." };
+
   let sub = await reg.pushManager.getSubscription();
 
   // If subscribed with a different VAPID key (e.g. rotated keys), replace the subscription
@@ -87,13 +135,37 @@ export async function subscribeToPush(): Promise<{ ok: boolean; reason?: string 
   }
 
   if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey,
-    });
+    try {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
+    } catch (firstErr) {
+      // Recover once from stale/corrupted push registrations by unsubscribing, updating SW, and retrying.
+      if (isPushServiceError(firstErr)) {
+        try {
+          const existing = await reg.pushManager.getSubscription().catch(() => null);
+          if (existing) await existing.unsubscribe().catch(() => {});
+          await reg.update().catch(() => {});
+          await new Promise((r) => setTimeout(r, 250));
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey,
+          });
+        } catch (retryErr) {
+          return { ok: false, reason: await formatPushSubscribeError(retryErr) };
+        }
+      } else {
+        return { ok: false, reason: await formatPushSubscribeError(firstErr) };
+      }
+    }
   }
 
-  const json = sub.toJSON() as any;
+  const json = sub.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+  if (!json?.endpoint || !json?.keys?.p256dh || !json?.keys?.auth) {
+    return { ok: false, reason: "Browser returned an incomplete push subscription. Please try again." };
+  }
+
   await apiRequest("POST", "/api/push/subscribe", {
     endpoint: json.endpoint,
     keys: json.keys,

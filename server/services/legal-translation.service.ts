@@ -14,6 +14,7 @@
  */
 import OpenAI from "openai";
 import { pool } from "../db";
+import { resolveOpenAIConfig } from "../lib/openai-config";
 
 export const LEGAL_LANGS = ["en", "hu", "fa"] as const;
 export type LegalLang = (typeof LEGAL_LANGS)[number];
@@ -101,11 +102,11 @@ export function ensureLegalTranslationSchema(): Promise<void> {
 // ── Translation providers ────────────────────────────────────────────────────
 
 function getOpenAIClient(): OpenAI | null {
-  const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
-  if (!apiKey) return null;
+  const cfg = resolveOpenAIConfig();
+  if (!cfg) return null;
   return new OpenAI({
-    apiKey,
-    baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || undefined,
+    apiKey: cfg.apiKey,
+    baseURL: cfg.baseURL,
   });
 }
 

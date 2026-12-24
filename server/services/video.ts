@@ -1,40 +1,57 @@
 /**
  * Telemedicine video session provider.
  *
- * Supports:
- *   - Jitsi Meet (default, 100% free, zero API keys required)
- *   - Daily.co (optional HIPAA-grade private rooms with meeting tokens)
+ * Default: "webrtc" — built-in 1-on-1 GoldenLife WebRTC video room with:
+ *   - ZERO external login walls (no meet.jit.si "waiting for moderator" lock!)
+ *   - Host-controlled start/end (provider MUST start before member joins live)
+ *   - Real waiting room with live notifications when member is waiting / provider starts
+ *   - 100% free STUN servers (plus optional TURN env vars for strict NATs)
  *
  * Optional env vars:
- *   VIDEO_PROVIDER = "jitsi" | "daily"   (default: "jitsi")
- *   JITSI_DOMAIN   = "meet.jit.si"       (hostname only; optional self-hosted Jitsi)
- *   DAILY_API_KEY  = ...                 (required if VIDEO_PROVIDER=daily)
- *   DAILY_DOMAIN   = "yourdomain.daily.co"
+ *   VIDEO_PROVIDER  = "webrtc" | "daily" | "jitsi"   (default: "webrtc")
+ *   DAILY_API_KEY   = ...   (if VIDEO_PROVIDER=daily)
+ *   DAILY_DOMAIN    = "yourdomain.daily.co"
+ *   JITSI_DOMAIN    = "your-selfhosted-jitsi.example" (only if VIDEO_PROVIDER=jitsi)
+ *   TURN_URL        = "turn:your-turn.example:3478"   (optional)
+ *   TURN_USERNAME   = ...
+ *   TURN_CREDENTIAL = ...
  */
 import { randomBytes } from "crypto";
 import { db } from "../db";
 import { videoSessions, type VideoSession } from "@shared/schema";
 import { eq } from "drizzle-orm";
+import {
+  getVideoRoomSnapshot,
+  signVideoRoomToken,
+  type VideoRoomStateSnapshot,
+} from "../video/ws";
 
-const CONFIGURED_PROVIDER = (process.env.VIDEO_PROVIDER || "jitsi").toLowerCase();
 const DAILY_KEY = process.env.DAILY_API_KEY;
 const DAILY_DOMAIN = process.env.DAILY_DOMAIN;
 
+function resolveVideoProvider(): "webrtc" | "daily" | "jitsi" {
+  const configured = (process.env.VIDEO_PROVIDER || "webrtc").trim().toLowerCase();
+  if (configured === "daily" && DAILY_KEY && DAILY_DOMAIN) return "daily";
+  if (configured === "jitsi") {
+    const customDomain = (process.env.JITSI_DOMAIN || "").trim().toLowerCase();
+    // Never default silently to public meet.jit.si because it forces external
+    // moderator login walls for both providers and members.
+    if (customDomain && customDomain !== "meet.jit.si") return "jitsi";
+  }
+  return "webrtc";
+}
+
 function sanitizeJitsiDomain(raw?: string): string {
-  const cleaned = String(raw || "meet.jit.si")
+  const cleaned = String(raw || "")
     .trim()
     .replace(/^https?:\/\//i, "")
     .split("/")[0]
     .split("?")[0]
     .split("#")[0];
   if (!/^[a-z0-9.-]+(?::\d+)?$/i.test(cleaned)) {
-    return "meet.jit.si";
+    return "";
   }
   return cleaned.toLowerCase();
-}
-
-export function getJitsiDomain(): string {
-  return sanitizeJitsiDomain(process.env.JITSI_DOMAIN);
 }
 
 export function isSafeHttpsUrl(raw: string | null | undefined): boolean {
@@ -45,6 +62,30 @@ export function isSafeHttpsUrl(raw: string | null | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+export interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export function getIceServers(): IceServerConfig[] {
+  const servers: IceServerConfig[] = [
+    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+    { urls: "stun:stun.cloudflare.com:3478" },
+  ];
+  const turnUrl = (process.env.TURN_URL || "").trim();
+  const turnUsername = (process.env.TURN_USERNAME || "").trim();
+  const turnCredential = (process.env.TURN_CREDENTIAL || "").trim();
+  if (turnUrl && (turnUrl.startsWith("turn:") || turnUrl.startsWith("turns:"))) {
+    servers.push({
+      urls: turnUrl,
+      ...(turnUsername ? { username: turnUsername } : {}),
+      ...(turnCredential ? { credential: turnCredential } : {}),
+    });
+  }
+  return servers;
 }
 
 function makeRoomName(): string {
@@ -83,24 +124,42 @@ async function createDailyMeetingToken(
 }
 
 export async function getOrCreateVideoSession(appointmentId: string): Promise<VideoSession> {
+  const activeProvider = resolveVideoProvider();
   const [existing] = await db
     .select()
     .from(videoSessions)
     .where(eq(videoSessions.appointmentId, appointmentId));
 
-  if (existing && isSafeHttpsUrl(existing.roomUrl) && (!existing.expiresAt || existing.expiresAt.getTime() > Date.now())) {
+  // Automatically upgrade legacy meet.jit.si / stub sessions to native WebRTC
+  // so old booked appointments never hit the Jitsi moderator login wall again.
+  const isLegacyMeetJitsi =
+    existing?.provider === "jitsi" &&
+    String(existing.roomUrl || "").toLowerCase().includes("meet.jit.si");
+  const hasValidExisting =
+    existing &&
+    !isLegacyMeetJitsi &&
+    existing.provider === activeProvider &&
+    (!existing.expiresAt || existing.expiresAt.getTime() > Date.now());
+
+  if (hasValidExisting) {
     return existing;
   }
 
-  const roomName = makeRoomName();
-  const jitsiDomain = getJitsiDomain();
-  let provider = "jitsi";
-  let roomUrl = `https://${jitsiDomain}/${roomName}`;
+  const roomName = existing?.roomName && !isLegacyMeetJitsi ? existing.roomName : makeRoomName();
+  let provider: string = activeProvider;
+  let roomUrl = `/appointments/${appointmentId}#video`;
   let expiresAt: Date | null = null;
   let patientToken: string | null = null;
   let providerToken: string | null = null;
 
-  if (CONFIGURED_PROVIDER === "daily" && DAILY_KEY && DAILY_DOMAIN) {
+  if (activeProvider === "jitsi") {
+    const jitsiDomain = sanitizeJitsiDomain(process.env.JITSI_DOMAIN);
+    if (jitsiDomain) {
+      roomUrl = `https://${jitsiDomain}/${roomName}`;
+    } else {
+      provider = "webrtc";
+    }
+  } else if (activeProvider === "daily" && DAILY_KEY && DAILY_DOMAIN) {
     try {
       const exp = Math.floor(Date.now() / 1000) + 60 * 60 * 4; // 4h
       const resp = await fetch("https://api.daily.co/v1/rooms", {
@@ -132,13 +191,13 @@ export async function getOrCreateVideoSession(appointmentId: string): Promise<Vi
         patientToken = pTok;
         providerToken = provTok;
       } else {
-        console.warn("[video] Daily.co room create failed, falling back to Jitsi:", json);
+        console.warn("[video] Daily.co room create failed, using built-in WebRTC:", json);
+        provider = "webrtc";
       }
     } catch (e) {
-      console.warn("[video] Daily.co request failed, falling back to Jitsi:", e);
+      console.warn("[video] Daily.co request failed, using built-in WebRTC:", e);
+      provider = "webrtc";
     }
-  } else if (CONFIGURED_PROVIDER === "daily") {
-    console.warn("[video] VIDEO_PROVIDER=daily but DAILY_API_KEY/DAILY_DOMAIN missing — using free Jitsi");
   }
 
   if (existing) {
@@ -176,36 +235,48 @@ export interface VideoJoinPayload {
   url: string;
   expiresAt: string | null;
   startedAt: string | null;
+  endedAt: string | null;
   isHost: boolean;
   displayName?: string;
+  peerName?: string;
+  wsToken?: string;
+  iceServers?: IceServerConfig[];
+  state: VideoRoomStateSnapshot;
 }
 
 export async function getVideoJoinPayload(opts: {
   appointmentId: string;
+  userId: string;
   isHost: boolean;
   displayName?: string;
+  peerName?: string;
 }): Promise<VideoJoinPayload> {
   const session = await getOrCreateVideoSession(opts.appointmentId);
-
-  // Record first join timestamp without failing the response
-  let startedAt = session.startedAt ?? null;
-  if (!startedAt) {
-    startedAt = new Date();
-    db.update(videoSessions)
-      .set({ startedAt })
-      .where(eq(videoSessions.id, session.id))
-      .catch(() => null);
-  }
 
   let joinUrl = session.roomUrl;
   if (session.provider === "daily") {
     const roleToken = opts.isHost ? session.providerToken : session.patientToken;
-    if (roleToken) {
+    if (roleToken && isSafeHttpsUrl(session.roomUrl)) {
       const u = new URL(session.roomUrl);
       u.searchParams.set("t", roleToken);
       joinUrl = u.toString();
     }
   }
+
+  const state = getVideoRoomSnapshot(opts.appointmentId, {
+    startedAt: session.startedAt ?? null,
+    endedAt: session.endedAt ?? null,
+  });
+
+  const isWebRtc = session.provider === "webrtc";
+  const wsToken = isWebRtc
+    ? signVideoRoomToken({
+        appointmentId: opts.appointmentId,
+        userId: opts.userId,
+        isHost: opts.isHost,
+        displayName: opts.displayName,
+      })
+    : undefined;
 
   return {
     id: session.id,
@@ -216,8 +287,35 @@ export async function getVideoJoinPayload(opts: {
     joinUrl,
     url: joinUrl,
     expiresAt: session.expiresAt ? new Date(session.expiresAt).toISOString() : null,
-    startedAt: startedAt ? new Date(startedAt).toISOString() : null,
+    startedAt: state.startedAt,
+    endedAt: state.endedAt,
     isHost: opts.isHost,
     displayName: opts.displayName,
+    peerName: opts.peerName,
+    wsToken,
+    iceServers: isWebRtc ? getIceServers() : undefined,
+    state,
   };
+}
+
+export async function persistVideoSessionStarted(appointmentId: string): Promise<Date> {
+  const session = await getOrCreateVideoSession(appointmentId);
+  const now = new Date();
+  await db
+    .update(videoSessions)
+    .set({ startedAt: session.startedAt ?? now, endedAt: null as any })
+    .where(eq(videoSessions.id, session.id))
+    .catch(() => null);
+  return session.startedAt ?? now;
+}
+
+export async function persistVideoSessionEnded(appointmentId: string): Promise<Date> {
+  const session = await getOrCreateVideoSession(appointmentId);
+  const now = new Date();
+  await db
+    .update(videoSessions)
+    .set({ endedAt: now })
+    .where(eq(videoSessions.id, session.id))
+    .catch(() => null);
+  return now;
 }

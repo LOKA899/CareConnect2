@@ -254,6 +254,16 @@ export default function AppointmentDetails() {
     return `${window.location.origin}/appointments/${appointmentId}`;
   }, [appt, appointmentId]);
 
+  useEffect(() => {
+    if (!appt || typeof window === "undefined") return;
+    if (window.location.hash === "#video") {
+      const el = document.getElementById("video");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+  }, [appt]);
+
   /* ── Pricing breakdown (mirrors booking-confirmation logic) ────── */
   const total = Number(appt?.totalAmount ?? 0) || 0;
   const platformFee = Number(appt?.platformFeeAmount ?? 0) || 0;
@@ -573,10 +583,16 @@ export default function AppointmentDetails() {
           )}
 
           {meetingLink && appt && ["confirmed", "approved", "rescheduled", "in_progress"].includes(appt.status) && (
-            <div className="py-2" data-testid="section-telehealth-room">
+            <div id="video" className="py-2 scroll-mt-24" data-testid="section-telehealth-room">
               <TelehealthRoom
                 appointmentId={appointmentId!}
                 providerName={providerName || undefined}
+                patientName={
+                  [(appt as any).patient?.firstName, (appt as any).patient?.lastName]
+                    .filter(Boolean)
+                    .join(" ")
+                    .trim() || undefined
+                }
                 scheduledAt={(appt as any).scheduledAt ?? (appt as any).startTime ?? undefined}
               />
             </div>

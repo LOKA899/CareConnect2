@@ -2,12 +2,15 @@ import fs from "node:fs";
 import OpenAI, { toFile } from "openai";
 import { Buffer } from "node:buffer";
 
-let openai: OpenAI | null = null;
+import { resolveOpenAIConfig } from "../../lib/openai-config";
 
-if (process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
+let openai: OpenAI | null = null;
+const openAIConfig = resolveOpenAIConfig();
+
+if (openAIConfig) {
   openai = new OpenAI({
-    apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+    apiKey: openAIConfig.apiKey,
+    baseURL: openAIConfig.baseURL,
   });
 }
 

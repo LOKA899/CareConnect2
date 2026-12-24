@@ -2,6 +2,7 @@ import { formatDate } from "@/lib/datetime";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Link } from "wouter";
 import { enUS, hu } from "date-fns/locale";
 import { faIR } from "date-fns/locale/fa-IR";
 import { useToast } from "@/hooks/use-toast";
@@ -512,31 +513,13 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 <Button
                   size="sm"
                   className="bg-cyan-600 hover:bg-cyan-700 text-white"
+                  asChild
                   data-testid={`button-join-video-${appointment.id}`}
-                  onClick={async () => {
-                    try {
-                      const res = await fetch(`/api/video/room/${encodeURIComponent(appointment.id)}`, {
-                        credentials: "include",
-                      });
-                      const j = await res.json().catch(() => ({}));
-                      if (!res.ok) throw new Error(j.message || "Could not open video call");
-                      const target = j.joinUrl || j.roomUrl || j.url;
-                      if (typeof target === "string" && target.startsWith("https://")) {
-                        window.open(target, "_blank", "noopener,noreferrer");
-                      } else {
-                        throw new Error("Invalid video room URL");
-                      }
-                    } catch (e: any) {
-                      toast({
-                        title: t("appointments.join_call_failed", "Could not open video call"),
-                        description: e?.message,
-                        variant: "destructive",
-                      });
-                    }
-                  }}
                 >
-                  <Video className="h-3 w-3 me-1" />
-                  {t("appointments.join_call", "Join Call")}
+                  <Link href={`/appointments/${appointment.id}#video`}>
+                    <Video className="h-3 w-3 me-1" />
+                    {t("telehealth.start_consultation", "Start Video Call")}
+                  </Link>
                 </Button>
               )}
             {isConfirmed && (
