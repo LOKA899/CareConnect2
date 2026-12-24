@@ -12,9 +12,45 @@
 import webpush from "web-push";
 import type { PushSubscription } from "@shared/schema";
 
-export const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || "";
-const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || "";
-const VAPID_SUBJECT = process.env.VAPID_SUBJECT || "mailto:admin@goldenlife.health";
+function cleanVapidKey(raw: string | undefined): string {
+  return String(raw || "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\s+/g, "")
+    .replace(/=+$/g, "");
+}
+
+function cleanVapidSubject(raw: string | undefined): string {
+  const cleaned = String(raw || "").trim().replace(/^["']|["']$/g, "");
+  if (!cleaned) return "mailto:admin@goldenlife.health";
+  if (cleaned.startsWith("mailto:") || cleaned.startsWith("https://")) return cleaned;
+  if (cleaned.includes("@")) return `mailto:${cleaned}`;
+  return "mailto:admin@goldenlife.health";
+}
+
+function isValidVapidPublicKey(key: string): boolean {
+  if (!key) return false;
+  try {
+    const buf = Buffer.from(key, "base64url");
+    return buf.length === 65 && buf[0] === 0x04;
+  } catch {
+    return false;
+  }
+}
+
+function isValidVapidPrivateKey(key: string): boolean {
+  if (!key) return false;
+  try {
+    const buf = Buffer.from(key, "base64url");
+    return buf.length === 32;
+  } catch {
+    return false;
+  }
+}
+
+export const VAPID_PUBLIC_KEY = cleanVapidKey(process.env.VAPID_PUBLIC_KEY);
+const VAPID_PRIVATE_KEY = cleanVapidKey(process.env.VAPID_PRIVATE_KEY);
+const VAPID_SUBJECT = cleanVapidSubject(process.env.VAPID_SUBJECT);
 
 export interface PushPayload {
   title: string;
@@ -30,21 +66,37 @@ export interface PushResult {
   expired?: boolean;
 }
 
-export function isPushConfigured() {
-  return !!(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+let vapidInitialized = false;
+let vapidInvalid = false;
+
+function ensureVapidInit(): boolean {
+  if (vapidInitialized) return true;
+  if (vapidInvalid) return false;
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) return false;
+  if (!isValidVapidPublicKey(VAPID_PUBLIC_KEY) || !isValidVapidPrivateKey(VAPID_PRIVATE_KEY)) {
+    vapidInvalid = true;
+    console.error(
+      "[push] Invalid VAPID_PUBLIC_KEY or VAPID_PRIVATE_KEY format (expected 65-byte uncompressed P-256 public key and 32-byte private key in base64url). Regenerate with: npx web-push generate-vapid-keys",
+    );
+    return false;
+  }
+  try {
+    webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+    vapidInitialized = true;
+    return true;
+  } catch (err: any) {
+    vapidInvalid = true;
+    console.error("[push] Failed to initialize VAPID details:", err?.message || err);
+    return false;
+  }
 }
 
-let vapidInitialized = false;
-
-function ensureVapidInit() {
-  if (vapidInitialized) return;
-  if (!isPushConfigured()) return;
-  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
-  vapidInitialized = true;
+export function isPushConfigured() {
+  return ensureVapidInit();
 }
 
 // Attempt to initialize on module load if keys are present.
-try { ensureVapidInit(); } catch { /* will retry on first send */ }
+ensureVapidInit();
 
 export async function sendPush(sub: PushSubscription, payload: PushPayload): Promise<PushResult> {
   if (!isPushConfigured()) {

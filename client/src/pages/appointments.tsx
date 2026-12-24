@@ -349,28 +349,12 @@ export default function Appointments() {
                             size="sm"
                             variant="default"
                             className="gap-1"
+                            asChild
                             data-testid={`button-join-call-${appointment.id}`}
-                            onClick={async () => {
-                              try {
-                                const res = await fetch(`/api/video/room/${encodeURIComponent(appointment.id)}`, { credentials: "include" });
-                                const j = await res.json().catch(() => ({}));
-                                if (!res.ok) throw new Error(j.message || "Could not open call");
-                                const target = j.joinUrl || j.roomUrl || j.url;
-                                if (typeof target === "string" && target.startsWith("https://")) {
-                                  window.open(target, "_blank", "noopener,noreferrer");
-                                } else {
-                                  throw new Error(j.message || "Could not open call");
-                                }
-                              } catch (e: any) {
-                                showErrorModal({
-                                  title: t("appointments.join_call_failed"),
-                                  description: e.message,
-                                  context: "appointments.joinCall",
-                                });
-                              }
-                            }}
                           >
-                            <Video className="h-3 w-3" /> {t("appointments.join_call")}
+                            <Link href={`/appointments/${appointment.id}#video`}>
+                              <Video className="h-3 w-3" /> {t("appointments.join_call")}
+                            </Link>
                           </Button>
                         )}
                       {appointment.status === "completed" && !appointment.hasReview && (

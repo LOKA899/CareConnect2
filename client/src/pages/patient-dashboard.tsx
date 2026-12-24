@@ -534,10 +534,18 @@ export default function PatientDashboard() {
               <div className="flex items-center gap-1 text-muted-foreground">
                 {appointment.visitType === "online" ? (
                   <Video className="h-4 w-4" />
+                ) : appointment.visitType === "clinic" ? (
+                  <Building2 className="h-4 w-4" />
                 ) : (
                   <Home className="h-4 w-4" />
                 )}
-                <span>{appointment.visitType === "online" ? t("profile.online_consultation") : t("profile.home_visit")}</span>
+                <span>
+                  {appointment.visitType === "online"
+                    ? t("profile.online_consultation", "Online consultation")
+                    : appointment.visitType === "clinic"
+                      ? t("dashboard.clinic_visit", "Clinic Visit")
+                      : t("profile.home_visit", "Home visit")}
+                </span>
               </div>
               <AppointmentTimeContext
                 date={appointment.date}
@@ -577,32 +585,50 @@ export default function PatientDashboard() {
               } catch { return null; }
             })()}
 
-            {(appointment.status === "pending" || appointment.status === "confirmed") && (
-              <div className="flex gap-2 mt-4">
+            {["pending", "confirmed", "approved", "rescheduled", "in_progress"].includes(appointment.status) && (
+              <div className="flex flex-wrap gap-2 mt-4">
+                {appointment.visitType === "online" &&
+                  ["confirmed", "approved", "rescheduled", "in_progress"].includes(appointment.status) && (
+                    <Button size="sm" asChild data-testid={`button-join-video-${appointment.id}`}>
+                      <Link href={`/appointments/${appointment.id}#video`}>
+                        <Video className="h-4 w-4 mr-1" />
+                        {t("appointments.join_call", "Join video call")}
+                      </Link>
+                    </Button>
+                  )}
+                <Button size="sm" variant="outline" asChild data-testid={`button-view-details-${appointment.id}`}>
+                  <Link href={`/appointments/${appointment.id}`}>
+                    {t("dashboard.view_details", "View details")}
+                  </Link>
+                </Button>
                 <Button size="sm" variant="outline" asChild>
                   <Link href={`/provider/${appointment.providerId}`}>
                     {t("dashboard.view_provider")}
                   </Link>
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setActionTarget({ id: appointment.id, action: "reschedule" })}
-                  data-testid={`button-reschedule-${appointment.id}`}
-                >
-                  <RefreshCw className="h-4 w-4 mr-1" />
-                  {t("dashboard.reschedule", "Reschedule")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  onClick={() => setActionTarget({ id: appointment.id, action: "cancel" })}
-                  data-testid={`button-cancel-${appointment.id}`}
-                >
-                  <X className="h-4 w-4 mr-1" />
-                  {t("dashboard.cancel")}
-                </Button>
+                {["pending", "confirmed", "approved", "rescheduled"].includes(appointment.status) && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setActionTarget({ id: appointment.id, action: "reschedule" })}
+                      data-testid={`button-reschedule-${appointment.id}`}
+                    >
+                      <RefreshCw className="h-4 w-4 mr-1" />
+                      {t("dashboard.reschedule", "Reschedule")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-destructive"
+                      onClick={() => setActionTarget({ id: appointment.id, action: "cancel" })}
+                      data-testid={`button-cancel-${appointment.id}`}
+                    >
+                      <X className="h-4 w-4 mr-1" />
+                      {t("dashboard.cancel")}
+                    </Button>
+                  </>
+                )}
               </div>
             )}
 
@@ -985,19 +1011,33 @@ export default function PatientDashboard() {
                         {nextAppointment.visitType === "online" ? (
                           <>
                             <Video className="h-4 w-4" />
-                            {t("profile.online_consultation")}
+                            {t("profile.online_consultation", "Online consultation")}
+                          </>
+                        ) : nextAppointment.visitType === "clinic" ? (
+                          <>
+                            <Building2 className="h-4 w-4" />
+                            {t("dashboard.clinic_visit", "Clinic Visit")}
                           </>
                         ) : (
                           <>
                             <Home className="h-4 w-4" />
-                            {t("profile.home_visit")}
+                            {t("profile.home_visit", "Home visit")}
                           </>
                         )}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {nextAppointment.visitType === "online" &&
+                      ["confirmed", "approved", "rescheduled", "in_progress"].includes(nextAppointment.status) && (
+                        <Button asChild size="sm" data-testid="button-join-video-next-appointment">
+                          <Link href={`/appointments/${nextAppointment.id}#video`}>
+                            <Video className="h-4 w-4 mr-2" />
+                            {t("appointments.join_call", "Join video call")}
+                          </Link>
+                        </Button>
+                      )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -1016,7 +1056,7 @@ export default function PatientDashboard() {
                       <X className="h-4 w-4 mr-2" />
                       {t("dashboard.cancel", "Cancel")}
                     </Button>
-                    <Button asChild data-testid="button-view-next-appointment">
+                    <Button variant={nextAppointment.visitType === "online" ? "outline" : "default"} asChild data-testid="button-view-next-appointment">
                       <Link href={`/appointments/${nextAppointment.id}`}>
                         {t("dashboard.view_details")}
                         <ChevronRight className="h-4 w-4 ms-2 rtl:rotate-180" />

@@ -209,7 +209,9 @@ function AppointmentRow({ appt }: { appt: Appointment }) {
   const activeLng = (i18n.language || "en").split("-")[0];
   const VisitIcon = VISIT_ICON[appt.visitType ?? "clinic"] ?? MapPin;
   const statusCls = STATUS_COLOR[appt.status] ?? "bg-muted text-muted-foreground";
-  const isVideo = appt.visitType === "online" && appt.videoRoomUrl;
+  const isVideo =
+    appt.visitType === "online" &&
+    ["confirmed", "approved", "rescheduled", "in_progress"].includes(appt.status);
 
   return (
     <div className="flex items-center gap-3 p-3 rounded-xl bg-muted/30 border border-border hover:border-primary/30 hover:bg-muted/50 transition-all">
@@ -235,9 +237,9 @@ function AppointmentRow({ appt }: { appt: Appointment }) {
       <div className="flex gap-1.5">
         {isVideo && (
           <Button size="sm" variant="outline" className="h-7 px-2 text-xs rounded-lg gap-1 border-violet-300 text-violet-700 hover:bg-violet-50 dark:border-violet-700 dark:text-violet-300" asChild data-testid={`button-join-video-${appt.id}`}>
-            <a href={appt.videoRoomUrl!} target="_blank" rel="noopener noreferrer">
+            <Link href={`/appointments/${appt.id}#video`}>
               <Video className="w-3 h-3" /> {t("provider_dashboard.join", "Join")}
-            </a>
+            </Link>
           </Button>
         )}
         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs rounded-lg" onClick={() => navigate(`/appointments/${appt.id}`)} data-testid={`button-open-appt-${appt.id}`}>
@@ -360,8 +362,11 @@ export default function ProviderHome() {
 
   // Action required alerts
   const alerts: { icon: React.ElementType; color: string; label: string; desc: string; href?: string }[] = [];
-  if (upcomingAppts.some(a => a.visitType === "online" && a.videoRoomUrl)) {
-    alerts.push({ icon: Video, color: "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/30 dark:text-violet-300", label: t("provider_dashboard.video_session_ready", "Video session ready"), desc: t("provider_dashboard.video_session_soon", "A video appointment is starting soon"), href: "/appointments" });
+  const nextOnlineAppt = upcomingAppts.find(
+    (a) => a.visitType === "online" && ["confirmed", "approved", "rescheduled", "in_progress"].includes(a.status),
+  );
+  if (nextOnlineAppt) {
+    alerts.push({ icon: Video, color: "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/30 dark:text-violet-300", label: t("provider_dashboard.video_session_ready", "Video session ready"), desc: t("provider_dashboard.video_session_soon", "A video appointment is starting soon"), href: `/appointments/${nextOnlineAppt.id}#video` });
   }
   if ((unreadCount?.count ?? 0) > 0) {
     alerts.push({ icon: Bell, color: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300", label: t("provider_dashboard.unread_notifications", "{{count}} unread notification{{suffix}}", { count: unreadCount!.count, suffix: unreadCount!.count !== 1 ? "s" : "" }), desc: t("provider_dashboard.check_notifications", "Check your notification center"), href: "/notifications" });

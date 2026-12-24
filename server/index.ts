@@ -19,6 +19,7 @@ import { serveStatic } from "./static";
 import { createServer } from "http";
 import { setupChatWS } from "./chat/ws";
 import { setupSlotEventsWS } from "./lib/slotEvents";
+import { setupVideoWS } from "./video/ws";
 import { handleStripeWebhook } from "./stripeWebhook";
 import {
   runStartupMigrations,
@@ -69,6 +70,7 @@ app.use(
               "*.resend.com",
               "https://accounts.google.com",
               "https://oauth2.googleapis.com",
+              "wss:",
             ],
             frameSrc:       ["'self'", "js.stripe.com", "hooks.stripe.com", "*.daily.co", "meet.jit.si", "https://accounts.google.com"],
             frameAncestors: ["'none'"],
@@ -98,7 +100,7 @@ app.use(
 // Manual supplementary headers not covered by helmet defaults.
 app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", "geolocation=(), camera=(), microphone=()");
+  res.setHeader("Permissions-Policy", "geolocation=(), camera=(self), microphone=(self), display-capture=(self)");
   if (process.env.NODE_ENV === "production") {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
@@ -111,6 +113,7 @@ app.use(correlationIdMiddleware);
 const httpServer = createServer(app);
 setupChatWS(httpServer);
 setupSlotEventsWS(httpServer);
+setupVideoWS(httpServer);
 
 let shutdownStarted = false;
 async function shutdown(signal: string): Promise<void> {

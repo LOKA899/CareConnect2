@@ -139,7 +139,11 @@ export default function Settings() {
       if (on) {
         const r = await subscribeToPush();
         if (!r.ok) {
-          showErrorModal({ title: t("settings_page.push_not_enabled"), description: r.reason, context: "settings.subscribePush" });
+          toast({
+            title: t("settings_page.push_not_enabled", "Browser push unavailable"),
+            description: r.reason,
+            variant: "destructive",
+          });
           return;
         }
         setPushSubscribed(true);

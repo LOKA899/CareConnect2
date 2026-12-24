@@ -973,7 +973,14 @@ export function ProviderProfileTab({
     try {
       if (on) {
         const r = await subscribeToPush();
-        if (!r.ok) { showErrorModal({ title: t("provider_dashboard.push_not_enabled", "Push not enabled"), description: r.reason, context: "provider.subscribePush" }); return; }
+        if (!r.ok) {
+          toast({
+            title: t("provider_dashboard.push_not_enabled", "Browser push unavailable"),
+            description: r.reason,
+            variant: "destructive",
+          });
+          return;
+        }
         setPushSubscribed(true);
         updateNotifPrefs.mutate({ pushEnabled: true });
         toast({ title: t("provider_dashboard.push_enabled", "Push notifications enabled") });

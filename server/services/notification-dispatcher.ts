@@ -78,7 +78,9 @@ export type EventKey =
   | "bug.comment_added"
   | "bug.assigned"
   | "bug.resolved"
-  | "bug.closed";
+  | "bug.closed"
+  | "video.patient_waiting"
+  | "video.session_started";
 
 export interface DispatchOptions {
   userId: string;
@@ -367,6 +369,8 @@ const DEFAULT_PER_EVENT: Record<EventKey, ChannelDecision> = {
   "wallet.topup":                 { inApp: true,  email: false, sms: false, whatsapp: false, push: false },
   "wallet.refund":                { inApp: true,  email: false, sms: false, whatsapp: false, push: false },
   "package.renewal_failed":       { inApp: true,  email: true,  sms: false, whatsapp: false, push: false },
+  "video.patient_waiting":        { inApp: true,  email: true,  sms: false, whatsapp: false, push: true  },
+  "video.session_started":        { inApp: true,  email: true,  sms: false, whatsapp: false, push: true  },
 };
 
 async function getOrCreatePrefs(userId: string): Promise<NotificationPreferences> {

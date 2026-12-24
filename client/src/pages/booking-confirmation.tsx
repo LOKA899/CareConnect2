@@ -766,7 +766,7 @@ export default function BookingConfirmation() {
                   testId="row-meeting-link"
                   value={
                     <a
-                      href={appointmentId ? `/appointments/${appointmentId}` : "#"}
+                      href={appointmentId ? `/appointments/${appointmentId}#video` : "#"}
                       className="text-primary hover:underline break-all"
                       data-testid="link-meeting"
                     >

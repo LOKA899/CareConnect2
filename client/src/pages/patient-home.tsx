@@ -294,7 +294,7 @@ function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWit
               <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
             </Link>
           </Button>
-          {isVideo && (next as any).videoRoomUrl && (
+          {isVideo && ["confirmed", "approved", "rescheduled", "in_progress"].includes(next.status) && (
             <Button
               asChild
               size="sm"
@@ -302,10 +302,10 @@ function TodaysCare({ appointments, isLoading }: { appointments?: AppointmentWit
               className="rounded-xl gap-1.5 flex-1 sm:flex-none border-primary/30 text-primary hover:bg-primary/5"
               data-testid="btn-join-video"
             >
-              <a href={(next as any).videoRoomUrl} target="_blank" rel="noopener noreferrer">
+              <Link href={`/appointments/${next.id}#video`}>
                 <Video className="h-3.5 w-3.5" />
                  {t("patient_home.join_video_visit", "Join Video Visit")}
-              </a>
+              </Link>
             </Button>
           )}
           {next.visitType === "clinic" && (
