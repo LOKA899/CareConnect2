@@ -33,6 +33,7 @@ export interface VideoRoomStateSnapshot {
   patientPresent: boolean;
   patientWaiting: boolean;
   patientWaitingAt: string | null;
+  activeGuestName: string | null;
   startedAt: string | null;
   endedAt: string | null;
   updatedAt: number;
@@ -43,6 +44,8 @@ interface VideoRoomInternal {
   hostStarted: boolean;
   patientWaiting: boolean;
   patientWaitingAt: Date | null;
+  activeGuestName: string | null;
+  activeGuestShareCode: string | null;
   startedAt: Date | null;
   endedAt: Date | null;
   lastWaitingNotifiedAt: number;
@@ -58,9 +61,12 @@ export interface VideoRoomTokenClaims {
   userId: string;
   isHost: boolean;
   displayName?: string;
+  isGuest?: boolean;
+  shareCode?: string;
 }
 
 const rooms = new Map<string, VideoRoomInternal>();
+const revokedShareCodes = new Map<string, number>();
 
 function getOrCreateRoom(appointmentId: string): VideoRoomInternal {
   let room = rooms.get(appointmentId);
@@ -70,6 +76,8 @@ function getOrCreateRoom(appointmentId: string): VideoRoomInternal {
       hostStarted: false,
       patientWaiting: false,
       patientWaitingAt: null,
+      activeGuestName: null,
+      activeGuestShareCode: null,
       startedAt: null,
       endedAt: null,
       lastWaitingNotifiedAt: 0,
@@ -111,6 +119,7 @@ export function getVideoRoomSnapshot(
       patientPresent: false,
       patientWaiting: false,
       patientWaitingAt: null,
+      activeGuestName: null,
       startedAt: dbStarted ? new Date(dbStarted).toISOString() : null,
       endedAt: dbEnded ? new Date(dbEnded).toISOString() : null,
       updatedAt: Date.now(),
@@ -124,6 +133,7 @@ export function getVideoRoomSnapshot(
     patientPresent: Boolean(room.patientSocket && room.patientSocket.readyState === WebSocket.OPEN),
     patientWaiting: room.patientWaiting,
     patientWaitingAt: room.patientWaitingAt ? room.patientWaitingAt.toISOString() : null,
+    activeGuestName: room.activeGuestName,
     startedAt: room.startedAt ? room.startedAt.toISOString() : null,
     endedAt: room.endedAt ? room.endedAt.toISOString() : null,
     updatedAt: room.updatedAt,
@@ -158,13 +168,16 @@ function maybeSignalReady(room: VideoRoomInternal): void {
   }
 }
 
-export function markPatientWaiting(appointmentId: string): {
+export function markPatientWaiting(appointmentId: string, guestName?: string): {
   state: VideoRoomStateSnapshot;
   shouldNotify: boolean;
 } {
   const room = getOrCreateRoom(appointmentId);
   room.patientWaiting = true;
   if (!room.patientWaitingAt) room.patientWaitingAt = new Date();
+  if (guestName && guestName.trim()) {
+    room.activeGuestName = guestName.trim().slice(0, 60);
+  }
   const now = Date.now();
   const shouldNotify = now - room.lastWaitingNotifiedAt >= NOTIFY_COOLDOWN_MS;
   if (shouldNotify) {
@@ -206,6 +219,30 @@ export function markHostEnded(appointmentId: string, endedAt?: Date): VideoRoomS
   return state;
 }
 
+export function isShareCodeRevoked(shareCode: string): boolean {
+  return revokedShareCodes.has(shareCode);
+}
+
+export function revokeGuestShareCode(appointmentId: string, shareCode: string | null | undefined): void {
+  if (shareCode) {
+    revokedShareCodes.set(shareCode, Date.now());
+  }
+  const room = rooms.get(appointmentId);
+  if (!room) return;
+  if (shareCode && room.activeGuestShareCode === shareCode && room.patientSocket) {
+    try {
+      sendJson(room.patientSocket, { type: "share-revoked" });
+      room.patientSocket.close(4003, "Guest share link revoked");
+    } catch {
+      // Ignore close errors
+    }
+    room.patientSocket = null;
+    room.activeGuestShareCode = null;
+    room.activeGuestName = null;
+    broadcastState(room);
+  }
+}
+
 export function signVideoRoomToken(claims: Omit<VideoRoomTokenClaims, "purpose">): string {
   const secret = getVideoTokenSecret();
   return jwt.sign(
@@ -215,6 +252,8 @@ export function signVideoRoomToken(claims: Omit<VideoRoomTokenClaims, "purpose">
       userId: claims.userId,
       isHost: claims.isHost,
       ...(claims.displayName ? { displayName: claims.displayName.slice(0, 80) } : {}),
+      ...(claims.isGuest ? { isGuest: true } : {}),
+      ...(claims.shareCode ? { shareCode: claims.shareCode } : {}),
     },
     secret,
     { expiresIn: "3h" },
@@ -259,7 +298,7 @@ export function setupVideoWS(server: Server): void {
     }
 
     const claims = token ? verifyVideoRoomToken(token) : null;
-    if (!claims) {
+    if (!claims || (claims.isGuest && (!claims.shareCode || isShareCodeRevoked(claims.shareCode)))) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
       socket.destroy();
       return;
@@ -292,6 +331,13 @@ export function setupVideoWS(server: Server): void {
       room.hostSocket = ws;
     } else {
       room.patientSocket = ws;
+      if (claims.isGuest) {
+        room.activeGuestShareCode = claims.shareCode ?? null;
+        room.activeGuestName = claims.displayName ? claims.displayName.slice(0, 60) : null;
+      } else {
+        room.activeGuestShareCode = null;
+        room.activeGuestName = null;
+      }
     }
 
     broadcastState(room);
@@ -360,6 +406,10 @@ export function setupVideoWS(server: Server): void {
         broadcastState(room);
       } else if (!claims.isHost && room.patientSocket === ws) {
         room.patientSocket = null;
+        if (claims.isGuest) {
+          room.activeGuestShareCode = null;
+          room.activeGuestName = null;
+        }
         broadcastState(room);
       }
     };
@@ -397,6 +447,9 @@ export function setupVideoWS(server: Server): void {
       if (!hasHost && !hasPatient && now - room.updatedAt > ROOM_IDLE_TTL_MS) {
         rooms.delete(key);
       }
+    }
+    for (const [code, ts] of revokedShareCodes) {
+      if (now - ts > 6 * 60 * 60 * 1000) revokedShareCodes.delete(code);
     }
   }, 15 * 60_000).unref();
 

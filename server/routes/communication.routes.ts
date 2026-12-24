@@ -17,18 +17,27 @@ import {
   AuthRequest,
 } from "../middleware/auth";
 import { isAdminRole } from "../middleware/country";
+import { authLimiter, publicApiLimiter } from "../middleware/rateLimiter";
 import { saveChatUpload } from "../services/uploads";
 import {
   getVideoJoinPayload,
   getOrCreateVideoSession,
   persistVideoSessionStarted,
   persistVideoSessionEnded,
+  getGuestShareMeta,
+  createOrRotateGuestShare,
+  revokeGuestShare,
+  findVideoSessionByGuestCode,
+  isGuestShareSessionActive,
+  verifyGuestPasscodeAndBuildPayload,
 } from "../services/video";
 import {
   getVideoRoomSnapshot,
   markPatientWaiting,
   markHostStarted,
   markHostEnded,
+  verifyVideoRoomToken,
+  isShareCodeRevoked,
 } from "../video/ws";
 import { dispatchNotification } from "../services/notification-dispatcher";
 import { canUseDirectPatientProviderChat } from "../services/chat-access";
@@ -580,6 +589,235 @@ export function registerCommunicationRoutes(app: Express): void {
     } catch (e: any) {
       console.error("video end error", e);
       res.status(500).json({ message: "Failed to end video consultation" });
+    }
+  });
+
+  // ── Helper: parse appointment scheduled Date from date + startTime ────────
+  function parseAppointmentScheduledDate(appt: { date?: string | null; startTime?: string | null }): Date | null {
+    if (!appt.date) return null;
+    const t = appt.startTime && /^\d{1,2}:\d{2}/.test(appt.startTime) ? appt.startTime.slice(0, 5) : "12:00";
+    const parsed = new Date(`${appt.date}T${t}:00Z`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  // ── Helper: verify guest Bearer wsToken matches route :code ───────────────
+  function verifyGuestBearerToken(req: express.Request, expectedCode: string) {
+    const authHeader = String(req.headers.authorization || "");
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!token) return null;
+    const claims = verifyVideoRoomToken(token);
+    if (!claims || !claims.isGuest || !claims.shareCode) return null;
+    if (claims.shareCode !== expectedCode || isShareCodeRevoked(claims.shareCode)) return null;
+    return claims;
+  }
+
+  // ── GET /api/video/share/:appointmentId — read active share link metadata ──
+  app.get("/api/video/share/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const ctx = await resolveVideoParticipant(req, req.params.appointmentId);
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
+      }
+      const meta = await getGuestShareMeta(ctx.appt!.id);
+      res.json(meta);
+    } catch (e: any) {
+      console.error("video share get error", e);
+      res.status(500).json({ message: "Failed to load guest share link" });
+    }
+  });
+
+  // ── POST /api/video/share/:appointmentId — create/rotate password link ────
+  app.post("/api/video/share/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const ctx = await resolveVideoParticipant(req, req.params.appointmentId);
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
+      }
+      const customPassword = typeof req.body?.password === "string" ? req.body.password : undefined;
+      const label = typeof req.body?.label === "string" ? req.body.label : undefined;
+      const { meta, passcode } = await createOrRotateGuestShare({
+        appointmentId: ctx.appt!.id,
+        createdByUserId: req.user!.id,
+        customPassword,
+        label,
+        appointmentScheduledAt: parseAppointmentScheduledDate(ctx.appt!),
+      });
+      res.json({ ...meta, passcode });
+    } catch (e: any) {
+      const msg = e?.message || "Failed to create guest share link";
+      const status = msg.includes("Password must be") ? 400 : 500;
+      res.status(status).json({ message: msg });
+    }
+  });
+
+  // ── DELETE /api/video/share/:appointmentId — revoke active guest link ─────
+  app.delete("/api/video/share/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const ctx = await resolveVideoParticipant(req, req.params.appointmentId);
+      if ("error" in ctx && ctx.error) {
+        return res.status(ctx.error.status).json({ message: ctx.error.message });
+      }
+      const meta = await revokeGuestShare(ctx.appt!.id);
+      res.json(meta);
+    } catch (e: any) {
+      console.error("video share revoke error", e);
+      res.status(500).json({ message: "Failed to revoke guest share link" });
+    }
+  });
+
+  // ── GET /api/video/guest/:code — minimal public room preview (no PII) ─────
+  app.get("/api/video/guest/:code", publicApiLimiter, async (req, res: Response) => {
+    try {
+      const session = await findVideoSessionByGuestCode(req.params.code);
+      const check = isGuestShareSessionActive(session);
+      if (!check.active || !session) {
+        return res.status(check.reason === "not_found" ? 404 : 410).json({
+          valid: false,
+          reason: check.reason || "not_found",
+          message:
+            check.reason === "revoked"
+              ? "This invite link has been revoked."
+              : check.reason === "expired"
+                ? "This invite link has expired."
+                : "Invite link not found.",
+        });
+      }
+      const appt = await storage.getAppointment(session.appointmentId);
+      if (!appt || appt.visitType !== "online" || isTerminalStatus(appt.status)) {
+        return res.status(410).json({
+          valid: false,
+          reason: "ended",
+          message: "This video consultation is no longer active.",
+        });
+      }
+      const provUser = await storage.getProviderWithUser(appt.providerId);
+      const providerName =
+        [provUser?.user?.firstName, provUser?.user?.lastName].filter(Boolean).join(" ").trim() ||
+        "Healthcare Provider";
+      const state = getVideoRoomSnapshot(appt.id, {
+        startedAt: session.startedAt ?? null,
+        endedAt: session.endedAt ?? null,
+      });
+      res.json({
+        valid: true,
+        providerName,
+        date: appt.date,
+        startTime: appt.startTime,
+        endTime: appt.endTime,
+        label: session.guestShareLabel ?? null,
+        status: state.status,
+        hostStarted: state.hostStarted,
+        requiresPassword: true,
+      });
+    } catch (e: any) {
+      console.error("video guest preview error", e);
+      res.status(500).json({ message: "Failed to verify invite link" });
+    }
+  });
+
+  // ── POST /api/video/guest/:code/join — verify passcode & issue room token ──
+  app.post("/api/video/guest/:code/join", authLimiter, async (req, res: Response) => {
+    try {
+      const session = await findVideoSessionByGuestCode(req.params.code);
+      const check = isGuestShareSessionActive(session);
+      if (!check.active || !session) {
+        return res.status(check.reason === "not_found" ? 404 : 410).json({
+          message:
+            check.reason === "revoked"
+              ? "This invite link has been revoked."
+              : check.reason === "expired"
+                ? "This invite link has expired."
+                : "Invite link not found.",
+        });
+      }
+      const appt = await storage.getAppointment(session.appointmentId);
+      if (!appt || appt.visitType !== "online" || isTerminalStatus(appt.status)) {
+        return res.status(410).json({ message: "This video consultation is no longer active." });
+      }
+      const provUser = await storage.getProviderWithUser(appt.providerId);
+      const providerName =
+        [provUser?.user?.firstName, provUser?.user?.lastName].filter(Boolean).join(" ").trim() ||
+        "Healthcare Provider";
+
+      const result = await verifyGuestPasscodeAndBuildPayload({
+        session,
+        password: String(req.body?.password || ""),
+        displayName: String(req.body?.displayName || ""),
+        providerName,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ message: result.message });
+      }
+      res.json(result.payload);
+    } catch (e: any) {
+      console.error("video guest join error", e);
+      res.status(500).json({ message: "Failed to join video consultation" });
+    }
+  });
+
+  // ── GET /api/video/guest/:code/status — token-protected fallback poll ─────
+  app.get("/api/video/guest/:code/status", publicApiLimiter, async (req, res: Response) => {
+    try {
+      const claims = verifyGuestBearerToken(req, req.params.code);
+      if (!claims) {
+        return res.status(401).json({ message: "Unauthorized" });
+      }
+      const session = await findVideoSessionByGuestCode(req.params.code);
+      const check = isGuestShareSessionActive(session);
+      if (!check.active || !session || session.appointmentId !== claims.appointmentId) {
+        return res.status(410).json({ message: "This invite link is no longer active." });
+      }
+      const state = getVideoRoomSnapshot(session.appointmentId, {
+        startedAt: session.startedAt ?? null,
+        endedAt: session.endedAt ?? null,
+      });
+      res.json({ state, isHost: false, provider: session.provider });
+    } catch {
+      res.status(500).json({ message: "Failed to fetch video status" });
+    }
+  });
+
+  // ── POST /api/video/guest/:code/waiting — guest enters waiting room ───────
+  app.post("/api/video/guest/:code/waiting", publicApiLimiter, async (req, res: Response) => {
+    try {
+      const claims = verifyGuestBearerToken(req, req.params.code);
+      if (!claims) {
+        return res.status(401).json({ message: "Unauthorized" });
+      }
+      const session = await findVideoSessionByGuestCode(req.params.code);
+      const check = isGuestShareSessionActive(session);
+      if (!check.active || !session || session.appointmentId !== claims.appointmentId) {
+        return res.status(410).json({ message: "This invite link is no longer active." });
+      }
+      const appt = await storage.getAppointment(session.appointmentId);
+      if (!appt || appt.visitType !== "online" || isTerminalStatus(appt.status)) {
+        return res.status(410).json({ message: "This video consultation is no longer active." });
+      }
+      const guestLabel = (claims.displayName || "Guest").trim().slice(0, 60);
+      const { state, shouldNotify } = markPatientWaiting(appt.id, guestLabel);
+      const provUser = await storage.getProviderWithUser(appt.providerId);
+      if (shouldNotify && provUser?.userId) {
+        const link = `/appointments/${appt.id}#video`;
+        dispatchNotification({
+          userId: provUser.userId,
+          eventKey: "video.patient_waiting",
+          title: `${guestLabel} (guest) is waiting for your video call`,
+          body: `${guestLabel} joined via shared link and is ready in the waiting room.`,
+          push: { url: link, tag: `video-waiting-${appt.id}` },
+          data: { link, appointmentId: appt.id, type: "video_patient_waiting" },
+          email: {
+            subject: `${guestLabel} is waiting for your video consultation`,
+            heading: "Guest waiting in video room",
+            intro: `${guestLabel} joined using a shared invite link and is waiting to start the online consultation.`,
+            cta: { label: "Start video consultation", url: `${process.env.APP_URL || ""}${link}` },
+          },
+          urgent: true,
+        }).catch((err) => console.warn("[video] guest waiting notification failed:", err?.message || err));
+      }
+      res.json({ ok: true, notified: shouldNotify && Boolean(provUser?.userId), state });
+    } catch (e: any) {
+      console.error("video guest waiting error", e);
+      res.status(500).json({ message: "Failed to join waiting room" });
     }
   });
 }

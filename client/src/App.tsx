@@ -65,6 +65,7 @@ const HealthRecordsPage = lazy(() => import("@/pages/health-records"));
 const MyReviewsPage = lazy(() => import("@/pages/my-reviews"));
 const AdminComplianceQueue = lazy(() => import("@/pages/admin/compliance-queue"));
 const AdminHome = lazy(() => import("@/pages/admin-home"));
+const GuestVideoJoinPage = lazy(() => import("@/pages/guest-video-join"));
 
 import { ScrollProgress } from "@/components/scroll-progress";
 import { ScrollToTop } from "@/components/scroll-to-top";
@@ -233,6 +234,7 @@ function Router() {
           <Route path="/become-provider" component={BecomeProvider} />
           <Route path="/appointments" component={Appointments} />
           <Route path="/appointments/:id" component={AppointmentDetails} />
+          <Route path="/join-video/:code" component={GuestVideoJoinPage} />
           <Route path="/profile">
             <ProviderProfileRedirect><Profile /></ProviderProfileRedirect>
           </Route>
