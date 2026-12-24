@@ -8,6 +8,7 @@ import {
   Video, VideoOff, Mic, MicOff, PhoneOff,
   Maximize2, Minimize2, Shield, Loader2, ExternalLink, Copy, Check,
   AlertCircle, Monitor, MonitorOff, Bell, Clock, Users, RefreshCw,
+  SwitchCamera, Volume2, WifiOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatTime } from "@/lib/datetime";
@@ -58,8 +59,12 @@ function isSafeHttpsUrl(raw: string | null | undefined): boolean {
 }
 
 function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
@@ -85,6 +90,11 @@ function playSoftChime() {
   }
 }
 
+function isMobileViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.innerWidth < 640;
+}
+
 export function TelehealthRoom({
   appointmentId,
   providerName,
@@ -105,12 +115,20 @@ export function TelehealthRoom({
 
   const [phase, setPhase] = useState<"lobby" | "waiting" | "live" | "ended">("lobby");
   const [connState, setConnState] = useState<"waiting_peer" | "connecting" | "connected" | "reconnecting">("waiting_peer");
+  const [wsConnected, setWsConnected] = useState(false);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [remoteMedia, setRemoteMedia] = useState({ micOn: true, camOn: true });
   const [camOn, setCamOn] = useState(true);
   const [micOn, setMicOn] = useState(true);
+  const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
+  const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
+  const [hasLocalMedia, setHasLocalMedia] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [canScreenShare, setCanScreenShare] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [needsTapToPlay, setNeedsTapToPlay] = useState(false);
+  const [slowConnectHint, setSlowConnectHint] = useState(false);
   const [copied, setCopied] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [waitingNotified, setWaitingNotified] = useState(false);
@@ -126,31 +144,84 @@ export function TelehealthRoom({
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pingTimerRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const disconnectRecoveryTimerRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<any>(null);
+  const makingOfferRef = useRef(false);
+  const intentionalCloseRef = useRef(false);
+  const mountedRef = useRef(true);
   const iceQueueRef = useRef<RTCIceCandidateInit[]>([]);
   const phaseRef = useRef<"lobby" | "waiting" | "live" | "ended">("lobby");
   const sessionRef = useRef<VideoSessionPayload | null>(null);
   const camOnRef = useRef(true);
   const micOnRef = useRef(true);
+  const facingModeRef = useRef<"user" | "environment">("user");
   const chimePlayedRef = useRef(false);
 
   useEffect(() => { phaseRef.current = phase; }, [phase]);
   useEffect(() => { sessionRef.current = session; }, [session]);
   useEffect(() => { camOnRef.current = camOn; }, [camOn]);
   useEffect(() => { micOnRef.current = micOn; }, [micOn]);
+  useEffect(() => { facingModeRef.current = facingMode; }, [facingMode]);
 
+  // Detect screen-share capability & camera count (mobile vs desktop UX).
+  useEffect(() => {
+    const mobile = isMobileViewport();
+    setCanScreenShare(
+      !mobile &&
+      typeof navigator !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getDisplayMedia),
+    );
+    if (typeof navigator !== "undefined" && navigator.mediaDevices?.enumerateDevices) {
+      navigator.mediaDevices.enumerateDevices()
+        .then((devices) => {
+          if (!mountedRef.current) return;
+          const cams = devices.filter((d) => d.kind === "videoinput");
+          setHasMultipleCameras(cams.length > 1 || mobile);
+        })
+        .catch(() => {
+          if (mountedRef.current && mobile) setHasMultipleCameras(true);
+        });
+    } else if (mobile) {
+      setHasMultipleCameras(true);
+    }
+  }, []);
+
+  // Re-attach local & remote video streams across layout/fullscreen/expand transitions.
   const attachLocalPreview = useCallback(() => {
-    const stream = localStreamRef.current;
+    const stream = screenStreamRef.current || localStreamRef.current;
     if (previewVideoRef.current && previewVideoRef.current.srcObject !== stream) {
       previewVideoRef.current.srcObject = stream;
+      previewVideoRef.current.play().catch(() => {});
     }
     if (localVideoRef.current && localVideoRef.current.srcObject !== stream) {
       localVideoRef.current.srcObject = stream;
+      localVideoRef.current.play().catch(() => {});
+    }
+  }, []);
+
+  const attachRemoteVideo = useCallback(() => {
+    const stream = remoteStreamRef.current;
+    const el = remoteVideoRef.current;
+    if (!el || !stream) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    const p = el.play();
+    if (p && typeof p.then === "function") {
+      p.then(() => {
+        if (mountedRef.current) setNeedsTapToPlay(false);
+      }).catch(() => {
+        if (mountedRef.current) setNeedsTapToPlay(true);
+      });
     }
   }, []);
 
   useEffect(() => {
     attachLocalPreview();
-  }, [phase, camOn, attachLocalPreview]);
+    attachRemoteVideo();
+  }, [phase, camOn, remoteConnected, isFullscreen, mobileExpanded, attachLocalPreview, attachRemoteVideo]);
 
   useEffect(() => {
     const handler = () => setIsFullscreen(!!document.fullscreenElement);
@@ -158,7 +229,54 @@ export function TelehealthRoom({
     return () => document.removeEventListener("fullscreenchange", handler);
   }, []);
 
-  // Call duration timer while live & connected
+  // Lock body scroll while expanded full-screen overlay is active on mobile.
+  useEffect(() => {
+    if (!mobileExpanded || phase !== "live") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [mobileExpanded, phase]);
+
+  // Keep mobile screen awake during live consultation (Screen Wake Lock API).
+  useEffect(() => {
+    if (phase !== "live") {
+      wakeLockRef.current?.release?.().catch(() => {});
+      wakeLockRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const requestLock = async () => {
+      try {
+        const wl = (navigator as any).wakeLock;
+        if (!wl?.request || cancelled) return;
+        const sentinel = await wl.request("screen");
+        if (cancelled) {
+          sentinel?.release?.().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = sentinel;
+      } catch {
+        // Unsupported or blocked; safe to ignore.
+      }
+    };
+    requestLock();
+    const onVis = () => {
+      if (document.visibilityState === "visible" && phaseRef.current === "live") {
+        requestLock();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVis);
+      wakeLockRef.current?.release?.().catch(() => {});
+      wakeLockRef.current = null;
+    };
+  }, [phase]);
+
+  // Call duration timer while live
   useEffect(() => {
     if (phase !== "live") {
       setElapsedSec(0);
@@ -167,6 +285,25 @@ export function TelehealthRoom({
     const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
     return () => window.clearInterval(id);
   }, [phase]);
+
+  // Show helpful cellular/NAT hint if connecting drags beyond 15 seconds.
+  useEffect(() => {
+    if (phase !== "live" || connState === "connected") {
+      setSlowConnectHint(false);
+      return;
+    }
+    const id = window.setTimeout(() => {
+      if (phaseRef.current === "live") setSlowConnectHint(true);
+    }, 15_000);
+    return () => window.clearTimeout(id);
+  }, [phase, connState]);
+
+  const clearRecoveryTimers = useCallback(() => {
+    if (disconnectRecoveryTimerRef.current) {
+      window.clearTimeout(disconnectRecoveryTimerRef.current);
+      disconnectRecoveryTimerRef.current = null;
+    }
+  }, []);
 
   const stopScreenShare = useCallback(async () => {
     const screen = screenStreamRef.current;
@@ -180,15 +317,19 @@ export function TelehealthRoom({
       await sender.replaceTrack(camTrack).catch(() => {});
     }
     setScreenSharing(false);
-  }, []);
+    attachLocalPreview();
+  }, [attachLocalPreview]);
 
   const closePeerConnection = useCallback(() => {
+    clearRecoveryTimers();
     iceQueueRef.current = [];
+    makingOfferRef.current = false;
     if (pcRef.current) {
       try {
         pcRef.current.onicecandidate = null;
         pcRef.current.ontrack = null;
         pcRef.current.onconnectionstatechange = null;
+        pcRef.current.oniceconnectionstatechange = null;
         pcRef.current.close();
       } catch {
         // Ignore close error
@@ -200,9 +341,15 @@ export function TelehealthRoom({
     }
     remoteStreamRef.current = null;
     setRemoteConnected(false);
-  }, []);
+    setNeedsTapToPlay(false);
+  }, [clearRecoveryTimers]);
 
   const closeWebSocket = useCallback(() => {
+    intentionalCloseRef.current = true;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     if (pingTimerRef.current) {
       window.clearInterval(pingTimerRef.current);
       pingTimerRef.current = null;
@@ -219,6 +366,7 @@ export function TelehealthRoom({
       }
       wsRef.current = null;
     }
+    setWsConnected(false);
   }, []);
 
   const stopLocalMedia = useCallback(() => {
@@ -233,61 +381,117 @@ export function TelehealthRoom({
     if (previewVideoRef.current) previewVideoRef.current.srcObject = null;
     if (localVideoRef.current) localVideoRef.current.srcObject = null;
     setScreenSharing(false);
+    setHasLocalMedia(false);
   }, []);
 
-  const sendSignal = useCallback((payload: unknown) => {
+  const sendSignal = useCallback((payload: unknown): boolean => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
         ws.send(JSON.stringify(payload));
+        return true;
       } catch {
-        // Ignore broken pipe
+        return false;
+      }
+    }
+    return false;
+  }, []);
+
+  // Hot-sync local tracks onto an existing RTCPeerConnection so granting
+  // permissions late or flipping cameras updates the live call seamlessly.
+  const syncTracksToPeerConnection = useCallback((stream: MediaStream) => {
+    const pc = pcRef.current;
+    if (!pc || pc.connectionState === "closed") return;
+    const senders = pc.getSenders();
+    for (const track of stream.getTracks()) {
+      const existingSender = senders.find((s) => s.track?.kind === track.kind);
+      if (existingSender) {
+        if (existingSender.track !== track) {
+          existingSender.replaceTrack(track).catch(() => {});
+        }
+      } else {
+        try {
+          pc.addTrack(track, stream);
+        } catch {
+          // Ignore duplicate track errors
+        }
       }
     }
   }, []);
 
-  const acquireLocalMedia = useCallback(async (wantVideo: boolean, wantAudio: boolean) => {
+  const acquireLocalMedia = useCallback(async (
+    wantVideo: boolean,
+    wantAudio: boolean,
+    desiredFacing?: "user" | "environment",
+  ) => {
     if (!navigator.mediaDevices?.getUserMedia) {
       setMediaError(t("telehealth.media_unsupported", "Your browser does not support camera/microphone access over this connection."));
       return null;
     }
     setMediaError(null);
-    if (localStreamRef.current) {
+    if (localStreamRef.current && !desiredFacing) {
       localStreamRef.current.getAudioTracks().forEach((tr) => { tr.enabled = wantAudio; });
       localStreamRef.current.getVideoTracks().forEach((tr) => { tr.enabled = wantVideo; });
       attachLocalPreview();
+      syncTracksToPeerConnection(localStreamRef.current);
+      setHasLocalMedia(true);
       return localStreamRef.current;
     }
+    const targetFacing = desiredFacing ?? facingModeRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-        video: wantVideo ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" } : false,
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: wantVideo
+          ? {
+              width: { ideal: isMobileViewport() ? 640 : 1280, max: 1280 },
+              height: { ideal: isMobileViewport() ? 480 : 720, max: 720 },
+              frameRate: { ideal: 24, max: 30 },
+              facingMode: targetFacing,
+            }
+          : false,
       });
       stream.getAudioTracks().forEach((tr) => { tr.enabled = wantAudio; });
       stream.getVideoTracks().forEach((tr) => { tr.enabled = wantVideo; });
+      if (localStreamRef.current && desiredFacing) {
+        localStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      }
       localStreamRef.current = stream;
+      setHasLocalMedia(true);
       attachLocalPreview();
+      syncTracksToPeerConnection(stream);
       return stream;
     } catch {
+      if (desiredFacing) {
+        toast({
+          title: t("telehealth.switch_cam_failed", "Could not switch camera"),
+          variant: "destructive",
+        });
+        return localStreamRef.current;
+      }
       // Fallback: try audio-only if camera failed/denied or missing
       try {
-        const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        const audioOnly = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
         audioOnly.getAudioTracks().forEach((tr) => { tr.enabled = wantAudio; });
         localStreamRef.current = audioOnly;
         setCamOn(false);
+        setHasLocalMedia(true);
+        syncTracksToPeerConnection(audioOnly);
         setMediaError(t("telehealth.audio_only_fallback", "Camera unavailable — connected with microphone only."));
         return audioOnly;
       } catch {
         setMediaError(
           t(
             "telehealth.permission_denied",
-            "Camera and microphone access is blocked. Please allow permissions in your browser address bar and try again.",
+            "Camera and microphone access is blocked. Please allow permissions in your browser settings and try again.",
           ),
         );
         return null;
       }
     }
-  }, [attachLocalPreview, t]);
+  }, [attachLocalPreview, syncTracksToPeerConnection, t, toast]);
 
   const flushIceQueue = useCallback(async (pc: RTCPeerConnection) => {
     while (iceQueueRef.current.length > 0) {
@@ -300,16 +504,106 @@ export function TelehealthRoom({
     }
   }, []);
 
+  const triggerOffer = useCallback(async (opts?: { iceRestart?: boolean; forceRecreate?: boolean }) => {
+    if (!sessionRef.current?.isHost || phaseRef.current !== "live") return;
+    if (makingOfferRef.current && !opts?.forceRecreate) return;
+
+    if (opts?.forceRecreate) {
+      closePeerConnection();
+    }
+
+    let pc = pcRef.current;
+    if (!pc || pc.connectionState === "closed") {
+      // Build inline inside helper via callback below — see ensurePeerConnectionRef
+      pc = ensurePeerConnectionRef.current();
+    }
+    if (!pc) return;
+
+    if (localStreamRef.current) {
+      syncTracksToPeerConnection(localStreamRef.current);
+    }
+
+    try {
+      makingOfferRef.current = true;
+      setConnState(opts?.iceRestart ? "reconnecting" : "connecting");
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: true,
+        iceRestart: Boolean(opts?.iceRestart),
+      });
+      await pc.setLocalDescription(offer);
+      sendSignal({ type: "offer", sdp: offer });
+      sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: camOnRef.current });
+    } catch (err) {
+      console.warn("[video] offer error", err);
+    } finally {
+      makingOfferRef.current = false;
+    }
+  }, [closePeerConnection, sendSignal, syncTracksToPeerConnection]);
+
+  const ensurePeerConnectionRef = useRef<() => RTCPeerConnection>(() => {
+    throw new Error("RTCPeerConnection factory not initialized");
+  });
+
+  const handleLinkStateChange = useCallback((state: string) => {
+    if (state === "connected" || state === "completed") {
+      clearRecoveryTimers();
+      setConnState("connected");
+      setRemoteConnected(true);
+      attachRemoteVideo();
+      return;
+    }
+    if (state === "checking" || state === "connecting") {
+      setConnState("connecting");
+      return;
+    }
+    if (state === "disconnected") {
+      setConnState("reconnecting");
+      // Debounce transient Wi-Fi/cellular jitter before triggering ICE restart.
+      if (!disconnectRecoveryTimerRef.current) {
+        disconnectRecoveryTimerRef.current = window.setTimeout(() => {
+          disconnectRecoveryTimerRef.current = null;
+          if (phaseRef.current !== "live") return;
+          if (sessionRef.current?.isHost) {
+            triggerOffer({ iceRestart: true });
+          } else {
+            sendSignal({ type: "request-ice-restart" });
+          }
+        }, 3000);
+      }
+      return;
+    }
+    if (state === "failed") {
+      clearRecoveryTimers();
+      setConnState("reconnecting");
+      if (sessionRef.current?.isHost) {
+        triggerOffer({ iceRestart: true });
+      } else {
+        sendSignal({ type: "request-ice-restart", force: true });
+      }
+      return;
+    }
+    if (state === "closed") {
+      clearRecoveryTimers();
+      setRemoteConnected(false);
+    }
+  }, [attachRemoteVideo, clearRecoveryTimers, sendSignal, triggerOffer]);
+
   const ensurePeerConnection = useCallback(() => {
-    if (pcRef.current) return pcRef.current;
+    if (pcRef.current && pcRef.current.connectionState !== "closed") {
+      return pcRef.current;
+    }
     const iceServers = sessionRef.current?.iceServers?.length
       ? sessionRef.current.iceServers
       : [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun.cloudflare.com:3478" }];
 
-    const pc = new RTCPeerConnection({ iceServers });
+    const pc = new RTCPeerConnection({
+      iceServers,
+      iceCandidatePoolSize: 2,
+    });
     pcRef.current = pc;
 
-    const local = localStreamRef.current;
+    const local = screenStreamRef.current || localStreamRef.current;
     if (local) {
       local.getTracks().forEach((track) => {
         pc.addTrack(track, local);
@@ -329,81 +623,81 @@ export function TelehealthRoom({
         return remoteStreamRef.current;
       })();
       remoteStreamRef.current = stream;
-      if (remoteVideoRef.current) {
-        remoteVideoRef.current.srcObject = stream;
-        remoteVideoRef.current.play().catch(() => {});
-      }
       setRemoteConnected(true);
       setConnState("connected");
+      clearRecoveryTimers();
+      attachRemoteVideo();
     };
 
-    pc.onconnectionstatechange = () => {
-      const s = pc.connectionState;
-      if (s === "connected") {
-        setConnState("connected");
-        setRemoteConnected(true);
-      } else if (s === "connecting") {
-        setConnState("connecting");
-      } else if (s === "disconnected" || s === "failed") {
-        setConnState("reconnecting");
-        if (s === "failed" && sessionRef.current?.isHost) {
-          pc.createOffer({ iceRestart: true })
-            .then(async (offer) => {
-              await pc.setLocalDescription(offer);
-              sendSignal({ type: "offer", sdp: offer });
-            })
-            .catch(() => {});
-        }
-      } else if (s === "closed") {
-        setRemoteConnected(false);
+    // Listen to BOTH connectionState and iceConnectionState (Safari iOS fires iceConnectionState reliably).
+    pc.onconnectionstatechange = () => handleLinkStateChange(pc.connectionState);
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed" || pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed") {
+        handleLinkStateChange(pc.iceConnectionState);
       }
     };
 
     return pc;
-  }, [sendSignal]);
+  }, [attachRemoteVideo, clearRecoveryTimers, handleLinkStateChange, sendSignal]);
 
-  const startOffer = useCallback(async () => {
-    if (!sessionRef.current?.isHost) return;
-    setConnState("connecting");
-    closePeerConnection();
-    const pc = ensurePeerConnection();
-    try {
-      const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
-      await pc.setLocalDescription(offer);
-      sendSignal({ type: "offer", sdp: offer });
-      sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: camOnRef.current });
-    } catch (err) {
-      console.warn("[video] offer error", err);
-    }
-  }, [closePeerConnection, ensurePeerConnection, sendSignal]);
+  ensurePeerConnectionRef.current = ensurePeerConnection;
 
   const enterLiveCall = useCallback(async (sess: VideoSessionPayload) => {
     await acquireLocalMedia(camOnRef.current, micOnRef.current);
     setPhase("live");
     setConnState("waiting_peer");
+    if (isMobileViewport()) {
+      setMobileExpanded(true);
+    }
     attachLocalPreview();
     if (!sess.isHost) {
       sendSignal({ type: "ready" });
     }
   }, [acquireLocalMedia, attachLocalPreview, sendSignal]);
 
-  const connectSignaling = useCallback((sess: VideoSessionPayload) => {
+  const connectSignalingRef = useRef<(sess: VideoSessionPayload, force?: boolean) => void>(() => {});
+
+  const connectSignaling = useCallback((sess: VideoSessionPayload, force = false) => {
     if (!sess.wsToken || sess.provider !== "webrtc") return;
-    if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+    if (
+      !force &&
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
+
+    intentionalCloseRef.current = false;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${window.location.host}/ws/video?token=${encodeURIComponent(sess.wsToken)}`;
     const ws = new WebSocket(url);
     wsRef.current = ws;
 
     ws.onopen = () => {
+      if (!mountedRef.current) return;
+      reconnectAttemptRef.current = 0;
+      setWsConnected(true);
       if (pingTimerRef.current) window.clearInterval(pingTimerRef.current);
       pingTimerRef.current = window.setInterval(() => {
         sendSignal({ type: "ping" });
-      }, 25_000);
+      }, 20_000);
       if (phaseRef.current === "live") {
-        sendSignal({ type: "ready" });
+        sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: camOnRef.current });
+        if (sess.isHost) {
+          const pc = pcRef.current;
+          if (!pc || pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+            triggerOffer({ iceRestart: true });
+          } else {
+            sendSignal({ type: "ready" });
+          }
+        } else {
+          sendSignal({ type: "ready" });
+        }
       }
     };
 
@@ -419,7 +713,6 @@ export function TelehealthRoom({
         const nextState = msg.state as VideoRoomState;
         setRoomState(nextState);
 
-        // Notify host visually if member just entered the waiting room
         if (sess.isHost && nextState.patientWaiting && !chimePlayedRef.current) {
           chimePlayedRef.current = true;
           playSoftChime();
@@ -429,7 +722,6 @@ export function TelehealthRoom({
           });
         }
 
-        // Auto-admit waiting member the exact moment provider starts
         if (!sess.isHost && nextState.hostStarted && phaseRef.current === "waiting") {
           playSoftChime();
           toast({
@@ -442,31 +734,59 @@ export function TelehealthRoom({
       }
 
       if (msg.type === "peer-ready" && sess.isHost && phaseRef.current === "live") {
-        await startOffer();
+        const pc = pcRef.current;
+        if (pc && pc.connectionState === "connected") {
+          sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: camOnRef.current });
+          return;
+        }
+        await triggerOffer({ iceRestart: Boolean(pc && pc.remoteDescription) });
+        return;
+      }
+
+      if (msg.type === "ice-restart-requested" && sess.isHost && phaseRef.current === "live") {
+        await triggerOffer({ iceRestart: true, forceRecreate: Boolean(msg.force) });
         return;
       }
 
       if (msg.type === "offer" && !sess.isHost && phaseRef.current === "live" && msg.sdp) {
         setConnState("connecting");
-        closePeerConnection();
         const pc = ensurePeerConnection();
         try {
+          if (pc.signalingState === "have-local-offer") {
+            await pc.setLocalDescription({ type: "rollback" } as RTCSessionDescriptionInit).catch(() => {});
+          }
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           await flushIceQueue(pc);
+          if (localStreamRef.current) {
+            syncTracksToPeerConnection(localStreamRef.current);
+          }
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           sendSignal({ type: "answer", sdp: answer });
           sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: camOnRef.current });
         } catch (err) {
-          console.warn("[video] answer error", err);
+          console.warn("[video] answer error, rebuilding connection", err);
+          closePeerConnection();
+          const retryPc = ensurePeerConnection();
+          try {
+            await retryPc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            await flushIceQueue(retryPc);
+            const answer = await retryPc.createAnswer();
+            await retryPc.setLocalDescription(answer);
+            sendSignal({ type: "answer", sdp: answer });
+          } catch {
+            // Will retry on next reconnect/ICE restart
+          }
         }
         return;
       }
 
       if (msg.type === "answer" && sess.isHost && pcRef.current && msg.sdp) {
         try {
-          await pcRef.current.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-          await flushIceQueue(pcRef.current);
+          if (pcRef.current.signalingState === "have-local-offer") {
+            await pcRef.current.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            await flushIceQueue(pcRef.current);
+          }
         } catch (err) {
           console.warn("[video] setRemoteDescription(answer) error", err);
         }
@@ -496,6 +816,7 @@ export function TelehealthRoom({
         if (msg.state) setRoomState(msg.state);
         closePeerConnection();
         stopLocalMedia();
+        setMobileExpanded(false);
         setPhase("ended");
         toast({
           title: t("telehealth.call_ended_title", "Consultation ended"),
@@ -504,14 +825,68 @@ export function TelehealthRoom({
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (pingTimerRef.current) {
         window.clearInterval(pingTimerRef.current);
         pingTimerRef.current = null;
       }
-      wsRef.current = null;
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
+      setWsConnected(false);
+
+      // Do not reconnect if we intentionally closed or a newer tab replaced this socket.
+      if (intentionalCloseRef.current || !mountedRef.current || ev.code === 4000 || phaseRef.current === "ended") {
+        return;
+      }
+
+      const delay = Math.min(1000 * Math.pow(2, reconnectAttemptRef.current), 10_000);
+      reconnectAttemptRef.current += 1;
+      if (phaseRef.current === "live") {
+        setConnState("reconnecting");
+      }
+      reconnectTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current && sessionRef.current && !intentionalCloseRef.current) {
+          connectSignalingRef.current(sessionRef.current, true);
+        }
+      }, delay);
     };
-  }, [closePeerConnection, enterLiveCall, ensurePeerConnection, flushIceQueue, sendSignal, startOffer, stopLocalMedia, t, toast]);
+
+    ws.onerror = () => {
+      // onclose fires right after and handles backoff reconnect.
+    };
+  }, [closePeerConnection, enterLiveCall, ensurePeerConnection, flushIceQueue, sendSignal, stopLocalMedia, syncTracksToPeerConnection, t, toast, triggerOffer]);
+
+  connectSignalingRef.current = connectSignaling;
+
+  // Recover signaling & media immediately when returning from background or network switch on mobile.
+  useEffect(() => {
+    const handleOnlineOrVisible = () => {
+      if (document.visibilityState === "hidden") return;
+      const sess = sessionRef.current;
+      if (!sess || sess.provider !== "webrtc" || phaseRef.current === "ended") return;
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        reconnectAttemptRef.current = 0;
+        connectSignalingRef.current(sess, true);
+      } else if (phaseRef.current === "live") {
+        const pc = pcRef.current;
+        if (!pc || pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+          if (sess.isHost) {
+            triggerOffer({ iceRestart: true });
+          } else {
+            sendSignal({ type: "request-ice-restart" });
+          }
+        }
+      }
+      attachRemoteVideo();
+    };
+    window.addEventListener("online", handleOnlineOrVisible);
+    document.addEventListener("visibilitychange", handleOnlineOrVisible);
+    return () => {
+      window.removeEventListener("online", handleOnlineOrVisible);
+      document.removeEventListener("visibilitychange", handleOnlineOrVisible);
+    };
+  }, [attachRemoteVideo, sendSignal, triggerOffer]);
 
   const loadRoom = useCallback(async () => {
     setInitializing(true);
@@ -519,6 +894,7 @@ export function TelehealthRoom({
     try {
       const res = await apiRequest("GET", `/api/video/room/${encodeURIComponent(appointmentId)}`);
       const data = (await res.json()) as VideoSessionPayload;
+      if (!mountedRef.current) return;
       setSession(data);
       if (data.state) {
         setRoomState(data.state);
@@ -528,15 +904,18 @@ export function TelehealthRoom({
         connectSignaling(data);
       }
     } catch (e: any) {
+      if (!mountedRef.current) return;
       setError(e?.message || t("telehealth.join_failed", "Could not load the video room."));
     } finally {
-      setInitializing(false);
+      if (mountedRef.current) setInitializing(false);
     }
   }, [appointmentId, connectSignaling, t]);
 
   useEffect(() => {
+    mountedRef.current = true;
     loadRoom();
     return () => {
+      mountedRef.current = false;
       closePeerConnection();
       closeWebSocket();
       stopLocalMedia();
@@ -572,6 +951,24 @@ export function TelehealthRoom({
     await acquireLocalMedia(camOn, micOn);
   };
 
+  const handleManualReconnect = async () => {
+    const sess = sessionRef.current;
+    if (!sess) return;
+    setSlowConnectHint(false);
+    setConnState("reconnecting");
+    reconnectAttemptRef.current = 0;
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      connectSignaling(sess, true);
+    }
+    if (sess.isHost) {
+      await triggerOffer({ iceRestart: true, forceRecreate: true });
+    } else {
+      sendSignal({ type: "request-ice-restart", force: true });
+      sendSignal({ type: "ready" });
+    }
+    attachRemoteVideo();
+  };
+
   const handleHostStart = async () => {
     if (!session) return;
     setActionLoading(true);
@@ -583,6 +980,7 @@ export function TelehealthRoom({
       if (data?.state) setRoomState(data.state);
       connectSignaling(session);
       setPhase("live");
+      if (isMobileViewport()) setMobileExpanded(true);
       setConnState(data?.state?.patientPresent ? "connecting" : "waiting_peer");
       if (data?.notified) {
         toast({
@@ -590,8 +988,14 @@ export function TelehealthRoom({
           description: t("telehealth.member_notified_desc", "Your client has been notified that the video consultation is live."),
         });
       }
-      if (data?.state?.patientPresent) {
-        window.setTimeout(() => { startOffer(); }, 350);
+      // Server emits `peer-ready` on /api/video/start when patientPresent is true;
+      // only send an offer manually if no negotiation is already in flight.
+      if (data?.state?.patientPresent && !pcRef.current && !makingOfferRef.current) {
+        window.setTimeout(() => {
+          if (phaseRef.current === "live" && (!pcRef.current || pcRef.current.connectionState !== "connected")) {
+            triggerOffer();
+          }
+        }, 500);
       }
     } catch (e: any) {
       setError(e?.message || t("telehealth.start_failed", "Could not start the video consultation."));
@@ -654,6 +1058,14 @@ export function TelehealthRoom({
     sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: next });
   };
 
+  const handleSwitchCamera = async () => {
+    const nextFacing = facingModeRef.current === "user" ? "environment" : "user";
+    setFacingMode(nextFacing);
+    setCamOn(true);
+    await acquireLocalMedia(true, micOnRef.current, nextFacing);
+    sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: true });
+  };
+
   const handleToggleScreenShare = async () => {
     if (screenSharing) {
       await stopScreenShare();
@@ -673,13 +1085,23 @@ export function TelehealthRoom({
       }
       screenTrack.onended = () => { stopScreenShare(); };
       setScreenSharing(true);
+      attachLocalPreview();
     } catch {
       // User cancelled picker
     }
   };
 
+  const handleTapToPlay = () => {
+    const el = remoteVideoRef.current;
+    if (!el) return;
+    el.play()
+      .then(() => setNeedsTapToPlay(false))
+      .catch(() => {});
+  };
+
   const handleLeave = () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    setMobileExpanded(false);
     closePeerConnection();
     stopLocalMedia();
     setPhase("lobby");
@@ -696,13 +1118,18 @@ export function TelehealthRoom({
       setActionLoading(false);
     }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    setMobileExpanded(false);
     closePeerConnection();
     stopLocalMedia();
     setPhase("ended");
     onLeave?.();
   };
 
-  const toggleFullscreen = () => {
+  const toggleExpandOrFullscreen = () => {
+    if (isMobileViewport()) {
+      setMobileExpanded((prev) => !prev);
+      return;
+    }
     if (!containerRef.current) return;
     if (!document.fullscreenElement) {
       containerRef.current.requestFullscreen().catch(() => {});
@@ -732,8 +1159,8 @@ export function TelehealthRoom({
   if (initializing) {
     return (
       <Card className="border-primary/20">
-        <CardContent className="p-8 flex items-center justify-center gap-3 text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin text-primary" />
+        <CardContent className="p-6 sm:p-8 flex items-center justify-center gap-3 text-muted-foreground">
+          <Loader2 className="h-5 w-5 animate-spin text-primary shrink-0" />
           <span className="text-sm">{t("telehealth.loading_room", "Preparing video consultation room…")}</span>
         </CardContent>
       </Card>
@@ -745,24 +1172,24 @@ export function TelehealthRoom({
     const targetUrl = session.joinUrl || session.roomUrl;
     return (
       <Card className="overflow-hidden border-primary/30" ref={containerRef}>
-        <div className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-2">
+        <div className="bg-slate-900 text-white px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs min-w-0">
             <Video className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
             <span className="truncate font-medium">{otherPerson}</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Button variant="ghost" size="sm" className="h-7 text-xs text-slate-300 hover:text-white gap-1" asChild>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button variant="ghost" size="sm" className="h-8 text-xs text-slate-300 hover:text-white gap-1 px-2" asChild>
               <a href={targetUrl} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="h-3.5 w-3.5" />
-                {t("telehealth.open_in_tab", "Open in tab")}
+                <span className="hidden sm:inline">{t("telehealth.open_in_tab", "Open in tab")}</span>
               </a>
             </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-slate-300 hover:text-white" onClick={toggleFullscreen}>
-              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-300 hover:text-white" onClick={toggleExpandOrFullscreen}>
+              {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
             </Button>
           </div>
         </div>
-        <div className={cn("relative bg-slate-950", isFullscreen ? "h-[calc(100vh-52px)]" : "aspect-video")}>
+        <div className={cn("relative bg-slate-950", isFullscreen ? "h-[calc(100dvh-52px)]" : "h-[60svh] min-h-[320px] sm:h-auto sm:aspect-video")}>
           <iframe
             src={targetUrl}
             title={t("telehealth.title", "Video Consultation")}
@@ -774,55 +1201,129 @@ export function TelehealthRoom({
     );
   }
 
-  // Live WebRTC Consultation UI
+  // Live WebRTC Consultation UI (immersive full-viewport overlay on mobile)
   if (phase === "live" && session) {
+    const connLabel = connState === "connected"
+      ? t("telehealth.connected", "Connected")
+      : connState === "connecting"
+        ? t("telehealth.connecting", "Connecting…")
+        : connState === "reconnecting"
+          ? t("telehealth.reconnecting", "Reconnecting…")
+          : session.isHost
+            ? t("telehealth.waiting_for_client", "Waiting for client…")
+            : t("telehealth.waiting_for_provider", "Connecting to provider…");
+
     return (
-      <Card className="overflow-hidden border-emerald-500/40 shadow-lg" ref={containerRef}>
-        <div className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-            <span className="text-sm font-medium truncate">{otherPerson}</span>
-            <Badge variant="outline" className="text-[11px] border-slate-700 text-slate-200 font-mono">
-              {formatDuration(elapsedSec)}
-            </Badge>
-            <span className="text-xs text-slate-400 hidden sm:inline">
-              {connState === "connected"
-                ? t("telehealth.connected", "Connected")
-                : connState === "connecting"
-                  ? t("telehealth.connecting", "Connecting…")
+      <div
+        ref={containerRef}
+        className={cn(
+          "bg-slate-950 flex flex-col overflow-hidden",
+          mobileExpanded
+            ? "fixed inset-0 z-50 h-[100dvh] w-screen rounded-none border-0"
+            : "rounded-xl border border-emerald-500/40 shadow-lg",
+        )}
+        data-testid="live-video-shell"
+      >
+        {/* Top bar */}
+        <div
+          className={cn(
+            "bg-slate-900/95 backdrop-blur text-white px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 shrink-0",
+            mobileExpanded && "pt-[max(0.625rem,env(safe-area-inset-top))]",
+          )}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={cn(
+                "h-2.5 w-2.5 rounded-full shrink-0",
+                connState === "connected"
+                  ? "bg-emerald-400 animate-pulse"
                   : connState === "reconnecting"
-                    ? t("telehealth.reconnecting", "Reconnecting…")
-                    : session.isHost
-                      ? t("telehealth.waiting_for_client", "Waiting for client to join…")
-                      : t("telehealth.waiting_for_provider", "Connecting to provider…")}
-            </span>
+                    ? "bg-amber-400 animate-pulse"
+                    : "bg-sky-400 animate-pulse",
+              )}
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-semibold truncate">{otherPerson}</span>
+                <Badge variant="outline" className="text-[10px] sm:text-[11px] border-slate-700 text-slate-200 font-mono px-1.5 py-0 h-5 shrink-0">
+                  {formatDuration(elapsedSec)}
+                </Badge>
+              </div>
+              <p className="text-[11px] text-slate-300 truncate sm:hidden">{connLabel}</p>
+            </div>
+            <span className="text-xs text-slate-300 hidden sm:inline shrink-0">· {connLabel}</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-slate-300 hover:text-white gap-1" onClick={copyMeetingLink}>
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">{t("telehealth.copy_link", "Copy")}</span>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {!wsConnected && (
+              <Badge variant="outline" className="border-amber-500/50 text-amber-300 text-[10px] gap-1 px-1.5 h-6">
+                <WifiOff className="h-3 w-3" />
+                <span className="hidden sm:inline">{t("telehealth.offline_retrying", "Retrying")}</span>
+              </Badge>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 text-slate-200 hover:text-white hover:bg-slate-800"
+              onClick={handleManualReconnect}
+              title={t("telehealth.reconnect", "Reconnect")}
+              aria-label={t("telehealth.reconnect", "Reconnect")}
+              data-testid="button-reconnect-video"
+            >
+              <RefreshCw className={cn("h-4 w-4", connState === "reconnecting" && "animate-spin")} />
             </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-slate-300 hover:text-white" onClick={toggleFullscreen}>
-              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 text-slate-200 hover:text-white hover:bg-slate-800 hidden sm:inline-flex"
+              onClick={copyMeetingLink}
+              aria-label={t("telehealth.copy_link", "Copy link")}
+            >
+              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 text-slate-200 hover:text-white hover:bg-slate-800"
+              onClick={toggleExpandOrFullscreen}
+              aria-label={isFullscreen || mobileExpanded ? t("telehealth.minimize", "Minimize") : t("telehealth.fullscreen", "Full screen")}
+            >
+              {isFullscreen || mobileExpanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
             </Button>
           </div>
         </div>
 
-        <div className={cn("relative bg-slate-950 overflow-hidden", isFullscreen ? "h-[calc(100vh-116px)]" : "aspect-video min-h-[320px]")}>
+        {/* Main video stage */}
+        <div
+          className={cn(
+            "relative bg-slate-950 overflow-hidden",
+            mobileExpanded
+              ? "flex-1 min-h-0"
+              : isFullscreen
+                ? "h-[calc(100dvh-132px)]"
+                : "h-[52svh] min-h-[300px] sm:h-auto sm:aspect-video sm:min-h-[380px]",
+          )}
+        >
           <video
             ref={remoteVideoRef}
             autoPlay
             playsInline
-            className={cn("w-full h-full object-cover", !remoteConnected || !remoteMedia.camOn ? "opacity-0" : "opacity-100")}
+            className={cn(
+              "w-full h-full object-cover",
+              !remoteConnected || !remoteMedia.camOn ? "opacity-0" : "opacity-100",
+            )}
           />
 
           {(!remoteConnected || !remoteMedia.camOn) && (
             <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-200 gap-3 px-6 text-center">
-              <div className="h-20 w-20 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold">
+              <div className="h-20 w-20 sm:h-24 sm:w-24 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl sm:text-3xl font-bold">
                 {(otherPerson || "?").slice(0, 1).toUpperCase()}
               </div>
-              <p className="font-medium text-base">{otherPerson}</p>
-              <p className="text-xs text-slate-400 max-w-sm">
+              <p className="font-semibold text-base sm:text-lg">{otherPerson}</p>
+              <p className="text-xs sm:text-sm text-slate-400 max-w-sm">
                 {!remoteConnected
                   ? session.isHost
                     ? t("telehealth.host_waiting_peer_hint", "Your client has been notified and can join now. Their video will appear here automatically.")
@@ -832,27 +1333,65 @@ export function TelehealthRoom({
               {!remoteConnected && (
                 <Loader2 className="h-5 w-5 animate-spin text-emerald-400 mt-1" />
               )}
+              {slowConnectHint && !remoteConnected && (
+                <div className="mt-2 flex flex-col items-center gap-2">
+                  <p className="text-xs text-amber-300/95 max-w-xs">
+                    {t(
+                      "telehealth.slow_connect_hint",
+                      "Taking longer than usual. Try switching between Wi-Fi and mobile data, or tap Reconnect.",
+                    )}
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-9 rounded-full gap-1.5"
+                    onClick={handleManualReconnect}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {t("telehealth.reconnect", "Reconnect")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {needsTapToPlay && remoteConnected && (
+            <div className="absolute inset-x-0 top-14 flex justify-center px-4 z-10">
+              <Button
+                type="button"
+                size="sm"
+                className="rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg gap-2 h-10 px-4"
+                onClick={handleTapToPlay}
+              >
+                <Volume2 className="h-4 w-4" />
+                {t("telehealth.tap_to_enable_audio", "Tap to enable audio & video")}
+              </Button>
             </div>
           )}
 
           {remoteConnected && !remoteMedia.micOn && (
-            <div className="absolute top-3 left-3 bg-slate-900/80 text-white text-xs px-2.5 py-1 rounded-full flex items-center gap-1.5">
-              <MicOff className="h-3 w-3 text-rose-400" />
+            <div className="absolute top-3 left-3 bg-slate-900/85 text-white text-xs px-2.5 py-1 rounded-full flex items-center gap-1.5">
+              <MicOff className="h-3.5 w-3.5 text-rose-400" />
               {t("telehealth.muted", "Muted")}
             </div>
           )}
 
-          {/* Local PiP preview */}
-          <div className="absolute bottom-3 right-3 w-32 sm:w-44 aspect-video rounded-xl overflow-hidden border border-white/20 bg-slate-900 shadow-xl">
+          {/* Local PiP preview — portrait-friendly on phones */}
+          <div className="absolute bottom-3 right-3 w-24 sm:w-44 aspect-[3/4] sm:aspect-video rounded-xl overflow-hidden border border-white/25 bg-slate-900 shadow-2xl">
             <video
               ref={localVideoRef}
               autoPlay
               playsInline
               muted
-              className={cn("w-full h-full object-cover", !screenSharing && "scale-x-[-1]", !camOn && "opacity-0")}
+              className={cn(
+                "w-full h-full object-cover",
+                !screenSharing && facingMode === "user" && "scale-x-[-1]",
+                !camOn && "opacity-0",
+              )}
             />
             {!camOn && (
-              <div className="absolute inset-0 flex items-center justify-center text-slate-400 text-xs gap-1">
+              <div className="absolute inset-0 flex items-center justify-center text-slate-400 text-xs">
                 <VideoOff className="h-4 w-4" />
               </div>
             )}
@@ -860,72 +1399,102 @@ export function TelehealthRoom({
         </div>
 
         {mediaError && (
-          <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/30 border-t border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+          <div className="px-3 sm:px-4 py-2 bg-amber-950/90 border-t border-amber-800/60 text-xs text-amber-200 flex items-center gap-2 shrink-0">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>{mediaError}</span>
+            <span className="line-clamp-2">{mediaError}</span>
           </div>
         )}
 
-        <div className="bg-slate-900 px-4 py-3 flex items-center justify-center gap-2.5 flex-wrap">
+        {/* Touch-friendly single-row bottom control bar */}
+        <div
+          className={cn(
+            "bg-slate-900/95 backdrop-blur px-3 sm:px-4 py-3 flex items-center justify-center gap-2.5 sm:gap-3 shrink-0",
+            mobileExpanded && "pb-[max(0.875rem,env(safe-area-inset-bottom))]",
+          )}
+        >
           <Button
             type="button"
             variant={micOn ? "secondary" : "destructive"}
             size="sm"
-            className="rounded-full h-10 px-4 gap-1.5"
+            className="rounded-full h-12 w-12 sm:h-10 sm:w-auto sm:px-4 p-0 gap-1.5 shrink-0"
             onClick={handleToggleMic}
+            aria-label={micOn ? t("telehealth.mute", "Mute") : t("telehealth.unmute", "Unmute")}
             data-testid="button-toggle-mic"
           >
-            {micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+            {micOn ? <Mic className="h-5 w-5 sm:h-4 sm:w-4" /> : <MicOff className="h-5 w-5 sm:h-4 sm:w-4" />}
             <span className="hidden sm:inline">{micOn ? t("telehealth.mute", "Mute") : t("telehealth.unmute", "Unmute")}</span>
           </Button>
+
           <Button
             type="button"
             variant={camOn ? "secondary" : "destructive"}
             size="sm"
-            className="rounded-full h-10 px-4 gap-1.5"
+            className="rounded-full h-12 w-12 sm:h-10 sm:w-auto sm:px-4 p-0 gap-1.5 shrink-0"
             onClick={handleToggleCam}
+            aria-label={camOn ? t("telehealth.stop_video", "Camera") : t("telehealth.start_video", "Camera off")}
             data-testid="button-toggle-cam"
           >
-            {camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+            {camOn ? <Video className="h-5 w-5 sm:h-4 sm:w-4" /> : <VideoOff className="h-5 w-5 sm:h-4 sm:w-4" />}
             <span className="hidden sm:inline">{camOn ? t("telehealth.stop_video", "Camera") : t("telehealth.start_video", "Camera off")}</span>
           </Button>
-          <Button
-            type="button"
-            variant={screenSharing ? "default" : "secondary"}
-            size="sm"
-            className="rounded-full h-10 px-4 gap-1.5"
-            onClick={handleToggleScreenShare}
-            data-testid="button-toggle-screen"
-          >
-            {screenSharing ? <MonitorOff className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}
-            <span className="hidden sm:inline">{screenSharing ? t("telehealth.stop_share", "Stop share") : t("telehealth.share_screen", "Share")}</span>
-          </Button>
+
+          {hasMultipleCameras && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="rounded-full h-12 w-12 sm:h-10 sm:w-auto sm:px-3.5 p-0 gap-1.5 shrink-0"
+              onClick={handleSwitchCamera}
+              aria-label={t("telehealth.flip_camera", "Flip camera")}
+              data-testid="button-flip-camera"
+            >
+              <SwitchCamera className="h-5 w-5 sm:h-4 sm:w-4" />
+              <span className="hidden sm:inline">{t("telehealth.flip_camera", "Flip")}</span>
+            </Button>
+          )}
+
+          {canScreenShare && (
+            <Button
+              type="button"
+              variant={screenSharing ? "default" : "secondary"}
+              size="sm"
+              className="rounded-full h-10 px-4 gap-1.5 shrink-0 hidden sm:inline-flex"
+              onClick={handleToggleScreenShare}
+              data-testid="button-toggle-screen"
+            >
+              {screenSharing ? <MonitorOff className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}
+              <span>{screenSharing ? t("telehealth.stop_share", "Stop share") : t("telehealth.share_screen", "Share")}</span>
+            </Button>
+          )}
+
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="rounded-full h-10 px-4 border-slate-600 text-white hover:bg-slate-800"
+            className="rounded-full h-12 px-4 sm:h-10 border-slate-600 text-white hover:bg-slate-800 shrink-0"
             onClick={handleLeave}
             data-testid="button-leave-video"
           >
             {t("telehealth.leave", "Leave")}
           </Button>
+
           {session.isHost && (
             <Button
               type="button"
               variant="destructive"
               size="sm"
-              className="rounded-full h-10 px-4 gap-1.5"
+              className="rounded-full h-12 w-12 sm:h-10 sm:w-auto sm:px-4 p-0 gap-1.5 shrink-0"
               onClick={handleEndForAll}
               disabled={actionLoading}
+              aria-label={t("telehealth.end_for_all", "End call")}
               data-testid="button-end-video"
             >
-              <PhoneOff className="h-4 w-4" />
-              {t("telehealth.end_for_all", "End call")}
+              <PhoneOff className="h-5 w-5 sm:h-4 sm:w-4" />
+              <span className="hidden sm:inline">{t("telehealth.end_for_all", "End call")}</span>
             </Button>
           )}
         </div>
-      </Card>
+      </div>
     );
   }
 
@@ -936,26 +1505,26 @@ export function TelehealthRoom({
 
   return (
     <Card className="border-primary/20 overflow-hidden" ref={containerRef}>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-2">
-            <Video className="h-5 w-5 text-primary" />
-            <CardTitle className="text-base">{t("telehealth.title", "Video Consultation")}</CardTitle>
+      <CardHeader className="px-4 sm:px-6 pb-3">
+        <div className="flex items-start sm:items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Video className="h-5 w-5 text-primary shrink-0" />
+            <CardTitle className="text-base truncate">{t("telehealth.title", "Video Consultation")}</CardTitle>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {isHost && patientWaiting && !hostStarted && (
-              <Badge className="bg-amber-500 hover:bg-amber-600 text-white gap-1 animate-pulse">
+              <Badge className="bg-amber-500 hover:bg-amber-600 text-white gap-1 animate-pulse text-[11px]">
                 <Bell className="h-3 w-3" />
                 {t("telehealth.client_waiting_badge", "Client waiting")}
               </Badge>
             )}
             {hostStarted && phase !== "ended" && (
-              <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1">
+              <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-[11px]">
                 <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
                 {t("telehealth.live_badge", "Live now")}
               </Badge>
             )}
-            <Badge variant="outline" className="text-xs text-emerald-700 border-emerald-300 dark:text-emerald-400">
+            <Badge variant="outline" className="text-[11px] text-emerald-700 border-emerald-300 dark:text-emerald-400">
               <Shield className="h-3 w-3 mr-1" />
               {t("telehealth.encrypted", "Private & Encrypted")}
             </Badge>
@@ -963,17 +1532,21 @@ export function TelehealthRoom({
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-4">
-        {/* Local preview frame */}
-        <div className="relative rounded-xl bg-slate-900 overflow-hidden aspect-video max-h-64 flex items-center justify-center">
+      <CardContent className="px-4 sm:px-6 space-y-4">
+        {/* Local preview frame — comfortable height on phones */}
+        <div className="relative rounded-xl bg-slate-900 overflow-hidden aspect-[4/3] sm:aspect-video max-h-72 flex items-center justify-center">
           <video
             ref={previewVideoRef}
             autoPlay
             playsInline
             muted
-            className={cn("w-full h-full object-cover scale-x-[-1]", (!localStreamRef.current || !camOn) && "opacity-0")}
+            className={cn(
+              "w-full h-full object-cover",
+              facingMode === "user" && "scale-x-[-1]",
+              (!hasLocalMedia || !camOn) && "opacity-0",
+            )}
           />
-          {(!localStreamRef.current || !camOn) && (
+          {(!hasLocalMedia || !camOn) && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-300 px-4 text-center">
               <div className="h-14 w-14 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center">
                 {phase === "waiting" ? (
@@ -990,15 +1563,15 @@ export function TelehealthRoom({
                   {t("telehealth.scheduled_at", "Scheduled")}: {formatTime(scheduledAt)}
                 </p>
               )}
-              {!localStreamRef.current && phase !== "ended" && (
+              {!hasLocalMedia && phase !== "ended" && (
                 <Button
                   type="button"
                   size="sm"
                   variant="secondary"
-                  className="mt-1 h-7 text-xs gap-1"
+                  className="mt-1 h-9 px-3.5 text-xs gap-1.5 rounded-full"
                   onClick={handleEnablePreview}
                 >
-                  <Video className="h-3 w-3" />
+                  <Video className="h-3.5 w-3.5" />
                   {t("telehealth.test_camera", "Test camera & mic")}
                 </Button>
               )}
@@ -1006,12 +1579,12 @@ export function TelehealthRoom({
           )}
 
           {phase !== "ended" && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-2">
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-3">
               <Button
                 type="button"
                 variant={micOn ? "secondary" : "destructive"}
                 size="icon"
-                className="rounded-full h-9 w-9 shadow-md"
+                className="rounded-full h-11 w-11 sm:h-9 sm:w-9 shadow-md"
                 onClick={handleToggleMic}
                 aria-label={micOn ? t("telehealth.mute", "Mute") : t("telehealth.unmute", "Unmute")}
               >
@@ -1021,22 +1594,34 @@ export function TelehealthRoom({
                 type="button"
                 variant={camOn ? "secondary" : "destructive"}
                 size="icon"
-                className="rounded-full h-9 w-9 shadow-md"
+                className="rounded-full h-11 w-11 sm:h-9 sm:w-9 shadow-md"
                 onClick={handleToggleCam}
                 aria-label={camOn ? t("telehealth.stop_video", "Camera") : t("telehealth.start_video", "Camera off")}
               >
                 {camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
               </Button>
+              {hasMultipleCameras && hasLocalMedia && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon"
+                  className="rounded-full h-11 w-11 sm:h-9 sm:w-9 shadow-md"
+                  onClick={handleSwitchCamera}
+                  aria-label={t("telehealth.flip_camera", "Flip camera")}
+                >
+                  <SwitchCamera className="h-4 w-4" />
+                </Button>
+              )}
             </div>
           )}
         </div>
 
         {/* Status guidance banner */}
         {phase === "ended" && (
-          <div className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-center space-y-2">
+          <div className="rounded-lg border border-border bg-muted/40 p-3.5 text-sm text-center space-y-2.5">
             <p className="font-medium">{t("telehealth.session_ended_msg", "This video consultation has ended.")}</p>
             {isHost && (
-              <Button size="sm" variant="outline" onClick={handleHostStart} disabled={actionLoading} className="gap-1.5">
+              <Button size="sm" variant="outline" onClick={handleHostStart} disabled={actionLoading} className="gap-1.5 h-10 px-4">
                 <RefreshCw className="h-3.5 w-3.5" />
                 {t("telehealth.restart_call", "Restart consultation")}
               </Button>
@@ -1094,12 +1679,12 @@ export function TelehealthRoom({
           </div>
         )}
 
-        {/* Primary role-based CTA */}
+        {/* Primary role-based CTA — full-width large touch targets on mobile */}
         {phase !== "ended" && (
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="flex flex-col sm:flex-row gap-2.5">
             {isHost ? (
               <Button
-                className="flex-1 gap-2"
+                className="flex-1 gap-2 h-12 sm:h-11 text-sm sm:text-base"
                 size="lg"
                 onClick={handleHostStart}
                 disabled={actionLoading}
@@ -1112,7 +1697,7 @@ export function TelehealthRoom({
               </Button>
             ) : hostStarted ? (
               <Button
-                className="flex-1 gap-2 bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="flex-1 gap-2 h-12 sm:h-11 text-sm sm:text-base bg-emerald-600 hover:bg-emerald-700 text-white"
                 size="lg"
                 onClick={handleMemberJoinLive}
                 disabled={actionLoading}
@@ -1123,7 +1708,7 @@ export function TelehealthRoom({
               </Button>
             ) : (
               <Button
-                className="flex-1 gap-2"
+                className="flex-1 gap-2 h-12 sm:h-11 text-sm sm:text-base"
                 size="lg"
                 variant={phase === "waiting" ? "outline" : "default"}
                 onClick={handleMemberJoinWaiting}
@@ -1146,11 +1731,11 @@ export function TelehealthRoom({
               variant="outline"
               size="lg"
               onClick={copyMeetingLink}
-              className="gap-1.5"
+              className="gap-1.5 h-11 sm:w-auto w-full"
               data-testid="button-copy-video-link"
             >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-              <span className="hidden sm:inline">{t("telehealth.copy_link", "Copy link")}</span>
+              <span>{t("telehealth.copy_link", "Copy link")}</span>
             </Button>
           </div>
         )}

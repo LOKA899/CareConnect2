@@ -582,8 +582,8 @@ export default function AppointmentDetails() {
             />
           )}
 
-          {meetingLink && appt && ["confirmed", "approved", "rescheduled", "in_progress"].includes(appt.status) && (
-            <div id="video" className="py-2 scroll-mt-24" data-testid="section-telehealth-room">
+          {(meetingLink || appt.visitType === "online") && appt && ["confirmed", "approved", "rescheduled", "in_progress"].includes(appt.status) && (
+            <div id="video" className="py-2 -mx-2 sm:mx-0 scroll-mt-20" data-testid="section-telehealth-room">
               <TelehealthRoom
                 appointmentId={appointmentId!}
                 providerName={providerName || undefined}
