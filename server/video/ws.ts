@@ -242,6 +242,7 @@ export function verifyVideoRoomToken(token: string): VideoRoomTokenClaims | null
 
 export function setupVideoWS(server: Server): void {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_SIGNAL_BYTES });
+  const aliveSockets = new WeakMap<WebSocket, boolean>();
 
   server.on("upgrade", (req, socket, head) => {
     const rawUrl = req.url ?? "";
@@ -270,6 +271,11 @@ export function setupVideoWS(server: Server): void {
   });
 
   wss.on("connection", (ws: WebSocket, claims: VideoRoomTokenClaims) => {
+    aliveSockets.set(ws, true);
+    ws.on("pong", () => {
+      aliveSockets.set(ws, true);
+    });
+
     const room = getOrCreateRoom(claims.appointmentId);
 
     // Replace any stale tab socket for the same role cleanly.
@@ -292,6 +298,7 @@ export function setupVideoWS(server: Server): void {
     maybeSignalReady(room);
 
     ws.on("message", (raw) => {
+      aliveSockets.set(ws, true);
       if (raw.toString().length > MAX_SIGNAL_BYTES) return;
       let msg: any;
       try {
@@ -308,6 +315,13 @@ export function setupVideoWS(server: Server): void {
 
       if (type === "ready") {
         maybeSignalReady(room);
+        return;
+      }
+
+      if (type === "request-ice-restart") {
+        if (!claims.isHost && room.hostStarted) {
+          sendJson(room.hostSocket, { type: "ice-restart-requested", force: Boolean(msg.force) });
+        }
         return;
       }
 
@@ -353,6 +367,26 @@ export function setupVideoWS(server: Server): void {
     ws.on("close", cleanup);
     ws.on("error", cleanup);
   });
+
+  // Server-side WebSocket ping sweep to drop dead mobile sockets behind proxies.
+  setInterval(() => {
+    for (const client of wss.clients) {
+      if (aliveSockets.get(client) === false) {
+        try {
+          client.terminate();
+        } catch {
+          // Ignore terminate error
+        }
+        continue;
+      }
+      aliveSockets.set(client, false);
+      try {
+        client.ping();
+      } catch {
+        // Ignore broken socket
+      }
+    }
+  }, 25_000).unref();
 
   // Periodic cleanup of idle rooms with no sockets attached.
   setInterval(() => {

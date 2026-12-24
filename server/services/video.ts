@@ -75,12 +75,15 @@ export function getIceServers(): IceServerConfig[] {
     { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
     { urls: "stun:stun.cloudflare.com:3478" },
   ];
-  const turnUrl = (process.env.TURN_URL || "").trim();
+  const turnUrls = (process.env.TURN_URL || "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter((u) => u.startsWith("turn:") || u.startsWith("turns:"));
   const turnUsername = (process.env.TURN_USERNAME || "").trim();
   const turnCredential = (process.env.TURN_CREDENTIAL || "").trim();
-  if (turnUrl && (turnUrl.startsWith("turn:") || turnUrl.startsWith("turns:"))) {
+  if (turnUrls.length > 0) {
     servers.push({
-      urls: turnUrl,
+      urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
       ...(turnUsername ? { username: turnUsername } : {}),
       ...(turnCredential ? { credential: turnCredential } : {}),
     });
