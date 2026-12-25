@@ -1013,9 +1013,12 @@ export default function ConsentPage() {
         fallbackTitle={activeModalItem?.title || ""}
         fallbackText={activeModalItem?.fallbackText}
         fallbackRoute={
-          activeModalItem?.fallbackRoute && activeModalItem.fallbackRoute !== "/consent"
-            ? activeModalItem.fallbackRoute
-            : undefined
+          activeModalItem?.doc?.resolved_public_path &&
+          !activeModalItem.doc.resolved_public_path.startsWith("/consent")
+            ? activeModalItem.doc.resolved_public_path
+            : activeModalItem?.fallbackRoute && activeModalItem.fallbackRoute !== "/consent"
+              ? `${activeModalItem.fallbackRoute}?country=${userCountry}`
+              : undefined
         }
         isStandaloneDeclaration={activeModalItem?.isStandaloneDeclaration}
         accepted={activeModalItem?.status === "accepted"}

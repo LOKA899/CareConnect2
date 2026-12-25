@@ -28,6 +28,8 @@ export interface PublicLegalDocument {
   doc_type: string;
   target_roles: string[];
   country_code?: string | null;
+  public_route?: string | null;
+  resolved_public_path?: string | null;
   is_required: boolean;
   requires_reacceptance: boolean;
   status: string;
@@ -131,7 +133,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
  * paragraphs) as well as plain-text numbered section headings (e.g. "1. Platform Role")
  * and Unicode bullet lines ("• ...") authored in Admin → Legal & Compliance.
  */
-function SafeLegalContent({ content }: { content: string }) {
+export function SafeLegalContent({ content }: { content: string }) {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;

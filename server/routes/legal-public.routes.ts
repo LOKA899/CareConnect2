@@ -12,6 +12,11 @@ import {
   scheduleMissingPublishedTranslation,
   type LegalLang,
 } from "../services/legal-translation.service";
+import { ensureLegalAndComplianceSchema } from "../services/compliance-settings.service";
+import {
+  normalizeComplianceCountry,
+  resolveDocumentPublicPath,
+} from "../../shared/legal-compliance";
 
 const acceptSchema = z.object({
   documentId: z.string().min(1),
@@ -39,7 +44,7 @@ export function registerLegalPublicRoutes(app: Express): void {
   // to ?lang=en|hu|fa (or Accept-Language header).
   app.get("/api/legal/documents", async (req: Request, res: Response) => {
     try {
-      await ensureLegalTranslationSchema();
+      await Promise.all([ensureLegalTranslationSchema(), ensureLegalAndComplianceSchema()]);
       const lang = resolveReqLang(req);
       const user = (req as any).user;
       const rawRole = typeof req.query.role === "string" ? req.query.role.trim().toLowerCase() : "";
@@ -79,7 +84,7 @@ export function registerLegalPublicRoutes(app: Express): void {
                d.title AS original_title,
                d.description AS original_description,
                d.doc_type,
-               d.target_roles, d.country_code, d.is_required, d.requires_reacceptance,
+               d.target_roles, d.country_code, d.public_route, d.is_required, d.requires_reacceptance,
                d.status, d.current_version_id,
                v.version AS current_version,
                COALESCE(NULLIF(vt.content, ''), v.content) AS current_content,
@@ -112,6 +117,7 @@ export function registerLegalPublicRoutes(app: Express): void {
         const { original_title, original_description, original_content, ...pub } = row;
         return {
           ...pub,
+          resolved_public_path: resolveDocumentPublicPath(row, countryCode),
           lang,
           translation_pending: translationMissing && lang !== "en",
         };
@@ -127,9 +133,27 @@ export function registerLegalPublicRoutes(app: Express): void {
   // ── GET /api/legal/documents/:slugOrId ───────────────────────────────────
   app.get("/api/legal/documents/:slugOrId", async (req: Request, res: Response) => {
     try {
-      await ensureLegalTranslationSchema();
+      await Promise.all([ensureLegalTranslationSchema(), ensureLegalAndComplianceSchema()]);
       const lang = resolveReqLang(req);
       const { slugOrId } = req.params;
+      const user = (req as any).user;
+      const requestedCountry = normalizeComplianceCountry(
+        typeof req.query.countryCode === "string"
+          ? req.query.countryCode
+          : typeof req.query.country === "string"
+            ? req.query.country
+            : user?.countryCode
+      );
+
+      const params: any[] = [slugOrId, lang];
+      let countryWhere = "";
+      let countryOrder = "CASE WHEN NULLIF(d.country_code, '') IS NULL THEN 0 ELSE 1 END, d.updated_at DESC";
+      if (requestedCountry) {
+        params.push(requestedCountry);
+        countryWhere = `AND (d.id = $1 OR d.country_code IS NULL OR d.country_code = '' OR UPPER(d.country_code) = $3)`;
+        countryOrder = `CASE WHEN d.id = $1 THEN 0 WHEN UPPER(d.country_code) = $3 THEN 1 ELSE 2 END, d.updated_at DESC`;
+      }
+
       const { rows } = await pool.query(`
         SELECT d.*,
                COALESCE(NULLIF(dt.title, ''), d.title) AS title,
@@ -147,9 +171,11 @@ export function registerLegalPublicRoutes(app: Express): void {
      LEFT JOIN legal_document_translations dt ON dt.document_id = d.id AND dt.lang = $2
      LEFT JOIN legal_document_version_translations vt ON vt.version_id = d.current_version_id AND vt.lang = $2
          WHERE d.status = 'published'
-           AND (d.id = $1 OR d.slug = $1)
+           AND (d.id = $1 OR d.slug = $1 OR (d.doc_type = $1 AND d.public_route IS NOT NULL))
+           ${countryWhere}
+      ORDER BY ${countryOrder}
          LIMIT 1
-      `, [slugOrId, lang]);
+      `, params);
 
       if (!rows.length) return res.status(404).json({ error: "Document not found or not published" });
       const row: any = rows[0];
@@ -166,7 +192,15 @@ export function registerLegalPublicRoutes(app: Express): void {
         );
       }
       const { original_title, original_description, original_content, ...pub } = row;
-      res.json({ ...pub, lang, translation_pending: !row.has_translation && lang !== "en" });
+      const docCountry = normalizeComplianceCountry(row.country_code);
+      res.json({
+        ...pub,
+        resolved_public_path: resolveDocumentPublicPath(row, requestedCountry ?? docCountry),
+        is_country_override: Boolean(requestedCountry && docCountry === requestedCountry),
+        is_fallback_global: Boolean(requestedCountry && !docCountry),
+        lang,
+        translation_pending: !row.has_translation && lang !== "en",
+      });
     } catch (err: any) {
       res.status(500).json({ error: "Failed to fetch document" });
     }
@@ -240,15 +274,16 @@ export function registerLegalPublicRoutes(app: Express): void {
   // Returns published required documents the current user hasn't accepted yet
   app.get("/api/legal/pending", authenticateToken, async (req: Request, res: Response) => {
     try {
-      await ensureLegalTranslationSchema();
+      await Promise.all([ensureLegalTranslationSchema(), ensureLegalAndComplianceSchema()]);
       const lang = resolveReqLang(req);
       const user = (req as any).user;
+      const userCountry = normalizeComplianceCountry(user?.countryCode);
 
       const { rows } = await pool.query(`
         SELECT d.id, d.slug,
                COALESCE(NULLIF(dt.title, ''), d.title) AS title,
                COALESCE(NULLIF(dt.description, ''), d.description) AS description,
-               d.doc_type,
+               d.doc_type, d.country_code, d.public_route,
                d.is_required, d.requires_reacceptance,
                d.current_version_id,
                v.version AS current_version,
@@ -261,16 +296,17 @@ export function registerLegalPublicRoutes(app: Express): void {
          WHERE d.status = 'published'
            AND d.is_required = TRUE
            AND (d.target_roles = '{}' OR $1 = ANY(d.target_roles))
+           AND (d.country_code IS NULL OR d.country_code = '' OR ($4::text IS NOT NULL AND UPPER(d.country_code) = $4::text))
            AND NOT EXISTS (
              SELECT 1 FROM legal_acceptances la
               WHERE la.document_id = d.id
                 AND la.version_id  = d.current_version_id
                 AND la.user_id     = $2
            )
-      ORDER BY d.doc_type
-      `, [user.role, user.id, lang]);
+      ORDER BY CASE WHEN UPPER(d.country_code) = $4::text THEN 0 ELSE 1 END, d.doc_type
+      `, [user.role, user.id, lang, userCountry]);
 
-      res.json(rows);
+      res.json(rows.map((r: any) => ({ ...r, resolved_public_path: resolveDocumentPublicPath(r, userCountry) })));
     } catch (err: any) {
       console.error("[legal-public] pending:", err.message);
       res.status(500).json({ error: "Failed to fetch pending documents" });

@@ -40,6 +40,7 @@ interface RefundRow {
   country_code: string;
   display_currency: string | null;
   payment_status: string | null;
+  payment_method?: string | null;
   visit_type: string | null;
   patient_id: string;
   patient_first: string | null;
@@ -47,6 +48,14 @@ interface RefundRow {
   patient_email: string | null;
   provider_name: string | null;
   service_name: string | null;
+}
+
+function formatPaymentMethodLabel(method: string | null | undefined): string {
+  const m = String(method || "card").toLowerCase();
+  if (m === "cash") return "Cash";
+  if (m === "bank_transfer") return "Bank transfer";
+  if (m === "wallet") return "Wallet";
+  return "Card";
 }
 
 interface RefundRule {
@@ -99,11 +108,23 @@ function ProcessRefundDialog({
         note: note.trim() || undefined,
       }).then(r => r.json()),
     onSuccess: (data) => {
+      const m = String(data?.refundMethod || refund.payment_method || "").toLowerCase();
+      const amtStr = data?.currency && data?.refundAmountLocal != null
+        ? formatInCurrency(Number(data.refundAmountLocal), String(data.currency))
+        : fmtMoney(data.refundAmt);
       toast({
         title: action === "reject" ? t("admin_refunds.refund_declined") : t("admin_refunds.refund_processed"),
         description: action === "reject"
           ? t("admin_refunds.no_funds_moved")
-          : t("admin_refunds.issued_to_wallet", { amount: fmtMoney(data.refundAmt) }),
+          : m === "cash"
+            ? t("admin_refunds.recorded_cash", "Cash refund of {{amount}} recorded (no wallet credit).", { amount: amtStr })
+            : m === "bank_transfer"
+              ? t("admin_refunds.recorded_bank", "Bank transfer refund of {{amount}} recorded (no wallet credit).", { amount: amtStr })
+              : m === "card"
+                ? t("admin_refunds.issued_to_card", "{{amount}} refunded to original card.", { amount: amtStr })
+                : m === "mixed"
+                  ? t("admin_refunds.issued_to_original", "{{amount}} refunded to original payment methods.", { amount: amtStr })
+                  : t("admin_refunds.issued_to_wallet", { amount: amtStr }),
       });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/refunds"] });
       onOpenChange(false);
@@ -132,9 +153,22 @@ function ProcessRefundDialog({
             <span className="font-medium text-right">{fmtMoney(totalPaid)}</span>
             <span className="text-muted-foreground">{t("admin_refunds.policy_refund")}</span>
             <span className="font-medium text-right">{fmtMoney(suggestedRefund)}</span>
+            <span className="text-muted-foreground">{t("admin_refunds.payment_mode", "Payment mode")}</span>
+            <span className="font-medium text-right">{formatPaymentMethodLabel(refund.payment_method)}</span>
             <span className="text-muted-foreground">{t("admin_refunds.cancelled_by")}</span>
             <span className="font-medium text-right capitalize">{refund.cancelled_by ?? "—"}</span>
           </div>
+
+          {["cash", "bank_transfer"].includes(String(refund.payment_method || "").toLowerCase()) && action !== "reject" && (
+            <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-xs border border-amber-200 dark:border-amber-800">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>
+                {String(refund.payment_method).toLowerCase() === "cash"
+                  ? t("admin_refunds.cash_no_wallet_notice", "Cash booking: confirming will record the refund and reverse offline fees without crediting the member's wallet. The provider should return cash directly.")
+                  : t("admin_refunds.bank_no_wallet_notice", "Bank transfer booking: confirming will record the refund and reverse offline fees without crediting the member's wallet.")}
+              </span>
+            </div>
+          )}
 
           {/* Action picker */}
           <div className="space-y-2">
@@ -207,7 +241,11 @@ function ProcessRefundDialog({
             data-testid="button-confirm-refund-process"
           >
             {mut.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
-            {action === "approve" && t("admin_refunds.approve_send_wallet")}
+            {action === "approve" && (
+              String(refund.payment_method || "").toLowerCase() === "wallet"
+                ? t("admin_refunds.approve_send_wallet")
+                : t("admin_refunds.approve_process", "Approve & record refund")
+            )}
             {action === "partial" && t("admin_refunds.partial_send")}
             {action === "manual" && t("admin_refunds.manual_send")}
             {action === "reject" && t("admin_refunds.decline")}
@@ -351,7 +389,14 @@ export function RefundManagementPanel() {
                         <td className="px-4 py-3 text-right font-mono">{formatInCurrency(Number(r.total_amount), r.display_currency ?? (r.country_code === "IR" ? "IRR" : "HUF"))}</td>
                         <td className="px-4 py-3 text-right font-mono">{r.refund_amount && Number(r.refund_amount) > 0 ? formatInCurrency(Number(r.refund_amount), r.display_currency ?? (r.country_code === "IR" ? "IRR" : "HUF")) : "—"}</td>
                         <td className="px-4 py-3 text-center">
-                          <RefundStatusBadge status={r.refund_status} />
+                          <div className="flex flex-col items-center gap-1">
+                            <RefundStatusBadge status={r.refund_status} />
+                            {r.payment_method && (
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                {formatPaymentMethodLabel(r.payment_method)}
+                              </Badge>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-center text-xs capitalize">{r.cancelled_by ?? "—"}</td>
                         <td className="px-4 py-3 text-center">

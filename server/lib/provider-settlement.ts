@@ -140,8 +140,9 @@ export interface OfflineSettlementReversalInput {
 /**
  * Reverse the portion of an already-applied offline settlement that belongs
  * to a cash/bank-transfer refund. The refund service calls this inside its
- * existing transaction, so the patient credit and provider-wallet reversal
- * commit or roll back together.
+ * existing transaction, so the offline refund record and provider-wallet
+ * fee/tax/commission reversal commit or roll back together (no patient wallet
+ * credit is ever issued for offline payments).
  *
  * The original deduction columns remain immutable audit snapshots. Separate
  * reversed columns plus idempotent ledger references track the net obligation.

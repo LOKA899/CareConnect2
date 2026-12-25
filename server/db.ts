@@ -3215,6 +3215,7 @@ async function seedRbacRoles(): Promise<void> {
         doc_type              TEXT NOT NULL,
         target_roles          TEXT[] NOT NULL DEFAULT '{}',
         country_code          TEXT,
+        public_route          TEXT,
         is_required           BOOLEAN NOT NULL DEFAULT TRUE,
         requires_reacceptance BOOLEAN NOT NULL DEFAULT FALSE,
         status                TEXT NOT NULL DEFAULT 'draft',
@@ -3224,7 +3225,13 @@ async function seedRbacRoles(): Promise<void> {
         updated_at            TIMESTAMPTZ DEFAULT NOW()
       )
     `);
-    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_legal_documents_slug ON legal_documents(slug)`);
+    await pool.query(`ALTER TABLE legal_documents ADD COLUMN IF NOT EXISTS public_route TEXT`);
+    await pool.query(`DROP INDEX IF EXISTS uq_legal_documents_slug`);
+    await pool.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_legal_documents_slug_country
+        ON legal_documents (slug, COALESCE(NULLIF(UPPER(country_code), ''), 'GLOBAL'))
+    `);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_legal_documents_country   ON legal_documents (UPPER(COALESCE(country_code, 'GLOBAL')))`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_legal_documents_status    ON legal_documents(status)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_legal_documents_doc_type  ON legal_documents(doc_type)`);
     console.log('[db] legal_documents table ready');
@@ -3306,8 +3313,11 @@ async function seedRbacRoles(): Promise<void> {
     for (const doc of SEED_DOCS) {
       await pool.query(`
         INSERT INTO legal_documents (slug, title, doc_type, target_roles, is_required, status, description)
-        VALUES ($1,$2,$3,$4,$5,'draft',$6)
-        ON CONFLICT (slug) DO NOTHING
+        SELECT $1,$2,$3,$4,$5,'draft',$6
+        WHERE NOT EXISTS (
+          SELECT 1 FROM legal_documents
+          WHERE slug = $1 AND COALESCE(NULLIF(UPPER(country_code), ''), 'GLOBAL') = 'GLOBAL'
+        )
       `, [doc.slug, doc.title, doc.doc_type, doc.target_roles, doc.is_required,
           'Placeholder — legal content will be provided by the legal team before publishing.']);
     }

@@ -1,22 +1,13 @@
-import { Header } from "@/components/header";
-import { Footer } from "@/components/footer";
-import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { useTranslation } from "react-i18next";
+import { LegalDocumentPage } from "@/components/legal/LegalDocumentPage";
 
 export default function Privacy() {
   const { t } = useTranslation();
 
-  return (
-    <div className="min-h-screen flex flex-col">
-      <Header />
-      <PageBreadcrumbs items={[{ label: t("common.privacy_policy") }]} />
-      <main className="flex-1 container mx-auto px-4 py-12 max-w-4xl">
-        <h1 className="text-3xl md:text-4xl font-bold mb-8 text-center">
-          {t("public_pages.privacy_title")}
-        </h1>
-
+  const fallback = (
+    <>
         <Card className="mb-8">
           <CardHeader>
             <CardTitle>Golden Life</CardTitle>
@@ -363,8 +354,15 @@ export default function Privacy() {
             </section>
           </CardContent>
         </Card>
-      </main>
-      <Footer />
-    </div>
+    </>
+  );
+
+  return (
+    <LegalDocumentPage
+      slug="privacy_policy"
+      fallbackTitle={t("public_pages.privacy_title")}
+      breadcrumbLabel={t("common.privacy_policy")}
+      fallbackContent={fallback}
+    />
   );
 }

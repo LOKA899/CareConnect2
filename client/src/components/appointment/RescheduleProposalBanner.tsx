@@ -62,18 +62,27 @@ export function RescheduleProposalBanner({ appointmentId, appointmentNumber, inv
     onSuccess: (data, accept) => {
       const refundStatus = data?.refund?.status;
       const refundAmount = Number(data?.refund?.amount ?? 0);
+      const refundMethod = data?.refund?.method;
       const refundCurrency = data?.refund?.displayCurrency ?? data?.refund?.currency ?? "USD";
+      const fmtRefund = formatInCurrency(refundAmount, refundCurrency);
+      const declinedDesc = refundStatus === "failed"
+        ? t("appt_action.refund_failed_desc", "The appointment was cancelled, but the automatic refund could not be processed. Please contact support.")
+        : refundAmount > 0
+          ? refundMethod === "cash"
+            ? t("appt_action.refund_done_cash", "Cash refund of {{amount}} recorded (to be returned directly by the provider — not credited to wallet).", { amount: fmtRefund })
+            : refundMethod === "bank_transfer"
+              ? t("appt_action.refund_done_bank", "Bank transfer refund of {{amount}} recorded (not credited to wallet).", { amount: fmtRefund })
+              : refundMethod === "card"
+                ? t("appt_action.refund_done_card", "{{amount}} has been refunded to the original card.", { amount: fmtRefund })
+                : refundMethod === "mixed"
+                  ? t("appt_action.refund_done_mixed", "{{amount}} has been refunded to the original payment methods.", { amount: fmtRefund })
+                  : t("appt_action.refund_credited_desc", "{{amount}} has been credited to the member's wallet.", { amount: fmtRefund })
+          : t("member_reschedule.declined_no_refund_desc", "You declined the reschedule and the appointment has been cancelled.");
       toast({
         title: accept ? t("member_reschedule.accepted", "Reschedule accepted") : t("member_reschedule.cancelled", "Appointment cancelled"),
         description: accept
           ? t("member_reschedule.accepted_desc", "Your appointment has been rescheduled to {{date}} at {{time}}.", { date: proposedTime?.date, time: proposedTime?.startTime })
-          : refundStatus === "failed"
-          ? t("appt_action.refund_failed_desc", "The appointment was cancelled, but the automatic refund could not be processed. Please contact support.")
-          : refundAmount > 0
-          ? t("appt_action.refund_credited_desc", "{{amount}} has been credited to the member's wallet.", {
-              amount: formatInCurrency(refundAmount, refundCurrency),
-            })
-          : t("member_reschedule.declined_desc", "You declined the reschedule. The appointment has been cancelled and a full refund issued to your wallet."),
+          : declinedDesc,
       });
       for (const key of invalidateKeys) {
         queryClient.invalidateQueries({ queryKey: Array.isArray(key) ? key : [key] });

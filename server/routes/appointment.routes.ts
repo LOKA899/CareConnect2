@@ -203,6 +203,8 @@ function resolveAppointmentRefundContext(existing: any, payment: any) {
   };
 
   const refundableLocal = payment ? usdToLocal(refundableUsd) : 0;
+  const paymentMethod = String(payment?.paymentMethod ?? existing?.paymentMethod ?? "card").toLowerCase();
+  const refundDestination = resolvePaymentRefundDestination(paymentMethod);
 
   return {
     bookingCurrency,
@@ -212,6 +214,8 @@ function resolveAppointmentRefundContext(existing: any, payment: any) {
     alreadyRefundedUsd,
     refundableUsd,
     refundableLocal,
+    paymentMethod,
+    refundDestination,
     usdToLocal,
   };
 }
@@ -327,6 +331,10 @@ import {
   transitionPayment,
   recordOfflineReceipt,
   refundAppointmentPayment,
+  resolvePaymentRefundDestination,
+  formatRefundDestinationLabel,
+  type RefundBreakdown,
+  type RefundDestination,
 } from "../services/payment.service";
 const APPT_IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 
@@ -2745,8 +2753,11 @@ export function registerAppointmentRoutes(app: Express): void {
             try {
               const payment = await storage.getPaymentByAppointment(apt.id);
               if (!payment) return;
+              const refundable = round2(Number(payment.paidAmountUsd ?? 0) - Number(payment.refundedAmount ?? 0));
+              if (refundable <= 0) return;
               await refundAppointmentPayment({
                 paymentId: payment.id,
+                amountUsd: refundable,
                 reason: "Automatic stale appointment cancellation",
                 idempotencyKey: `appointment:${apt.id}:cleanup-refund`,
               });
@@ -3033,6 +3044,7 @@ export function registerAppointmentRoutes(app: Express): void {
       // never to appointment snapshots or to whichever wallet transaction is found first.
       let refundedAmountUsd = 0;
       let refundedLocalAmount = 0;
+      let refundBreakdown: RefundBreakdown | null = null;
       let effectiveRefundStatus: string = (updated as any).refundStatus ?? "none";
       const alreadyProcessed = effectiveRefundStatus === "processed";
       if (action === "cancel" && (quote.policy === "full" || quote.policy === "provider_full" || quote.policy === "partial") && !alreadyProcessed) {
@@ -3050,12 +3062,13 @@ export function registerAppointmentRoutes(app: Express): void {
             toRefund = 0;
           }
           if (payment && toRefund > 0) {
-            await refundAppointmentPayment({
+            const refundRes = await refundAppointmentPayment({
               paymentId: payment.id,
               amountUsd: toRefund,
               reason: `Appointment cancellation (${quote.policy})`,
               idempotencyKey: `appointment:${updated.id}:cancel-refund`,
             });
+            refundBreakdown = (refundRes as any)?.refundBreakdown ?? null;
             refundedAmountUsd = toRefund;
             refundedLocalAmount = refundCtx.usdToLocal(toRefund);
             effectiveRefundStatus = "processed";
@@ -3159,15 +3172,27 @@ export function registerAppointmentRoutes(app: Express): void {
           // In-app refund notification — the cancel email already includes refund details,
           // so only create an in-app entry here (no extra email channel).
           if (refundedAmountUsd > 0) {
+            const actualDestination: RefundDestination =
+              refundBreakdown?.destination && refundBreakdown.destination !== "none"
+                ? refundBreakdown.destination
+                : refundCtx.refundDestination;
+            const destinationLabel = formatRefundDestinationLabel(actualDestination);
+            const refundMsg =
+              actualDestination === "cash"
+                ? `Your booking paid in cash has been cancelled. Refund amount: ${_formattedRefund} (to be returned directly by the provider — not credited to your wallet).`
+                : actualDestination === "bank_transfer"
+                  ? `Your booking paid by bank transfer has been cancelled. Refund amount: ${_formattedRefund} (to be returned via bank transfer — not credited to your wallet).`
+                  : `Your refund of ${_formattedRefund} has been processed to your ${destinationLabel}.`;
             storage.createUserNotification({
               userId: updated.patientId,
               type: "payment",
-              title: "Refund processed",
-              message: `Your refund of ${_formattedRefund} has been processed to your wallet.`,
+              title: actualDestination === "cash" || actualDestination === "bank_transfer" ? "Refund recorded" : "Refund processed",
+              message: refundMsg,
               data: JSON.stringify({
                 _eventKey: "payment.refunded",
                 formattedAmount: _formattedRefund,
-                method: "wallet",
+                method: actualDestination,
+                breakdown: refundBreakdown,
               }),
               isRead: false,
             } as any).catch(() => {});
@@ -3216,6 +3241,10 @@ export function registerAppointmentRoutes(app: Express): void {
           (updated as any).refundAmount = formatBookingMoneyForStorage(0, refundCtx.bookingCurrency);
         }
       }
+      const actionRefundDestination: RefundDestination =
+        refundBreakdown?.destination && refundBreakdown.destination !== "none"
+          ? refundBreakdown.destination
+          : (refundedAmountUsd > 0 ? refundCtx.refundDestination : "none");
       res.json({
         appointment: updated,
         event: txRes.event,
@@ -3225,6 +3254,9 @@ export function registerAppointmentRoutes(app: Express): void {
           currency: refundCtx.bookingCurrency,
           displayCurrency: refundCtx.bookingCurrency,
           status: effectiveRefundStatus,
+          method: actionRefundDestination,
+          paymentMethod: refundCtx.paymentMethod,
+          breakdown: refundBreakdown,
           quote,
         },
       });
@@ -3319,6 +3351,8 @@ export function registerAppointmentRoutes(app: Express): void {
         displayCurrency: refundCtx.bookingCurrency,
         paidAmountUsd: refundCtx.paidAmountUsd,
         refundableUsd: refundCtx.refundableUsd,
+        paymentMethod: refundCtx.paymentMethod,
+        refundDestination: refundCtx.refundDestination,
       });
     } catch (error) {
       console.error("[GET /api/appointments/:id/action-quote] error:", error);
@@ -3547,18 +3581,20 @@ export function registerAppointmentRoutes(app: Express): void {
       // Stripe; this route never chooses the first transaction it finds.
       let refundedAmountUsd = 0;
       let refundedLocalAmount = 0;
+      let responseRefundBreakdown: RefundBreakdown | null = null;
       let responseRefundStatus: string = (updated as any).refundStatus ?? "none";
       if (!accept) {
         try {
           if (paymentForResponse) {
             const toRefundUsd = responseRefundCtx.refundableUsd;
             if (toRefundUsd > 0) {
-              await refundAppointmentPayment({
+              const refundRes = await refundAppointmentPayment({
                 paymentId: paymentForResponse.id,
                 amountUsd: toRefundUsd,
                 reason: "Reschedule proposal rejected",
                 idempotencyKey: `appointment:${existing.id}:reject-reschedule-refund`,
               });
+              responseRefundBreakdown = (refundRes as any)?.refundBreakdown ?? null;
               refundedAmountUsd = toRefundUsd;
               refundedLocalAmount = responseRefundCtx.usdToLocal(toRefundUsd);
               responseRefundStatus = "processed";
@@ -3642,10 +3678,14 @@ export function registerAppointmentRoutes(app: Express): void {
           const _rrFormatted = _rrCurr === responseRefundCtx.bookingCurrency
             ? formatLocal(refundedLocalAmount, responseRefundCtx.bookingCurrency)
             : formatSync(refundedAmountUsd, _rrCurr, _rrRates);
+          const actualDest: RefundDestination =
+            responseRefundBreakdown?.destination && responseRefundBreakdown.destination !== "none"
+              ? responseRefundBreakdown.destination
+              : responseRefundCtx.refundDestination;
           notify.paymentRefunded(existing.patientId, {
             formattedAmount: _rrFormatted,
             appointmentId: existing.id,
-            method: "wallet",
+            method: formatRefundDestinationLabel(actualDest),
           }).catch(err => console.error("[notify] reschedule-rejected refund", err));
         }
       }
@@ -3659,6 +3699,11 @@ export function registerAppointmentRoutes(app: Express): void {
         }
       }
 
+      const rrDestination: RefundDestination =
+        responseRefundBreakdown?.destination && responseRefundBreakdown.destination !== "none"
+          ? responseRefundBreakdown.destination
+          : (refundedAmountUsd > 0 ? responseRefundCtx.refundDestination : "none");
+
       return res.json({
         appointment: updated,
         event: txRes.event,
@@ -3669,6 +3714,9 @@ export function registerAppointmentRoutes(app: Express): void {
           currency: responseRefundCtx.bookingCurrency,
           displayCurrency: responseRefundCtx.bookingCurrency,
           status: responseRefundStatus,
+          method: rrDestination,
+          paymentMethod: responseRefundCtx.paymentMethod,
+          breakdown: responseRefundBreakdown,
         },
       });
     } catch (err: any) {
