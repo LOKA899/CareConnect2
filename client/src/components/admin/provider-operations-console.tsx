@@ -32,16 +32,18 @@ import {
 } from "lucide-react";
 import { differenceInDays, parseISO } from "date-fns";
 import i18n from "@/lib/i18n";
+import { formatDate, formatDateTime } from "@/lib/datetime";
 import { Switch } from "@/components/ui/switch";
 import { localizePersonName } from "@shared/display-localization";
 
 function formatAdminDate(value: string | Date, mode: "monthYear" | "date" | "dateTime") {
+  if (mode === "dateTime") {
+    return formatDateTime(value, { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
   const options: Intl.DateTimeFormatOptions = mode === "monthYear"
     ? { month: "short", year: "numeric" }
-    : mode === "dateTime"
-      ? { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" }
-      : { month: "short", day: "numeric", year: "numeric" };
-  return new Intl.DateTimeFormat(i18n.language, options).format(new Date(value));
+    : { month: "short", day: "numeric", year: "numeric" };
+  return formatDate(value, options);
 }
 import { LayoutGrid } from "lucide-react";
 import {

@@ -1,5 +1,21 @@
+import { enUS, faIR, hu, type Locale } from "date-fns/locale";
+
 const TZ_STORAGE_KEY = "userTimezone";
 const LANGUAGE_STORAGE_KEY = "i18nextLng";
+
+export function getDateFnsLocale(): Locale {
+  if (typeof window === "undefined") return enUS;
+  try {
+    const language =
+      document.documentElement.lang?.split("-")[0] ||
+      window.localStorage.getItem(LANGUAGE_STORAGE_KEY)?.split("-")[0];
+    if (language === "hu") return hu;
+    if (language === "fa") return faIR;
+  } catch {
+    /* ignore */
+  }
+  return enUS;
+}
 
 function getDateLocale(): string | undefined {
   if (typeof window === "undefined") return undefined;

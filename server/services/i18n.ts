@@ -5,7 +5,7 @@
  */
 
 import { localizeMedicalTermServer } from "./i18n-medical-catalog";
-import { localizeDisplayName, localizePlace } from "@shared/display-localization";
+import { localizeDisplayName, localizePlace, localizeTitle } from "@shared/display-localization";
 
 export type Lang = "en" | "hu" | "fa";
 
@@ -1325,7 +1325,7 @@ export function localizeEmailDetailValue(
     if (term !== raw) return term;
     const invoiceTerm = localizeInvoiceMedicalTerm(raw, targetLang);
     if (invoiceTerm !== raw) return invoiceTerm;
-    return targetLang === "fa" ? localizeDisplayName(raw, targetLang) : raw;
+    return targetLang === "fa" ? localizeTitle(raw, targetLang) : raw;
   }
   if (
     key === "label.clinic_address" ||

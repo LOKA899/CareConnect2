@@ -270,7 +270,7 @@ export function AdminServiceRequestsPanel() {
             </div>
             <div>
                <label className="text-sm font-medium">{t("admin.service_requests.delivery_question", "Where can this service be delivered?")}</label>
-              <div className="grid grid-cols-3 gap-2 mt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-1">
                 {[
                    { value: "both", label: t("admin.service_requests.location.both", "Clinic & Home") },
                    { value: "clinic_only", label: t("admin.service_requests.location.clinic_only", "Clinic Only") },

@@ -445,7 +445,7 @@ export function SupportTickets() {
                 data-testid="input-search-tickets"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <Select value={statusFilter} onValueChange={setStatusFilter}>
                 <SelectTrigger
                   className="h-8 text-xs"

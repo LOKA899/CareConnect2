@@ -150,7 +150,7 @@ function RequestServiceEditDialog({
                 data-testid="input-edit-price" />
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div><Label>{t("provider_dashboard.fee_home", "Home")} ({editSymbol})</Label>
               <Input type="number" step={editStep} min={0} value={draft.homeVisitFee ?? "0"}
                 onChange={(e) => setDraft((prev: any) => ({ ...prev, homeVisitFee: e.target.value }))}
@@ -769,7 +769,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                 onChange={(e) => setPricingDraft({ ...pricingDraft, price: e.target.value })}
                 data-testid="input-pricing-base" />
             </div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="ps-home" className="flex items-center gap-1 text-xs"><Home className="h-3 w-3" /> {t("provider_dashboard.fee_home", "Home")}</Label>
                 <Input id="ps-home" type="number" step="0.01" value={pricingDraft.homeVisitFee ?? ""}

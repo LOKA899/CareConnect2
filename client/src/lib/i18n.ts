@@ -18,6 +18,7 @@ import { adminProviderOperationsTranslations } from '../i18n/admin-provider-oper
 import { adminCatalogTranslations } from '../i18n/admin-catalog-translations';
 import { adminSweepTranslations } from '../i18n/admin-sweep';
 import { reportingSweepTranslations } from '../i18n/reporting-sweep';
+import { sweepFixesTranslations } from '../i18n/sweep-fixes';
 
 const SUPPORTED = ['en', 'hu', 'fa'] as const;
 export type Lang = (typeof SUPPORTED)[number];
@@ -66,6 +67,7 @@ function buildTranslation(code: Lang): Record<string, unknown> {
     adminCatalogTranslations,
     adminSweepTranslations,
     reportingSweepTranslations,
+    sweepFixesTranslations,
   ];
 
   for (const addition of additions) {

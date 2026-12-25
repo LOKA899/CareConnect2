@@ -143,12 +143,12 @@ export function registerNotificationRoutes(app: Express): void {
       await client.query("BEGIN");
       if (action === "mark_read") {
         await client.query(
-          `UPDATE user_notifications SET is_read = TRUE WHERE id = ANY($1::text[]) AND user_id = $2`,
+          `UPDATE user_notifications SET is_read = TRUE WHERE id::text = ANY($1::text[]) AND user_id::text = $2::text`,
           [ids, req.user!.id],
         );
       } else {
         await client.query(
-          `DELETE FROM user_notifications WHERE id = ANY($1::text[]) AND user_id = $2`,
+          `DELETE FROM user_notifications WHERE id::text = ANY($1::text[]) AND user_id::text = $2::text`,
           [ids, req.user!.id],
         );
       }

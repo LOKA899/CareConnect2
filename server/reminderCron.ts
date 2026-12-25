@@ -646,16 +646,16 @@ async function cleanupStalePendingAccounts(): Promise<number> {
 
     const ids = staleRows.map((r) => r.id);
     // Cascade deletes across dependent tables (same order as purgeUnverifiedUser).
-    await pool.query(`DELETE FROM refresh_tokens             WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM push_subscriptions         WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM notification_preferences   WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM notification_queue         WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM notification_delivery_logs WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM user_notifications         WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM wallet_transactions        WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM wallets                    WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM audit_logs                 WHERE user_id = ANY($1::text[])`, [ids]);
-    await pool.query(`DELETE FROM users                      WHERE id      = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM refresh_tokens             WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM push_subscriptions         WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM notification_preferences   WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM notification_queue         WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM notification_delivery_logs WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM user_notifications         WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM wallet_transactions        WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM wallets                    WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM audit_logs                 WHERE user_id::text = ANY($1::text[])`, [ids]);
+    await pool.query(`DELETE FROM users                      WHERE id::text      = ANY($1::text[])`, [ids]);
 
     log(`reminderCron[pendingCleanup]: removed ${ids.length} stale pending-verification account(s)`);
     return ids.length;

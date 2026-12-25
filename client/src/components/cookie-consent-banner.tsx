@@ -172,7 +172,7 @@ export function CookieConsentBanner() {
 
   return (
     <div
-      className="fixed inset-x-0 bottom-20 sm:bottom-4 z-40 flex justify-center px-3 sm:px-24 pointer-events-none"
+      className="fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:bottom-4 z-40 flex justify-center px-3 sm:px-24 pointer-events-none"
       data-testid="cookie-consent-wrapper"
     >
       <div

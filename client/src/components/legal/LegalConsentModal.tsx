@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/datetime";
+import { localizeLegalDocTitle } from "@shared/legal-compliance";
 import {
   CheckCircle2,
   ExternalLink,
@@ -272,7 +273,7 @@ export function LegalConsentModal({
   const isRtl = i18n.dir() === "rtl";
 
   const hasPublishedContent = Boolean(doc?.current_content && doc.current_content.trim().length > 0);
-  const title = doc?.title || fallbackTitle;
+  const title = (doc ? localizeLegalDocTitle(doc, i18n.resolvedLanguage || i18n.language) : "") || fallbackTitle;
   const formattedEffectiveDate = doc?.effective_date
     ? formatDate(doc.effective_date)
     : doc?.published_at

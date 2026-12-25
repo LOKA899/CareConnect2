@@ -14,6 +14,7 @@ import {
 } from "../services/legal-translation.service";
 import { ensureLegalAndComplianceSchema } from "../services/compliance-settings.service";
 import {
+  localizeLegalDocTitle,
   normalizeComplianceCountry,
   resolveDocumentPublicPath,
 } from "../../shared/legal-compliance";
@@ -117,6 +118,7 @@ export function registerLegalPublicRoutes(app: Express): void {
         const { original_title, original_description, original_content, ...pub } = row;
         return {
           ...pub,
+          title: localizeLegalDocTitle(pub, lang),
           resolved_public_path: resolveDocumentPublicPath(row, countryCode),
           lang,
           translation_pending: translationMissing && lang !== "en",
@@ -195,6 +197,7 @@ export function registerLegalPublicRoutes(app: Express): void {
       const docCountry = normalizeComplianceCountry(row.country_code);
       res.json({
         ...pub,
+        title: localizeLegalDocTitle(pub, lang),
         resolved_public_path: resolveDocumentPublicPath(row, requestedCountry ?? docCountry),
         is_country_override: Boolean(requestedCountry && docCountry === requestedCountry),
         is_fallback_global: Boolean(requestedCountry && !docCountry),
@@ -306,7 +309,11 @@ export function registerLegalPublicRoutes(app: Express): void {
       ORDER BY CASE WHEN UPPER(d.country_code) = $4::text THEN 0 ELSE 1 END, d.doc_type
       `, [user.role, user.id, lang, userCountry]);
 
-      res.json(rows.map((r: any) => ({ ...r, resolved_public_path: resolveDocumentPublicPath(r, userCountry) })));
+      res.json(rows.map((r: any) => ({
+        ...r,
+        title: localizeLegalDocTitle(r, lang),
+        resolved_public_path: resolveDocumentPublicPath(r, userCountry),
+      })));
     } catch (err: any) {
       console.error("[legal-public] pending:", err.message);
       res.status(500).json({ error: "Failed to fetch pending documents" });
@@ -334,7 +341,14 @@ export function registerLegalPublicRoutes(app: Express): void {
       ORDER BY la.accepted_at DESC
       `, [user.id, lang]);
 
-      res.json(rows);
+      res.json(rows.map((r: any) => ({
+        ...r,
+        document_title: localizeLegalDocTitle({
+          title: r.document_title,
+          doc_type: r.doc_type,
+          slug: r.document_slug,
+        }, lang),
+      })));
     } catch (err: any) {
       res.status(500).json({ error: "Failed to fetch acceptance history" });
     }

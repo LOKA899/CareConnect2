@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
 import { formatCount } from "@/lib/format-utils";
 import { useTranslation } from "react-i18next";
-import i18n from "@/lib/i18n";
+import { formatDate, formatDateTime } from "@/lib/datetime";
 import {
   reportLifecycleActionLabel,
   reportPaymentMethodLabel,
@@ -176,26 +176,18 @@ function n(v: string | number | null | undefined) { return Number(v) || 0; }
 
 function fmtDate(iso: string | null | undefined) {
   if (!iso) return "—";
-  try {
-    return new Intl.DateTimeFormat(i18n.language || "en", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    }).format(new Date(iso));
-  } catch { return "—"; }
+  return formatDate(iso, { day: "numeric", month: "short", year: "numeric" }) || "—";
 }
 
 function fmtDateTime(iso: string | null | undefined) {
   if (!iso) return "—";
-  try {
-    return new Intl.DateTimeFormat(i18n.language || "en", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(iso));
-  } catch { return "—"; }
+  return formatDateTime(iso, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }) || "—";
 }
 
 // ── Currency helpers ───────────────────────────────────────────────────────────

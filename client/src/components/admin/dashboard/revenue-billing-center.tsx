@@ -1592,7 +1592,7 @@ function RevenueSimulatorPanel() {
                 </div>
 
                 {/* 3-card summary */}
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="rounded-lg bg-blue-50 dark:bg-blue-900/20 p-2.5 text-center">
                      <p className="text-[10px] text-blue-600 font-semibold uppercase tracking-wide">{tr("member_pays", "Member Pays")}</p>
                     <p className="text-base font-bold text-blue-700 mt-0.5 font-mono leading-tight">{currFmt(result.patientPayable, result.bookingCurrency)}</p>
@@ -1798,7 +1798,7 @@ function TaxSettingsPanel() {
                   <TableCell className="font-mono text-xs">{r.country}</TableCell>
                   <TableCell>{r.taxName || "VAT"}</TableCell>
                   <TableCell>{Number(r.taxRate || 0)}%</TableCell>
-                  <TableCell className="text-xs">{r.effectiveFrom ? new Date(r.effectiveFrom).toLocaleDateString() : "Now"}{r.effectiveTo ? ` – ${new Date(r.effectiveTo).toLocaleDateString()}` : ""}</TableCell>
+                  <TableCell className="text-xs">{r.effectiveFrom ? formatDate(r.effectiveFrom) : tr("now", "Now")}{r.effectiveTo ? ` – ${formatDate(r.effectiveTo)}` : ""}</TableCell>
                   <TableCell>{r.isActive ? <CheckCircle2 className="h-4 w-4 text-green-500" /> : <XCircle className="h-4 w-4 text-muted-foreground" />}</TableCell>
                   <TableCell className="text-right whitespace-nowrap">
                     <Button size="icon" variant="ghost" onClick={() => beginPlatform(r)}><Pencil className="h-3.5 w-3.5" /></Button>
@@ -1839,7 +1839,7 @@ function TaxSettingsPanel() {
                   <TableCell>{r.subServiceName || r.subServiceId}</TableCell>
                   <TableCell className="font-mono text-xs">{r.countryCode}</TableCell>
                   <TableCell>{Number(r.taxRate || 0)}%</TableCell>
-                  <TableCell className="text-xs">{r.effectiveFrom ? new Date(r.effectiveFrom).toLocaleDateString() : tr("now", "Now")}{r.effectiveTo ? ` – ${new Date(r.effectiveTo).toLocaleDateString()}` : ""}</TableCell>
+                  <TableCell className="text-xs">{r.effectiveFrom ? formatDate(r.effectiveFrom) : tr("now", "Now")}{r.effectiveTo ? ` – ${formatDate(r.effectiveTo)}` : ""}</TableCell>
                   <TableCell>{r.isActive ? <CheckCircle2 className="h-4 w-4 text-green-500" /> : <XCircle className="h-4 w-4 text-muted-foreground" />}</TableCell>
                   <TableCell className="text-right whitespace-nowrap">
                     <Button size="icon" variant="ghost" onClick={() => beginService(r)}><Pencil className="h-3.5 w-3.5" /></Button>

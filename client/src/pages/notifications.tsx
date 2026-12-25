@@ -55,8 +55,8 @@ function getDeepLink(notif: UserNotification): string | null {
       const parsed = JSON.parse(notif.data);
       if (parsed?.appointmentId)       return `/appointments/${parsed.appointmentId}`;
       if (parsed?.actionUrl)           return parsed.actionUrl;
-      if (parsed?.supportTicketId)     return `/support/tickets/${parsed.supportTicketId}`;
-      if (parsed?.bugId)               return `/support/tickets`;
+      if (parsed?.supportTicketId)     return `/support/tickets`;
+      if (parsed?.bugId)               return `/my-reports`;
       if (parsed?.payoutId)            return `/provider/earnings`;
       if (parsed?.chatConversationId)  return `/messages`;
       if (parsed?.conversationId)      return `/messages`;
@@ -65,7 +65,7 @@ function getDeepLink(notif: UserNotification): string | null {
       if (parsed?.waitlistId)          return `/patient/dashboard`;
       if (parsed?.reviewId)            return `/my-reviews`;
       if (parsed?.invoiceId)           return `/appointments`;
-      if (parsed?.providerId)          return `/providers/${parsed.providerId}`;
+      if (parsed?.providerId)          return `/provider/${parsed.providerId}`;
     }
   } catch {}
   if (notif.type === "appointment") return "/appointments";

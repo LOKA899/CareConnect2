@@ -257,7 +257,10 @@ export function ComplianceCountrySettingsPanel({
     onSuccess: () => {
       toast({
         title: configText(t, "compliance_saved", "Compliance settings saved"),
-        description: `Updated legal & data management settings for ${effectiveCountry === "HU" ? "Hungary" : "Iran"}.`,
+        description: t("legal_admin.compliance_updated_desc", {
+          country: effectiveCountry === "HU" ? t("legal_admin.country_hu", "Hungary (HU)") : t("legal_admin.country_ir", "Iran (IR)"),
+          defaultValue: "Updated legal & data management settings for {{country}}.",
+        }),
       });
       qc.invalidateQueries({ queryKey: ["/api/admin/compliance/settings"] });
       qc.invalidateQueries({ queryKey: ["/api/admin/retention-policy"] });
@@ -276,11 +279,11 @@ export function ComplianceCountrySettingsPanel({
     mutationFn: ({ id, status, adminNotes }: { id: string; status: string; adminNotes?: string }) =>
       apiRequest("PATCH", `/api/admin/privacy-requests/${id}`, { status, adminNotes }).then((r) => r.json()),
     onSuccess: () => {
-      toast({ title: "Privacy request updated" });
+      toast({ title: t("legal_admin.privacy_request_updated", "Privacy request updated") });
       qc.invalidateQueries({ queryKey: ["/api/admin/privacy-requests"] });
     },
     onError: (e: any) => {
-      toast({ title: "Error", description: e?.message || "Update failed", variant: "destructive" });
+      toast({ title: t("common.error", "Error"), description: e?.message || t("common.update_failed", "Update failed"), variant: "destructive" });
     },
   });
 
@@ -410,18 +413,18 @@ export function ComplianceCountrySettingsPanel({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1">
               <Label className="text-xs">Registered Legal Address</Label>
-              <Input value={form.legalAddress} onChange={(e) => update("legalAddress", e.target.value)} placeholder="Street, city, postal code, country" />
+              <Input value={form.legalAddress} onChange={(e) => update("legalAddress", e.target.value)} placeholder={t("legal_admin.ph_legal_address", "Street, city, postal code, country")} />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Company / Tax Registration No.</Label>
-              <Input value={form.registrationNumber} onChange={(e) => update("registrationNumber", e.target.value)} placeholder="Optional" />
+              <Input value={form.registrationNumber} onChange={(e) => update("registrationNumber", e.target.value)} placeholder={t("legal_admin.ph_optional", "Optional")} />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="space-y-1">
               <Label className="text-xs">DPO / Privacy Officer Name</Label>
-              <Input value={form.dpoName} onChange={(e) => update("dpoName", e.target.value)} placeholder="Optional" />
+              <Input value={form.dpoName} onChange={(e) => update("dpoName", e.target.value)} placeholder={t("legal_admin.ph_optional", "Optional")} />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Privacy Contact Email</Label>
@@ -556,7 +559,7 @@ export function ComplianceCountrySettingsPanel({
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Inactive Account Cleanup (days, blank = never)</Label>
-              <Input type="number" min={30} max={3650} value={form.inactiveAccountCleanupDays} onChange={(e) => update("inactiveAccountCleanupDays", e.target.value)} placeholder="Disabled" />
+              <Input type="number" min={30} max={3650} value={form.inactiveAccountCleanupDays} onChange={(e) => update("inactiveAccountCleanupDays", e.target.value)} placeholder={t("legal_admin.ph_disabled", "Disabled")} />
             </div>
           </div>
 
@@ -648,7 +651,7 @@ export function ComplianceCountrySettingsPanel({
                         <div className="flex flex-wrap items-center gap-2">
                           <Input
                             className="h-8 text-xs w-44"
-                            placeholder="Admin note…"
+                            placeholder={t("legal_admin.ph_admin_note", "Admin note…")}
                             value={noteDrafts[req.id] ?? req.admin_notes ?? ""}
                             onChange={(e) =>
                               setNoteDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))

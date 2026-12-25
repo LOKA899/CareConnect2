@@ -405,7 +405,7 @@ function AdminCompliancePanel() {
                 {data.documentExpiry.map((d, i) => (
                   <div key={i} className="space-y-1">
                     <p className="text-xs font-medium">{reportDocumentTypeLabel(t, d.documentType)}</p>
-                    <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-muted-foreground">
                       <span className={d.expiring30d > 0 ? "text-orange-600 font-medium" : ""}>{r("in_days", `${d.expiring30d} in 30d`, { count: d.expiring30d, days: 30 })}</span>
                       <span>{r("in_days", `${d.expiring60d} in 60d`, { count: d.expiring60d, days: 60 })}</span>
                       <span className={d.alreadyExpired > 0 ? "text-rose-600 font-medium" : ""}>{r("expired", `${d.alreadyExpired} expired`, { count: d.alreadyExpired })}</span>

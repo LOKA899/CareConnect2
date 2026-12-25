@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { formatDateTime } from "@/lib/datetime";
 import {
   Dialog,
   DialogContent,
@@ -232,7 +233,7 @@ export function ShareVideoLinkDialog({
                   {meta.expiresAt && (
                     <span className="text-[11px] text-muted-foreground">
                       {t("telehealth.expires", "Expires")}:{" "}
-                      {new Date(meta.expiresAt).toLocaleString(undefined, {
+                      {formatDateTime(meta.expiresAt, {
                         month: "short",
                         day: "numeric",
                         hour: "2-digit",

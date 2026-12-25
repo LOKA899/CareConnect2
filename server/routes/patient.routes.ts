@@ -64,7 +64,7 @@ const galleryUpload = multer({
 export function registerPatientRoutes(app: Express): void {
 
   // ── Packages — public ─────────────────────────────────────────────────────
-  app.get("/api/packages", authenticateToken, async (req: AuthRequest, res: Response) => {
+  app.get("/api/packages", optionalAuth, async (req: AuthRequest, res: Response) => {
     try {
       const countryCode = (req.query.countryCode as string) || req.user?.countryCode || "HU";
       const role = req.user?.role;

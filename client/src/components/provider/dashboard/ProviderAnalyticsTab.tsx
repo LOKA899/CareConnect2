@@ -358,7 +358,7 @@ export function ProviderAnalyticsTabContent() {
           <CardDescription>{t("provider_dashboard.analytics_referral_desc", "Members you have referred to the platform")}</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-3 gap-4 text-center">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-center">
             <div data-testid="analytics-referral-total">
               <p className="text-2xl font-bold">{referralStats.total}</p>
               <p className="text-xs text-muted-foreground mt-0.5">{t("provider_dashboard.analytics_total_referrals", "Total Referrals")}</p>

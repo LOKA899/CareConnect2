@@ -8,6 +8,7 @@ import { Fragment, useState, useCallback, useRef, type ElementType, type ReactNo
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
 import { formatCount } from "@/lib/format-utils";
+import { formatDate, formatDateTime, formatTime } from "@/lib/datetime";
 import { useLocation } from "wouter";
 import {
   Card, CardContent, CardHeader, CardTitle,
@@ -171,28 +172,19 @@ function saveFilters(v: SavedFilter[]) { localStorage.setItem(FILTER_STORAGE_KEY
 const TOKEN = () => localStorage.getItem("token") || "";
 function authFetch(url: string) { return fetch(url, { headers: { Authorization: `Bearer ${TOKEN()}` } }).then(r => r.json()); }
 function n(v: string | number | null | undefined) { return Number(v) || 0; }
-function activeLocale() {
-  if (typeof document !== "undefined" && document.documentElement.lang) return document.documentElement.lang;
-  if (typeof navigator !== "undefined" && navigator.language) return navigator.language;
-  return "en";
-}
 function fmtDate(iso: string | null | undefined) {
   if (!iso) return "—";
-  try {
-    return new Intl.DateTimeFormat(activeLocale(), { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
-  } catch { return "—"; }
+  return formatDate(iso, { day: "numeric", month: "short", year: "numeric" }) || "—";
 }
 function fmtDateTime(iso: string | null | undefined) {
   if (!iso) return "—";
-  try {
-    return new Intl.DateTimeFormat(activeLocale(), {
-      day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
-    }).format(new Date(iso));
-  } catch { return "—"; }
+  return formatDateTime(iso, {
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  }) || "—";
 }
 function fmtTime(iso: string | null | undefined) {
   if (!iso) return "—";
-  try { return new Intl.DateTimeFormat(activeLocale(), { hour: "2-digit", minute: "2-digit" }).format(new Date(iso)); } catch { return "—"; }
+  return formatTime(iso, { hour: "2-digit", minute: "2-digit" }) || "—";
 }
 function fmtBooking(amount: number, currency: string | null | undefined) {
   return formatInCurrency(amount, currency ?? "USD");

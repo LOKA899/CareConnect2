@@ -1282,7 +1282,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
         terms: lang === "fa" ? "شرایط پرداخت" : lang === "hu" ? "Feltételek" : "Terms",
         contact: lang === "fa" ? "اطلاعات تماس" : lang === "hu" ? "Kapcsolat" : "Contact",
       };
-      const sampleMember = localizeDisplayName("Jane Member", lang);
+      const sampleMember = localizeDisplayName("Sample Member", lang);
       const sampleStreet = localizePlace("123 Sample Street", lang);
       const sampleCity = `${localizePlace("Budapest", lang)}, ${localizePlace("Hungary", lang)}`;
       const sampleProvider = localizeDisplayName("Dr. Sample Provider", lang);

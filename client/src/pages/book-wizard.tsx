@@ -745,7 +745,7 @@ export default function BookWizard() {
                 { label: t("common.home", "Home"), href: "/" },
                 { label: t("booking.wizard.providers_breadcrumb", "Providers"), href: "/providers" },
                 ...(selectedProvider
-                  ? [{ label: providerDisplayName(selectedProvider, activeLng), href: `/providers/${selectedProvider.id}` }]
+                  ? [{ label: providerDisplayName(selectedProvider, activeLng), href: `/provider/${selectedProvider.id}` }]
                   : []),
                 { label: t("booking.wizard.book_appointment_breadcrumb", "Book appointment") },
               ]}
@@ -973,7 +973,7 @@ export default function BookWizard() {
                   <p className="text-sm font-medium mb-2">
                     {t("booking.wizard.visit_type", "Visit type")}
                   </p>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {(() => {
                       const spModes: string[] = selectedProvider?.serviceModes ?? [];
                        const svcLoc = (selectedService as any).locationMode ?? (selectedService?.subService as any)?.locationMode ?? "both";

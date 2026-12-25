@@ -266,7 +266,7 @@ export default function AdminMfaPanel() {
       await navigator.clipboard.writeText(text);
       toast({ title: `${label} copied` });
     } catch {
-      toast({ title: "Copy failed", variant: "destructive" });
+      toast({ title: t("admin_mfa.copy_failed", "Copy failed"), variant: "destructive" });
     }
   };
 

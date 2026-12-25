@@ -43,6 +43,7 @@ export interface AuthRequest extends Request {
     role: string;
     countryCode?: CountryCode;
     adminScope?: "global" | "country";
+    languagePreference?: string | null;
   };
   file?: Express.Multer.File;
   files?: Express.Multer.File[] | { [fieldname: string]: Express.Multer.File[] };
@@ -191,6 +192,7 @@ export const authenticateToken = async (
       email: decoded.email,
       role: cached.role,
       countryCode: cached.countryCode,
+      ...(cached.full?.languagePreference ? { languagePreference: cached.full.languagePreference } : {}),
       ...(adminScope ? { adminScope } : {}),
     };
     next();
@@ -264,6 +266,7 @@ export const optionalAuth = async (
             email: cached.full?.email ?? decoded.email,
             role: cached.role,
             ...(cached.countryCode ? { countryCode: cached.countryCode } : {}),
+            ...(cached.full?.languagePreference ? { languagePreference: cached.full.languagePreference } : {}),
             ...(adminScope ? { adminScope } : {}),
           };
         }

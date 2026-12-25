@@ -995,7 +995,7 @@ export function PatientTimelinePanel({ patientId }: { patientId: string }) {
     <div className="space-y-4" data-testid="section-timeline">
       {/* Stats row */}
       {data.stats && (
-        <div className="grid grid-cols-4 gap-2 text-center">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
           {[
             { label: t("clinical.stat_appts", "Appts"), value: data.stats.totalAppointments },
             { label: t("clinical.stat_notes", "Notes"), value: data.stats.totalNotes },
