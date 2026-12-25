@@ -3,12 +3,12 @@
     "short_name": "GoldenLife",
     "icons": [
         {
-            "src": "/icon-192.png",
+            "src": "/api/branding/favicon",
             "sizes": "192x192",
             "type": "image/png"
         },
         {
-            "src": "/icon-512.png",
+            "src": "/api/branding/favicon",
             "sizes": "512x512",
             "type": "image/png"
         }
