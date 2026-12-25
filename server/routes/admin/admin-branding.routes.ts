@@ -95,6 +95,63 @@ export function registerAdminBrandingRoutes(app: Express): void {
     }
   });
 
+  app.get("/site.webmanifest", async (_req, res: Response) => {
+    try {
+      const branding = await loadSiteBranding();
+      const pub = toPublicSiteBranding(branding);
+      const hasCustomFavicon = Boolean(branding.faviconUrl);
+
+      let iconType = "image/png";
+      if (branding.faviconUrl?.startsWith("data:")) {
+        const parsed = parseDataUrlToBuffer(branding.faviconUrl);
+        if (parsed?.mime) iconType = parsed.mime;
+      } else if (/\.svg(\?|$)/i.test(branding.faviconUrl || "")) {
+        iconType = "image/svg+xml";
+      } else if (/\.webp(\?|$)/i.test(branding.faviconUrl || "")) {
+        iconType = "image/webp";
+      } else if (/\.ico(\?|$)/i.test(branding.faviconUrl || "")) {
+        iconType = "image/x-icon";
+      } else if (/\.jpe?g(\?|$)/i.test(branding.faviconUrl || "")) {
+        iconType = "image/jpeg";
+      }
+
+      const icons = hasCustomFavicon
+        ? [
+            { src: pub.faviconUrl, sizes: "192x192", type: iconType },
+            { src: pub.faviconUrl, sizes: "512x512", type: iconType },
+          ]
+        : [
+            { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+            { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+          ];
+
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+      res.json({
+        name: "GoldenLife",
+        short_name: "GoldenLife",
+        icons,
+        theme_color: "#6366f1",
+        background_color: "#ffffff",
+        display: "standalone",
+      });
+    } catch {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+      res.json({
+        name: "GoldenLife",
+        short_name: "GoldenLife",
+        icons: [
+          { src: "/api/branding/favicon", sizes: "192x192", type: "image/png" },
+          { src: "/api/branding/favicon", sizes: "512x512", type: "image/png" },
+        ],
+        theme_color: "#6366f1",
+        background_color: "#ffffff",
+        display: "standalone",
+      });
+    }
+  });
+
   // ── Admin endpoints (protected by authenticateToken + requireAdmin) ──
   app.get(
     "/api/admin/branding",
