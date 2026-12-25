@@ -23,8 +23,12 @@ import {
 } from "../../middleware/country";
 import { dispatchNotification, notify } from "../../services/notification-dispatcher";
 import { pushToUser } from "../../chat/ws";
-import { getStripe } from "../../stripe";
-import { roundToCents } from "../../lib/math";
+import { round2 } from "../../lib/math";
+import {
+  refundAppointmentPayment,
+  formatRefundDestinationLabel,
+  type RefundDestination,
+} from "../../services/payment.service";
 import { isCloudinaryConfigured, deleteCloudinaryFile, cloudinary } from "../../services/cloudinary";
 
 export function registerAdminComplianceRoutes(app: Express): void {
@@ -367,6 +371,7 @@ export function registerAdminComplianceRoutes(app: Express): void {
       const shouldRefund = isResolution && (refundIssued || (refundAmount && refundAmount > 0)) && !dispute.refund_issued;
       let financialRefundProcessed = false;
 
+      let refundDestination: RefundDestination = "none";
       if (shouldRefund && refundAmount && refundAmount > 0) {
         try {
           const paymentQ = await pool.query(
@@ -374,31 +379,25 @@ export function registerAdminComplianceRoutes(app: Express): void {
             [dispute.appointment_id],
           );
           const payment = paymentQ.rows[0];
-          if (payment?.payment_method === "card" && payment?.stripe_payment_intent_id) {
-            const stripe = getStripe();
-            if (stripe) {
-              await stripe.refunds.create({
-                payment_intent: payment.stripe_payment_intent_id,
-                amount: roundToCents(refundAmount),
-              }, { idempotencyKey: `dispute:${dispute.id}:refund` });
-              await pool.query(
-                `UPDATE payments SET refunded_amount = COALESCE(refunded_amount, 0) + $1,
-                 refund_status = 'processed' WHERE id = $2`,
-                [refundAmount, payment.id],
-              );
-              financialRefundProcessed = true;
-            } else {
-              console.warn("[dispute] Stripe not configured — skipping card refund for dispute", dispute.id);
-            }
-          } else {
-            await storage.refundWallet(dispute.patient_id, refundAmount, {
-              description: `Dispute refund — ${dispute.reason}`,
-              referenceType: "dispute",
-              referenceId: dispute.id,
-              idempotencyKey: `dispute:${dispute.id}:wallet-refund`,
-            });
-            financialRefundProcessed = true;
+          if (!payment) {
+            return res.status(409).json({ message: "Dispute appointment has no canonical payment record to refund." });
           }
+          const refundableUsd = Math.max(
+            0,
+            round2(Number(payment.paid_amount_usd ?? 0) - Number(payment.refunded_amount ?? 0)),
+          );
+          const clampedRefundUsd = round2(Math.min(Number(refundAmount), refundableUsd));
+          if (clampedRefundUsd <= 0) {
+            return res.status(409).json({ message: "No refundable paid balance remains for this appointment." });
+          }
+          const refundRes = await refundAppointmentPayment({
+            paymentId: payment.id,
+            amountUsd: clampedRefundUsd,
+            reason: `Dispute refund — ${dispute.reason}`,
+            idempotencyKey: `dispute:${dispute.id}:refund`,
+          });
+          refundDestination = (refundRes as any)?.refundBreakdown?.destination ?? "none";
+          financialRefundProcessed = true;
         } catch (refundErr: any) {
           console.error("[dispute] financial refund failed:", refundErr?.message);
           return res.status(500).json({ message: `Dispute metadata updated but refund failed: ${refundErr?.message}` });
@@ -420,7 +419,11 @@ export function registerAdminComplianceRoutes(app: Express): void {
       );
 
       const refundNote = financialRefundProcessed && refundAmount
-        ? ` A refund of ${formatLocal(refundAmount, "USD")} has been issued.`
+        ? refundDestination === "cash"
+          ? ` A cash refund of ${formatLocal(refundAmount, "USD")} has been recorded (to be returned directly by the provider — not credited to your wallet).`
+          : refundDestination === "bank_transfer"
+            ? ` A bank transfer refund of ${formatLocal(refundAmount, "USD")} has been recorded (not credited to your wallet).`
+            : ` A refund of ${formatLocal(refundAmount, "USD")} has been issued to your ${formatRefundDestinationLabel(refundDestination)}.`
         : "";
       await storage.createNotification({
         userId: dispute.patient_id,
@@ -623,36 +626,210 @@ export function registerAdminComplianceRoutes(app: Express): void {
     }
   });
 
-  // ── Retention policy ──────────────────────────────────────────────────────
-  app.get("/api/admin/retention-policy", authenticateToken, requireAdmin, async (_req: AuthRequest, res: Response) => {
-    return res.json({
-      canonical_currency: "USD",
-      policy_version: "1.0",
-      last_reviewed: "2026-06-04",
-      retention_windows: {
-        user_notifications:   { days: Number(process.env.RETAIN_NOTIFICATIONS_DAYS  || 90),  configurable_via: "RETAIN_NOTIFICATIONS_DAYS"  },
-        system_events:        { days: Number(process.env.RETAIN_SYSTEM_EVENTS_DAYS   || 90),  configurable_via: "RETAIN_SYSTEM_EVENTS_DAYS"   },
-        audit_logs:           { days: Number(process.env.RETAIN_AUDIT_LOGS_DAYS      || 180), configurable_via: "RETAIN_AUDIT_LOGS_DAYS"      },
-        idempotency_keys:     { policy: "deleted when expires_at < NOW()", configurable_via: "not configurable — expiry set at creation time" },
-        appointment_slot_holds: { policy: "deleted when expires_at < NOW()", configurable_via: "not configurable" },
-      },
-      cannot_be_deleted: [
-        { table: "payments",            reason: "Financial records — required for accounting, tax compliance, and dispute resolution" },
-        { table: "invoices",            reason: "Legal tax documents — minimum 7-year retention in HU/IR jurisdictions" },
-        { table: "wallet_transactions", reason: "Financial ledger — needed for balance reconciliation and audit" },
-        { table: "provider_earnings",   reason: "Payroll records — required for provider payout verification" },
-        { table: "payout_requests",     reason: "Financial records — required for accounting" },
-        { table: "appointment_events",  reason: "Medical safety audit trail — status transition log" },
-        { table: "disputes",            reason: "Legal dispute record — needed for chargebacks and compliance" },
-      ],
-      soft_delete_behavior: {
-        users: "PII anonymized (email → deleted+{id}@deleted.local, name/phone/address cleared). Row kept for foreign key integrity. isDeleted=true prevents login.",
-        providers: "is_active=false on parent provider row. Future time slots removed. Past appointments preserved.",
-        services: "is_active=false. Hidden from search. Historical appointment references preserved.",
-      },
-      deletion_request_sla_days: 30,
-      export_request_sla_days: 30,
-      note: "Member self-service export available at GET /api/patient/me/data-export. GDPR Article 17 deletion requests processed via /api/privacy/requests.",
-    });
+  // ── Compliance & Data Management Settings (per country: HU / IR) ──────────
+  const complianceSettingsSchema = z.object({
+    displayName: z.string().min(1).max(80).optional(),
+    defaultLanguage: z.enum(["hu", "fa"]).optional(),
+    regulatoryFramework: z.string().min(1).max(500).optional(),
+    legalEntityName: z.string().min(1).max(200).optional(),
+    legalAddress: z.string().max(400).nullable().optional(),
+    registrationNumber: z.string().max(120).nullable().optional(),
+    dpoName: z.string().max(160).nullable().optional(),
+    privacyEmail: z.string().email().max(200).nullable().or(z.literal("")).optional(),
+    supportEmail: z.string().email().max(200).nullable().or(z.literal("")).optional(),
+    contactPhone: z.string().max(60).nullable().optional(),
+    supervisoryAuthorityName: z.string().max(260).nullable().optional(),
+    supervisoryAuthorityUrl: z.string().max(300).nullable().optional(),
+    dataResidencyRegion: z.string().max(160).nullable().optional(),
+    crossBorderTransferNote: z.string().max(1000).nullable().optional(),
+    minimumLegalAge: z.coerce.number().int().min(13).max(25).optional(),
+    cookieConsentMode: z.enum(["opt_in", "notice_only", "essential_only"]).optional(),
+    cookieBannerEnabled: z.boolean().optional(),
+    requiresExplicitHealthConsent: z.boolean().optional(),
+    requireGuardianForMinors: z.boolean().optional(),
+    deletionRequestSlaDays: z.coerce.number().int().min(1).max(180).optional(),
+    exportRequestSlaDays: z.coerce.number().int().min(1).max(180).optional(),
+    retainMedicalRecordsYears: z.coerce.number().int().min(1).max(100).optional(),
+    retainInvoicesYears: z.coerce.number().int().min(1).max(30).optional(),
+    retainAppointmentsYears: z.coerce.number().int().min(1).max(50).optional(),
+    retainAuditLogsDays: z.coerce.number().int().min(30).max(3650).optional(),
+    retainNotificationsDays: z.coerce.number().int().min(7).max(1825).optional(),
+    retainSystemEventsDays: z.coerce.number().int().min(7).max(1825).optional(),
+    inactiveAccountCleanupDays: z.coerce.number().int().min(30).max(3650).nullable().optional(),
+    deletedAccountGraceDays: z.coerce.number().int().min(0).max(365).optional(),
+    additionalNotes: z.string().max(2000).nullable().optional(),
+  });
+
+  app.get("/api/compliance/public/:countryCode", async (req, res: Response) => {
+    try {
+      const { normalizeComplianceCountry } = await import("../../../shared/legal-compliance");
+      const { getComplianceCountrySettings, toPublicCompliancePayload } = await import("../../services/compliance-settings.service");
+      const cc = normalizeComplianceCountry(req.params.countryCode) ?? "HU";
+      const settings = await getComplianceCountrySettings(cc);
+      res.json(toPublicCompliancePayload(settings));
+    } catch (err: any) {
+      console.error("[compliance/public]", err?.message);
+      res.status(500).json({ message: "Failed to load compliance info" });
+    }
+  });
+
+  app.get("/api/admin/compliance/settings", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const { normalizeComplianceCountry } = await import("../../../shared/legal-compliance");
+      const { getAllComplianceCountrySettings } = await import("../../services/compliance-settings.service");
+      const isGlobal = req.user?.role === "global_admin";
+      const requested = normalizeComplianceCountry(typeof req.query.countryCode === "string" ? req.query.countryCode : undefined);
+      const filterCountry = isGlobal ? requested : (normalizeComplianceCountry(req.user?.countryCode) ?? requested);
+      const rows = await getAllComplianceCountrySettings(filterCountry);
+      res.json(rows);
+    } catch (err: any) {
+      console.error("[admin/compliance/settings GET]", err?.message);
+      res.status(500).json({ message: "Failed to load compliance settings" });
+    }
+  });
+
+  app.put("/api/admin/compliance/settings/:countryCode", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const { normalizeComplianceCountry, sanitizeExternalUrl } = await import("../../../shared/legal-compliance");
+      const { ensureLegalAndComplianceSchema } = await import("../../services/compliance-settings.service");
+      const cc = normalizeComplianceCountry(req.params.countryCode);
+      if (!cc) return res.status(400).json({ message: "countryCode must be HU or IR" });
+      if (!canAccessCountry(req.user!, cc)) {
+        return res.status(403).json({ message: "Access denied for this country" });
+      }
+      const data = complianceSettingsSchema.parse(req.body);
+      await ensureLegalAndComplianceSchema();
+
+      const sanitizedAuthUrl =
+        data.supervisoryAuthorityUrl === undefined
+          ? undefined
+          : data.supervisoryAuthorityUrl === null || data.supervisoryAuthorityUrl.trim() === ""
+            ? null
+            : sanitizeExternalUrl(data.supervisoryAuthorityUrl);
+      if (data.supervisoryAuthorityUrl && data.supervisoryAuthorityUrl.trim() !== "" && !sanitizedAuthUrl) {
+        return res.status(400).json({ message: "Supervisory authority URL must start with https:// or http://" });
+      }
+
+      const map: Array<[keyof typeof data, string, any]> = [
+        ["displayName", "display_name", data.displayName],
+        ["defaultLanguage", "default_language", data.defaultLanguage],
+        ["regulatoryFramework", "regulatory_framework", data.regulatoryFramework],
+        ["legalEntityName", "legal_entity_name", data.legalEntityName],
+        ["legalAddress", "legal_address", data.legalAddress === "" ? null : data.legalAddress],
+        ["registrationNumber", "registration_number", data.registrationNumber === "" ? null : data.registrationNumber],
+        ["dpoName", "dpo_name", data.dpoName === "" ? null : data.dpoName],
+        ["privacyEmail", "privacy_email", data.privacyEmail === "" ? null : data.privacyEmail],
+        ["supportEmail", "support_email", data.supportEmail === "" ? null : data.supportEmail],
+        ["contactPhone", "contact_phone", data.contactPhone === "" ? null : data.contactPhone],
+        ["supervisoryAuthorityName", "supervisory_authority_name", data.supervisoryAuthorityName === "" ? null : data.supervisoryAuthorityName],
+        ["supervisoryAuthorityUrl", "supervisory_authority_url", sanitizedAuthUrl],
+        ["dataResidencyRegion", "data_residency_region", data.dataResidencyRegion === "" ? null : data.dataResidencyRegion],
+        ["crossBorderTransferNote", "cross_border_transfer_note", data.crossBorderTransferNote === "" ? null : data.crossBorderTransferNote],
+        ["minimumLegalAge", "minimum_legal_age", data.minimumLegalAge],
+        ["cookieConsentMode", "cookie_consent_mode", data.cookieConsentMode],
+        ["cookieBannerEnabled", "cookie_banner_enabled", data.cookieBannerEnabled],
+        ["requiresExplicitHealthConsent", "requires_explicit_health_consent", data.requiresExplicitHealthConsent],
+        ["requireGuardianForMinors", "require_guardian_for_minors", data.requireGuardianForMinors],
+        ["deletionRequestSlaDays", "deletion_request_sla_days", data.deletionRequestSlaDays],
+        ["exportRequestSlaDays", "export_request_sla_days", data.exportRequestSlaDays],
+        ["retainMedicalRecordsYears", "retain_medical_records_years", data.retainMedicalRecordsYears],
+        ["retainInvoicesYears", "retain_invoices_years", data.retainInvoicesYears],
+        ["retainAppointmentsYears", "retain_appointments_years", data.retainAppointmentsYears],
+        ["retainAuditLogsDays", "retain_audit_logs_days", data.retainAuditLogsDays],
+        ["retainNotificationsDays", "retain_notifications_days", data.retainNotificationsDays],
+        ["retainSystemEventsDays", "retain_system_events_days", data.retainSystemEventsDays],
+        ["inactiveAccountCleanupDays", "inactive_account_cleanup_days", data.inactiveAccountCleanupDays],
+        ["deletedAccountGraceDays", "deleted_account_grace_days", data.deletedAccountGraceDays],
+        ["additionalNotes", "additional_notes", data.additionalNotes === "" ? null : data.additionalNotes],
+      ];
+
+      const sets: string[] = [];
+      const params: any[] = [];
+      let p = 1;
+      for (const [, col, val] of map) {
+        if (val !== undefined) {
+          sets.push(`${col} = $${p++}`);
+          params.push(val);
+        }
+      }
+      if (!sets.length) return res.status(400).json({ message: "No fields to update" });
+      sets.push(`updated_by = $${p++}`);
+      params.push(req.user!.id);
+      sets.push(`updated_at = NOW()`);
+      params.push(cc);
+
+      const { rows } = await pool.query(
+        `UPDATE compliance_country_settings SET ${sets.join(", ")} WHERE country_code = $${p} RETURNING *`,
+        params,
+      );
+      if (!rows[0]) return res.status(404).json({ message: "Country settings not found" });
+
+      pool.query(
+        `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address, country_code)
+         VALUES ($1, 'update', 'compliance_settings', $2, $3, $4, $5)`,
+        [req.user!.id, cc, JSON.stringify({ updatedFields: Object.keys(data) }), req.ip ?? null, cc],
+      ).catch(() => {});
+
+      res.json(rows[0]);
+    } catch (err: any) {
+      if (err?.name === "ZodError") {
+        return res.status(400).json({ message: "Validation failed", details: err.errors });
+      }
+      console.error("[admin/compliance/settings PUT]", err?.message);
+      res.status(500).json({ message: "Failed to save compliance settings" });
+    }
+  });
+
+  // ── Retention policy (live DB-backed per country) ─────────────────────────
+  app.get("/api/admin/retention-policy", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const { normalizeComplianceCountry } = await import("../../../shared/legal-compliance");
+      const { getAllComplianceCountrySettings } = await import("../../services/compliance-settings.service");
+      const requested = normalizeComplianceCountry(typeof req.query.countryCode === "string" ? req.query.countryCode : undefined);
+      const rows = await getAllComplianceCountrySettings(null);
+      const byCountry: Record<string, any> = {};
+      for (const r of rows) byCountry[r.country_code] = r;
+      const active = (requested && byCountry[requested]) || byCountry.HU || rows[0];
+
+      return res.json({
+        canonical_currency: "USD",
+        policy_version: "2.0",
+        active_country: active?.country_code ?? "HU",
+        last_reviewed: active?.updated_at ?? new Date().toISOString(),
+        retention_windows: {
+          medical_records:        { years: active?.retain_medical_records_years ?? 30, configurable_via: "Admin → Legal & Compliance → Country Compliance & Data" },
+          invoices:               { years: active?.retain_invoices_years ?? 8, configurable_via: "Admin → Legal & Compliance → Country Compliance & Data" },
+          appointments:           { years: active?.retain_appointments_years ?? 5, configurable_via: "Admin → Legal & Compliance → Country Compliance & Data" },
+          user_notifications:     { days: active?.retain_notifications_days ?? Number(process.env.RETAIN_NOTIFICATIONS_DAYS || 90), configurable_via: "Admin → Legal & Compliance → Country Compliance & Data" },
+          system_events:          { days: active?.retain_system_events_days ?? Number(process.env.RETAIN_SYSTEM_EVENTS_DAYS || 90), configurable_via: "Admin → Legal & Compliance → Country Compliance & Data" },
+          audit_logs:             { days: active?.retain_audit_logs_days ?? Number(process.env.RETAIN_AUDIT_LOGS_DAYS || 365), configurable_via: "Admin → Legal & Compliance → Country Compliance & Data" },
+          deleted_account_grace:  { days: active?.deleted_account_grace_days ?? 30, configurable_via: "Admin → Legal & Compliance → Country Compliance & Data" },
+          inactive_account_cleanup: { days: active?.inactive_account_cleanup_days ?? null, configurable_via: "Admin → Legal & Compliance → Country Compliance & Data" },
+          idempotency_keys:       { policy: "deleted when expires_at < NOW()", configurable_via: "not configurable — expiry set at creation time" },
+          appointment_slot_holds: { policy: "deleted when expires_at < NOW()", configurable_via: "not configurable" },
+        },
+        countries: byCountry,
+        cannot_be_deleted: [
+          { table: "payments",            reason: "Financial records — required for accounting, tax compliance, and dispute resolution" },
+          { table: "invoices",            reason: `Legal tax documents — ${byCountry.HU?.retain_invoices_years ?? 8}-year retention (HU) / ${byCountry.IR?.retain_invoices_years ?? 10}-year retention (IR)` },
+          { table: "wallet_transactions", reason: "Financial ledger — needed for balance reconciliation and audit" },
+          { table: "provider_earnings",   reason: "Payroll records — required for provider payout verification" },
+          { table: "payout_requests",     reason: "Financial records — required for accounting" },
+          { table: "appointment_events",  reason: "Medical safety audit trail — status transition log" },
+          { table: "disputes",            reason: "Legal dispute record — needed for chargebacks and compliance" },
+        ],
+        soft_delete_behavior: {
+          users: "PII anonymized (email → deleted+{id}@deleted.local, name/phone/address cleared). Row kept for foreign key integrity. isDeleted=true prevents login.",
+          providers: "is_active=false on parent provider row. Future time slots removed. Past appointments preserved.",
+          services: "is_active=false. Hidden from search. Historical appointment references preserved.",
+        },
+        deletion_request_sla_days: active?.deletion_request_sla_days ?? 30,
+        export_request_sla_days: active?.export_request_sla_days ?? 30,
+        note: "Member self-service export available at GET /api/patient/me/data-export. Deletion requests processed via /api/privacy/requests.",
+      });
+    } catch (err: any) {
+      console.error("[admin/retention-policy]", err?.message);
+      return res.status(500).json({ message: "Failed to load retention policy" });
+    }
   });
 }

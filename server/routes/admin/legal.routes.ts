@@ -9,6 +9,14 @@ import {
   translateLegalDocumentMeta,
   translateLegalVersion,
 } from "../../services/legal-translation.service";
+import { ensureLegalAndComplianceSchema } from "../../services/compliance-settings.service";
+import {
+  normalizeCountryScope,
+  resolveDefaultPublicRoute,
+  resolveDocumentPublicPath,
+  sanitizeInternalRoute,
+} from "../../../shared/legal-compliance";
+import { canAccessCountry } from "../../middleware/country";
 
 const createDocSchema = z.object({
   slug: z.string().min(2).max(100).regex(/^[a-z0-9_]+$/, "slug must be lowercase letters, digits, underscores"),
@@ -17,11 +25,14 @@ const createDocSchema = z.object({
   docType: z.string().min(1).max(80),
   targetRoles: z.array(z.string()).default([]),
   countryCode: z.string().nullable().optional(),
+  publicRoute: z.string().max(200).nullable().optional(),
   isRequired: z.boolean().default(true),
   requiresReacceptance: z.boolean().default(false),
 });
 
-const updateDocSchema = createDocSchema.partial();
+const updateDocSchema = createDocSchema.partial().extend({
+  status: z.enum(["draft", "published", "archived"]).optional(),
+});
 
 const optionalIsoDateSchema = z.preprocess(
   (val) => {
@@ -53,20 +64,34 @@ const createVersionSchema = z.object({
 const updateVersionSchema = createVersionSchema.omit({ version: true }).partial();
 
 export function registerAdminLegalRoutes(app: Express): void {
-  void ensureLegalTranslationSchema().catch(() => {});
+  void Promise.all([ensureLegalTranslationSchema(), ensureLegalAndComplianceSchema()]).catch(() => {});
 
   // ── GET /api/admin/legal/documents ──────────────────────────────────────────
   app.get("/api/admin/legal/documents", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
     try {
-      await ensureLegalTranslationSchema();
-      const { status, docType, search } = req.query as Record<string, string>;
+      await Promise.all([ensureLegalTranslationSchema(), ensureLegalAndComplianceSchema()]);
+      const { status, docType, search, countryCode } = req.query as Record<string, string>;
       const clauses: string[] = [];
       const params: any[] = [];
       let p = 1;
 
-      if (status) { clauses.push(`d.status = $${p++}`); params.push(status); }
-      if (docType) { clauses.push(`d.doc_type = $${p++}`); params.push(docType); }
-      if (search) { clauses.push(`(d.title ILIKE $${p} OR d.slug ILIKE $${p})`); params.push(`%${search}%`); p++; }
+      if (status && status !== "all") { clauses.push(`d.status = $${p++}`); params.push(status); }
+      if (docType && docType !== "all") { clauses.push(`d.doc_type = $${p++}`); params.push(docType); }
+      if (countryCode && countryCode !== "all") {
+        if (countryCode.toLowerCase() === "global") {
+          clauses.push(`(d.country_code IS NULL OR d.country_code = '')`);
+        } else {
+          const norm = normalizeCountryScope(countryCode);
+          if (norm) {
+            clauses.push(`UPPER(d.country_code) = $${p++}`);
+            params.push(norm);
+          }
+        }
+      }
+      if (search) {
+        clauses.push(`(d.title ILIKE $${p} OR d.slug ILIKE $${p} OR COALESCE(d.public_route, '') ILIKE $${p})`);
+        params.push(`%${search}%`); p++;
+      }
 
       const where = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
 
@@ -78,15 +103,19 @@ export function registerAdminLegalRoutes(app: Express): void {
                v.published_at,
                u.first_name || ' ' || u.last_name AS created_by_name,
                (SELECT COUNT(*)::int FROM legal_acceptances la WHERE la.document_id = d.id) AS acceptance_count,
+               (SELECT COUNT(*)::int FROM legal_document_versions lv WHERE lv.document_id = d.id) AS version_count,
                COALESCE((SELECT ARRAY_AGG(DISTINCT dt.lang ORDER BY dt.lang) FROM legal_document_translations dt WHERE dt.document_id = d.id), '{}'::text[]) AS translated_langs
           FROM legal_documents d
      LEFT JOIN legal_document_versions v ON v.id = d.current_version_id
      LEFT JOIN users u ON u.id = d.created_by
           ${where}
-      ORDER BY d.created_at DESC
+      ORDER BY d.doc_type ASC, CASE COALESCE(NULLIF(UPPER(d.country_code), ''), 'GLOBAL') WHEN 'GLOBAL' THEN 0 WHEN 'HU' THEN 1 WHEN 'IR' THEN 2 ELSE 3 END, d.created_at DESC
       `, params);
 
-      res.json(rows);
+      res.json(rows.map((r: any) => ({
+        ...r,
+        resolved_public_path: resolveDocumentPublicPath(r),
+      })));
     } catch (err: any) {
       console.error("[legal] list documents:", err.message);
       res.status(500).json({ error: "Failed to list documents" });
@@ -96,24 +125,48 @@ export function registerAdminLegalRoutes(app: Express): void {
   // ── POST /api/admin/legal/documents ─────────────────────────────────────────
   app.post("/api/admin/legal/documents", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
     try {
+      await ensureLegalAndComplianceSchema();
       const data = createDocSchema.parse(req.body);
-      const adminId = (req as any).user?.id;
+      const adminUser = (req as any).user;
+      const countryScope = normalizeCountryScope(data.countryCode);
 
-      const existing = await pool.query("SELECT id FROM legal_documents WHERE slug = $1", [data.slug]);
-      if (existing.rows.length) return res.status(409).json({ error: "A document with this slug already exists" });
+      if (countryScope && !canAccessCountry(adminUser, countryScope)) {
+        return res.status(403).json({ error: `Access denied for country ${countryScope}` });
+      }
+      if (data.publicRoute && data.publicRoute.trim() && !sanitizeInternalRoute(data.publicRoute)) {
+        return res.status(400).json({ error: "Public page path must be an internal path starting with /" });
+      }
+
+      const finalRoute = sanitizeInternalRoute(data.publicRoute) || resolveDefaultPublicRoute(data.docType, data.slug);
+      const scopeKey = countryScope ?? "GLOBAL";
+
+      const existing = await pool.query(
+        `SELECT id FROM legal_documents
+          WHERE slug = $1 AND COALESCE(NULLIF(UPPER(country_code), ''), 'GLOBAL') = $2`,
+        [data.slug, scopeKey]
+      );
+      if (existing.rows.length) {
+        return res.status(409).json({
+          error: `A document with slug "${data.slug}" already exists for ${scopeKey === "GLOBAL" ? "Global" : scopeKey}.`,
+        });
+      }
 
       const { rows } = await pool.query(`
-        INSERT INTO legal_documents (slug, title, description, doc_type, target_roles, country_code, is_required, requires_reacceptance, status, created_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9)
+        INSERT INTO legal_documents (slug, title, description, doc_type, target_roles, country_code, public_route, is_required, requires_reacceptance, status, created_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',$10)
         RETURNING *
-      `, [data.slug, data.title, data.description ?? null, data.docType, data.targetRoles, data.countryCode ?? null, data.isRequired, data.requiresReacceptance, adminId]);
+      `, [
+        data.slug, data.title, data.description ?? null, data.docType,
+        data.targetRoles, countryScope, finalRoute, data.isRequired,
+        data.requiresReacceptance, adminUser?.id ?? null,
+      ]);
 
       void translateLegalDocumentMeta(rows[0].id, {
         title: rows[0].title,
         description: rows[0].description,
       }).catch((e) => console.warn("[legal] auto-translate create doc:", e.message));
 
-      res.status(201).json(rows[0]);
+      res.status(201).json({ ...rows[0], resolved_public_path: resolveDocumentPublicPath(rows[0]) });
     } catch (err: any) {
       if (err.name === "ZodError") return res.status(400).json({ error: "Validation failed", details: err.errors });
       console.error("[legal] create document:", err.message);
@@ -142,23 +195,57 @@ export function registerAdminLegalRoutes(app: Express): void {
   // ── PATCH /api/admin/legal/documents/:id ────────────────────────────────────
   app.patch("/api/admin/legal/documents/:id", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
     try {
+      await ensureLegalAndComplianceSchema();
       const data = updateDocSchema.parse(req.body);
       const { id } = req.params;
+      const adminUser = (req as any).user;
 
-      const existing = await pool.query("SELECT id FROM legal_documents WHERE id = $1", [id]);
-      if (!existing.rows.length) return res.status(404).json({ error: "Document not found" });
+      const existingRes = await pool.query("SELECT * FROM legal_documents WHERE id = $1", [id]);
+      if (!existingRes.rows.length) return res.status(404).json({ error: "Document not found" });
+      const existing = existingRes.rows[0];
+
+      const nextSlug = data.slug ?? existing.slug;
+      const nextCountry = data.countryCode !== undefined ? normalizeCountryScope(data.countryCode) : normalizeCountryScope(existing.country_code);
+      if (nextCountry && !canAccessCountry(adminUser, nextCountry)) {
+        return res.status(403).json({ error: `Access denied for country ${nextCountry}` });
+      }
+      if (data.publicRoute !== undefined && data.publicRoute !== null && data.publicRoute.trim() !== "" && !sanitizeInternalRoute(data.publicRoute)) {
+        return res.status(400).json({ error: "Public page path must be an internal path starting with /" });
+      }
+
+      if (data.slug !== undefined || data.countryCode !== undefined) {
+        const dup = await pool.query(
+          `SELECT id FROM legal_documents
+            WHERE slug = $1
+              AND COALESCE(NULLIF(UPPER(country_code), ''), 'GLOBAL') = $2
+              AND id != $3`,
+          [nextSlug, nextCountry ?? "GLOBAL", id]
+        );
+        if (dup.rows.length) {
+          return res.status(409).json({
+            error: `Another document with slug "${nextSlug}" already exists for ${nextCountry ?? "Global"}.`,
+          });
+        }
+      }
 
       const sets: string[] = [];
       const params: any[] = [];
       let p = 1;
 
-      if (data.title !== undefined)               { sets.push(`title = $${p++}`);                params.push(data.title); }
-      if (data.description !== undefined)          { sets.push(`description = $${p++}`);          params.push(data.description); }
-      if (data.docType !== undefined)              { sets.push(`doc_type = $${p++}`);             params.push(data.docType); }
-      if (data.targetRoles !== undefined)          { sets.push(`target_roles = $${p++}`);         params.push(data.targetRoles); }
-      if (data.countryCode !== undefined)          { sets.push(`country_code = $${p++}`);         params.push(data.countryCode); }
-      if (data.isRequired !== undefined)           { sets.push(`is_required = $${p++}`);          params.push(data.isRequired); }
+      if (data.slug !== undefined)                 { sets.push(`slug = $${p++}`);                  params.push(data.slug); }
+      if (data.title !== undefined)                { sets.push(`title = $${p++}`);                 params.push(data.title); }
+      if (data.description !== undefined)          { sets.push(`description = $${p++}`);           params.push(data.description); }
+      if (data.docType !== undefined)              { sets.push(`doc_type = $${p++}`);              params.push(data.docType); }
+      if (data.targetRoles !== undefined)          { sets.push(`target_roles = $${p++}`);          params.push(data.targetRoles); }
+      if (data.countryCode !== undefined)          { sets.push(`country_code = $${p++}`);          params.push(nextCountry); }
+      if (data.publicRoute !== undefined) {
+        const cleanRoute = sanitizeInternalRoute(data.publicRoute) || resolveDefaultPublicRoute(data.docType ?? existing.doc_type, nextSlug);
+        sets.push(`public_route = $${p++}`);
+        params.push(cleanRoute);
+      }
+      if (data.isRequired !== undefined)           { sets.push(`is_required = $${p++}`);           params.push(data.isRequired); }
       if (data.requiresReacceptance !== undefined) { sets.push(`requires_reacceptance = $${p++}`); params.push(data.requiresReacceptance); }
+      if (data.status !== undefined)               { sets.push(`status = $${p++}`);                params.push(data.status); }
 
       if (!sets.length) return res.status(400).json({ error: "No fields to update" });
       sets.push(`updated_at = NOW()`);
@@ -174,10 +261,108 @@ export function registerAdminLegalRoutes(app: Express): void {
         ).catch((e) => console.warn("[legal] auto-translate update doc:", e.message));
       }
 
-      res.json(rows[0]);
+      res.json({ ...rows[0], resolved_public_path: resolveDocumentPublicPath(rows[0]) });
     } catch (err: any) {
       if (err.name === "ZodError") return res.status(400).json({ error: "Validation failed", details: err.errors });
+      console.error("[legal] update document:", err.message);
       res.status(500).json({ error: "Failed to update document" });
+    }
+  });
+
+  // ── POST /api/admin/legal/documents/:id/clone (duplicate for HU / IR / Global)
+  app.post("/api/admin/legal/documents/:id/clone", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
+    const client = await pool.connect();
+    try {
+      await ensureLegalAndComplianceSchema();
+      await ensureLegalTranslationSchema();
+      const { id } = req.params;
+      const adminUser = (req as any).user;
+      const targetCountry = normalizeCountryScope(req.body?.targetCountryCode);
+      if (targetCountry && !canAccessCountry(adminUser, targetCountry)) {
+        return res.status(403).json({ error: `Access denied for country ${targetCountry}` });
+      }
+
+      await client.query("BEGIN");
+      const srcRes = await client.query("SELECT * FROM legal_documents WHERE id = $1", [id]);
+      if (!srcRes.rows.length) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "Source document not found" });
+      }
+      const src = srcRes.rows[0];
+      const targetSlug = (typeof req.body?.slug === "string" && /^[a-z0-9_]+$/.test(req.body.slug.trim()))
+        ? req.body.slug.trim()
+        : src.slug;
+      const scopeKey = targetCountry ?? "GLOBAL";
+
+      const dup = await client.query(
+        `SELECT id FROM legal_documents
+          WHERE slug = $1 AND COALESCE(NULLIF(UPPER(country_code), ''), 'GLOBAL') = $2`,
+        [targetSlug, scopeKey]
+      );
+      if (dup.rows.length) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({
+          error: `A document with slug "${targetSlug}" already exists for ${scopeKey === "GLOBAL" ? "Global" : scopeKey}.`,
+        });
+      }
+
+      const route = sanitizeInternalRoute(req.body?.publicRoute) || src.public_route || resolveDefaultPublicRoute(src.doc_type, targetSlug);
+      const titleSuffix = targetCountry ? ` (${targetCountry})` : "";
+      const newTitle = typeof req.body?.title === "string" && req.body.title.trim()
+        ? req.body.title.trim()
+        : src.title.replace(/\s+\((HU|IR)\)$/i, "") + titleSuffix;
+
+      const insertedDoc = await client.query(
+        `INSERT INTO legal_documents (slug, title, description, doc_type, target_roles, country_code, public_route, is_required, requires_reacceptance, status, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',$10)
+         RETURNING *`,
+        [targetSlug, newTitle, src.description, src.doc_type, src.target_roles, targetCountry, route, src.is_required, src.requires_reacceptance, adminUser?.id ?? null]
+      );
+      const newDoc = insertedDoc.rows[0];
+
+      // Copy current version (or latest draft) as editable draft v1.0.0 so admin can localize safely
+      const verRes = src.current_version_id
+        ? await client.query("SELECT * FROM legal_document_versions WHERE id = $1", [src.current_version_id])
+        : await client.query("SELECT * FROM legal_document_versions WHERE document_id = $1 ORDER BY created_at DESC LIMIT 1", [id]);
+
+      if (verRes.rows[0]) {
+        const srcVer = verRes.rows[0];
+        const newVerRes = await client.query(
+          `INSERT INTO legal_document_versions (document_id, version, content, changelog, effective_date, status)
+           VALUES ($1, $2, $3, $4, $5, 'draft')
+           RETURNING *`,
+          [newDoc.id, srcVer.version || "1.0.0", srcVer.content || "", `Cloned from ${src.slug} (${src.country_code || "Global"})`, srcVer.effective_date]
+        );
+        const newVer = newVerRes.rows[0];
+
+        // Copy translations if present
+        await client.query(
+          `INSERT INTO legal_document_version_translations (version_id, document_id, lang, content, changelog, is_auto, provider)
+           SELECT $1, $2, lang, content, changelog, is_auto, provider
+             FROM legal_document_version_translations
+            WHERE version_id = $3
+           ON CONFLICT (version_id, lang) DO NOTHING`,
+          [newVer.id, newDoc.id, srcVer.id]
+        );
+      }
+
+      await client.query(
+        `INSERT INTO legal_document_translations (document_id, lang, title, description, is_auto, provider)
+         SELECT $1, lang, title, description, is_auto, provider
+           FROM legal_document_translations
+          WHERE document_id = $2
+         ON CONFLICT (document_id, lang) DO NOTHING`,
+        [newDoc.id, id]
+      );
+
+      await client.query("COMMIT");
+      res.status(201).json({ ...newDoc, resolved_public_path: resolveDocumentPublicPath(newDoc) });
+    } catch (err: any) {
+      await client.query("ROLLBACK");
+      console.error("[legal] clone document:", err.message);
+      res.status(500).json({ error: "Failed to clone document" });
+    } finally {
+      client.release();
     }
   });
 
@@ -250,25 +435,30 @@ export function registerAdminLegalRoutes(app: Express): void {
   app.patch("/api/admin/legal/documents/:id/versions/:versionId", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
     try {
       const data = updateVersionSchema.parse(req.body);
-      const { versionId } = req.params;
+      const { id, versionId } = req.params;
 
-      const ver = await pool.query("SELECT status FROM legal_document_versions WHERE id = $1", [versionId]);
+      const ver = await pool.query("SELECT status FROM legal_document_versions WHERE id = $1 AND document_id = $2", [versionId, id]);
       if (!ver.rows.length) return res.status(404).json({ error: "Version not found" });
-      if (ver.rows[0].status === "published") return res.status(400).json({ error: "Published versions cannot be edited. Create a new version instead." });
+      if (ver.rows[0].status === "published") {
+        return res.status(400).json({ error: "Published versions cannot be edited directly. Click 'New draft from this version' to edit and republish." });
+      }
 
       const sets: string[] = [];
       const params: any[] = [];
       let p = 1;
 
-      if (data.content !== undefined)      { sets.push(`content = $${p++}`);       params.push(data.content); }
-      if (data.changelog !== undefined)    { sets.push(`changelog = $${p++}`);     params.push(data.changelog); }
-      if (data.effectiveDate !== undefined){ sets.push(`effective_date = $${p++}`); params.push(data.effectiveDate); }
-      if (data.expiresAt !== undefined)    { sets.push(`expires_at = $${p++}`);    params.push(data.expiresAt); }
+      if (data.content !== undefined)       { sets.push(`content = $${p++}`);        params.push(data.content); }
+      if (data.changelog !== undefined)     { sets.push(`changelog = $${p++}`);      params.push(data.changelog); }
+      if (data.effectiveDate !== undefined) { sets.push(`effective_date = $${p++}`); params.push(data.effectiveDate); }
+      if (data.expiresAt !== undefined)     { sets.push(`expires_at = $${p++}`);     params.push(data.expiresAt); }
 
       if (!sets.length) return res.status(400).json({ error: "No fields to update" });
-      params.push(versionId);
+      params.push(versionId, id);
 
-      const { rows } = await pool.query(`UPDATE legal_document_versions SET ${sets.join(", ")} WHERE id = $${p} RETURNING *`, params);
+      const { rows } = await pool.query(
+        `UPDATE legal_document_versions SET ${sets.join(", ")} WHERE id = $${p} AND document_id = $${p + 1} RETURNING *`,
+        params
+      );
 
       if (data.content !== undefined || data.changelog !== undefined) {
         void translateLegalVersion(
@@ -283,6 +473,47 @@ export function registerAdminLegalRoutes(app: Express): void {
     } catch (err: any) {
       if (err.name === "ZodError") return res.status(400).json({ error: "Validation failed", details: err.errors });
       res.status(500).json({ error: "Failed to update version" });
+    }
+  });
+
+  // ── POST /api/admin/legal/documents/:id/versions/:versionId/duplicate ───────
+  app.post("/api/admin/legal/documents/:id/versions/:versionId/duplicate", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const { id, versionId } = req.params;
+      const srcRes = await pool.query(
+        "SELECT * FROM legal_document_versions WHERE id = $1 AND document_id = $2",
+        [versionId, id]
+      );
+      if (!srcRes.rows.length) return res.status(404).json({ error: "Source version not found" });
+      const src = srcRes.rows[0];
+
+      // Auto-bump patch version (e.g. 1.0.0 -> 1.0.1) unless caller provides one
+      let nextVersion = typeof req.body?.version === "string" ? req.body.version.trim() : "";
+      if (!nextVersion) {
+        const allRes = await pool.query("SELECT version FROM legal_document_versions WHERE document_id = $1", [id]);
+        const existingSet = new Set(allRes.rows.map((r: any) => String(r.version)));
+        const parts = String(src.version).split(".").map((n) => parseInt(n, 10));
+        if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+          let patch = parts[2] + 1;
+          while (existingSet.has(`${parts[0]}.${parts[1]}.${patch}`)) patch++;
+          nextVersion = `${parts[0]}.${parts[1]}.${patch}`;
+        } else {
+          let suffix = 2;
+          while (existingSet.has(`${src.version}-draft${suffix}`)) suffix++;
+          nextVersion = `${src.version}-draft${suffix}`;
+        }
+      }
+
+      const { rows } = await pool.query(
+        `INSERT INTO legal_document_versions (document_id, version, content, changelog, effective_date, status)
+         VALUES ($1, $2, $3, $4, NULL, 'draft')
+         RETURNING *`,
+        [id, nextVersion, src.content ?? "", `Draft copied from v${src.version}`]
+      );
+      res.status(201).json(rows[0]);
+    } catch (err: any) {
+      console.error("[legal] duplicate version:", err.message);
+      res.status(500).json({ error: "Failed to create draft from version" });
     }
   });
 
@@ -415,7 +646,7 @@ export function registerAdminLegalRoutes(app: Express): void {
   // ── GET /api/admin/legal/acceptances (global search) ────────────────────────
   app.get("/api/admin/legal/acceptances", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
     try {
-      const { search, documentId, source, limit = "50", offset = "0" } = req.query as Record<string, string>;
+      const { search, documentId, source, countryCode, limit = "50", offset = "0" } = req.query as Record<string, string>;
       const params: any[] = [];
       let p = 1;
       const clauses: string[] = [];
@@ -426,13 +657,24 @@ export function registerAdminLegalRoutes(app: Express): void {
       }
       if (documentId) { clauses.push(`la.document_id = $${p++}`); params.push(documentId); }
       if (source)     { clauses.push(`la.source = $${p++}`);      params.push(source); }
+      if (countryCode && countryCode !== "all") {
+        if (countryCode.toLowerCase() === "global") {
+          clauses.push(`(d.country_code IS NULL OR d.country_code = '')`);
+        } else {
+          const norm = normalizeCountryScope(countryCode);
+          if (norm) {
+            clauses.push(`(UPPER(d.country_code) = $${p} OR UPPER(u.country_code) = $${p})`);
+            params.push(norm); p++;
+          }
+        }
+      }
 
       const where = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
 
       const { rows } = await pool.query(`
         SELECT la.*,
-               u.email, u.first_name, u.last_name,
-               d.title AS document_title, d.slug AS document_slug,
+               u.email, u.first_name, u.last_name, u.country_code AS user_country_code,
+               d.title AS document_title, d.slug AS document_slug, d.country_code AS document_country_code,
                v.version AS version_number
           FROM legal_acceptances la
           JOIN users u ON u.id = la.user_id
@@ -441,7 +683,7 @@ export function registerAdminLegalRoutes(app: Express): void {
         ${where}
       ORDER BY la.accepted_at DESC
          LIMIT $${p} OFFSET $${p + 1}
-      `, [...params, parseInt(limit), parseInt(offset)]);
+      `, [...params, Math.min(200, Math.max(1, parseInt(limit, 10) || 50)), Math.max(0, parseInt(offset, 10) || 0)]);
 
       const { rows: countRows } = await pool.query(
         `SELECT COUNT(*)::int AS total FROM legal_acceptances la JOIN users u ON u.id = la.user_id JOIN legal_documents d ON d.id = la.document_id ${where}`,
@@ -456,28 +698,47 @@ export function registerAdminLegalRoutes(app: Express): void {
   });
 
   // ── GET /api/admin/legal/pending-reacceptances ───────────────────────────────
-  // Lists users who must re-accept a required document but haven't yet
+  // Lists users who must re-accept a required document matching their country
   app.get("/api/admin/legal/pending-reacceptances", authenticateToken, requireAdmin, async (req: Request, res: Response) => {
     try {
+      const rawCountry = typeof req.query.countryCode === "string" ? req.query.countryCode : "";
+      const params: any[] = [];
+      let extraWhere = "";
+      if (rawCountry && rawCountry !== "all") {
+        if (rawCountry.toLowerCase() === "global") {
+          extraWhere = "AND (d.country_code IS NULL OR d.country_code = '')";
+        } else {
+          const norm = normalizeCountryScope(rawCountry);
+          if (norm) {
+            params.push(norm);
+            extraWhere = "AND UPPER(d.country_code) = $1";
+          }
+        }
+      }
+
       const { rows } = await pool.query(`
-        SELECT d.id AS document_id, d.title, d.slug, d.current_version_id,
+        SELECT d.id AS document_id, d.title, d.slug, d.country_code, d.public_route, d.current_version_id,
                v.version AS current_version,
                COUNT(DISTINCT u.id)::int AS users_pending
           FROM legal_documents d
           JOIN legal_document_versions v ON v.id = d.current_version_id
-          JOIN users u ON u.is_deleted IS NOT TRUE AND u.role IN ('patient','provider')
+          JOIN users u ON u.is_deleted IS NOT TRUE
+                      AND u.role IN ('patient','provider')
+                      AND (d.target_roles = '{}' OR u.role = ANY(d.target_roles))
+                      AND (d.country_code IS NULL OR d.country_code = '' OR UPPER(u.country_code) = UPPER(d.country_code))
          WHERE d.status = 'published'
            AND d.requires_reacceptance = TRUE
+           ${extraWhere}
            AND NOT EXISTS (
              SELECT 1 FROM legal_acceptances la
               WHERE la.document_id = d.id
                 AND la.version_id  = d.current_version_id
                 AND la.user_id     = u.id
            )
-      GROUP BY d.id, d.title, d.slug, d.current_version_id, v.version
+      GROUP BY d.id, d.title, d.slug, d.country_code, d.public_route, d.current_version_id, v.version
       ORDER BY users_pending DESC
-      `);
-      res.json(rows);
+      `, params);
+      res.json(rows.map((r: any) => ({ ...r, resolved_public_path: resolveDocumentPublicPath(r) })));
     } catch (err: any) {
       console.error("[legal] pending reacceptances:", err.message);
       res.status(500).json({ error: "Failed to fetch pending re-acceptances" });

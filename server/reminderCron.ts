@@ -13,7 +13,11 @@ import { fireAdminNotification } from "./routes/shared/helpers";
 import { trackEvent } from "./services/analyticsTracker";
 import { formatLocal, getRates, formatSync } from "./services/currency";
 import { countryCurrency } from "./middleware/country";
-import { refundAppointmentPayment } from "./services/payment.service";
+import {
+  refundAppointmentPayment,
+  formatRefundDestinationLabel,
+  resolvePaymentRefundDestination,
+} from "./services/payment.service";
 
 // Cooldown between successive overdue-invoice reminders for the same invoice.
 // Override with INVOICE_REMINDER_COOLDOWN_DAYS. Default 7 days keeps it polite.
@@ -324,19 +328,25 @@ async function cancelStaleConfirmed() {
       // aggregate. The idempotency key makes each hourly retry safe.
       try {
         const payment = await storage.getPaymentByAppointment(appt.id);
-        if (payment) {
-          await refundAppointmentPayment({
+        const refundableUsd = payment
+          ? Math.max(0, Number(payment.paidAmountUsd ?? 0) - Number(payment.refundedAmount ?? 0))
+          : 0;
+        if (payment && refundableUsd > 0) {
+          const refundRes = await refundAppointmentPayment({
             paymentId: payment.id,
+            amountUsd: refundableUsd,
             reason: "Automatic stale appointment cancellation",
             idempotencyKey: `appointment:${appt.id}:stale-cancel-refund`,
           });
           await db.update(appointments)
             .set({ refundStatus: "processed" } as any)
             .where(eq(appointments.id, appt.id));
+          const dest = (refundRes as any)?.refundBreakdown?.destination
+            ?? resolvePaymentRefundDestination(payment.paymentMethod);
           notify.paymentRefunded(appt.patientId, {
-            formattedAmount: formatLocal(Number(payment.amount ?? 0), "USD"),
+            formattedAmount: formatLocal(refundableUsd, "USD"),
             appointmentId: appt.id,
-            method: "payment",
+            method: formatRefundDestinationLabel(dest),
           }).catch(() => {});
         }
       } catch (refundErr) {

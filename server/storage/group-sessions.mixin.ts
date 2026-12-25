@@ -525,7 +525,9 @@ export abstract class GroupSessionsMixin {
 
       const pRows = await tx.execute(sql`
         SELECT id, user_id, amount_paid FROM group_session_participants
-        WHERE session_id = ${sessionId} AND payment_status = 'completed'
+        WHERE session_id = ${sessionId}
+          AND payment_status = 'completed'
+          AND COALESCE(payment_method, 'wallet') = 'wallet'
       `);
       const participants = ((pRows as any).rows ?? pRows) as any[];
 

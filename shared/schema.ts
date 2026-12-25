@@ -2701,6 +2701,7 @@ export const legalDocuments = pgTable("legal_documents", {
   docType: text("doc_type").notNull(),
   targetRoles: text("target_roles").array().notNull().default(sql`ARRAY[]::text[]`),
   countryCode: text("country_code"),
+  publicRoute: text("public_route"),
   isRequired: boolean("is_required").notNull().default(true),
   requiresReacceptance: boolean("requires_reacceptance").notNull().default(false),
   status: text("status").notNull().default("draft"),

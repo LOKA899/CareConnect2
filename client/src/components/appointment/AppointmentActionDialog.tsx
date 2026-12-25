@@ -44,6 +44,38 @@ interface QuoteResponse {
   reasonCodes: string[];
   /** ISO-4217 currency that refund.amount is denominated in (e.g. "HUF", "IRR", "USD"). */
   displayCurrency?: string;
+  paymentMethod?: string;
+  refundDestination?: "wallet" | "card" | "cash" | "bank_transfer" | "mixed" | "none";
+}
+
+function getRefundPreviewNotice(destination: string | undefined, t: any): string {
+  switch (destination) {
+    case "cash":
+      return t("appt_action.refund_notice_cash", "No wallet credit. The provider should return the cash refund directly to the member.");
+    case "bank_transfer":
+      return t("appt_action.refund_notice_bank", "No wallet credit. The refund will be returned via bank transfer.");
+    case "card":
+      return t("appt_action.refund_notice_card", "Refund will be returned to the original card (typically 5–10 business days).");
+    case "mixed":
+      return t("appt_action.refund_notice_mixed", "Wallet portion returns to the wallet; card portion returns to the original card.");
+    default:
+      return t("provider_sweep.action.refund_notice", "Refund will be credited to the member's wallet immediately after cancellation.");
+  }
+}
+
+function getRefundDoneMessage(method: string | undefined, formattedAmount: string, t: any): string {
+  switch (method) {
+    case "cash":
+      return t("appt_action.refund_done_cash", "Cash refund of {{amount}} recorded (to be returned directly by the provider — not credited to wallet).", { amount: formattedAmount });
+    case "bank_transfer":
+      return t("appt_action.refund_done_bank", "Bank transfer refund of {{amount}} recorded (not credited to wallet).", { amount: formattedAmount });
+    case "card":
+      return t("appt_action.refund_done_card", "{{amount}} has been refunded to the original card.", { amount: formattedAmount });
+    case "mixed":
+      return t("appt_action.refund_done_mixed", "{{amount}} has been refunded to the original payment methods.", { amount: formattedAmount });
+    default:
+      return t("appt_action.refund_credited_desc", "{{amount}} has been credited to the member's wallet.", { amount: formattedAmount });
+  }
 }
 
 interface AppointmentContext {
@@ -261,6 +293,7 @@ export function AppointmentActionDialog({
         : (quote?.refund?.amount ?? 0);
       const refundCurrency =
         data?.refund?.displayCurrency ?? data?.refund?.currency ?? quote?.displayCurrency ?? "USD";
+      const refundMethod = data?.refund?.method ?? quote?.refundDestination;
       toast({
         title: titleByAction[action],
         description: action === "cancel" && refundStatus === "failed"
@@ -269,9 +302,7 @@ export function AppointmentActionDialog({
               "The appointment was cancelled, but the automatic refund could not be processed. Please contact support.",
             )
           : action === "cancel" && refundAmount > 0
-          ? t("appt_action.refund_credited_desc", "{{amount}} has been credited to the member's wallet.", {
-              amount: formatInCurrency(refundAmount, refundCurrency),
-            })
+          ? getRefundDoneMessage(refundMethod, formatInCurrency(refundAmount, refundCurrency), t)
           : action === "cancel"
           ? t("appt_action.no_refund_policy_desc", "No refund applies based on the cancellation policy.")
           : undefined,
@@ -380,7 +411,7 @@ export function AppointmentActionDialog({
               {quote.refund.amount > 0 && (
                 <div className="flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 rounded-lg px-3 py-2">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                  <span>{t("provider_sweep.action.refund_notice", "Refund will be credited to the member's wallet immediately after cancellation.")}</span>
+                  <span>{getRefundPreviewNotice(quote.refundDestination, t)}</span>
                 </div>
               )}
             </div>

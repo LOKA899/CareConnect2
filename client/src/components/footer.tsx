@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/auth";
 import { useSiteBranding } from "@/hooks/use-site-branding";
 
 export function Footer() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const { data: branding } = useSiteBranding();
 
@@ -199,17 +199,29 @@ export function Footer() {
                 </li>
               )}
               <li>
-                <Link href="/privacy" className="hover:text-foreground transition-colors" data-testid="link-privacy">
+                <Link
+                  href={`/privacy?country=${(user as any)?.countryCode?.toUpperCase() === "IR" || i18n.language?.startsWith("fa") ? "IR" : "HU"}`}
+                  className="hover:text-foreground transition-colors"
+                  data-testid="link-privacy"
+                >
                   {t("footer.privacy_policy")}
                 </Link>
               </li>
               <li>
-                <Link href="/terms" className="hover:text-foreground transition-colors" data-testid="link-terms">
+                <Link
+                  href={`/terms?country=${(user as any)?.countryCode?.toUpperCase() === "IR" || i18n.language?.startsWith("fa") ? "IR" : "HU"}`}
+                  className="hover:text-foreground transition-colors"
+                  data-testid="link-terms"
+                >
                   {t("footer.terms_of_service")}
                 </Link>
               </li>
               <li>
-                <Link href="/cookies" className="hover:text-foreground transition-colors" data-testid="link-cookies">
+                <Link
+                  href={`/cookies?country=${(user as any)?.countryCode?.toUpperCase() === "IR" || i18n.language?.startsWith("fa") ? "IR" : "HU"}`}
+                  className="hover:text-foreground transition-colors"
+                  data-testid="link-cookies"
+                >
                   {t("footer.cookie_policy")}
                 </Link>
               </li>

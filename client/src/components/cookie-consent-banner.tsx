@@ -131,6 +131,23 @@ export function CookieConsentBanner() {
   const [managing, setManaging] = useState(false);
   const [functional, setFunctional] = useState(true);
   const [analytics, setAnalytics] = useState(true);
+  const [bannerEnabled, setBannerEnabled] = useState(true);
+  const activeCountry = resolveLang(i18n.language) === "fa" ? "IR" : "HU";
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/compliance/public/${activeCountry}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        if (!cancelled && info && info.cookie_banner_enabled === false) {
+          setBannerEnabled(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCountry]);
 
   useEffect(() => {
     const consent = readConsent();
@@ -139,7 +156,7 @@ export function CookieConsentBanner() {
     }
   }, []);
 
-  if (!visible) return null;
+  if (!visible || !bannerEnabled) return null;
 
   const t = T[resolveLang(i18n.language)];
 
@@ -174,11 +191,11 @@ export function CookieConsentBanner() {
                   <p className="text-xs text-foreground/90 leading-snug">
                     <span className="font-semibold me-1">{t.title}:</span>
                     <span className="text-muted-foreground">{t.body}</span>{" "}
-                    <Link href="/privacy" className="underline underline-offset-2 text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap">
+                    <Link href={`/privacy?country=${activeCountry}`} className="underline underline-offset-2 text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap">
                       {t.privacy}
                     </Link>
                     {" · "}
-                    <Link href="/cookies" className="underline underline-offset-2 text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap">
+                    <Link href={`/cookies?country=${activeCountry}`} className="underline underline-offset-2 text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap">
                       {t.cookies}
                     </Link>
                   </p>

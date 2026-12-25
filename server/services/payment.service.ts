@@ -18,6 +18,75 @@ export type PaymentState =
 
 export type PaymentSource = "wallet" | "stripe" | "cash" | "bank_transfer";
 export type PaymentMethodInput = PaymentSource | "card";
+export type RefundDestination = "wallet" | "card" | "cash" | "bank_transfer" | "mixed" | "none";
+
+export interface RefundBreakdown {
+  walletUsd: number;
+  stripeUsd: number;
+  cashUsd: number;
+  bankTransferUsd: number;
+  totalUsd: number;
+  destination: RefundDestination;
+}
+
+export function summarizeRefundDestination(breakdown: {
+  walletUsd: number;
+  stripeUsd: number;
+  cashUsd: number;
+  bankTransferUsd: number;
+}): RefundDestination {
+  const active: RefundDestination[] = [];
+  if (breakdown.walletUsd > 0) active.push("wallet");
+  if (breakdown.stripeUsd > 0) active.push("card");
+  if (breakdown.cashUsd > 0) active.push("cash");
+  if (breakdown.bankTransferUsd > 0) active.push("bank_transfer");
+  if (active.length === 0) return "none";
+  if (active.length === 1) return active[0];
+  return "mixed";
+}
+
+export function resolvePaymentRefundDestination(
+  paymentMethod: string | null | undefined,
+  allocations?: Array<{ source?: string | null; amount_usd?: number | string | null; refunded_amount_usd?: number | string | null }> | null,
+): RefundDestination {
+  if (Array.isArray(allocations) && allocations.length > 0) {
+    const breakdown = { walletUsd: 0, stripeUsd: 0, cashUsd: 0, bankTransferUsd: 0 };
+    for (const a of allocations) {
+      const available = Math.max(0, Number(a.amount_usd ?? 0) - Number(a.refunded_amount_usd ?? 0));
+      if (available <= 0) continue;
+      const src = String(a.source || "").toLowerCase();
+      if (src === "wallet") breakdown.walletUsd += available;
+      else if (src === "stripe" || src === "card") breakdown.stripeUsd += available;
+      else if (src === "cash") breakdown.cashUsd += available;
+      else if (src === "bank_transfer") breakdown.bankTransferUsd += available;
+    }
+    const fromAlloc = summarizeRefundDestination(breakdown);
+    if (fromAlloc !== "none") return fromAlloc;
+  }
+  const m = String(paymentMethod || "").toLowerCase();
+  if (m === "wallet") return "wallet";
+  if (m === "card" || m === "stripe") return "card";
+  if (m === "cash") return "cash";
+  if (m === "bank_transfer") return "bank_transfer";
+  return "none";
+}
+
+export function formatRefundDestinationLabel(destination: RefundDestination): string {
+  switch (destination) {
+    case "wallet":
+      return "wallet";
+    case "card":
+      return "original card";
+    case "cash":
+      return "cash (returned directly by the provider)";
+    case "bank_transfer":
+      return "bank transfer";
+    case "mixed":
+      return "original payment methods";
+    default:
+      return "original payment method";
+  }
+}
 
 const TRANSITIONS: Record<PaymentState, readonly PaymentState[]> = {
   pending: ["processing", "partially_paid", "paid", "failed", "cancelled"],
@@ -710,10 +779,12 @@ export async function recordStripeRefund(input: {
 /**
  * Canonical refund entry point for appointment payments.
  *
- * The aggregate and allocations are locked for the entire operation. Wallet,
- * cash, and bank-transfer allocations are credited to the patient's wallet;
- * Stripe allocations are sent through the supplied idempotent provider
- * callback. This keeps every refund source allocation-aware.
+ * The aggregate and allocations are locked for the entire operation.
+ *   - Wallet allocations credit back to the patient's GoldenLife wallet.
+ *   - Stripe allocations refund back to the original card via Stripe.
+ *   - Cash and bank-transfer allocations NEVER credit the patient's wallet;
+ *     they are recorded as offline refunds and trigger reversal of any
+ *     already-applied provider offline settlement fee/tax/commission.
  */
 export async function refundPayment(input: {
   paymentId: string;
@@ -766,8 +837,28 @@ export async function refundPayment(input: {
           cashAllocationAmountUsd: offlineAllocationAmountUsd,
         });
       }
+      const allAllocations = await client.query(
+        `SELECT source, refunded_amount_usd
+           FROM payment_allocations
+          WHERE payment_id = $1 AND status IN ('paid', 'refunded')`,
+        [input.paymentId],
+      );
+      const replayBreakdown = { walletUsd: 0, stripeUsd: 0, cashUsd: 0, bankTransferUsd: 0 };
+      for (const row of allAllocations.rows) {
+        const amt = Math.max(0, Number(row.refunded_amount_usd) || 0);
+        if (row.source === "wallet") replayBreakdown.walletUsd = round2(replayBreakdown.walletUsd + amt);
+        else if (row.source === "stripe") replayBreakdown.stripeUsd = round2(replayBreakdown.stripeUsd + amt);
+        else if (row.source === "cash") replayBreakdown.cashUsd = round2(replayBreakdown.cashUsd + amt);
+        else if (row.source === "bank_transfer") replayBreakdown.bankTransferUsd = round2(replayBreakdown.bankTransferUsd + amt);
+      }
+      const refundBreakdown: RefundBreakdown = {
+        ...replayBreakdown,
+        totalUsd: round2(Number(existingRefund.rows[0].amount_usd) || 0),
+        destination: summarizeRefundDestination(replayBreakdown),
+      };
       await client.query("COMMIT");
-      return (await pool.query(`SELECT * FROM payments WHERE id = $1`, [input.paymentId])).rows[0];
+      const currentRow = (await pool.query(`SELECT * FROM payments WHERE id = $1`, [input.paymentId])).rows[0];
+      return Object.assign(currentRow, { refundBreakdown });
     }
 
     const allocationResult = await client.query(
@@ -830,11 +921,16 @@ export async function refundPayment(input: {
       [input.paymentId, requested.toFixed(2), input.reason, input.idempotencyKey],
     );
 
+    const breakdown = { walletUsd: 0, stripeUsd: 0, cashUsd: 0, bankTransferUsd: 0 };
     let remaining = requested;
     for (const { allocation, refundAmount } of refundPlan) {
       if (remaining <= 0) break;
 
-      if (allocation.source === "wallet" || allocation.source === "cash" || allocation.source === "bank_transfer") {
+      // CRITICAL: ONLY wallet-funded allocations may ever be credited back to
+      // the patient's GoldenLife wallet. Cash and bank-transfer bookings were
+      // paid offline directly to the provider and must NEVER mint wallet credit;
+      // Stripe allocations were already refunded back to the original card above.
+      if (allocation.source === "wallet") {
         const walletResult = await client.query(
           `SELECT * FROM wallets WHERE user_id = $1 FOR UPDATE`,
           [payment.patient_id],
@@ -867,6 +963,13 @@ export async function refundPayment(input: {
             [balanceAfter.toFixed(2), wallet.id],
           );
         }
+        breakdown.walletUsd = round2(breakdown.walletUsd + refundAmount);
+      } else if (allocation.source === "stripe") {
+        breakdown.stripeUsd = round2(breakdown.stripeUsd + refundAmount);
+      } else if (allocation.source === "cash") {
+        breakdown.cashUsd = round2(breakdown.cashUsd + refundAmount);
+      } else if (allocation.source === "bank_transfer") {
+        breakdown.bankTransferUsd = round2(breakdown.bankTransferUsd + refundAmount);
       }
 
       const nextRefunded = round2(Number(allocation.refunded_amount_usd) + refundAmount);
@@ -882,6 +985,12 @@ export async function refundPayment(input: {
       remaining = round2(remaining - refundAmount);
     }
     if (remaining > 0.01) throw new Error("Refund allocation could not be completed");
+
+    const refundBreakdown: RefundBreakdown = {
+      ...breakdown,
+      totalUsd: requested,
+      destination: summarizeRefundDestination(breakdown),
+    };
 
     // Cash/bank-transfer bookings are settled from the provider wallet after
     // receipt. Reverse the refunded portion in the same transaction as the
@@ -917,10 +1026,17 @@ export async function refundPayment(input: {
     );
     await transitionOnClient(client, input.paymentId, next, {
       idempotencyKey: `${input.idempotencyKey}:state`,
-      metadata: { reason: input.reason, amountUsd: requested, refundId: refund.rows[0].id },
+      metadata: {
+        reason: input.reason,
+        amountUsd: requested,
+        refundId: refund.rows[0].id,
+        destination: refundBreakdown.destination,
+        breakdown: refundBreakdown,
+      },
     });
     await client.query("COMMIT");
-    return (await pool.query(`SELECT * FROM payments WHERE id = $1`, [input.paymentId])).rows[0];
+    const updatedPayment = (await pool.query(`SELECT * FROM payments WHERE id = $1`, [input.paymentId])).rows[0];
+    return Object.assign(updatedPayment, { refundBreakdown });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;

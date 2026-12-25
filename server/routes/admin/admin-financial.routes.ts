@@ -32,7 +32,13 @@ import { countryCurrency } from "../../middleware/country";
 import { getStripe } from "../../stripe";
 import { createInvoiceForAppointment } from "../../utils/invoice-helper";
 import { transitionProviderPayout } from "../../lib/provider-payout-lifecycle";
-import { refundAppointmentPayment } from "../../services/payment.service";
+import {
+  refundAppointmentPayment,
+  resolvePaymentRefundDestination,
+  formatRefundDestinationLabel,
+  type RefundBreakdown,
+  type RefundDestination,
+} from "../../services/payment.service";
 
 import { round2, roundToCents, roundBookingAmount } from "../../lib/math";
 import { currencyFractionDigits } from "@shared/currency";
@@ -1497,10 +1503,14 @@ export function registerAdminFinancialRoutes(app: Express): void {
           a.cancelled_by, a.cancelled_at, a.status AS appt_status,
           a.country_code, a.payment_status, a.visit_type,
           a.display_currency,
+          COALESCE(NULLIF(pay.payment_method, ''), NULLIF(a.payment_method, ''), 'card') AS payment_method,
+          pay.paid_amount_usd,
+          pay.refunded_amount AS payment_refunded_amount,
           u.id AS patient_id, u.first_name AS patient_first, u.last_name AS patient_last, u.email AS patient_email,
           p.clinic_name AS provider_name, p.id AS provider_id,
           s.name AS service_name
         FROM appointments a
+        LEFT JOIN payments pay ON pay.appointment_id = a.id
         LEFT JOIN users u ON u.id = a.patient_id
         LEFT JOIN providers p ON p.id = a.provider_id
         LEFT JOIN services s ON s.id = a.service_id
@@ -1574,32 +1584,59 @@ export function registerAdminFinancialRoutes(app: Express): void {
 
       const newStatus = action === "reject" ? "none" : (refundAmt > 0 ? "processed" : "none");
 
+      let refundBreakdown: RefundBreakdown | null = null;
       if (refundAmt > 0) {
         try {
-          await refundAppointmentPayment({
+          const refundRes = await refundAppointmentPayment({
             paymentId: payment.id,
             amountUsd: refundAmt,
             reason: `Admin ${action} refund${note ? `: ${note}` : ""}`,
             idempotencyKey: `admin-refund:${appt.id}:${action}:${req.user!.id}`,
           });
+          refundBreakdown = (refundRes as any)?.refundBreakdown ?? null;
         } catch (err: any) {
           return res.status(500).json({ message: `Canonical refund failed: ${err.message}` });
         }
       }
 
+      const refundMethod: RefundDestination =
+        refundBreakdown?.destination && refundBreakdown.destination !== "none"
+          ? refundBreakdown.destination
+          : (refundAmt > 0 ? resolvePaymentRefundDestination(payment.payment_method) : "none");
+      const destNote =
+        refundAmt > 0 && (refundMethod === "cash" || refundMethod === "bank_transfer")
+          ? `[Refund method: ${refundMethod === "cash" ? "cash (returned by provider, no wallet credit)" : "bank transfer (no wallet credit)"}]`
+          : "";
+      const combinedNote = [note?.trim(), destNote].filter(Boolean).join(" ") || null;
+
       await pool.query(
         "UPDATE appointments SET refund_status = $1, refund_amount = $2, refund_notes = COALESCE($3, refund_notes), updated_at = NOW() WHERE id = $4",
-        [newStatus, refundAmountLocal.toFixed(currencyFractionDigits(bookingCurrency)), note ?? null, appt.id]
+        [newStatus, refundAmountLocal.toFixed(currencyFractionDigits(bookingCurrency)), combinedNote, appt.id]
       );
 
       if (appt.patient_id) {
+        const apptLabel = appt.appointment_number || "#" + appt.id.slice(0, 8);
         const notifMsg = action === "reject"
-          ? `Your refund request for appointment ${appt.appointment_number || "#" + appt.id.slice(0, 8)} was reviewed and declined.`
-          : `A refund of ${refundAmountLocal} ${bookingCurrency} has been issued to your wallet for appointment ${appt.appointment_number || "#" + appt.id.slice(0, 8)}.`;
+          ? `Your refund request for appointment ${apptLabel} was reviewed and declined.`
+          : refundMethod === "cash"
+            ? `A cash refund of ${refundAmountLocal} ${bookingCurrency} has been recorded for appointment ${apptLabel} (to be returned directly by the provider — not credited to your wallet).`
+            : refundMethod === "bank_transfer"
+              ? `A bank transfer refund of ${refundAmountLocal} ${bookingCurrency} has been recorded for appointment ${apptLabel} (not credited to your wallet).`
+              : `A refund of ${refundAmountLocal} ${bookingCurrency} has been issued to your ${formatRefundDestinationLabel(refundMethod)} for appointment ${apptLabel}.`;
         storage.createNotification({ userId: appt.patient_id, title: action === "reject" ? "Refund declined" : "Refund processed", message: notifMsg, type: "refund" } as any).catch(() => {});
       }
 
-      res.json({ ok: true, action, refundAmt, newStatus });
+      res.json({
+        ok: true,
+        action,
+        refundAmt,
+        refundAmountLocal,
+        currency: bookingCurrency,
+        paymentMethod: String(payment.payment_method || appt.payment_method || "card").toLowerCase(),
+        refundMethod,
+        refundBreakdown,
+        newStatus,
+      });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 

@@ -65,7 +65,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const checkAuth = useCallback(async () => {
+  const checkAuth = useCallback(async (attempt = 0) => {
     try {
       const response = await fetch("/api/auth/me", {
         credentials: "include",
@@ -78,9 +78,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
       }
     } catch (error) {
-      // 401s are expected before login; only log unexpected network/parse failures.
+      // Retry once on transient network errors (e.g. brief dev server restart).
+      if (error instanceof TypeError && attempt < 1) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        return checkAuth(attempt + 1);
+      }
       if (error instanceof TypeError) {
-        console.error("Auth check error:", error);
+        console.warn("Auth check temporarily unreachable:", error.message);
       }
       setUser(null);
     } finally {
