@@ -1,13 +1,13 @@
 /**
- * Shared display localization for person names, titles, clinics, places, and
- * generic entity placeholders across English, Hungarian, and Persian (Farsi).
+ * Shared display localization for generic entity placeholders, professional
+ * titles, clinics, and places across English, Hungarian, and Persian (Farsi).
  *
- * - Keeps legal/arbitrary user-entered names readable in Latin script for EN/HU.
- * - Translates English role/place/clinic/test words into HU and FA.
- * - In Persian (`fa`), translates titles, known sample/seed names, countries,
- *   cities, clinics, and phonetically transliterates remaining Latin proper
- *   names so Persian UI & PDFs read naturally in Persian script while leaving
- *   emails, URLs, phone numbers, codes, and IDs untouched.
+ * - Real person/individual names are legal identities and are NEVER translated,
+ *   reordered, or auto-transliterated in any language (`en`, `hu`, `fa`).
+ * - Translates generic placeholders (e.g. "Unknown Provider", "Sample Member"),
+ *   titles/specialties (via `localizeTitle`), countries/cities/addresses (via
+ *   `localizePlace`), and clinic/organization labels (via `localizeClinicName`).
+ * - Leaves emails, URLs, phone numbers, codes, and IDs untouched.
  */
 
 export type DisplayLang = "en" | "hu" | "fa";
@@ -93,7 +93,7 @@ const EXACT_PLACES: Record<string, { hu: string; fa: string }> = {
   kolkata: { hu: "Kalkutta", fa: "کلکته" },
 };
 
-const EXACT_PHRASES: Record<string, { hu: string; fa: string }> = {
+const GENERIC_ENTITY_LABELS: Record<string, { hu: string; fa: string }> = {
   "unknown": { hu: "Ismeretlen", fa: "نامشخص" },
   "unknown provider": { hu: "Ismeretlen szolgáltató", fa: "ارائه‌دهنده ناشناس" },
   "unknown user": { hu: "Ismeretlen felhasználó", fa: "کاربر ناشناس" },
@@ -102,32 +102,9 @@ const EXACT_PHRASES: Record<string, { hu: string; fa: string }> = {
   "unknown patient": { hu: "Ismeretlen beteg", fa: "بیمار ناشناس" },
   "unknown package": { hu: "Ismeretlen csomag", fa: "بسته ناشناس" },
   "unknown clinic": { hu: "Ismeretlen rendelő", fa: "کلینیک ناشناس" },
+  "sample member": { hu: "Minta tag", fa: "عضو نمونه" },
   "sample provider": { hu: "Mintaszolgáltató", fa: "ارائه‌دهنده نمونه" },
   "dr. sample provider": { hu: "Dr. Mintaszolgáltató", fa: "دکتر ارائه‌دهنده نمونه" },
-  "jane member": { hu: "Jane (tag)", fa: "جین (عضو)" },
-  "john doe": { hu: "Kovács János", fa: "علی محمدی" },
-  "jane doe": { hu: "Kovács Anna", fa: "مریم محمدی" },
-  "jane smith": { hu: "Kovács Anna", fa: "مریم رضایی" },
-  "emma kovács": { hu: "Kovács Emma", fa: "اما کواچ" },
-  "emma kovacs": { hu: "Kovács Emma", fa: "اما کواچ" },
-  "dávid barros": { hu: "Barros Dávid", fa: "داوید باروس" },
-  "david barros": { hu: "Barros Dávid", fa: "داوید باروس" },
-  "anna szabó": { hu: "Szabó Anna", fa: "آنا سابو" },
-  "anna szabo": { hu: "Szabó Anna", fa: "آنا سابو" },
-  "dr. anna szabó": { hu: "Dr. Szabó Anna", fa: "دکتر آنا سابو" },
-  "dr. anna szabo": { hu: "Dr. Szabó Anna", fa: "دکتر آنا سابو" },
-  "bence molnár": { hu: "Molnár Bence", fa: "بنسه مولنار" },
-  "bence molnar": { hu: "Molnár Bence", fa: "بنسه مولنار" },
-  "dr. bence molnár": { hu: "Dr. Molnár Bence", fa: "دکتر بنسه مولنار" },
-  "dr. bence molnar": { hu: "Dr. Molnár Bence", fa: "دکتر بنسه مولنار" },
-  "kovács béla": { hu: "Kovács Béla", fa: "بلا کواچ" },
-  "dr. kovács béla": { hu: "Dr. Kovács Béla", fa: "دکتر بلا کواچ" },
-  "sarah mitchell": { hu: "Sára Mitchell", fa: "سارا میچل" },
-  "dr. sarah mitchell": { hu: "Dr. Sára Mitchell", fa: "دکتر سارا میچل" },
-  "james peterson": { hu: "János Peterson", fa: "جیمز پیترسون" },
-  "dr. james peterson": { hu: "Dr. János Peterson", fa: "دکتر جیمز پیترسون" },
-  "emily chen": { hu: "Emília Chen", fa: "امیلی چن" },
-  "dr. emily chen": { hu: "Dr. Emília Chen", fa: "دکتر امیلی چن" },
   "golden life": { hu: "Golden Life", fa: "گلدن لایف" },
   "goldenlife": { hu: "GoldenLife", fa: "گلدن لایف" },
   "golden life health care": { hu: "Golden Life Egészségügy", fa: "خدمات سلامت گلدن لایف" },
@@ -235,7 +212,8 @@ const CHAR_MAP: Record<string, string> = {
 
 /**
  * Phonetic Latin -> Persian script transliteration for a single word.
- * Used ONLY in Persian (`fa`) mode for proper names that have no dictionary hit.
+ * Used ONLY in Persian (`fa`) mode for places/addresses and clinic descriptors
+ * that have no dictionary hit. Never used for real person/individual names.
  */
 export function transliterateWordToPersian(word: string): string {
   if (!word || hasArabicOrPersianScript(word) || isProtectedToken(word)) return word;
@@ -386,7 +364,7 @@ export function localizePlace(value: string | null | undefined, lang: string | n
 
   const lower = raw.toLowerCase();
   if (EXACT_PLACES[lower]) return EXACT_PLACES[lower][l];
-  if (EXACT_PHRASES[lower]) return EXACT_PHRASES[lower][l];
+  if (GENERIC_ENTITY_LABELS[lower]) return GENERIC_ENTITY_LABELS[lower][l];
 
   // Handle comma-separated addresses e.g. "Budapest, Hungary" or "123 Sample Street"
   let result = raw;
@@ -414,9 +392,9 @@ export function localizeClinicName(value: string | null | undefined, lang: strin
   if (l === "en") return raw;
 
   const lower = raw.toLowerCase();
-  if (EXACT_PHRASES[lower]) return EXACT_PHRASES[lower][l];
+  if (GENERIC_ENTITY_LABELS[lower]) return GENERIC_ENTITY_LABELS[lower][l];
 
-  let result = replaceHonorifics(raw, l);
+  let result = raw;
   for (const [key, map] of Object.entries(EXACT_PLACES)) {
     const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     result = result.replace(new RegExp(`\\b${escaped}\\b`, "gi"), map[l]);
@@ -431,7 +409,27 @@ export function localizeClinicName(value: string | null | undefined, lang: strin
 }
 
 /**
- * Localizes patient/client/doctor/provider person names and titles.
+ * Localizes professional titles, honorifics, degrees, and medical specialties
+ * (e.g. "Dr.", "Cardiologist", "General Practitioner"). Never transliterates
+ * unrecognized words and should not be called on personal names.
+ */
+export function localizeTitle(value: string | null | undefined, lang: string | null | undefined): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  const l = normalizeDisplayLang(lang);
+  if (l === "en") return raw;
+  if (isProtectedToken(raw)) return raw;
+
+  const lower = raw.toLowerCase().replace(/\s+/g, " ");
+  if (GENERIC_ENTITY_LABELS[lower]) return GENERIC_ENTITY_LABELS[lower][l];
+
+  return replaceHonorifics(raw, l).replace(/\s{2,}/g, " ").trim();
+}
+
+/**
+ * Preserves real patient/client/doctor/provider person names verbatim across
+ * all languages (`en`, `hu`, `fa`). Only generic placeholder labels (such as
+ * "Unknown Provider" or "Sample Member") are translated.
  */
 export function localizePersonName(value: string | null | undefined, lang: string | null | undefined): string {
   const raw = String(value ?? "").trim();
@@ -443,26 +441,15 @@ export function localizePersonName(value: string | null | undefined, lang: strin
   if (isProtectedToken(raw)) return raw;
 
   const lower = raw.toLowerCase().replace(/\s+/g, " ");
-  if (EXACT_PHRASES[lower]) return EXACT_PHRASES[lower][l];
+  if (GENERIC_ENTITY_LABELS[lower]) return GENERIC_ENTITY_LABELS[lower][l];
 
-  let result = replaceHonorifics(raw, l);
-  const strippedLower = result.toLowerCase().replace(/\s+/g, " ").trim();
-  if (EXACT_PHRASES[strippedLower]) return EXACT_PHRASES[strippedLower][l];
-
-  if (l === "fa") {
-    // Check if the name contains clinic words (e.g. business names passed as providerName)
-    for (const [re, , fa] of FACILITY_WORD_MAP) {
-      result = result.replace(re, fa);
-    }
-    if (/[a-zA-Z\u00C0-\u024F]/.test(result)) {
-      result = transliterateTextToPersian(result);
-    }
-  }
-  return result.replace(/\s{2,}/g, " ").trim();
+  return raw;
 }
 
 /**
  * Smart display localizer for mixed person/clinic/placeholder strings.
+ * Translates generic placeholders, places, and clinic/organization names,
+ * while preserving real person/individual names verbatim in all languages.
  */
 export function localizeDisplayName(value: string | null | undefined, lang: string | null | undefined): string {
   const raw = String(value ?? "").trim();
@@ -471,12 +458,12 @@ export function localizeDisplayName(value: string | null | undefined, lang: stri
   if (l === "en") return raw;
   if (isProtectedToken(raw)) return raw;
 
-  const lower = raw.toLowerCase();
-  if (EXACT_PHRASES[lower]) return EXACT_PHRASES[lower][l];
+  const lower = raw.toLowerCase().replace(/\s+/g, " ");
+  if (GENERIC_ENTITY_LABELS[lower]) return GENERIC_ENTITY_LABELS[lower][l];
   if (EXACT_PLACES[lower]) return EXACT_PLACES[lower][l];
 
   if (/\b(clinic|hospital|center|centre|lab|laboratory|pharmacy|polyclinic|institute|medical|dental|health|care|group|practice)\b/i.test(raw)) {
     return localizeClinicName(raw, l);
   }
-  return localizePersonName(raw, l);
+  return raw;
 }

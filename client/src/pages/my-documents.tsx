@@ -120,9 +120,11 @@ export default function MyDocumentsPage() {
 
   const { data: docs = [], isLoading } = useQuery<PatientDoc[]>({
     queryKey: QK.patientDocuments(typeFilter !== "all" ? typeFilter : undefined),
-    queryFn: () => {
+    queryFn: async () => {
       const qs = typeFilter !== "all" ? `?type=${typeFilter}` : "";
-      return fetch(`/api/patient/documents${qs}`, { credentials: "include" }).then(r => r.json());
+      const r = await fetch(`/api/patient/documents${qs}`, { credentials: "include" });
+      if (!r.ok) throw new Error(`Failed to load documents (${r.status})`);
+      return r.json();
     },
   });
 

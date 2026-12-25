@@ -48,7 +48,14 @@ export function AIChatBox() {
   const { user } = useAuth();
   const { code: activeCurrency } = useCurrency();
   const { toast } = useToast();
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+  const hideFloatingLauncher =
+    location.startsWith("/messages") ||
+    location.startsWith("/join-video") ||
+    location.startsWith("/login") ||
+    location.startsWith("/register") ||
+    location.startsWith("/verify-email") ||
+    location.startsWith("/forgot-password");
 
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
@@ -90,14 +97,20 @@ export function AIChatBox() {
     setConversationId(null);
   }, [user?.id]);
 
-  // Listen for global "open-ai-chat" so other components can open it
+  // Listen for global "open-ai-chat" so other components can open it, and
+  // close automatically when the Support/Messages widget opens.
   useEffect(() => {
     const handler = () => {
       setIsOpen(true);
       setIsMinimized(false);
     };
+    const closeHandler = () => setIsOpen(false);
     window.addEventListener("open-ai-chat", handler);
-    return () => window.removeEventListener("open-ai-chat", handler);
+    window.addEventListener("open-chat", closeHandler);
+    return () => {
+      window.removeEventListener("open-ai-chat", handler);
+      window.removeEventListener("open-chat", closeHandler);
+    };
   }, []);
 
   async function ensureConversation(): Promise<number> {
@@ -286,23 +299,29 @@ export function AIChatBox() {
     messages[messages.length - 1].role === "assistant" &&
     !!messages[messages.length - 1].escalate;
 
+  if (!isOpen && hideFloatingLauncher) return null;
+
   return (
     <div
       dir={isRtl ? "rtl" : "ltr"}
-      className="fixed bottom-6 end-6 z-50"
+      className={
+        isOpen
+          ? "fixed inset-0 z-[60] md:inset-auto md:bottom-6 md:end-6 md:z-50"
+          : "hidden md:block fixed bottom-6 end-6 z-50"
+      }
       data-testid="ai-chat-root"
     >
       <AnimatePresence>
         {isOpen && (
           <motion.div
             key="ai-chat-panel"
-            initial={{ opacity: 0, scale: 0.92, y: 16 }}
+            initial={{ opacity: 0, scale: 0.96, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.92, y: 16 }}
+            exit={{ opacity: 0, scale: 0.96, y: 16 }}
             transition={{ type: "spring", stiffness: 280, damping: 24 }}
-            className={`mb-4 w-[22rem] sm:w-[26rem] ${
-              isMinimized ? "h-14" : "h-[34rem]"
-            } flex flex-col overflow-hidden rounded-3xl border border-white/30 dark:border-white/10 shadow-2xl bg-card/95 backdrop-blur-xl`}
+            className={`w-full md:mb-4 md:w-[26rem] ${
+              isMinimized ? "h-14 mt-auto" : "h-[100dvh] md:h-[34rem]"
+            } flex flex-col overflow-hidden rounded-none md:rounded-3xl border-0 md:border border-white/30 dark:border-white/10 shadow-2xl bg-card md:bg-card/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom)] md:pb-0`}
             data-testid="ai-chat-panel"
           >
             {/* Header */}
@@ -463,7 +482,7 @@ export function AIChatBox() {
         )}
       </AnimatePresence>
 
-      {/* Floating launcher */}
+      {/* Floating launcher (desktop only — mobile opens from header menu) */}
       <motion.button
         whileHover={{ scale: 1.06 }}
         whileTap={{ scale: 0.94 }}
@@ -471,7 +490,9 @@ export function AIChatBox() {
           setIsOpen((v) => !v);
           setIsMinimized(false);
         }}
-        className="relative h-14 w-14 rounded-full grid place-items-center text-white shadow-2xl bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-700 ring-2 ring-white/40 dark:ring-white/10"
+        className={`relative h-14 w-14 rounded-full place-items-center text-white shadow-2xl bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-700 ring-2 ring-white/40 dark:ring-white/10 ${
+          isOpen ? "hidden md:grid" : "grid"
+        }`}
         data-testid="button-ai-chat"
         aria-label={t("ai_chat.title")}
       >

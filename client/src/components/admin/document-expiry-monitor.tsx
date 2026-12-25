@@ -12,7 +12,7 @@ import {
   AlertTriangle, Clock, CheckCircle2, RefreshCw, ExternalLink,
   FileText, AlertCircle, Shield, Search, ChevronDown, ChevronUp,
 } from "lucide-react";
-import { format, parseISO } from "date-fns";
+import { formatDate } from "@/lib/datetime";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
@@ -477,7 +477,7 @@ export function DocumentExpiryMonitor({ onSelectProvider }: { onSelectProvider?:
                         <div className="space-y-0.5">
                            <DaysLeftBadge days={Number(doc.days_left)} t={t} />
                           <div className="text-muted-foreground">
-                            {format(parseISO(doc.expiry_date), "dd MMM yyyy")}
+                            {formatDate(doc.expiry_date)}
                           </div>
                         </div>
                       </td>

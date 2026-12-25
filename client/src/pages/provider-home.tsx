@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { reportDocumentTypeLabel, reportStatusLabel, reportVisitTypeLabel } from "@/lib/report-localization";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
-import { localizeClinicName, localizePersonName } from "@shared/display-localization";
+import { localizeClinicName, localizePersonName, localizeTitle } from "@shared/display-localization";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useCurrency } from "@/lib/currency";
@@ -436,7 +436,7 @@ export default function ProviderHome() {
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl font-bold" data-testid="text-provider-greeting">
-                  {greetingWord((key, fallback, options) => String(t(key, fallback, options)))}, {providerProfile?.displayTitle?.endsWith(".") ? `${localizePersonName(localizeMedicalTerm(providerProfile.displayTitle, t), activeLng)} ${providerDisplayName}` : providerDisplayName}
+                  {greetingWord((key, fallback, options) => String(t(key, fallback, options)))}, {providerProfile?.displayTitle?.endsWith(".") ? `${localizeTitle(localizeMedicalTerm(providerProfile.displayTitle, t), activeLng)} ` : ""}<bdi>{providerDisplayName}</bdi>
                 </h1>
                 {providerProfile?.isVerified && (
                   <Badge className="bg-white/20 text-white border-white/30 text-xs px-2 py-0.5" data-testid="badge-verified">
@@ -653,11 +653,11 @@ export default function ProviderHome() {
           </div>
           <div className="p-4">
             {!payoutSummary ? (
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[1,2,3].map(i => <Skeleton key={i} className="h-16 rounded-xl" />)}
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
                   { label: t("provider_dashboard.available", "Available"), value: formatAmount(payoutSummary.availableBalance), color: "text-emerald-600 dark:text-emerald-400" },
                   { label: t("provider_dashboard.pending_payouts", "Pending payouts"), value: formatAmount(payoutSummary.pendingPayouts), color: "text-amber-600 dark:text-amber-400" },
@@ -757,7 +757,7 @@ export default function ProviderHome() {
           <h2 className="text-sm font-bold text-muted-foreground uppercase tracking-wide px-1 mb-3">
              {t("provider_dashboard.quick_actions", "Quick Actions")}
           </h2>
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
              <QuickAction icon={Calendar} label={t("provider_dashboard.schedule", "Schedule")} href="/provider/dashboard" color="bg-primary/10 text-primary" />
              <QuickAction icon={ClipboardList} label={t("provider_dashboard.clinical_workspace", "Clinical Workspace")} href="/provider/dashboard" color="bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400" />
              <QuickAction icon={Wallet} label={t("wallet.title", "Wallet")} href="/provider/earnings" color="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" />

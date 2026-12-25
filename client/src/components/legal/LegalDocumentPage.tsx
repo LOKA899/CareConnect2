@@ -12,6 +12,7 @@ import { Separator } from "@/components/ui/separator";
 import { formatDate } from "@/lib/datetime";
 import { SafeLegalContent, type PublicLegalDocument } from "@/components/legal/LegalConsentModal";
 import {
+  localizeLegalDocTitle,
   normalizeComplianceCountry,
   sanitizeExternalUrl,
   type ComplianceCountryCode,
@@ -80,7 +81,7 @@ export function LegalDocumentPage({
   breadcrumbLabel: string;
   fallbackContent?: ReactNode;
 }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const lang = resolveLang(i18n.resolvedLanguage || i18n.language);
 
@@ -133,13 +134,80 @@ export function LegalDocumentPage({
   });
 
   const hasPublishedBody = Boolean(doc?.current_content && doc.current_content.trim().length > 0);
-  const pageTitle = doc?.title || fallbackTitle;
+  const localizedDocTitle = doc ? localizeLegalDocTitle(doc, lang) : "";
+  const pageTitle = localizedDocTitle || fallbackTitle;
   const safeAuthUrl = sanitizeExternalUrl(compliance?.supervisory_authority_url);
+
+  const ui = lang === "fa"
+    ? {
+        effective: "تاریخ اجرا",
+        countryVersion: (c: string) => `نسخه کشور (${c === "HU" ? "مجارستان" : "ایران"})`,
+        globalVersion: "نسخه جهانی",
+        hungary: "مجارستان (HU)",
+        iran: "ایران (IR)",
+        address: "نشانی",
+        privacyEmail: "ایمیل حریم خصوصی",
+        phone: "تلفن",
+        dpo: "مسئول حریم خصوصی",
+        authority: "نهاد نظارتی",
+        medRetention: "نگهداری سوابق پزشکی",
+        taxRetention: "نگهداری فاکتور و مالیات",
+        sla: "مهلت حذف / دریافت داده‌ها",
+        minAge: "حداقل سن قانونی",
+        years: "سال",
+        days: "روز",
+        loading: "در حال بارگذاری سند حقوقی…",
+        notPublished: "این سند هنوز منتشر نشده است",
+        notPublishedDesc: (c: string) => `این سند حقوقی هنوز برای ${c === "HU" ? "مجارستان" : "ایران"} منتشر نشده است.`,
+      }
+    : lang === "hu"
+      ? {
+          effective: "Hatályos",
+          countryVersion: (c: string) => `${c === "HU" ? "Magyarországi" : "Iráni"} verzió`,
+          globalVersion: "Globális verzió",
+          hungary: "Magyarország (HU)",
+          iran: "Irán (IR)",
+          address: "Cím",
+          privacyEmail: "Adatvédelmi e-mail",
+          phone: "Telefon",
+          dpo: "Adatvédelmi tisztviselő",
+          authority: "Felügyeleti hatóság",
+          medRetention: "Egészségügyi dokumentáció megőrzése",
+          taxRetention: "Számlák / adóügyi iratok megőrzése",
+          sla: "Törlési / exportálási határidő",
+          minAge: "Alsó korhatár",
+          years: "év",
+          days: "nap",
+          loading: "Jogi dokumentum betöltése…",
+          notPublished: "A dokumentum még nem jelent meg",
+          notPublishedDesc: (c: string) => `Ez a jogi dokumentum még nem lett közzétéve ${c === "HU" ? "Magyarország" : "Irán"} számára.`,
+        }
+      : {
+          effective: "Effective",
+          countryVersion: (c: string) => `${c} Country Version`,
+          globalVersion: "Global Version",
+          hungary: "Hungary (HU)",
+          iran: "Iran (IR)",
+          address: "Address",
+          privacyEmail: "Privacy Email",
+          phone: "Phone",
+          dpo: "Privacy Officer",
+          authority: "Supervisory Authority",
+          medRetention: "Medical records retention",
+          taxRetention: "Tax / Invoice retention",
+          sla: "Deletion / Export SLA",
+          minAge: "Minimum legal age",
+          years: "yrs",
+          days: "days",
+          loading: "Loading legal document…",
+          notPublished: "Document Not Yet Published",
+          notPublishedDesc: (c: string) => `This legal document has not been published yet for ${c === "HU" ? "Hungary" : "Iran"}.`,
+        };
 
   return (
     <div className="min-h-screen flex flex-col">
       <Header />
-      <PageBreadcrumbs items={[{ label: doc?.title || breadcrumbLabel }]} />
+      <PageBreadcrumbs items={[{ label: localizedDocTitle || breadcrumbLabel }]} />
       <main className="flex-1 container mx-auto px-4 py-10 max-w-4xl space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
@@ -151,22 +219,22 @@ export function LegalDocumentPage({
                 </Badge>
               )}
               {doc?.effective_date && (
-                <span>Effective: {formatDate(doc.effective_date)}</span>
+                <span>{ui.effective}: {formatDate(doc.effective_date)}</span>
               )}
               {doc?.is_country_override && (
                 <Badge variant="outline" className="text-[11px] border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
-                  {country} Country Version
+                  {ui.countryVersion(country)}
                 </Badge>
               )}
               {doc?.is_fallback_global && (
                 <Badge variant="outline" className="text-[11px]">
-                  Global Version
+                  {ui.globalVersion}
                 </Badge>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0" role="group" aria-label="Jurisdiction">
+          <div className="flex items-center gap-1.5 shrink-0" role="group" aria-label={t("legal_admin.jurisdiction", "Jurisdiction")}>
             <Globe className="h-4 w-4 text-muted-foreground me-1" />
             <Button
               type="button"
@@ -175,7 +243,7 @@ export function LegalDocumentPage({
               onClick={() => handleCountrySwitch("HU")}
               data-testid="button-legal-country-HU"
             >
-              Hungary (HU)
+              {ui.hungary}
             </Button>
             <Button
               type="button"
@@ -184,7 +252,7 @@ export function LegalDocumentPage({
               onClick={() => handleCountrySwitch("IR")}
               data-testid="button-legal-country-IR"
             >
-              Iran (IR)
+              {ui.iran}
             </Button>
           </div>
         </div>
@@ -207,29 +275,29 @@ export function LegalDocumentPage({
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs text-muted-foreground">
                 {compliance.legal_address && (
                   <div>
-                    <strong className="text-foreground">Address:</strong> {compliance.legal_address}
+                    <strong className="text-foreground">{ui.address}:</strong> {compliance.legal_address}
                   </div>
                 )}
                 {compliance.privacy_email && (
                   <div>
-                    <strong className="text-foreground">Privacy Email:</strong>{" "}
+                    <strong className="text-foreground">{ui.privacyEmail}:</strong>{" "}
                     <span dir="ltr">{compliance.privacy_email}</span>
                   </div>
                 )}
                 {compliance.contact_phone && (
                   <div>
-                    <strong className="text-foreground">Phone:</strong>{" "}
+                    <strong className="text-foreground">{ui.phone}:</strong>{" "}
                     <span dir="ltr">{compliance.contact_phone}</span>
                   </div>
                 )}
                 {compliance.dpo_name && (
                   <div>
-                    <strong className="text-foreground">Privacy Officer:</strong> {compliance.dpo_name}
+                    <strong className="text-foreground">{ui.dpo}:</strong> {compliance.dpo_name}
                   </div>
                 )}
                 {compliance.supervisory_authority_name && (
                   <div className="sm:col-span-2">
-                    <strong className="text-foreground">Supervisory Authority:</strong>{" "}
+                    <strong className="text-foreground">{ui.authority}:</strong>{" "}
                     {compliance.supervisory_authority_name}{" "}
                     {safeAuthUrl && (
                       <a
@@ -247,10 +315,10 @@ export function LegalDocumentPage({
               </div>
               <Separator />
               <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-muted-foreground">
-                <span>Medical records retention: {compliance.retention_summary.medical_records_years} yrs</span>
-                <span>Tax / Invoice retention: {compliance.retention_summary.invoices_years} yrs</span>
-                <span>Deletion / Export SLA: {compliance.deletion_request_sla_days} days</span>
-                <span>Minimum legal age: {compliance.minimum_legal_age}</span>
+                <span>{ui.medRetention}: {compliance.retention_summary.medical_records_years} {ui.years}</span>
+                <span>{ui.taxRetention}: {compliance.retention_summary.invoices_years} {ui.years}</span>
+                <span>{ui.sla}: {compliance.deletion_request_sla_days} {ui.days}</span>
+                <span>{ui.minAge}: {compliance.minimum_legal_age}</span>
               </div>
             </CardContent>
           </Card>
@@ -260,13 +328,13 @@ export function LegalDocumentPage({
         {isLoadingDoc ? (
           <Card>
             <CardContent className="py-12 text-center text-sm text-muted-foreground">
-              Loading legal document…
+              {ui.loading}
             </CardContent>
           </Card>
         ) : hasPublishedBody ? (
           <Card>
             <CardHeader>
-              <CardTitle>{doc!.title}</CardTitle>
+              <CardTitle>{localizedDocTitle || doc!.title}</CardTitle>
               {doc?.description && !doc.description.toLowerCase().includes("placeholder — legal content") && (
                 <p className="text-sm text-muted-foreground">{doc.description}</p>
               )}
@@ -280,10 +348,9 @@ export function LegalDocumentPage({
         ) : (
           <Card>
             <CardContent className="py-12 text-center space-y-2">
-              <p className="text-base font-medium">Document Not Yet Published</p>
+              <p className="text-base font-medium">{ui.notPublished}</p>
               <p className="text-sm text-muted-foreground">
-                This legal document has not been published yet for {country === "HU" ? "Hungary" : "Iran"}.
-                Admins can draft and publish it in <strong>Admin → Legal &amp; Compliance</strong>.
+                {ui.notPublishedDesc(country)}
               </p>
             </CardContent>
           </Card>

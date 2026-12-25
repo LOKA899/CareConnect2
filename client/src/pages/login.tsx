@@ -436,10 +436,10 @@ export default function Login() {
                                     type="button"
                                     onClick={async () => {
                                       await navigator.clipboard.writeText(mfaState.enrollSecret).catch(() => null);
-                                      toast({ title: "Setup key copied" });
+                                      toast({ title: t("admin_mfa.setup_key_copied", "Setup key copied") });
                                     }}
                                     className="text-zinc-400 hover:text-zinc-200 p-1"
-                                    title="Copy key"
+                                    title={t("common.copy", "Copy")}
                                   >
                                     <Copy className="h-3.5 w-3.5" />
                                   </button>

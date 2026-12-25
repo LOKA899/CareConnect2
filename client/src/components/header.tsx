@@ -83,6 +83,12 @@ export function Header() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { t, i18n } = useTranslation();
   const { data: branding } = useSiteBranding();
+  const { data: chatUnread } = useQuery<{ total: number }>({
+    queryKey: ["/api/chat/unread-counts"],
+    enabled: isAuthenticated,
+    staleTime: 60_000,
+  });
+  const unreadChatCount = chatUnread?.total ?? 0;
 
   const handleLogout = async () => {
     await logout();
@@ -115,21 +121,21 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-primary/10 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/70 shadow-sm">
-      <div className="container mx-auto flex h-16 items-center justify-between gap-4 px-4">
-        <Link href="/" className="flex items-center gap-2.5 group flex-shrink-0" data-testid="link-home">
+      <div className="container mx-auto flex h-16 items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4">
+        <Link href="/" className="flex items-center gap-2 sm:gap-2.5 group flex-shrink-0" data-testid="link-home">
           {branding?.logoUrl ? (
             <img
               src={branding.logoUrl}
               alt="Golden Life"
-              className="h-9 max-w-[160px] w-auto object-contain transition-transform group-hover:scale-105"
+              className="h-8 sm:h-9 max-w-[140px] sm:max-w-[160px] w-auto object-contain transition-transform group-hover:scale-105"
             />
           ) : (
-            <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 shadow-lg shadow-indigo-500/30 transition-transform group-hover:scale-105">
-              <HeartPulse className="h-5 w-5 text-white" strokeWidth={2.5} />
+            <span className="relative flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 shadow-lg shadow-indigo-500/30 transition-transform group-hover:scale-105">
+              <HeartPulse className="h-4 w-4 sm:h-5 sm:w-5 text-white" strokeWidth={2.5} />
               <Sparkles className="absolute -top-1 -right-1 h-3 w-3 text-amber-300 drop-shadow" strokeWidth={3} />
             </span>
           )}
-          <span className="text-xl font-extrabold tracking-tight bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent dark:from-blue-400 dark:via-indigo-400 dark:to-purple-400">
+          <span className="text-lg sm:text-xl font-extrabold tracking-tight bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent dark:from-blue-400 dark:via-indigo-400 dark:to-purple-400">
             Golden Life
           </span>
         </Link>
@@ -185,7 +191,7 @@ export function Header() {
           </Link>
         </nav>
 
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="sm" className="h-9 gap-1.5 rounded-full bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 px-2.5" data-testid="button-language">
@@ -450,7 +456,41 @@ export function Header() {
       </div>
 
       {mobileMenuOpen && (
-        <div className="md:hidden border-t bg-background p-4 space-y-4">
+        <div className="md:hidden border-t bg-background p-4 space-y-4 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          {/* Quick access to AI Assistant & Support chat on mobile (replaces overlapping corner bubbles) */}
+          <div className={`grid gap-2 ${isAuthenticated ? "grid-cols-2" : "grid-cols-1"}`}>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                window.dispatchEvent(new Event("open-ai-chat"));
+              }}
+              className="flex items-center justify-center gap-2 min-h-[44px] px-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 shadow-sm active:scale-[0.98] transition-transform"
+              data-testid="mobile-button-ai-chat"
+            >
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <span className="truncate">{t("ai_chat.title", "AI Assistant")}</span>
+            </button>
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  window.dispatchEvent(new Event("open-chat"));
+                }}
+                className="relative flex items-center justify-center gap-2 min-h-[44px] px-3 rounded-xl text-sm font-semibold text-primary-foreground bg-primary shadow-sm active:scale-[0.98] transition-transform"
+                data-testid="mobile-button-support-chat"
+              >
+                <MessageSquare className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t("common.messages", "Support")}</span>
+                {unreadChatCount > 0 && (
+                  <span className="ms-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold">
+                    {unreadChatCount > 99 ? "99+" : unreadChatCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
           <nav className="flex flex-col gap-2">
             <Link
               href="/providers"

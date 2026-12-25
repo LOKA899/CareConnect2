@@ -22,7 +22,7 @@ import { useAuth } from "@/lib/auth";
 import { useCurrency, convertBetweenCurrencies } from "@/lib/currency";
 import type { SupportedCurrency } from "@/lib/currency";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
-import { localizeClinicName, localizePersonName, localizePlace } from "@shared/display-localization";
+import { localizeClinicName, localizePersonName, localizePlace, localizeTitle } from "@shared/display-localization";
 
 interface GalleryImage {
   id: string;
@@ -288,7 +288,7 @@ export default function ProviderProfile() {
                       <div className="flex items-start justify-between gap-4 flex-wrap">
                         <div>
                           <div className="flex items-center gap-2">
-                            <h1 className="text-2xl font-semibold" data-testid="text-provider-display-name">
+                            <h1 className="text-2xl font-semibold" data-testid="text-provider-display-name" dir="auto">
                               {displayName}
                             </h1>
                             {isClinic && (
@@ -310,7 +310,7 @@ export default function ProviderProfile() {
                           {(provider as any).displayTitle && (
                             <div className="mt-1">
                               <Badge variant="secondary" className="text-sm" data-testid="badge-provider-displaytitle">
-                                {localizePersonName(localize((provider as any).displayTitle), activeLng)}
+                                {localizeTitle(localize((provider as any).displayTitle), activeLng)}
                               </Badge>
                             </div>
                           )}
@@ -359,7 +359,7 @@ export default function ProviderProfile() {
                           <div className="flex flex-wrap gap-2">
                             {(provider as any).practitioners.map((p: any, i: number) => (
                               <Badge key={p.id ?? i} variant="outline" className="bg-muted/30">
-                                {localizePersonName(p.name, activeLng)}{p.specialization ? ` (${localize(p.specialization)})` : ""}
+                                <bdi>{localizePersonName(p.name, activeLng)}</bdi>{p.specialization ? ` (${localize(p.specialization)})` : ""}
                               </Badge>
                             ))}
                           </div>

@@ -9,6 +9,7 @@ import {
   Bell, BellRing, Check, CheckCheck, AlertCircle, Info, AlertTriangle, X, ExternalLink,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { getDateFnsLocale } from "@/lib/datetime";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
@@ -305,7 +306,7 @@ export function AdminNotificationCenter({
                               ) : null;
                             })()}
                             <span className="text-[10px] text-slate-400 ml-auto tabular-nums">
-                              {n.created_at && formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
+                              {n.created_at && formatDistanceToNow(new Date(n.created_at), { addSuffix: true, locale: getDateFnsLocale() })}
                             </span>
                           </div>
                         </div>

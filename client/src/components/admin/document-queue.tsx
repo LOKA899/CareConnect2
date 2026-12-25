@@ -14,7 +14,8 @@ import {
   Loader2, Check, X, RefreshCw, Clock, AlertTriangle, Shield,
   ExternalLink, FileText, Eye, FileCheck, Download,
 } from "lucide-react";
-import { format, differenceInDays } from "date-fns";
+import { differenceInDays } from "date-fns";
+import { formatDate } from "@/lib/datetime";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
@@ -164,7 +165,7 @@ function DocRow({
           {doc.created_at && (
             <span className="flex items-center gap-1">
               <Clock className="h-3 w-3 opacity-60" />
-              {format(new Date(doc.created_at), "MMM d, yyyy")}
+              {formatDate(doc.created_at)}
             </span>
           )}
           {daysLeft !== null && (
@@ -558,7 +559,7 @@ export function DocumentQueue({ onSelectProvider }: { onSelectProvider: (id: str
                 {previewDoc.created_at && (
                   <div className="flex items-center gap-2">
                      <span className="text-slate-500 text-xs w-20 flex-shrink-0">{c("uploaded", "Uploaded")}</span>
-                    <span>{format(new Date(previewDoc.created_at), "MMM d, yyyy")}</span>
+                    <span>{formatDate(previewDoc.created_at)}</span>
                   </div>
                 )}
                 {previewDoc.expiry_date && (

@@ -32,6 +32,7 @@ import {
   Copy, ExternalLink, Globe, RotateCcw, ShieldCheck, Link2,
 } from "lucide-react";
 import {
+  localizeLegalDocTitle,
   PUBLIC_ROUTE_PRESETS,
   resolveDefaultPublicRoute,
   resolveDocumentPublicPath,
@@ -168,8 +169,9 @@ function documentLabel(
   t: any,
   value: { docType?: string | null; slug?: string | null; title?: string | null },
 ): string {
-  const title = value.title?.trim();
-  if (title && title !== value.slug) return title;
+  const activeLang = (t?.i18n?.language || "en") as string;
+  const localized = localizeLegalDocTitle(value, activeLang);
+  if (localized && localized !== value.slug) return localized;
 
   const type = value.docType ?? value.slug ?? "";
   const knownType = DOC_TYPES.find((item) => item.value === type);
@@ -325,7 +327,7 @@ function DocumentRegistry({
         status: doc.current_version_id ? "published" : "draft",
       }).then((r) => r.json()),
     onSuccess: () => {
-      toast({ title: "Document restored" });
+      toast({ title: t("legal_admin.doc_restored", "Document restored") });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents"] });
     },
     onError: (e: any) =>
@@ -355,10 +357,10 @@ function DocumentRegistry({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All countries</SelectItem>
-            <SelectItem value="global">Global (All)</SelectItem>
-            <SelectItem value="HU">Hungary (HU)</SelectItem>
-            <SelectItem value="IR">Iran (IR)</SelectItem>
+            <SelectItem value="all">{t("legal_admin.all_countries", "All countries")}</SelectItem>
+            <SelectItem value="global">{t("legal_admin.global_all", "Global (All)")}</SelectItem>
+            <SelectItem value="HU">{t("legal_admin.country_hu", "Hungary (HU)")}</SelectItem>
+            <SelectItem value="IR">{t("legal_admin.country_ir", "Iran (IR)")}</SelectItem>
           </SelectContent>
         </Select>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
@@ -387,8 +389,8 @@ function DocumentRegistry({
             <TableHeader>
               <TableRow>
                 <TableHead>{configText(t, "title", "Document")}</TableHead>
-                <TableHead>Country</TableHead>
-                <TableHead>Mapped Live Page</TableHead>
+                <TableHead>{t("legal_admin.col_country", "Country")}</TableHead>
+                <TableHead>{t("legal_admin.col_mapped_page", "Mapped Live Page")}</TableHead>
                 <TableHead>{configText(t, "roles", "Roles")}</TableHead>
                 <TableHead>{configText(t, "version", "Version")}</TableHead>
                 <TableHead>{configText(t, "status", "Status & Langs")}</TableHead>
@@ -560,9 +562,9 @@ function DocumentRegistry({
                 >
                   <SelectTrigger data-testid="select-create-doc-country"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="global">Global (All countries)</SelectItem>
-                    <SelectItem value="HU">Hungary (HU)</SelectItem>
-                    <SelectItem value="IR">Iran (IR)</SelectItem>
+                    <SelectItem value="global">{t("legal_admin.global_all", "Global (All countries)")}</SelectItem>
+                    <SelectItem value="HU">{t("legal_admin.country_hu", "Hungary (HU)")}</SelectItem>
+                    <SelectItem value="IR">{t("legal_admin.country_ir", "Iran (IR)")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -629,14 +631,14 @@ function DocumentRegistry({
 
             <div className="space-y-1">
               <Label>{configText(t, "title", "Title")} <span className="text-destructive">*</span></Label>
-              <Input {...form.register("title")} placeholder="Platform Terms of Service" data-testid="input-doc-title" />
+              <Input {...form.register("title")} placeholder={t("legal_admin.ph_doc_title", "Platform Terms of Service")} data-testid="input-doc-title" />
               {form.formState.errors.title && (
                 <p className="text-xs text-destructive">{form.formState.errors.title.message}</p>
               )}
             </div>
             <div className="space-y-1">
               <Label>{configText(t, "description", "Description")}</Label>
-              <Textarea {...form.register("description")} rows={2} placeholder="Brief summary of this document's purpose" data-testid="textarea-doc-description" />
+              <Textarea {...form.register("description")} rows={2} placeholder={t("legal_admin.ph_doc_desc", "Brief summary of this document's purpose")} data-testid="textarea-doc-description" />
             </div>
             <div className="space-y-1">
               <Label>
@@ -782,9 +784,9 @@ function EditDocumentDialog({ doc, onClose }: { doc: LegalDoc; onClose: () => vo
               <Select value={countryScope} onValueChange={(v) => setCountryScope(v as "global" | "HU" | "IR")}>
                 <SelectTrigger data-testid="select-edit-country"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="global">Global (All countries)</SelectItem>
-                  <SelectItem value="HU">Hungary (HU)</SelectItem>
-                  <SelectItem value="IR">Iran (IR)</SelectItem>
+                  <SelectItem value="global">{t("legal_admin.global_all", "Global (All countries)")}</SelectItem>
+                  <SelectItem value="HU">{t("legal_admin.country_hu", "Hungary (HU)")}</SelectItem>
+                  <SelectItem value="IR">{t("legal_admin.country_ir", "Iran (IR)")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -917,6 +919,7 @@ function EditDocumentDialog({ doc, onClose }: { doc: LegalDoc; onClose: () => vo
 // Clone Document Dialog (Create HU / IR / Global copy in 1 click)
 // ─────────────────────────────────────────────────────────────────────────────
 function CloneDocumentDialog({ doc, onClose }: { doc: LegalDoc; onClose: () => void }) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const { toast } = useToast();
   const defaultTarget: "HU" | "IR" | "global" =
@@ -937,13 +940,17 @@ function CloneDocumentDialog({ doc, onClose }: { doc: LegalDoc; onClose: () => v
       }).then((r) => r.json()),
     onSuccess: () => {
       toast({
-        title: "Document cloned as draft",
-        description: `Created ${targetCountry === "global" ? "Global" : targetCountry} copy of ${doc.slug}. Review & publish when ready.`,
+        title: t("legal_admin.doc_cloned_title", "Document cloned as draft"),
+        description: t("legal_admin.doc_cloned_desc", {
+          country: targetCountry === "global" ? t("legal_admin.global_all", "Global") : targetCountry,
+          slug: doc.slug,
+          defaultValue: "Created {{country}} copy of {{slug}}. Review & publish when ready.",
+        }),
       });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents"] });
       onClose();
     },
-    onError: (e: any) => toast({ title: "Clone failed", description: e.message, variant: "destructive" }),
+    onError: (e: any) => toast({ title: t("legal_admin.clone_failed", "Clone failed"), description: e.message, variant: "destructive" }),
   });
 
   return (
@@ -968,9 +975,9 @@ function CloneDocumentDialog({ doc, onClose }: { doc: LegalDoc; onClose: () => v
             >
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="HU">Hungary (HU)</SelectItem>
-                <SelectItem value="IR">Iran (IR)</SelectItem>
-                <SelectItem value="global">Global (All countries)</SelectItem>
+                <SelectItem value="HU">{t("legal_admin.country_hu", "Hungary (HU)")}</SelectItem>
+                <SelectItem value="IR">{t("legal_admin.country_ir", "Iran (IR)")}</SelectItem>
+                <SelectItem value="global">{t("legal_admin.global_all", "Global (All countries)")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1040,7 +1047,7 @@ function VersionManagementDialog({ doc, onClose }: { doc: LegalDoc; onClose: () 
       }).then((r) => r.json());
     },
     onSuccess: () => {
-      toast({ title: "Draft version updated" });
+      toast({ title: t("legal_admin.draft_updated", "Draft version updated") });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents", doc.id, "versions"] });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents", doc.id, "translations"] });
       setEditingVersion(null);
@@ -1055,7 +1062,7 @@ function VersionManagementDialog({ doc, onClose }: { doc: LegalDoc; onClose: () 
         r.json(),
       ),
     onSuccess: (created: LegalVersion) => {
-      toast({ title: `Created editable draft v${created.version}` });
+      toast({ title: t("legal_admin.draft_created_version", { version: created.version, defaultValue: "Created editable draft v{{version}}" }) });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents", doc.id, "versions"] });
       setEditingVersion(created);
       setEditContent(created.content ?? "");
@@ -1146,7 +1153,7 @@ function VersionManagementDialog({ doc, onClose }: { doc: LegalDoc; onClose: () 
                   <Input
                     value={editChangelog}
                     onChange={(e) => setEditChangelog(e.target.value)}
-                    placeholder="What changed in this version?"
+                    placeholder={t("legal_admin.ph_changelog", "What changed in this version?")}
                   />
                 </div>
                 <div className="space-y-1">
@@ -1283,7 +1290,7 @@ function VersionManagementDialog({ doc, onClose }: { doc: LegalDoc; onClose: () 
                 </div>
                 <div className="space-y-1">
                   <Label>Changelog (what changed in this version)</Label>
-                  <Input {...vForm.register("changelog")} placeholder="Initial version" data-testid="input-version-changelog" />
+                  <Input {...vForm.register("changelog")} placeholder={t("legal_admin.ph_initial_version", "Initial version")} data-testid="input-version-changelog" />
                 </div>
                 <div className="space-y-1">
                   <Label>Content (Markdown)</Label>
@@ -1333,6 +1340,7 @@ const LANG_META: Record<"en" | "hu" | "fa", { label: string; dir: "ltr" | "rtl" 
 };
 
 function DocumentTranslationsSection({ doc, versions }: { doc: LegalDoc; versions: LegalVersion[] }) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const { toast } = useToast();
   const defaultLang: "en" | "hu" | "fa" =
@@ -1368,13 +1376,13 @@ function DocumentTranslationsSection({ doc, versions }: { doc: LegalDoc; version
     onSuccess: () => {
       setDrafts({});
       toast({
-        title: "Translations updated",
-        description: "Auto-translation finished for EN, HU, and FA.",
+        title: t("legal_admin.translations_updated", "Translations updated"),
+        description: t("legal_admin.translations_updated_desc", "Auto-translation finished for EN, HU, and FA."),
       });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents", doc.id, "translations"] });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents"] });
     },
-    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+    onError: (e: any) => toast({ title: t("common.error", "Error"), description: e.message, variant: "destructive" }),
   });
 
   const saveManualMut = useMutation({
@@ -1386,11 +1394,11 @@ function DocumentTranslationsSection({ doc, versions }: { doc: LegalDoc; version
         content: currentDraft.content,
       }).then((r) => r.json()),
     onSuccess: () => {
-      toast({ title: "Translation saved" });
+      toast({ title: t("legal_admin.translation_saved", "Translation saved") });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents", doc.id, "translations"] });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents"] });
     },
-    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+    onError: (e: any) => toast({ title: t("common.error", "Error"), description: e.message, variant: "destructive" }),
   });
 
   return (
@@ -1409,7 +1417,7 @@ function DocumentTranslationsSection({ doc, versions }: { doc: LegalDoc; version
               onValueChange={(v) => setSelectedVersionId(v)}
             >
               <SelectTrigger className="w-40 h-8 text-xs">
-                <SelectValue placeholder="Version" />
+                <SelectValue placeholder={t("legal_admin.ph_version", "Version")} />
               </SelectTrigger>
               <SelectContent>
                 {versions.map((v) => (
@@ -1504,7 +1512,7 @@ function DocumentTranslationsSection({ doc, versions }: { doc: LegalDoc; version
               }
               rows={6}
               className="text-xs font-mono"
-              placeholder="Click Auto-translate all or enter text manually."
+              placeholder={t("legal_admin.ph_translation", "Click Auto-translate all or enter text manually.")}
               data-testid={`textarea-legal-trans-content-${activeLang}`}
             />
           </div>
@@ -1579,32 +1587,32 @@ function AcceptanceAudit({
         <Select value={countryFilter} onValueChange={(v) => onCountryFilterChange(v as CountryFilter)}>
           <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All countries</SelectItem>
-            <SelectItem value="global">Global</SelectItem>
-            <SelectItem value="HU">Hungary (HU)</SelectItem>
-            <SelectItem value="IR">Iran (IR)</SelectItem>
+            <SelectItem value="all">{t("legal_admin.all_countries", "All countries")}</SelectItem>
+            <SelectItem value="global">{t("legal_admin.global_all", "Global")}</SelectItem>
+            <SelectItem value="HU">{t("legal_admin.country_hu", "Hungary (HU)")}</SelectItem>
+            <SelectItem value="IR">{t("legal_admin.country_ir", "Iran (IR)")}</SelectItem>
           </SelectContent>
         </Select>
         <Select value={docId} onValueChange={setDocId}>
           <SelectTrigger className="w-56" data-testid="select-acceptance-doc">
-            <SelectValue placeholder="All documents" />
+            <SelectValue placeholder={t("legal_admin.ph_all_documents", "All documents")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All documents</SelectItem>
+            <SelectItem value="all">{t("legal_admin.ph_all_documents", "All documents")}</SelectItem>
             {docs.map((d) => (
               <SelectItem key={d.id} value={d.id}>
                 {documentLabel(t, { docType: d.doc_type, slug: d.slug, title: d.title })}
-                {d.country_code ? ` (${d.country_code})` : " (Global)"}
+                {d.country_code ? ` (${d.country_code})` : ` (${t("legal_admin.global_all", "Global")})`}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         <Select value={source} onValueChange={setSource}>
           <SelectTrigger className="w-40" data-testid="select-acceptance-source">
-            <SelectValue placeholder="All sources" />
+            <SelectValue placeholder={t("legal_admin.ph_all_sources", "All sources")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All sources</SelectItem>
+            <SelectItem value="all">{t("legal_admin.ph_all_sources", "All sources")}</SelectItem>
             <SelectItem value="registration">Registration</SelectItem>
             <SelectItem value="booking">Booking</SelectItem>
             <SelectItem value="onboarding">Onboarding</SelectItem>
@@ -1777,10 +1785,10 @@ function DocumentInventory() {
         publicRoute: sourceDoc.public_route || resolveDefaultPublicRoute(sourceDoc.doc_type, sourceDoc.slug),
       }).then((r) => r.json()),
     onSuccess: (_data, vars) => {
-      toast({ title: `Created ${vars.target} draft for ${vars.sourceDoc.slug}` });
+      toast({ title: t("legal_admin.target_draft_created", { target: vars.target, slug: vars.sourceDoc.slug, defaultValue: "Created {{target}} draft for {{slug}}" }) });
       qc.invalidateQueries({ queryKey: ["/api/admin/legal/documents"] });
     },
-    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+    onError: (e: any) => toast({ title: t("common.error", "Error"), description: e.message, variant: "destructive" }),
   });
 
   const published = docs.filter((d) => d.status === "published").length;

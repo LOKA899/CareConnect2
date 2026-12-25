@@ -624,3 +624,34 @@
     transform: scaleX(-1);
   }
 }
+
+/* Mobile ergonomics & safety */
+@layer base {
+  html,
+  body {
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Prevent iOS Safari auto-zoom on focus for text inputs */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+
+  /* Smooth momentum scrolling for horizontally scrollable tables/tabs */
+  .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+

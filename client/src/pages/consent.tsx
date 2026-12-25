@@ -18,6 +18,7 @@ import {
   getConsentTypeFallbackTitleKey,
   matchLegalDocument,
 } from "@/lib/legal-consent-map";
+import { localizeLegalDocTitle } from "@shared/legal-compliance";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
@@ -222,7 +223,7 @@ export default function ConsentPage() {
 
       const fallbackTitle = t(cfg.fallbackTitleKey);
       const fallbackBody = t(cfg.fallbackTextKey);
-      const title = doc?.title || fallbackTitle;
+      const title = doc ? localizeLegalDocTitle(doc, i18n.language) || fallbackTitle : fallbackTitle;
       const isPlaceholderDesc = doc?.description?.toLowerCase().includes("placeholder — legal content");
       const summary = (doc?.description && !isPlaceholderDesc ? doc.description : t(`auth.consent_${cfg.consentType}`));
 
@@ -344,7 +345,7 @@ export default function ConsentPage() {
       items.push({
         key: `doc:${doc.id}`,
         consentType: null,
-        title: doc.title,
+        title: localizeLegalDocTitle(doc, i18n.language),
         summary: doc.description && !isPlaceholderDesc ? doc.description : t("consent_center.additional_doc_summary"),
         doc,
         status: exactAcceptance ? "accepted" : prevDocAcceptance ? "update_required" : "pending",
@@ -356,7 +357,7 @@ export default function ConsentPage() {
     }
 
     return items;
-  }, [legalDocs, legalAcceptances, legacyConsents, userCountry, t]);
+  }, [legalDocs, legalAcceptances, legacyConsents, userCountry, t, i18n.language]);
 
   const actionableItems = useMemo(
     () => consentItems.filter((item) => item.status !== "accepted"),
@@ -390,7 +391,7 @@ export default function ConsentPage() {
         map.set(mapKey, {
           key: mapKey,
           canonicalId,
-          title: la.document_title || la.document_slug,
+          title: localizeLegalDocTitle({ title: la.document_title || la.document_slug, slug: la.document_slug }, i18n.language),
           version,
           acceptedAt: la.accepted_at,
           source: la.source || "platform",
@@ -419,7 +420,9 @@ export default function ConsentPage() {
       const ts = normalizeConsentTimestamp(c) || "";
       const ip = normalizeConsentIp(c);
       const fallbackKey = getConsentTypeFallbackTitleKey(cType);
-      const title = matchedDoc?.title || (fallbackKey ? t(fallbackKey) : cType);
+      const title = matchedDoc
+        ? localizeLegalDocTitle(matchedDoc, i18n.language) || (fallbackKey ? t(fallbackKey) : cType)
+        : (fallbackKey ? t(fallbackKey) : cType);
 
       const existing = map.get(mapKey);
       if (existing) {
@@ -477,7 +480,7 @@ export default function ConsentPage() {
       olderHistory: older,
       consolidatedDuplicatesCount: consolidated,
     };
-  }, [legalAcceptances, legacyConsents, legalDocs, userCountry, t]);
+  }, [legalAcceptances, legacyConsents, legalDocs, userCountry, t, i18n.language]);
 
   const submitMutation = useMutation({
     mutationFn: async (itemsToAccept: ConsentCenterItem[]) => {

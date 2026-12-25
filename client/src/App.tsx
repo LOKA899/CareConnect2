@@ -226,16 +226,24 @@ function Router() {
           <Route path="/membership">
             <ProtectedRoute allowedRoles={["patient"]}><MembershipDashboard /></ProtectedRoute>
           </Route>
-          <Route path="/messages" component={Messages} />
-          <Route path="/notifications" component={Notifications} />
+          <Route path="/messages">
+            <ProtectedRoute><Messages /></ProtectedRoute>
+          </Route>
+          <Route path="/notifications">
+            <ProtectedRoute><Notifications /></ProtectedRoute>
+          </Route>
           <Route path="/terms" component={Terms} />
           <Route path="/privacy" component={Privacy} />
           <Route path="/cookies" component={CookiePolicy} />
           <Route path="/legal/:slug" component={LegalDocumentRoute} />
           <Route path="/about" component={About} />
           <Route path="/become-provider" component={BecomeProvider} />
-          <Route path="/appointments" component={Appointments} />
-          <Route path="/appointments/:id" component={AppointmentDetails} />
+          <Route path="/appointments">
+            <ProtectedRoute><Appointments /></ProtectedRoute>
+          </Route>
+          <Route path="/appointments/:id">
+            <ProtectedRoute><AppointmentDetails /></ProtectedRoute>
+          </Route>
           <Route path="/join-video/:code" component={GuestVideoJoinPage} />
           <Route path="/profile">
             <ProviderProfileRedirect><Profile /></ProviderProfileRedirect>
@@ -246,7 +254,9 @@ function Router() {
           <Route path="/verify-email" component={VerifyEmail} />
           <Route path="/forgot-password" component={ForgotPassword} />
           <Route path="/consent" component={Consent} />
-          <Route path="/wallet" component={WalletPage} />
+          <Route path="/wallet">
+            <ProtectedRoute><WalletPage /></ProtectedRoute>
+          </Route>
           <Route path="/referrals">
             <ProtectedRoute allowedRoles={["patient"]}><ReferralsPage /></ProtectedRoute>
           </Route>
@@ -254,12 +264,22 @@ function Router() {
             <ProtectedRoute allowedRoles={["patient"]}><WaitlistPage /></ProtectedRoute>
           </Route>
           <Route path="/review/:id" component={Review} />
-          <Route path="/support/tickets" component={SupportTickets} />
+          <Route path="/support/tickets">
+            <ProtectedRoute><SupportTickets /></ProtectedRoute>
+          </Route>
           <Route path="/gift-cards" component={GiftCardsPage} />
-          <Route path="/my-documents" component={MyDocumentsPage} />
-          <Route path="/family-members" component={FamilyMembersPage} />
-          <Route path="/family-members/:id" component={FamilyMemberDashboard} />
-          <Route path="/my-reports" component={MyBugReports} />
+          <Route path="/my-documents">
+            <ProtectedRoute allowedRoles={["patient"]}><MyDocumentsPage /></ProtectedRoute>
+          </Route>
+          <Route path="/family-members">
+            <ProtectedRoute><FamilyMembersPage /></ProtectedRoute>
+          </Route>
+          <Route path="/family-members/:id">
+            <ProtectedRoute><FamilyMemberDashboard /></ProtectedRoute>
+          </Route>
+          <Route path="/my-reports">
+            <ProtectedRoute><MyBugReports /></ProtectedRoute>
+          </Route>
           <Route path="/health-records">
             <ProtectedRoute allowedRoles={["patient"]}><HealthRecordsPage /></ProtectedRoute>
           </Route>
@@ -286,7 +306,7 @@ function App() {
         <TooltipProvider>
           <AuthProvider>
             <ErrorModalProvider>
-              <div className="w-full max-w-full overflow-x-hidden">
+              <div className="w-full max-w-full overflow-x-clip">
                 <SiteBrandingHeadSync />
                 <ScrollToTopOnRouteChange />
                 <ToastBridge />

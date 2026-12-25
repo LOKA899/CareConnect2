@@ -17,10 +17,12 @@ import {
 } from "lucide-react";
 import { RealtimeMessage } from "@shared/schema";
 import { clsx } from "clsx";
-import { format, formatDistanceToNowStrict, isToday, isYesterday, isThisWeek } from "date-fns";
+import { formatDistanceToNowStrict, isToday, isYesterday, isThisWeek } from "date-fns";
+import { formatDate, formatTime, getDateFnsLocale } from "@/lib/datetime";
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "wouter";
 
 type RichConv = {
   id: string;
@@ -55,10 +57,10 @@ function initials(name: string) {
 function formatListTime(iso: string | null | undefined, t: any) {
   if (!iso) return "";
   const d = new Date(iso);
-  if (isToday(d)) return format(d, "HH:mm");
+  if (isToday(d)) return formatTime(d, { hour: "2-digit", minute: "2-digit" });
   if (isYesterday(d)) return t("chat.yesterday", { defaultValue: "Yesterday" });
-  if (isThisWeek(d)) return format(d, "EEE");
-  return format(d, "MMM d");
+  if (isThisWeek(d)) return formatDate(d, { weekday: "short" });
+  return formatDate(d, { month: "short", day: "numeric" });
 }
 
 function roleIcon(role: string) {
@@ -77,6 +79,7 @@ export function ChatBox() {
   const { user } = useAuth();
   const { toast } = useToast();
   const { t } = useTranslation();
+  const [location] = useLocation();
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [activeConversation, setActiveConversation] = useState<RichConv | null>(null);
@@ -96,8 +99,13 @@ export function ChatBox() {
 
   useEffect(() => {
     const handler = () => { setIsOpen(true); setIsMinimized(false); };
+    const closeHandler = () => setIsOpen(false);
     window.addEventListener("open-chat", handler);
-    return () => window.removeEventListener("open-chat", handler);
+    window.addEventListener("open-ai-chat", closeHandler);
+    return () => {
+      window.removeEventListener("open-chat", handler);
+      window.removeEventListener("open-ai-chat", closeHandler);
+    };
   }, []);
 
   // Conversations: only fetch once the panel has been opened. Always-on
@@ -378,7 +386,7 @@ export function ChatBox() {
     const out: Array<{ day: string; items: RealtimeMessage[] }> = [];
     (messages || []).forEach((m: any) => {
       const d = m.createdAt ? new Date(m.createdAt) : new Date();
-      const day = isToday(d) ? t("member_time.today", { defaultValue: "Today" }) : isYesterday(d) ? t("chat.yesterday", { defaultValue: "Yesterday" }) : format(d, "EEEE, MMM d, yyyy");
+      const day = isToday(d) ? t("member_time.today", { defaultValue: "Today" }) : isYesterday(d) ? t("chat.yesterday", { defaultValue: "Yesterday" }) : formatDate(d, { weekday: "long", month: "short", day: "numeric", year: "numeric" });
       const last = out[out.length - 1];
       if (last && last.day === day) last.items.push(m);
       else out.push({ day, items: [m] });
@@ -388,10 +396,26 @@ export function ChatBox() {
 
   if (!user) return null;
 
+  const hideFloatingLauncher =
+    location.startsWith("/messages") ||
+    location.startsWith("/join-video") ||
+    location.startsWith("/login") ||
+    location.startsWith("/register") ||
+    location.startsWith("/verify-email") ||
+    location.startsWith("/forgot-password");
+
+  if (!isOpen && hideFloatingLauncher) return null;
+
   const otherOnline = activeConversation ? presence?.[activeConversation.other.id] : false;
 
   return (
-    <div className="fixed bottom-4 start-4 z-50 flex flex-col items-start gap-2">
+    <div
+      className={
+        isOpen
+          ? "fixed inset-0 z-[60] md:inset-auto md:bottom-4 md:start-4 md:z-50 flex flex-col items-stretch md:items-start gap-2"
+          : "hidden md:flex fixed bottom-4 start-4 z-50 flex-col items-start gap-2"
+      }
+    >
       {!isOpen ? (
         <div className="relative">
           <Button
@@ -412,8 +436,8 @@ export function ChatBox() {
         </div>
       ) : (
         <Card className={clsx(
-          "w-[360px] shadow-2xl transition-all border-primary/10 overflow-hidden",
-          isMinimized ? "h-14" : "h-[560px]"
+          "w-full md:w-[360px] shadow-2xl transition-all border-0 md:border border-primary/10 overflow-hidden rounded-none md:rounded-xl pb-[env(safe-area-inset-bottom)] md:pb-0 flex flex-col",
+          isMinimized ? "h-14 mt-auto" : "h-[100dvh] md:h-[560px]"
         )}>
           <CardHeader className="p-3 border-b flex flex-row items-center justify-between space-y-0 bg-gradient-to-r from-primary to-primary/85 text-primary-foreground">
             <CardTitle className="text-sm font-semibold flex items-center gap-2 min-w-0">
@@ -661,7 +685,7 @@ export function ChatBox() {
                                   <span>
                                     {roleLabel(conv.other.role, t)}
                                     {conv.createdAt && (
-                                      <> · {t("chat.since_date", { date: format(new Date(conv.createdAt), "MMM d, yyyy"), defaultValue: "since {{date}}" })}</>
+                                      <> · {t("chat.since_date", { date: formatDate(conv.createdAt), defaultValue: "since {{date}}" })}</>
                                     )}
                                   </span>
                                 </div>
@@ -711,7 +735,7 @@ export function ChatBox() {
                           </p>
                           {activeConversation.createdAt && (
                             <p className="text-[10px] text-muted-foreground mt-2">
-                              {t("chat.conversation_started", { when: formatDistanceToNowStrict(new Date(activeConversation.createdAt), { addSuffix: true }), defaultValue: "Conversation started {{when}}" })}
+                              {t("chat.conversation_started", { when: formatDistanceToNowStrict(new Date(activeConversation.createdAt), { addSuffix: true, locale: getDateFnsLocale() }), defaultValue: "Conversation started {{when}}" })}
                             </p>
                           )}
                           <p className="text-xs text-muted-foreground mt-3 italic">{t("chat.say_hello", { defaultValue: "No messages yet — say hello" })}</p>
@@ -799,7 +823,7 @@ export function ChatBox() {
                                     </div>
                                   )}
                                   <span className="text-[9px] text-muted-foreground mt-0.5 px-1 flex items-center gap-1">
-                                    {msg.createdAt ? format(new Date(msg.createdAt), "HH:mm") : ""}
+                                    {msg.createdAt ? formatTime(msg.createdAt, { hour: "2-digit", minute: "2-digit" }) : ""}
                                     {(msg as any).isEdited && <><Pencil className="h-2.5 w-2.5" /><span>{t("chat.edited", { defaultValue: "edited" })}</span></>}
                                     {mine && (
                                       msg.readAt

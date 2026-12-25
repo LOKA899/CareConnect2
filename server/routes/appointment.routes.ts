@@ -255,7 +255,7 @@ async function getProviderFinancialSnapshots(
         pe.provider_net_earnings_amount_local
       FROM appointments a
       LEFT JOIN provider_earnings pe ON pe.appointment_id = a.id
-      WHERE a.id = ANY($1::text[])
+      WHERE a.id::text = ANY($1::text[])
     `, [appointmentIds]);
   } catch (err: any) {
     console.warn("[appointments] getProviderFinancialSnapshots fallback:", err?.message || err);
@@ -3469,6 +3469,9 @@ export function registerAppointmentRoutes(app: Express): void {
       const updatesAppt: Record<string, any> = {};
       let toStatus: string;
 
+      let paymentForResponse: Awaited<ReturnType<typeof storage.getPaymentByAppointment>> | null = null;
+      let responseRefundCtx = resolveAppointmentRefundContext(existing, null);
+
       if (accept) {
         if (!proposedTime) {
           return res.status(422).json({ message: "Proposed time not found in appointment history. Please contact support." });
@@ -3500,14 +3503,9 @@ export function registerAppointmentRoutes(app: Express): void {
           updatesAppt.originalStartTime = existing.startTime;
           updatesAppt.originalEndTime = existing.endTime;
         }
-      }
-
-      const paymentForResponse = !accept
-        ? await storage.getPaymentByAppointment(existing.id)
-        : null;
-      const responseRefundCtx = resolveAppointmentRefundContext(existing, paymentForResponse);
-
-      if (!accept) {
+      } else {
+        paymentForResponse = await storage.getPaymentByAppointment(existing.id);
+        responseRefundCtx = resolveAppointmentRefundContext(existing, paymentForResponse);
         // Patient rejected the proposal → auto-cancel with full refund.
         // Provider initiated the disruption so the cancel is attributed to them.
         toStatus = "cancelled_by_provider";

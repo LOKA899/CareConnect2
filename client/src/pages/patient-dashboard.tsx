@@ -2030,7 +2030,7 @@ export default function PatientDashboard() {
                     </div>
                   ) : referralData ? (
                     <div className="space-y-4">
-                      <div className="grid grid-cols-3 gap-3 text-center">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
                         <div className="rounded-xl bg-amber-50 dark:bg-amber-950/20 p-3">
                           <p className="text-xl font-bold text-amber-700 dark:text-amber-400" data-testid="text-referral-count">{referralData.referralCount ?? referralData.count ?? 0}</p>
                            <p className="text-xs text-muted-foreground">{t("dashboard.referrals", "Referrals")}</p>

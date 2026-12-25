@@ -352,7 +352,7 @@ export default function PackagesPage() {
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
         <Gift className="h-12 w-12 text-muted-foreground" />
         <p className="text-muted-foreground">{t("packages_page.sign_in_prompt")}</p>
-        <Button onClick={() => navigate("/auth")} data-testid="button-sign-in">{t("common.sign_in", "Sign In")}</Button>
+        <Button onClick={() => navigate("/login?redirect=/packages")} data-testid="button-sign-in">{t("common.sign_in", "Sign In")}</Button>
       </div>
     );
   }

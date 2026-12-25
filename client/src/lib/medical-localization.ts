@@ -9,7 +9,7 @@ import {
   MEDICAL_TITLE_FA,
 } from "@/i18n/medical-catalog-data";
 import { lookupSharedMedicalTerm } from "@shared/medical-catalog";
-import { localizePersonName } from "@shared/display-localization";
+import { localizeTitle } from "@shared/display-localization";
 
 const CATEGORY_KEYS: Record<string, string> = {
   physician: "physician",
@@ -53,7 +53,8 @@ function normalizeMedicalLabel(value: unknown): string {
     .replace(/^_+|_+$/g, "");
 }
 
-function getActiveLang(t?: TFunction): string {
+function getActiveLang(t?: TFunction, explicitLang?: string): string {
+  if (explicitLang) return String(explicitLang).split("-")[0].toLowerCase();
   const fromInstance = (i18nInstance as any)?.language || (i18nInstance as any)?.resolvedLanguage || "";
   if (fromInstance) return String(fromInstance).split("-")[0].toLowerCase();
   const maybeI18n = (t as any)?.i18n?.language;
@@ -61,7 +62,7 @@ function getActiveLang(t?: TFunction): string {
   return "en";
 }
 
-function translateFromI18nOrFa(normalized: string, fallback: string, t: TFunction, isFa: boolean): string | null {
+function translateFromI18nOrFa(normalized: string, fallback: string, t: TFunction, isFa: boolean, explicitLang?: string): string | null {
   const alias = SERVICE_ALIASES[normalized] ?? normalized;
   const catKey = CATEGORY_KEYS[normalized];
 
@@ -90,7 +91,7 @@ function translateFromI18nOrFa(normalized: string, fallback: string, t: TFunctio
     if (res && res !== key) return res;
   }
 
-  const lang = getActiveLang(t);
+  const lang = getActiveLang(t, explicitLang);
   const sharedMatch = lookupSharedMedicalTerm(fallback, lang);
   if (sharedMatch && (lang === "en" || sharedMatch !== fallback)) return sharedMatch;
 
@@ -101,21 +102,21 @@ function translateFromI18nOrFa(normalized: string, fallback: string, t: TFunctio
  * Translate common English service/category terms, provider display titles,
  * subcategories, specializations, and descriptions into the active locale.
  */
-export function localizeMedicalTerm(value: unknown, t: TFunction): string {
+export function localizeMedicalTerm(value: unknown, t: TFunction, lang?: string): string {
   const fallback = String(value ?? "").trim();
   if (!fallback) return fallback;
 
-  const isFa = getActiveLang(t) === "fa";
+  const isFa = getActiveLang(t, lang) === "fa";
   const normalized = normalizeMedicalLabel(fallback);
 
-  const direct = translateFromI18nOrFa(normalized, fallback, t, isFa);
+  const direct = translateFromI18nOrFa(normalized, fallback, t, isFa, lang);
   if (direct) return direct;
 
   // Try stripping trailing parenthetical note, e.g. "Cardiologist (Heart specialist)"
   const withoutParens = fallback.replace(/\s*\([^)]*\)\s*/g, " ").trim();
   if (withoutParens && withoutParens !== fallback) {
     const normNoParens = normalizeMedicalLabel(withoutParens);
-    const match = translateFromI18nOrFa(normNoParens, fallback, t, isFa);
+    const match = translateFromI18nOrFa(normNoParens, fallback, t, isFa, lang);
     if (match) return match;
   }
 
@@ -125,7 +126,7 @@ export function localizeMedicalTerm(value: unknown, t: TFunction): string {
       const parts = fallback.split(sep).map((p) => p.trim()).filter(Boolean);
       const translated = parts.map((part) => {
         const partNorm = normalizeMedicalLabel(part);
-        return translateFromI18nOrFa(partNorm, part, t, isFa) ?? part;
+        return translateFromI18nOrFa(partNorm, part, t, isFa, lang) ?? part;
       });
       if (translated.some((val, i) => val !== parts[i])) {
         return translated.join(sep);
@@ -196,9 +197,9 @@ export function localizeMedicalTerm(value: unknown, t: TFunction): string {
         if (topicFa !== topic) return `${faSfx}${topicFa}`;
       }
     }
-    // Fall back to shared doctor title / honorific / clinic / transliteration helper
-    // so Persian UI never leaves English doctor titles or medical role words raw.
-    const localizedFallback = localizePersonName(fallback, "fa");
+    // Fall back to shared doctor title / honorific / specialty helper
+    // so Persian UI translates English titles without transliterating names.
+    const localizedFallback = localizeTitle(fallback, "fa");
     if (localizedFallback && localizedFallback !== fallback) {
       return localizedFallback;
     }

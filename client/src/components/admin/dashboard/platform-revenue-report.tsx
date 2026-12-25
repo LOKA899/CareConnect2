@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAdminCurrency } from "@/lib/currency";
 import { useTranslation } from "react-i18next";
+import { formatDate } from "@/lib/datetime";
 import { reportPaymentMethodLabel, reportStatusLabel } from "@/lib/report-localization";
 
 type ReportRow = {
@@ -78,13 +79,7 @@ function amount(value: string | number | null | undefined) {
 }
 
 function dateLabel(value: string) {
-  const date = new Date(value);
-  const locale = typeof document !== "undefined" && document.documentElement.lang
-    ? document.documentElement.lang
-    : typeof navigator !== "undefined" ? navigator.language : "en";
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString(locale, {
-    year: "numeric", month: "short", day: "2-digit",
-  });
+  return formatDate(value, { year: "numeric", month: "short", day: "2-digit" }) || "—";
 }
 
 function statusLabel(value: string | null | undefined, translate: (key: string, options?: any) => unknown) {

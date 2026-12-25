@@ -15,7 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useCurrency, getCurrencyConfigForCountry, type ProviderPriceDisplay } from "@/lib/currency";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
-import { localizeClinicName, localizePersonName, localizePlace } from "@shared/display-localization";
+import { localizeClinicName, localizePersonName, localizePlace, localizeTitle } from "@shared/display-localization";
 
 interface ProviderCardProps {
   provider: ProviderWithUser;
@@ -129,7 +129,7 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
   const baseFullName = `${provider.user.firstName ?? ""} ${provider.user.lastName ?? ""}`.trim();
   const localizedPerson = localizePersonName(baseFullName, activeLng);
   const localizedTitlePrefix = cardDisplayTitle && cardDisplayTitle.length <= 10 && cardDisplayTitle.endsWith(".")
-    ? localizePersonName(localize(cardDisplayTitle), activeLng)
+    ? localizeTitle(localize(cardDisplayTitle), activeLng)
     : "";
   const prefixedName = localizedTitlePrefix && !localizedPerson.startsWith(localizedTitlePrefix)
     ? `${localizedTitlePrefix} ${localizedPerson}`
@@ -169,7 +169,7 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="font-bold text-lg truncate" data-testid={`text-provider-name-${provider.id}`}>
+                  <h3 className="font-bold text-lg truncate" data-testid={`text-provider-name-${provider.id}`} dir="auto">
                     {displayName}
                   </h3>
                   {isClinic && (
@@ -307,7 +307,7 @@ export function ProviderCard({ provider, nextAvailable }: ProviderCardProps) {
                   "{topReview.comment}"
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  — {topReview.patient?.firstName ? localizePersonName(topReview.patient.firstName, activeLng) : t("common.patient", "Member")}
+                  — <bdi>{topReview.patient?.firstName ? localizePersonName(topReview.patient.firstName, activeLng) : t("common.patient", "Member")}</bdi>
                 </p>
               </div>
             )}

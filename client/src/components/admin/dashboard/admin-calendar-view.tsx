@@ -91,7 +91,7 @@ function BookingDetailDialog({ booking, open, onClose }: { booking: any; open: b
             <span className={`h-2.5 w-2.5 rounded-full ${STATUS_COLOR[booking.status] ?? "bg-slate-400"}`} />
             <span className="font-medium">{statusLabel(booking.status, t)}</span>
           </div>
-           <p><span className="text-muted-foreground">{t("admin.calendar.service")}:</span> {svcName ? localizeMedicalTerm(svcName, t, i18n.language) : "—"}</p>
+           <p><span className="text-muted-foreground">{t("admin.calendar.service")}:</span> {svcName ? localizeMedicalTerm(svcName, translate, i18n.language) : "—"}</p>
            <p><span className="text-muted-foreground">{t("admin.calendar.client")}:</span> {custName ? localizePersonName(custName, i18n.language) : "—"}</p>
            <p><span className="text-muted-foreground">{t("admin.calendar.provider")}:</span> {provName ? localizeDisplayName(provName, i18n.language) : "—"}</p>
            <p><span className="text-muted-foreground">{t("admin.calendar.date")}:</span> {formatDateTime(booking.scheduledAt || booking.date)}</p>
@@ -332,7 +332,7 @@ function DayView({ day, events, onEventClick }: { day: Date; events: any[]; onEv
             >
               <span className={`mt-0.5 h-3 w-3 rounded-full flex-shrink-0 ${STATUS_COLOR[b.status] ?? "bg-slate-400"}`} />
               <div className="flex-1 min-w-0">
-                <p className="font-medium text-sm">{(b.serviceName || b.service?.name) ? localizeMedicalTerm(b.serviceName || b.service?.name, t, i18n.language) : "—"}</p>
+                <p className="font-medium text-sm">{(b.serviceName || b.service?.name) ? localizeMedicalTerm(b.serviceName || b.service?.name, translate, i18n.language) : "—"}</p>
                 <p className="text-xs text-muted-foreground">{(b.customerName || b.customer?.name) ? localizePersonName(b.customerName || b.customer?.name, i18n.language) : ""}</p>
                 <p className="text-xs text-muted-foreground">{fmtTime(new Date(b.scheduledAt || b.date || Date.now()))}</p>
               </div>

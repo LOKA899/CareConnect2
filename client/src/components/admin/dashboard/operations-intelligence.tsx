@@ -269,7 +269,7 @@ export function OperationsIntelligenceDashboard() {
                     </BarChart>
                   </ResponsiveContainer>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {growth.noShowAnalysis.map((ns) => (
                       <Card key={ns.visitType} className="bg-muted/40">
                         <CardContent className="pt-3 pb-3">

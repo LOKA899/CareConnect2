@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { type ElementType } from "react";
 import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
 import { formatCount } from "@/lib/format-utils";
-import { formatMonthLabel } from "@/lib/datetime";
+import { formatDate, formatMonthLabel } from "@/lib/datetime";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -87,7 +87,7 @@ export function RevenueIntelligenceDashboard() {
   const monthLabel = (value: string) => {
     const localized = formatMonthLabel(value);
     if (localized !== value) return localized;
-    return new Intl.DateTimeFormat(i18n.language, { month: "short", year: "numeric" }).format(new Date(`${value}-01T00:00:00Z`));
+    return formatDate(`${value}-01T00:00:00Z`, { month: "short", year: "numeric", timeZone: "UTC" }) || value;
   };
 
   if (trendsLoading || commercialLoading) {
@@ -189,18 +189,20 @@ export function RevenueIntelligenceDashboard() {
               {!commercialData?.promoEffectiveness?.length ? (
                 <p className="text-sm text-muted-foreground py-8 text-center">{r("no_promo_data", "No promo code usage data")}</p>
               ) : (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-4 text-xs font-medium text-muted-foreground pb-1 border-b">
+                <div className="overflow-x-auto -mx-2 px-2">
+                <div className="space-y-2 min-w-[380px]">
+                  <div className="grid grid-cols-4 gap-2 text-xs font-medium text-muted-foreground pb-1 border-b">
                      <span>{r("code", "Code")}</span><span className="text-right">{r("uses", "Uses")}</span><span className="text-right">{r("gross_rev", "Gross Rev")}</span><span className="text-right">{r("discount", "Discount")}</span>
                   </div>
                   {commercialData.promoEffectiveness.map((p) => (
-                    <div key={p.code} className="grid grid-cols-4 text-sm items-center py-1.5 hover:bg-muted/30 rounded px-1">
-                      <span className="font-mono font-medium">{p.code}</span>
+                    <div key={p.code} className="grid grid-cols-4 gap-2 text-sm items-center py-1.5 hover:bg-muted/30 rounded px-1">
+                      <span className="font-mono font-medium truncate">{p.code}</span>
                       <span className="text-right tabular-nums">{p.usageCount}</span>
                       <span className="text-right tabular-nums">{fmtMoney(p.grossRevenueUsd)}</span>
                       <span className="text-right tabular-nums text-amber-600">{fmtMoney(p.totalDiscountUsd)}</span>
                     </div>
                   ))}
+                </div>
                 </div>
               )}
             </CardContent>
@@ -218,13 +220,14 @@ export function RevenueIntelligenceDashboard() {
               {!commercialData?.packageConversion?.length ? (
                 <p className="text-sm text-muted-foreground py-8 text-center">{r("no_package_data", "No package data")}</p>
               ) : (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-5 text-xs font-medium text-muted-foreground pb-1 border-b">
+                <div className="overflow-x-auto -mx-2 px-2">
+                <div className="space-y-2 min-w-[420px]">
+                  <div className="grid grid-cols-5 gap-2 text-xs font-medium text-muted-foreground pb-1 border-b">
                      <span className="col-span-2">{r("package", "Package")}</span><span className="text-right">{r("sold", "Sold")}</span><span className="text-right">{r("active", "Active")}</span><span className="text-right">{r("revenue", "Revenue")}</span>
                   </div>
                   {commercialData.packageConversion.map((p, i) => (
-                    <div key={i} className="grid grid-cols-5 text-sm items-center py-1.5 hover:bg-muted/30 rounded px-1">
-                      <span className="col-span-2 font-medium">{p.packageName}</span>
+                    <div key={i} className="grid grid-cols-5 gap-2 text-sm items-center py-1.5 hover:bg-muted/30 rounded px-1">
+                      <span className="col-span-2 font-medium truncate">{p.packageName}</span>
                       <span className="text-right tabular-nums">{p.purchases}</span>
                       <span className="text-right tabular-nums">
                         <Badge variant="secondary" className="text-xs">{p.activeCount}</Badge>
@@ -232,6 +235,7 @@ export function RevenueIntelligenceDashboard() {
                       <span className="text-right tabular-nums">{fmtMoney(p.totalRevenueUsd)}</span>
                     </div>
                   ))}
+                </div>
                 </div>
               )}
             </CardContent>

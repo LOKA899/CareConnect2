@@ -1279,7 +1279,7 @@ export default function Profile() {
 
           {/* Sticky save bar (hidden on Security/Gallery/Provider tabs which have their own buttons) */}
           {activeTab !== "security" && activeTab !== "gallery" && activeTab !== "provider" && (
-            <div className="sticky bottom-4 mt-6 z-10">
+            <div className="sticky bottom-[max(1rem,env(safe-area-inset-bottom))] mt-6 z-10">
               <Card className={`shadow-lg ${Object.keys(formErrors).length > 0 && touched.size > 0 ? "border-destructive/40" : "border-primary/20"}`}>
                 <CardContent className="py-3 flex items-center justify-between gap-4">
                   {Object.keys(formErrors).length > 0 && touched.size > 0 ? (

@@ -1295,7 +1295,7 @@ export default function ProviderDashboard() {
           )}
 
           {/* ── Performance Snapshot ──────────────────────────── */}
-          <div className="grid grid-cols-3 gap-4 mb-6" data-testid="performance-snapshot">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-6" data-testid="performance-snapshot">
             <Card className="stat-card stat-amber">
               <CardContent className="p-4">
                 <div className="flex items-center justify-between mb-1">

@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import type { User } from "@shared/schema";
 import { useTranslation } from "react-i18next";
-import i18n from "@/lib/i18n";
+import { formatDate } from "@/lib/datetime";
 
 function formatAdminDate(value: string | Date, mode: "monthYear" | "short" | "date") {
   const options: Intl.DateTimeFormatOptions = mode === "monthYear"
@@ -33,7 +33,7 @@ function formatAdminDate(value: string | Date, mode: "monthYear" | "short" | "da
     : mode === "short"
       ? { month: "short", day: "numeric" }
       : { month: "short", day: "numeric", year: "numeric" };
-  return new Intl.DateTimeFormat(i18n.language, options).format(new Date(value));
+  return formatDate(value, options);
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
