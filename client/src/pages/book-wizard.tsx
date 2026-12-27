@@ -369,7 +369,9 @@ export default function BookWizard() {
       const u = providerSearch.trim()
         ? `/api/providers?q=${encodeURIComponent(providerSearch.trim())}`
         : "/api/providers";
-      return fetch(u).then(r => r.json()).then(d => Array.isArray(d) ? d : (d?.providers ?? []));
+      return fetch(u, { credentials: "include" })
+        .then(r => r.json())
+        .then(d => Array.isArray(d) ? d : (d?.providers ?? []));
     },
   });
 

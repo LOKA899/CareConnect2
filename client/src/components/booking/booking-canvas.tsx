@@ -63,7 +63,7 @@ import { useCurrency, formatInCurrency } from "@/lib/currency";
 import { formatDate } from "@/lib/datetime";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { PlacesAutocomplete, type StructuredAddress } from "@/components/location/PlacesAutocomplete";
-import { SavedAddressesPicker, type SavedAddress } from "@/components/location/SavedAddressesPicker";
+import { SavedAddressesPicker, formatSavedAddress, type SavedAddress } from "@/components/location/SavedAddressesPicker";
 import { WalletTopUpModal } from "@/components/patient/WalletTopUpModal";
 import { useToast } from "@/hooks/use-toast";
 import { QK } from "@/lib/query-keys";
@@ -132,6 +132,9 @@ interface CoverageResult {
   distanceKm: number;
   providerRadiusKm: number;
   message: string;
+  providerLocation?: string;
+  approximate?: boolean;
+  providerCoordsMissing?: boolean;
 }
 
 /** A single intake-form field descriptor returned by the server. */
@@ -361,6 +364,17 @@ export function BookingCanvas({
 
   /* ── Saved-address picker state (home visits) ─────────────────── */
   const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string | null>(null);
+  const [showManualFields, setShowManualFields] = useState(false);
+  const [manualAddr, setManualAddr] = useState({
+    addressLine1: "",
+    addressLine2: "",
+    city: "",
+    state: "",
+    postalCode: "",
+    country: "",
+  });
+  const [geocodingManual, setGeocodingManual] = useState(false);
+  const [geocodeFailed, setGeocodeFailed] = useState(false);
 
   /* ── Family member selector state ────────────────────────────── */
   // "self" = primary account holder; any other string = family member ID
@@ -389,6 +403,7 @@ export function BookingCanvas({
     queryFn: async () => {
       if (!subServiceId) return { schema: [] };
       const r = await fetch(`/api/services/${subServiceId}/intake-schema`, {
+        credentials: "include",
         headers: { Authorization: `Bearer ${localStorage.getItem("token") ?? ""}` },
       });
       if (!r.ok) return { schema: [] };
@@ -406,20 +421,60 @@ export function BookingCanvas({
     staleTime: 60_000,
   });
 
+  const hasPatientCoords =
+    typeof values.patientLatitude === "number" &&
+    typeof values.patientLongitude === "number" &&
+    Number.isFinite(values.patientLatitude) &&
+    Number.isFinite(values.patientLongitude);
+
   /* ── Home visit coverage check ───────────────────────────────── */
   const { data: coverageResult, isFetching: coverageChecking } = useQuery<CoverageResult | null>({
     queryKey: ["/api/locations/check-coverage", provider?.id, values.patientLatitude, values.patientLongitude],
     queryFn: async () => {
-      if (!provider?.id || !values.patientLatitude || !values.patientLongitude) return null;
-      const token = localStorage.getItem("token") ?? "";
-      const url = `/api/locations/check-coverage?providerId=${provider.id}&patientLat=${values.patientLatitude}&patientLng=${values.patientLongitude}`;
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!provider?.id || !hasPatientCoords) return null;
+      const url = `/api/locations/check-coverage?providerId=${encodeURIComponent(provider.id)}&patientLat=${values.patientLatitude}&patientLng=${values.patientLongitude}`;
+      const res = await fetch(url, { credentials: "include" });
       if (!res.ok) return null;
       return res.json();
     },
-    enabled: open && values.visitType === "home" && !!provider?.id && !!values.patientLatitude && !!values.patientLongitude,
+    enabled: open && values.visitType === "home" && !!provider?.id && hasPatientCoords,
     staleTime: 30_000,
   });
+
+  const geocodeInlineAddress = useCallback(async (queryText: string) => {
+    const trimmed = queryText.trim();
+    if (trimmed.length < 4) return;
+    setGeocodingManual(true);
+    setGeocodeFailed(false);
+    try {
+      const res = await fetch("/api/locations/geocode", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: trimmed }),
+      });
+      if (!res.ok) {
+        setGeocodeFailed(true);
+        return;
+      }
+      const geo = await res.json();
+      if (typeof geo?.latitude === "number" && typeof geo?.longitude === "number") {
+        setValues((v) => ({
+          ...v,
+          patientLatitude: geo.latitude,
+          patientLongitude: geo.longitude,
+        }));
+        onLocationChange?.({ latitude: geo.latitude, longitude: geo.longitude });
+        setGeocodeFailed(false);
+      } else {
+        setGeocodeFailed(true);
+      }
+    } catch {
+      setGeocodeFailed(true);
+    } finally {
+      setGeocodingManual(false);
+    }
+  }, [onLocationChange]);
 
   /* ── Payment providers from registry ─────────────────────────── */
   const { data: registryProviders = [] } = useQuery<Array<{
@@ -572,11 +627,17 @@ export function BookingCanvas({
       setPromoEntry("");
       setPromoResult(null);
       setPromoError("");
+      setSelectedSavedAddressId(null);
+      setShowManualFields(false);
+      setManualAddr({ addressLine1: "", addressLine2: "", city: "", state: "", postalCode: "", country: "" });
+      setGeocodeFailed(false);
       setValues(v => ({
         ...v,
         reason: "",
         notes: "",
         patientAddress: "",
+        patientLatitude: undefined,
+        patientLongitude: undefined,
         consentTerms: false,
         consentData: false,
         walletAmount: 0,
@@ -586,6 +647,7 @@ export function BookingCanvas({
         intakeResponses: {},
         promoCode: undefined,
       }));
+      onLocationChange?.({});
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -963,21 +1025,27 @@ export function BookingCanvas({
           <Label className="text-sm font-medium mb-1.5 block">
             {t("patient_sweep.booking_home_address", "Home address")} <span className="text-destructive">*</span>
           </Label>
-          {/* Saved-address picker — lets returning patients reuse a stored address */}
+          {/* Saved-address picker — lets returning patients reuse or add a full structured address */}
           <SavedAddressesPicker
             selectedId={selectedSavedAddressId}
             onSelect={(addr: SavedAddress | null) => {
               setSelectedSavedAddressId(addr?.id ?? null);
+              setGeocodeFailed(false);
               if (addr) {
-                const display = addr.formattedAddress ||
-                  [addr.addressLine1, addr.city, addr.state, addr.postalCode].filter(Boolean).join(", ");
+                const display = formatSavedAddress(addr);
+                const lat = typeof addr.latitude === "number" && Number.isFinite(addr.latitude) ? addr.latitude : undefined;
+                const lng = typeof addr.longitude === "number" && Number.isFinite(addr.longitude) ? addr.longitude : undefined;
+                setShowManualFields(false);
                 setValues(v => ({
                   ...v,
                   patientAddress: display,
-                  patientLatitude: addr.latitude ?? undefined,
-                  patientLongitude: addr.longitude ?? undefined,
+                  patientLatitude: lat,
+                  patientLongitude: lng,
                 }));
-                onLocationChange?.({ latitude: addr.latitude ?? undefined, longitude: addr.longitude ?? undefined });
+                onLocationChange?.({ latitude: lat, longitude: lng });
+                if (lat === undefined && lng === undefined && display.length >= 4) {
+                  void geocodeInlineAddress(display);
+                }
               } else {
                 setValues(v => ({ ...v, patientAddress: "", patientLatitude: undefined, patientLongitude: undefined }));
                 onLocationChange?.({});
@@ -985,11 +1053,23 @@ export function BookingCanvas({
             }}
             className="mb-1"
           />
-          {/* Manual entry — shown below picker for typing a new address */}
+
+          {/* Quick one-off address entry */}
           <PlacesAutocomplete
             value={selectedSavedAddressId ? "" : values.patientAddress}
             onChange={(text, structured?: StructuredAddress) => {
               setSelectedSavedAddressId(null);
+              setGeocodeFailed(false);
+              if (structured) {
+                setManualAddr({
+                  addressLine1: structured.addressLine1 ?? "",
+                  addressLine2: structured.addressLine2 ?? "",
+                  city: structured.city ?? "",
+                  state: structured.state ?? "",
+                  postalCode: structured.postalCode ?? "",
+                  country: structured.country ?? "",
+                });
+              }
               setValues(v => ({
                 ...v,
                 patientAddress: text,
@@ -999,16 +1079,175 @@ export function BookingCanvas({
               onLocationChange?.({ latitude: structured?.latitude, longitude: structured?.longitude });
             }}
             placeholder={selectedSavedAddressId
-              ? t("patient_sweep.booking_different_address", "Or type a different address…")
-              : t("patient_sweep.booking_full_home_address", "Full address for home visit")}
+              ? t("patient_sweep.booking_different_address", "Or search a different address…")
+              : t("patient_sweep.booking_full_home_address", "Search full address for home visit")}
             data-testid="input-patient-address"
           />
+
+          {/* Inline standard structured address fields for one-off booking addresses */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowManualFields(prev => !prev)}
+              className="text-xs font-medium text-primary hover:underline"
+              data-testid="btn-toggle-manual-address-fields"
+            >
+              {showManualFields
+                ? t("saved_addresses.hide_fields", "Hide address fields")
+                : t("saved_addresses.enter_fields", "Enter full address fields manually")}
+            </button>
+
+            {showManualFields && (
+              <div className="rounded-lg border border-border bg-muted/30 dark:bg-muted/10 p-3 space-y-2.5">
+                <div className="space-y-1">
+                  <Label className="text-xs">{t("saved_addresses.street_line1", "Street address")} *</Label>
+                  <Input
+                    value={manualAddr.addressLine1}
+                    onChange={(e) => {
+                      const next = { ...manualAddr, addressLine1: e.target.value };
+                      setManualAddr(next);
+                      setSelectedSavedAddressId(null);
+                      const assembled = formatSavedAddress(next);
+                      setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
+                      onLocationChange?.({});
+                    }}
+                    placeholder={t("saved_addresses.street_line1_placeholder", "e.g. Semmelweis utca 10")}
+                    className="h-9 text-sm"
+                    data-testid="input-inline-address-line1"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">{t("saved_addresses.street_line2", "Apartment, suite, floor, or unit")}</Label>
+                  <Input
+                    value={manualAddr.addressLine2}
+                    onChange={(e) => {
+                      const next = { ...manualAddr, addressLine2: e.target.value };
+                      setManualAddr(next);
+                      setSelectedSavedAddressId(null);
+                      const assembled = formatSavedAddress(next);
+                      setValues(v => ({ ...v, patientAddress: assembled }));
+                    }}
+                    placeholder={t("saved_addresses.street_line2_placeholder", "Apt, floor, door code (optional)")}
+                    className="h-9 text-sm"
+                    data-testid="input-inline-address-line2"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("saved_addresses.city", "City")} *</Label>
+                    <Input
+                      value={manualAddr.city}
+                      onChange={(e) => {
+                        const next = { ...manualAddr, city: e.target.value };
+                        setManualAddr(next);
+                        setSelectedSavedAddressId(null);
+                        const assembled = formatSavedAddress(next);
+                        setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
+                        onLocationChange?.({});
+                      }}
+                      placeholder={t("saved_addresses.city_placeholder", "e.g. Budapest")}
+                      className="h-9 text-sm"
+                      data-testid="input-inline-address-city"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("saved_addresses.state", "State / Province / County")}</Label>
+                    <Input
+                      value={manualAddr.state}
+                      onChange={(e) => {
+                        const next = { ...manualAddr, state: e.target.value };
+                        setManualAddr(next);
+                        setSelectedSavedAddressId(null);
+                        const assembled = formatSavedAddress(next);
+                        setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
+                        onLocationChange?.({});
+                      }}
+                      placeholder={t("saved_addresses.state_placeholder", "Optional")}
+                      className="h-9 text-sm"
+                      data-testid="input-inline-address-state"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("saved_addresses.postal_code", "Postal / ZIP code")}</Label>
+                    <Input
+                      value={manualAddr.postalCode}
+                      onChange={(e) => {
+                        const next = { ...manualAddr, postalCode: e.target.value };
+                        setManualAddr(next);
+                        setSelectedSavedAddressId(null);
+                        const assembled = formatSavedAddress(next);
+                        setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
+                        onLocationChange?.({});
+                      }}
+                      placeholder={t("saved_addresses.postal_code_placeholder", "e.g. 1051")}
+                      className="h-9 text-sm"
+                      data-testid="input-inline-address-postal"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("saved_addresses.country", "Country")} *</Label>
+                    <Input
+                      value={manualAddr.country}
+                      onChange={(e) => {
+                        const next = { ...manualAddr, country: e.target.value };
+                        setManualAddr(next);
+                        setSelectedSavedAddressId(null);
+                        const assembled = formatSavedAddress(next);
+                        setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
+                        onLocationChange?.({});
+                      }}
+                      placeholder={t("saved_addresses.country_placeholder", "e.g. Hungary")}
+                      className="h-9 text-sm"
+                      data-testid="input-inline-address-country"
+                    />
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full h-8 text-xs"
+                  disabled={geocodingManual || !manualAddr.addressLine1.trim() || !manualAddr.city.trim()}
+                  onClick={() => void geocodeInlineAddress(formatSavedAddress(manualAddr))}
+                  data-testid="btn-check-inline-distance"
+                >
+                  {geocodingManual ? (
+                    <span className="flex items-center gap-1.5">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      {t("patient_sweep.booking_checking_coverage", "Checking distance…")}
+                    </span>
+                  ) : (
+                    t("saved_addresses.verify_distance", "Verify location & distance")
+                  )}
+                </Button>
+              </div>
+            )}
+          </div>
+
           <p className="text-xs text-muted-foreground">
             {t("patient_sweep.booking_address_shared", "We'll share this with your provider once the booking is confirmed.")}
           </p>
 
-          {/* Coverage status banner — shown once an address with coords is selected */}
-          {(values.patientLatitude && values.patientLongitude) ? (
+          {/* Coverage & distance status banner */}
+          {geocodingManual && (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              {t("patient_sweep.booking_checking_coverage", "Checking location & distance…")}
+            </div>
+          )}
+
+          {!geocodingManual && !hasPatientCoords && values.patientAddress.trim().length >= 4 && geocodeFailed && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-800 p-3 text-xs text-amber-800 dark:text-amber-300">
+              <MapPin className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>
+                {t("saved_addresses.geocode_not_found", "Could not pinpoint exact coordinates for this address yet. Select a suggestion from the search box or double-check the street and city.")}
+              </span>
+            </div>
+          )}
+
+          {hasPatientCoords && (
             <div>
               {coverageChecking && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
@@ -1016,29 +1255,42 @@ export function BookingCanvas({
                   {t("patient_sweep.booking_checking_coverage", "Checking coverage…")}
                 </div>
               )}
-              {!coverageChecking && coverageResult && coverageResult.isEligible && (
+              {!coverageChecking && coverageResult && coverageResult.providerCoordsMissing && (
+                <div
+                  className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground"
+                  data-testid="banner-coverage-unverified"
+                >
+                  <MapPin className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    {t("patient_sweep.booking_provider_no_coords", "Provider location coordinates are not set — distance could not be verified, but booking is allowed.")}
+                  </span>
+                </div>
+              )}
+              {!coverageChecking && coverageResult && coverageResult.isEligible && !coverageResult.providerCoordsMissing && (
                 <div
                   className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/20 dark:border-emerald-800 p-3"
                   data-testid="banner-coverage-eligible"
                 >
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                   <div className="text-xs text-emerald-700 dark:text-emerald-400">
                     <p className="font-medium">
                       {t("patient_sweep.booking_coverage_ok", "Provider covers your location")}
                     </p>
                     {coverageResult.distanceKm > 0 && coverageResult.providerRadiusKm > 0 && (
-                      <p className="text-emerald-600/80 dark:text-emerald-500">
+                      <p className="text-emerald-600/90 dark:text-emerald-400/80 tabular-nums">
                         {t("patient_sweep.booking_within_area", "{{distance}} km away · within {{radius}} km service area", {
                           distance: coverageResult.distanceKm.toFixed(1),
                           radius: coverageResult.providerRadiusKm,
                         })}
+                        {coverageResult.approximate ? ` (${t("saved_addresses.approx", "approx.")})` : ""}
                       </p>
                     )}
                     {coverageResult.providerRadiusKm === 0 && coverageResult.distanceKm > 0 && (
-                      <p className="text-emerald-600/80 dark:text-emerald-500">
+                      <p className="text-emerald-600/90 dark:text-emerald-400/80 tabular-nums">
                         {t("patient_sweep.booking_no_distance_limit", "{{distance}} km away · no distance restriction", {
                           distance: coverageResult.distanceKm.toFixed(1),
                         })}
+                        {coverageResult.approximate ? ` (${t("saved_addresses.approx", "approx.")})` : ""}
                       </p>
                     )}
                   </div>
@@ -1052,7 +1304,7 @@ export function BookingCanvas({
                   <AlertCircle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
                   <div className="text-xs text-destructive">
                     <p className="font-medium">{t("patient_sweep.booking_outside_area", "Outside provider's service area")}</p>
-                    <p className="text-destructive/80">
+                    <p className="text-destructive/80 tabular-nums">
                       {t("patient_sweep.booking_outside_area_desc", "You are {{distance}} km away — this provider covers up to {{radius}} km. Please enter a closer address or choose a different provider.", {
                         distance: coverageResult.distanceKm.toFixed(1),
                         radius: coverageResult.providerRadiusKm,
@@ -1061,8 +1313,19 @@ export function BookingCanvas({
                   </div>
                 </div>
               )}
+              {!coverageChecking && coverageResult && !coverageResult.isEligible && coverageResult.providerRadiusKm === 0 && (
+                <div
+                  className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3"
+                  data-testid="banner-coverage-unavailable"
+                >
+                  <AlertCircle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+                  <p className="text-xs text-destructive">
+                    {coverageResult.message || t("patient_sweep.booking_no_home_visits", "This provider does not offer home visits.")}
+                  </p>
+                </div>
+              )}
             </div>
-          ) : null}
+          )}
         </div>
       )}
     </div>

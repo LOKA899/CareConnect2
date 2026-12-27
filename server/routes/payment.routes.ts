@@ -18,6 +18,7 @@ import { formatLocal } from "../services/currency";
 import { round2 } from "../lib/math";
 import { roundCurrencyAmount } from "@shared/currency";
 import { localizeInvoiceMedicalTerm, normalizeLang, t } from "../services/i18n";
+import { canAccessCountry, isAdminRole } from "../middleware/country";
 
 function generateGiftCardCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -316,23 +317,78 @@ export function registerPaymentRoutes(app: Express): void {
     }
   });
 
+  function normalizeInvoiceDocType(raw?: string | null): string {
+    const t = String(raw || "service_invoice").trim().toLowerCase();
+    return t || "service_invoice";
+  }
+
+  function canRoleViewInvoiceType(role: string | undefined, invoiceType?: string | null): boolean {
+    const docType = normalizeInvoiceDocType(invoiceType);
+    if (isAdminRole(role)) return true;
+    if (role === "patient") return docType !== "commission_invoice";
+    if (role === "provider") return docType !== "platform_fee_invoice";
+    return false;
+  }
+
+  async function checkInvoicePartyAccess(
+    req: AuthRequest,
+    target: {
+      patientId?: string | null;
+      providerId?: string | null;
+      countryCode?: string | null;
+      invoiceType?: string | null;
+    },
+  ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+    const role = req.user?.role;
+    if (!req.user) return { ok: false, status: 401, message: "Unauthorized" };
+    if (role === "patient") {
+      if (!target.patientId || target.patientId !== req.user.id) {
+        return { ok: false, status: 403, message: "Access denied" };
+      }
+      if (!canRoleViewInvoiceType(role, target.invoiceType)) {
+        return { ok: false, status: 403, message: "Access denied" };
+      }
+      return { ok: true };
+    }
+    if (role === "provider") {
+      const provider = await storage.getProviderByUserId(req.user.id);
+      if (!provider || !target.providerId || target.providerId !== provider.id) {
+        return { ok: false, status: 403, message: "Access denied" };
+      }
+      if (!canRoleViewInvoiceType(role, target.invoiceType)) {
+        return { ok: false, status: 403, message: "Access denied" };
+      }
+      return { ok: true };
+    }
+    if (isAdminRole(role)) {
+      if (!canAccessCountry(req.user, target.countryCode)) {
+        return { ok: false, status: 403, message: "Cross-country access denied" };
+      }
+      return { ok: true };
+    }
+    return { ok: false, status: 403, message: "Access denied" };
+  }
+
   app.get("/api/invoices/appointment/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      const appointment = await storage.getAppointmentWithDetails(req.params.appointmentId);
+      if (!appointment) return res.status(404).json({ message: "Invoice not found" });
+      const access = await checkInvoicePartyAccess(req, {
+        patientId: appointment.patientId,
+        providerId: appointment.providerId,
+        countryCode: (appointment as any).countryCode || (appointment as any).provider?.countryCode,
+        invoiceType: "service_invoice",
+      });
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
+
       const allDocs = await storage.getInvoicesByAppointment(req.params.appointmentId);
-      const visibleDocs = req.user?.role === "patient"
-        ? allDocs.filter((d: any) => d.invoiceType !== "commission_invoice")
-        : allDocs;
-      const invoice = visibleDocs.find((d: any) => d.invoiceType === "service_invoice") || visibleDocs[0];
+      const visibleDocs = allDocs.filter((d: any) =>
+        canRoleViewInvoiceType(req.user?.role, (d as any).invoiceType),
+      );
+      const invoice =
+        visibleDocs.find((d: any) => normalizeInvoiceDocType(d.invoiceType) === "service_invoice")
+        || visibleDocs[0];
       if (!invoice) return res.status(404).json({ message: "Invoice not found" });
-      if (req.user?.role === "patient" && invoice.patientId !== req.user.id) {
-        return res.status(403).json({ message: "Access denied" });
-      }
-      if (req.user?.role === "provider") {
-        const provider = await storage.getProviderByUserId(req.user.id);
-        if (!provider || invoice.providerId !== provider.id) {
-          return res.status(403).json({ message: "Access denied" });
-        }
-      }
       res.json({ ...invoice, documents: visibleDocs });
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch invoice" });
@@ -457,12 +513,14 @@ export function registerPaymentRoutes(app: Express): void {
       walletAmountUsed: _walletDisplay,
       appointmentNumber: (appointment as any).appointmentNumber ?? null,
       appointmentDate: appointment.date ?? null,
+      serviceDate: (invoice as any).serviceDate ?? (invoice as any).service_date ?? appointment.date ?? null,
+      paymentMethod: (invoice as any).paymentMethod ?? (invoice as any).payment_method ?? (appointment as any).paymentMethod ?? null,
       visitType: appointment.visitType ?? null,
       linkedServiceInvoiceNumber: linkedServiceInvoiceNumber ?? null,
       linkedPlatformInvoiceNumber: linkedPlatformInvoiceNumber ?? null,
     };
     const { loadInvoiceTemplate } = await import("../utils/invoice-template");
-    const template = await loadInvoiceTemplate();
+    const template = await loadInvoiceTemplate(_ccFallback || undefined);
     const { generateInvoicePDF } = await import("../utils/invoice-gen");
     const pdfBuffer = await generateInvoicePDF(
       enrichedInvoice,
@@ -483,17 +541,13 @@ export function registerPaymentRoutes(app: Express): void {
       if (!invoice) return res.status(404).json({ message: "Invoice not found" });
       const appointment = await storage.getAppointmentWithDetails(invoice.appointmentId);
       if (!appointment) return res.status(404).json({ message: "Appointment not found" });
-      if (req.user?.role === "patient") {
-        if (invoice.patientId !== req.user.id || (invoice as any).invoiceType === "commission_invoice") {
-          return res.status(403).json({ message: "Access denied" });
-        }
-      }
-      if (req.user?.role === "provider") {
-        const prov = await storage.getProviderByUserId(req.user.id);
-        if (!prov || prov.id !== invoice.providerId) {
-          return res.status(403).json({ message: "Access denied" });
-        }
-      }
+      const access = await checkInvoicePartyAccess(req, {
+        patientId: invoice.patientId,
+        providerId: invoice.providerId,
+        countryCode: (invoice as any).countryCode || (appointment as any).countryCode || (appointment as any).provider?.countryCode,
+        invoiceType: (invoice as any).invoiceType,
+      });
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
       await streamAppointmentInvoicePdf({ req, res, appointment, invoice });
     } catch (error) {
       console.error("Invoice download error:", error);
@@ -514,6 +568,9 @@ export function registerPaymentRoutes(app: Express): void {
       }
       if (!isAdmin && !isPatient && !isOwningProvider) {
         return res.status(403).json({ message: "Access denied" });
+      }
+      if (isAdmin && !canAccessCountry(req.user!, (appointment as any).countryCode || (appointment as any).provider?.countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
       }
       if (appointment.status !== "completed") {
         return res.status(400).json({ message: "Invoice can only be generated for completed appointments" });
@@ -538,25 +595,19 @@ export function registerPaymentRoutes(app: Express): void {
     try {
       const appointment = await storage.getAppointmentWithDetails(req.params.appointmentId);
       if (!appointment) return res.status(404).json({ message: "Appointment not found" });
-      if (req.user?.role === "patient" && appointment.patientId !== req.user.id) {
-        return res.status(403).json({ message: "Access denied" });
-      }
-      if (req.user?.role === "provider") {
-        const prov = await storage.getProviderByUserId(req.user.id);
-        if (!prov || prov.id !== appointment.providerId) {
-          return res.status(403).json({ message: "Access denied" });
-        }
-      }
-
       const requestedType = typeof req.query.type === "string" ? req.query.type.trim().toLowerCase() : "";
-      if (requestedType === "commission_invoice" && req.user?.role === "patient") {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      const access = await checkInvoicePartyAccess(req, {
+        patientId: appointment.patientId,
+        providerId: appointment.providerId,
+        countryCode: (appointment as any).countryCode || (appointment as any).provider?.countryCode,
+        invoiceType: requestedType || "service_invoice",
+      });
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
 
       const allDocs = await storage.getInvoicesByAppointment(appointment.id);
-      const serviceInv = allDocs.find((d: any) => d.invoiceType === "service_invoice") || allDocs[0] || null;
-      const platformFeeInv = allDocs.find((d: any) => d.invoiceType === "platform_fee_invoice") || null;
-      const commissionInv = allDocs.find((d: any) => d.invoiceType === "commission_invoice") || null;
+      const serviceInv = allDocs.find((d: any) => normalizeInvoiceDocType(d.invoiceType) === "service_invoice") || null;
+      const platformFeeInv = allDocs.find((d: any) => normalizeInvoiceDocType(d.invoiceType) === "platform_fee_invoice") || null;
+      const commissionInv = allDocs.find((d: any) => normalizeInvoiceDocType(d.invoiceType) === "commission_invoice") || null;
 
       if (requestedType === "platform_fee_invoice") {
         if (!platformFeeInv) {
@@ -621,7 +672,7 @@ export function registerPaymentRoutes(app: Express): void {
         invoice: receiptPayload,
         documentKind: "payment_receipt",
         linkedServiceInvoiceNumber: serviceInv?.invoiceNumber ?? null,
-        linkedPlatformInvoiceNumber: platformFeeInv?.invoiceNumber ?? null,
+        linkedPlatformInvoiceNumber: req.user?.role === "provider" ? null : (platformFeeInv?.invoiceNumber ?? null),
       });
     } catch (err) {
       console.error("Invoice by-appointment download error:", err);

@@ -5,7 +5,7 @@ import { getStripe } from "./stripe";
 import { log } from "./index";
 import { notify, dispatchNotification } from "./services/notification-dispatcher";
 import { storage } from "./storage";
-import { formatLocalizedDate, normalizeLang } from "./services/i18n";
+import { formatLocalizedDate, normalizeLang, t } from "./services/i18n";
 import { withJobTracking } from "./lib/cronState";
 import { logScheduler } from "./lib/logger";
 import { scheduler } from "./lib/scheduler";
@@ -18,6 +18,7 @@ import {
   formatRefundDestinationLabel,
   resolvePaymentRefundDestination,
 } from "./services/payment.service";
+import { syncInvoiceStatusForAppointmentRefund } from "./utils/invoice-helper";
 
 // Cooldown between successive overdue-invoice reminders for the same invoice.
 // Override with INVOICE_REMINDER_COOLDOWN_DAYS. Default 7 days keeps it polite.
@@ -341,6 +342,11 @@ async function cancelStaleConfirmed() {
           await db.update(appointments)
             .set({ refundStatus: "processed" } as any)
             .where(eq(appointments.id, appt.id));
+          await syncInvoiceStatusForAppointmentRefund(
+            appt.id,
+            "refunded",
+            "Automatic stale appointment cancellation",
+          );
           const dest = (refundRes as any)?.refundBreakdown?.destination
             ?? resolvePaymentRefundDestination(payment.paymentMethod);
           notify.paymentRefunded(appt.patientId, {
@@ -506,11 +512,18 @@ async function sendOverdueInvoiceReminders() {
         || countryCurrency((inv as any).countryCode)
         || "USD";
       const formattedAmount = formatLocal(Number(inv.totalAmount), invoiceCurrency);
+      const baseTitle = t("notify.invoice_overdue.title", patientLang);
+      const localizedTitle = remindersBefore === 0 ? baseTitle : `${baseTitle}${ordinal}`;
+      const localizedBody = t("notify.invoice_overdue.body", patientLang, {
+        invoiceNumber: inv.invoiceNumber,
+        formattedAmount,
+        dueDate: dueDateLocalized,
+      });
       await dispatchNotification({
         userId: patient.id,
         eventKey: "invoice.overdue",
-        title: `Reminder: Invoice ${inv.invoiceNumber} is overdue${ordinal}`,
-        body: `Hello ${patient.firstName}, your invoice ${inv.invoiceNumber} for ${formattedAmount} was due on ${dueDateLocalized} and is still unpaid. Please log in to settle it at your earliest convenience.`,
+        title: localizedTitle,
+        body: localizedBody,
         data: {
           invoiceId: inv.id,
           invoiceNumber: inv.invoiceNumber,

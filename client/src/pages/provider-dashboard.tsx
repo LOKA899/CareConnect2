@@ -90,6 +90,7 @@ import { normalizeSection } from "@/components/provider/dashboard/ProviderProfil
 import { ProviderAnalyticsTabContent } from "@/components/provider/dashboard/ProviderAnalyticsTab";
 import { ProviderReportingCenter } from "@/components/provider/dashboard/ProviderReportingCenter";
 import { ProviderTimeEngine } from "@/components/provider/dashboard/ProviderTimeEngine";
+import { ProviderInvoicesTab } from "@/components/provider/dashboard/ProviderInvoicesTab";
 import { SmartScheduler } from "@/components/provider/SmartScheduler";
 import { PayoutSettings } from "@/components/provider/PayoutSettings";
 
@@ -794,6 +795,7 @@ export default function ProviderDashboard() {
             ]},
              { group: t("provider_dashboard.group_finance", "FINANCE"), items: [
                { label: t("provider_dashboard.nav_wallet_payouts", "Wallet & Payouts"), value: "payouts", icon: <Wallet className="h-4 w-4" />, badge: 0 },
+               { label: t("provider_dashboard.nav_my_invoices", "My Invoices"), value: "invoices", icon: <FileText className="h-4 w-4" />, badge: 0 },
                { label: t("provider_dashboard.nav_earnings_reports", "Earnings & Reports"), value: "__nav__/provider/earnings", icon: <Banknote className="h-4 w-4" />, badge: 0 },
                { label: t("provider_dashboard.nav_memberships_packages", "Memberships & Packages"), value: "__nav__/packages", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
             ]},
@@ -1502,6 +1504,9 @@ export default function ProviderDashboard() {
                 <TabsTrigger value="payouts" data-testid="tab-payouts-top">
                   <Wallet className="h-4 w-4 mr-1" />{t("provider_dashboard.wallet_payouts", "Wallet & Payouts")}
                 </TabsTrigger>
+                <TabsTrigger value="invoices" data-testid="tab-invoices-top">
+                  <FileText className="h-4 w-4 mr-1" />{t("provider_dashboard.nav_my_invoices", "My Invoices")}
+                </TabsTrigger>
                 <TabsTrigger value="services" data-testid="tab-services">{t("provider_dashboard.tab_services", "Service Catalog")}</TabsTrigger>
                 <TabsTrigger value="group-sessions" data-testid="tab-group-sessions">
                   {t("provider_dashboard.tab_group_sessions", "Group Sessions")}
@@ -1727,6 +1732,11 @@ export default function ProviderDashboard() {
                 isUnderReview={(providerData as any)?.status === "pending_approval"}
               />
               <ProviderPayoutPanel />
+            </TabsContent>
+
+            {/* My Invoices tab (Service & B2B Commission invoices only) */}
+            <TabsContent value="invoices" className="mt-2">
+              <ProviderInvoicesTab />
             </TabsContent>
 
             {/* Services tab */}

@@ -22,6 +22,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/lib/auth";
+import { useSiteBranding } from "@/hooks/use-site-branding";
 import { Loader2, Stethoscope, Eye, EyeOff, ShieldCheck, ArrowLeft, Mail, Smartphone, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AccountStatusModal, type AccountStatusKind } from "@/components/account-status-modal";
@@ -37,9 +38,15 @@ export default function Login() {
   const redirectUrl = params.get("redirect") || "/";
 
   const { login, resendOtp, refreshUser } = useAuth();
+  const { data: branding } = useSiteBranding();
+  const [authLogoFailed, setAuthLogoFailed] = useState(false);
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    setAuthLogoFailed(false);
+  }, [branding?.authLogoUrl]);
   const [unverifiedModal, setUnverifiedModal] = useState<{
     open: boolean;
     email: string;
@@ -595,14 +602,27 @@ export default function Login() {
               >
                 <div className="bg-zinc-900/50 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-8 shadow-2xl transition-all duration-300">
                   <div className="flex flex-col items-center mb-8">
-                    <motion.div
-                      className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-500/20"
-                      initial={{ scale: 0 }}
-                      animate={{ scale: 1 }}
-                      transition={{ delay: 0.15, type: "spring", stiffness: 220 }}
-                    >
-                      <Stethoscope className="h-7 w-7 text-white" />
-                    </motion.div>
+                    {branding?.authLogoUrl && !authLogoFailed ? (
+                      <motion.img
+                        src={branding.authLogoUrl}
+                        alt="Golden Life"
+                        onError={() => setAuthLogoFailed(true)}
+                        className="mb-5 h-16 max-w-[200px] w-auto object-contain"
+                        initial={{ scale: 0.9, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={{ delay: 0.1, duration: 0.25 }}
+                        data-testid="img-auth-logo"
+                      />
+                    ) : (
+                      <motion.div
+                        className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-500/20"
+                        initial={{ scale: 0 }}
+                        animate={{ scale: 1 }}
+                        transition={{ delay: 0.15, type: "spring", stiffness: 220 }}
+                      >
+                        <Stethoscope className="h-7 w-7 text-white" />
+                      </motion.div>
+                    )}
                     <h1 className="text-2xl tracking-tight font-bold text-zinc-100">
                       {t("common.welcome_back")}
                     </h1>

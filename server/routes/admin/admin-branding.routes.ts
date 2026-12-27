@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authenticateToken, requireAdmin, type AuthRequest } from "../../middleware/auth";
 import {
   DEFAULT_FAVICON_SVG,
+  getEffectiveAuthLogo,
   getEffectiveInvoiceLogo,
   isValidHttpsImageUrl,
   loadSiteBranding,
@@ -86,6 +87,15 @@ export function registerAdminBrandingRoutes(app: Express): void {
     }
   });
 
+  app.get("/api/branding/auth-logo", async (_req, res: Response) => {
+    try {
+      const branding = await loadSiteBranding();
+      sendBrandingAsset(res, getEffectiveAuthLogo(branding), { kind: "not-found" });
+    } catch {
+      res.status(404).end();
+    }
+  });
+
   app.get("/api/branding/invoice-logo", async (_req, res: Response) => {
     try {
       const branding = await loadSiteBranding();
@@ -162,6 +172,7 @@ export function registerAdminBrandingRoutes(app: Express): void {
         const branding = await loadSiteBranding();
         res.json({
           ...branding,
+          effectiveAuthLogoUrl: getEffectiveAuthLogo(branding),
           effectiveInvoiceLogoUrl: getEffectiveInvoiceLogo(branding),
           public: toPublicSiteBranding(branding),
         });
@@ -180,6 +191,8 @@ export function registerAdminBrandingRoutes(app: Express): void {
         const schema = z.object({
           faviconUrl: z.string().nullable().optional(),
           logoUrl: z.string().nullable().optional(),
+          authLogoUrl: z.string().nullable().optional(),
+          useSiteLogoForAuth: z.boolean().optional(),
           invoiceLogoUrl: z.string().nullable().optional(),
           useSiteLogoForInvoices: z.boolean().optional(),
         });
@@ -193,6 +206,8 @@ export function registerAdminBrandingRoutes(app: Express): void {
         const patch: {
           faviconUrl?: string;
           logoUrl?: string;
+          authLogoUrl?: string;
+          useSiteLogoForAuth?: boolean;
           invoiceLogoUrl?: string;
           useSiteLogoForInvoices?: boolean;
         } = {};
@@ -209,6 +224,16 @@ export function registerAdminBrandingRoutes(app: Express): void {
           patch.logoUrl = check.value;
         }
 
+        if (parsed.data.authLogoUrl !== undefined) {
+          const check = validateBrandingAsset(parsed.data.authLogoUrl, "authLogo");
+          if (!check.ok) return res.status(400).json({ message: check.message });
+          patch.authLogoUrl = check.value;
+        }
+
+        if (parsed.data.useSiteLogoForAuth !== undefined) {
+          patch.useSiteLogoForAuth = parsed.data.useSiteLogoForAuth;
+        }
+
         if (parsed.data.invoiceLogoUrl !== undefined) {
           const check = validateBrandingAsset(parsed.data.invoiceLogoUrl, "invoiceLogo");
           if (!check.ok) return res.status(400).json({ message: check.message });
@@ -222,6 +247,7 @@ export function registerAdminBrandingRoutes(app: Express): void {
         const saved = await saveSiteBranding(patch);
         res.json({
           ...saved,
+          effectiveAuthLogoUrl: getEffectiveAuthLogo(saved),
           effectiveInvoiceLogoUrl: getEffectiveInvoiceLogo(saved),
           public: toPublicSiteBranding(saved),
         });

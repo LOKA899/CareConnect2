@@ -19,12 +19,17 @@ import { pool } from "../db";
 import { authenticateToken, type AuthRequest } from "../middleware/auth";
 import {
   autocompleteAddress,
+  buildFormattedAddress,
   calculateDistance,
   checkHomeVisitCoverage,
   geocodeAddress,
+  geocodeAddressCached,
   isMapsConfigured,
   isValidCoordinates,
   normalizeAddress,
+  parseCoordinate,
+  providerOffersHomeVisits,
+  resolveProviderCoordinates,
   type StructuredAddress,
 } from "../services/location.service";
 
@@ -107,6 +112,30 @@ export function registerLocationRoutes(app: Express): void {
           addressLine1, addressLine2, city, state, postalCode, country,
         });
 
+        let finalLat = parseCoordinate(latitude);
+        let finalLng = parseCoordinate(longitude);
+        let finalPlaceId: string | null = typeof placeId === "string" && placeId.trim() ? placeId.trim() : null;
+        const builtFormatted = buildFormattedAddress(normalized);
+        let finalFormatted =
+          (typeof formattedAddress === "string" && formattedAddress.trim()) ||
+          builtFormatted ||
+          null;
+
+        if (finalLat === null || finalLng === null || !isValidCoordinates(finalLat, finalLng)) {
+          finalLat = null;
+          finalLng = null;
+          const queryText = builtFormatted || finalFormatted || "";
+          if (queryText.length >= 3) {
+            const geo = await geocodeAddressCached(queryText);
+            if (geo && geo.latitude !== undefined && geo.longitude !== undefined && isValidCoordinates(geo.latitude, geo.longitude)) {
+              finalLat = geo.latitude;
+              finalLng = geo.longitude;
+              if (!finalPlaceId && geo.placeId) finalPlaceId = geo.placeId;
+              if (!finalFormatted && geo.formattedAddress) finalFormatted = geo.formattedAddress;
+            }
+          }
+        }
+
         await pool.query("BEGIN");
 
         if (isDefault) {
@@ -132,11 +161,11 @@ export function registerLocationRoutes(app: Express): void {
             normalized.state ?? null,
             normalized.postalCode ?? null,
             normalized.country ?? null,
-            latitude ?? null,
-            longitude ?? null,
-            formattedAddress ?? null,
-            placeId ?? null,
-            isDefault,
+            finalLat,
+            finalLng,
+            finalFormatted,
+            finalPlaceId,
+            Boolean(isDefault),
           ],
         );
 
@@ -180,9 +209,55 @@ export function registerLocationRoutes(app: Express): void {
           isDefault,
         } = req.body;
 
+        const prev = existing.rows[0];
         const normalized = normalizeAddress({
           addressLine1, addressLine2, city, state, postalCode, country,
         });
+
+        const addressChanged =
+          (normalized.addressLine1 ?? null) !== (prev.address_line1 ?? null) ||
+          (normalized.city ?? null) !== (prev.city ?? null) ||
+          (normalized.state ?? null) !== (prev.state ?? null) ||
+          (normalized.postalCode ?? null) !== (prev.postal_code ?? null) ||
+          (normalized.country ?? null) !== (prev.country ?? null);
+
+        const providedLat = parseCoordinate(latitude);
+        const providedLng = parseCoordinate(longitude);
+        const hasValidProvided =
+          providedLat !== null && providedLng !== null && isValidCoordinates(providedLat, providedLng);
+
+        let finalLat: number | null = hasValidProvided ? providedLat : null;
+        let finalLng: number | null = hasValidProvided ? providedLng : null;
+        let finalPlaceId: string | null = typeof placeId === "string" && placeId.trim() ? placeId.trim() : null;
+        const builtFormatted = buildFormattedAddress(normalized);
+        let finalFormatted =
+          (typeof formattedAddress === "string" && formattedAddress.trim()) ||
+          builtFormatted ||
+          null;
+
+        if (finalLat === null || finalLng === null || (addressChanged && !hasValidProvided)) {
+          const prevLat = parseCoordinate(prev.latitude);
+          const prevLng = parseCoordinate(prev.longitude);
+          if (!addressChanged && prevLat !== null && prevLng !== null && isValidCoordinates(prevLat, prevLng)) {
+            finalLat = prevLat;
+            finalLng = prevLng;
+            if (!finalPlaceId && prev.place_id) finalPlaceId = prev.place_id;
+          } else {
+            finalLat = null;
+            finalLng = null;
+            finalPlaceId = null;
+            const queryText = builtFormatted || finalFormatted || "";
+            if (queryText.length >= 3) {
+              const geo = await geocodeAddressCached(queryText);
+              if (geo && geo.latitude !== undefined && geo.longitude !== undefined && isValidCoordinates(geo.latitude, geo.longitude)) {
+                finalLat = geo.latitude;
+                finalLng = geo.longitude;
+                finalPlaceId = geo.placeId ?? null;
+                if (!finalFormatted && geo.formattedAddress) finalFormatted = geo.formattedAddress;
+              }
+            }
+          }
+        }
 
         await pool.query("BEGIN");
 
@@ -218,10 +293,10 @@ export function registerLocationRoutes(app: Express): void {
             normalized.state ?? null,
             normalized.postalCode ?? null,
             normalized.country ?? null,
-            latitude ?? null,
-            longitude ?? null,
-            formattedAddress ?? null,
-            placeId ?? null,
+            finalLat,
+            finalLng,
+            finalFormatted,
+            finalPlaceId,
             isDefault ?? null,
             id,
             req.user!.id,
@@ -380,15 +455,19 @@ export function registerLocationRoutes(app: Express): void {
           });
         }
 
-        const pLat = parseFloat(patientLat);
-        const pLng = parseFloat(patientLng);
+        const pLat = parseCoordinate(patientLat);
+        const pLng = parseCoordinate(patientLng);
 
-        if (!Number.isFinite(pLat) || !Number.isFinite(pLng) || !isValidCoordinates(pLat, pLng)) {
+        if (pLat === null || pLng === null || !isValidCoordinates(pLat, pLng)) {
           return res.status(400).json({ message: "Invalid member coordinates" });
         }
 
         const provResult = await pool.query(
-          `SELECT latitude, longitude, city, primary_service_location
+          `SELECT latitude, longitude, city, state, country, country_code,
+                  primary_service_location, business_address,
+                  clinic_formatted_address, clinic_address_line1, clinic_postal_code,
+                  permanent_address_line1, permanent_city, permanent_state_region,
+                  permanent_postal_code, permanent_country
            FROM providers WHERE id = $1`,
           [providerId],
         );
@@ -397,10 +476,9 @@ export function registerLocationRoutes(app: Express): void {
         }
 
         const prov = provResult.rows[0];
-        const provLat = parseFloat(prov.latitude);
-        const provLng = parseFloat(prov.longitude);
+        const { coords: provCoords, source: coordSource } = await resolveProviderCoordinates(prov);
 
-        if (!Number.isFinite(provLat) || !Number.isFinite(provLng) || !isValidCoordinates(provLat, provLng)) {
+        if (!provCoords) {
           return res.status(422).json({
             message: "Provider has no coordinates set. Contact them to update their location.",
           });
@@ -408,7 +486,7 @@ export function registerLocationRoutes(app: Express): void {
 
         const distance = calculateDistance(
           { latitude: pLat, longitude: pLng },
-          { latitude: provLat, longitude: provLng },
+          provCoords,
         );
 
         res.json({
@@ -416,6 +494,7 @@ export function registerLocationRoutes(app: Express): void {
           distanceMiles: distance.distanceMiles,
           distanceText: distance.distanceText,
           providerLocation: prov.city || prov.primary_service_location || "Unknown",
+          approximate: coordSource === "city_fallback",
         });
       } catch (err: any) {
         console.error("distance error:", err);
@@ -440,16 +519,21 @@ export function registerLocationRoutes(app: Express): void {
           });
         }
 
-        const pLat = parseFloat(patientLat);
-        const pLng = parseFloat(patientLng);
+        const pLat = parseCoordinate(patientLat);
+        const pLng = parseCoordinate(patientLng);
 
-        if (!Number.isFinite(pLat) || !Number.isFinite(pLng) || !isValidCoordinates(pLat, pLng)) {
+        if (pLat === null || pLng === null || !isValidCoordinates(pLat, pLng)) {
           return res.status(400).json({ message: "Invalid member coordinates" });
         }
 
         const provResult = await pool.query(
           `SELECT latitude, longitude, service_radius_km, max_travel_distance_km,
-                  home_visit_enabled, city, primary_service_location
+                  home_visit_enabled, service_modes,
+                  city, state, country, country_code,
+                  primary_service_location, business_address,
+                  clinic_formatted_address, clinic_address_line1, clinic_postal_code,
+                  permanent_address_line1, permanent_city, permanent_state_region,
+                  permanent_postal_code, permanent_country
            FROM providers WHERE id = $1`,
           [providerId],
         );
@@ -459,7 +543,7 @@ export function registerLocationRoutes(app: Express): void {
 
         const prov = provResult.rows[0];
 
-        if (!prov.home_visit_enabled) {
+        if (!providerOffersHomeVisits(prov)) {
           return res.json({
             isEligible: false,
             distanceKm: 0,
@@ -468,48 +552,47 @@ export function registerLocationRoutes(app: Express): void {
           });
         }
 
-        const provLat = parseFloat(prov.latitude);
-        const provLng = parseFloat(prov.longitude);
+        const { coords: provCoords, source: coordSource } = await resolveProviderCoordinates(prov);
 
-        if (!Number.isFinite(provLat) || !Number.isFinite(provLng) || !isValidCoordinates(provLat, provLng)) {
+        if (!provCoords) {
           return res.json({
             isEligible: true,
             distanceKm: 0,
             providerRadiusKm: 0,
-            message: "Provider location not set — coverage cannot be verified. Booking allowed.",
+            providerCoordsMissing: true,
+            message: "Provider location not set — distance cannot be verified. Booking allowed.",
           });
         }
 
         const radiusKm =
-          parseInt(prov.max_travel_distance_km ?? "0", 10) ||
-          parseInt(prov.service_radius_km ?? "0", 10) ||
+          parseInt(String(prov.max_travel_distance_km ?? "0"), 10) ||
+          parseInt(String(prov.service_radius_km ?? "0"), 10) ||
           0;
 
         // No radius set means no coverage restriction — booking is allowed.
-        // This is the correct behaviour: a provider who enables home visits
-        // without specifying a radius accepts all home visits regardless of distance.
         if (radiusKm === 0) {
-          const distanceKm = (await import("../services/location.service").then((m) =>
-            m.haversineDistance(
-              { latitude: pLat, longitude: pLng },
-              { latitude: provLat, longitude: provLng },
-            ),
-          ));
+          const distance = calculateDistance({ latitude: pLat, longitude: pLng }, provCoords);
           return res.json({
             isEligible: true,
-            distanceKm,
+            distanceKm: distance.distanceKm,
             providerRadiusKm: 0,
+            providerLocation: prov.city || prov.primary_service_location || undefined,
+            approximate: coordSource === "city_fallback",
             message: "Provider has not set a coverage radius — booking allowed.",
           });
         }
 
         const coverage = checkHomeVisitCoverage(
           { latitude: pLat, longitude: pLng },
-          { latitude: provLat, longitude: provLng },
+          provCoords,
           radiusKm,
         );
 
-        res.json(coverage);
+        res.json({
+          ...coverage,
+          providerLocation: prov.city || prov.primary_service_location || undefined,
+          approximate: coordSource === "city_fallback",
+        });
       } catch (err: any) {
         console.error("check-coverage error:", err);
         res.status(500).json({ message: "Coverage check failed" });

@@ -1623,11 +1623,13 @@ export abstract class GroupSessionsMixin {
   }
 
   async getInvoicesByProvider(providerId: string): Promise<Invoice[]> {
-    return db
+    const rows = await db
       .select()
       .from(invoices)
       .where(eq(invoices.providerId, providerId))
       .orderBy(desc(invoices.issueDate));
+    // Providers must never see GoldenLife-to-patient platform fee invoices.
+    return rows.filter((r) => (r as any).invoiceType !== "platform_fee_invoice");
   }
 
   async getAllInvoices(): Promise<Invoice[]> {

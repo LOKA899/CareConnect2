@@ -472,29 +472,220 @@ function parseGeocodeResult(result: GoogleGeocodingResult): GeocodeResult {
 }
 
 /**
- * Normalise a free-text address: trim whitespace, title-case city.
+ * Normalise a free-text address: trim whitespace and strip blank strings.
  */
 export function normalizeAddress(addr: Partial<StructuredAddress>): Partial<StructuredAddress> {
   return {
     ...addr,
-    addressLine1: addr.addressLine1?.trim(),
+    addressLine1: addr.addressLine1?.trim() || undefined,
     addressLine2: addr.addressLine2?.trim() || undefined,
-    city: addr.city?.trim(),
-    state: addr.state?.trim(),
-    postalCode: addr.postalCode?.trim(),
-    country: addr.country?.trim(),
+    city: addr.city?.trim() || undefined,
+    state: addr.state?.trim() || undefined,
+    postalCode: addr.postalCode?.trim() || undefined,
+    country: addr.country?.trim() || undefined,
   };
 }
 
 /**
- * Validate that a coordinate pair is plausible (non-zero, within world bounds).
+ * Assemble a clean display string from standard address fields.
+ */
+export function buildFormattedAddress(addr: Partial<StructuredAddress>): string {
+  const street = [addr.addressLine1, addr.addressLine2].filter((v) => v?.trim()).join(", ");
+  const cityLine = [addr.city, addr.state, addr.postalCode].filter((v) => v?.trim()).join(", ");
+  return [street, cityLine, addr.country?.trim()].filter(Boolean).join(", ");
+}
+
+/**
+ * Safely parse a numeric or string coordinate into a finite number, or null.
+ * Rejects null, undefined, blank strings, NaN, and Infinity.
+ */
+export function parseCoordinate(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  const n = typeof value === "number" ? value : Number(String(value).trim());
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Validate that a coordinate pair is finite, non-zero (0,0), and within world bounds.
  */
 export function isValidCoordinates(lat: number, lng: number): boolean {
   return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
     lat >= -90 && lat <= 90 &&
     lng >= -180 && lng <= 180 &&
     !(lat === 0 && lng === 0)
   );
+}
+
+// ── Geocoding cache & provider coordinate resolution ──────────────────────────
+
+const GEOCODE_CACHE_MAX = 400;
+const GEOCODE_POS_TTL_MS = 15 * 60 * 1000;
+const GEOCODE_NEG_TTL_MS = 2 * 60 * 1000;
+const geocodeCache = new Map<string, { expiresAt: number; result: GeocodeResult | null }>();
+
+/**
+ * Cached wrapper around geocodeAddress() so repeated quote, coverage, and
+ * booking calls for the same address stay fast and polite to OSM Nominatim.
+ */
+export async function geocodeAddressCached(
+  address: string,
+  lang?: string,
+): Promise<GeocodeResult | null> {
+  const trimmed = address.trim();
+  if (trimmed.length < 3) return null;
+
+  const key = `${(lang ?? "").split("-")[0].toLowerCase()}|${trimmed.toLowerCase()}`;
+  const cached = geocodeCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.result;
+  }
+
+  const result = await geocodeAddress(trimmed, lang);
+
+  if (geocodeCache.size >= GEOCODE_CACHE_MAX) {
+    const oldestKey = geocodeCache.keys().next().value;
+    if (oldestKey) geocodeCache.delete(oldestKey);
+  }
+  geocodeCache.set(key, {
+    expiresAt: Date.now() + (result ? GEOCODE_POS_TTL_MS : GEOCODE_NEG_TTL_MS),
+    result,
+  });
+
+  return result;
+}
+
+/**
+ * Determine whether a provider accepts home visits using either the boolean
+ * flag (`home_visit_enabled` / `homeVisitEnabled`) or the `service_modes`
+ * array (`"home_visit"` / `"home"`).
+ */
+export function providerOffersHomeVisits(prov: Record<string, any> | null | undefined): boolean {
+  if (!prov) return false;
+  if (prov.home_visit_enabled === true || prov.homeVisitEnabled === true) return true;
+  const rawModes = prov.service_modes ?? prov.serviceModes;
+  if (Array.isArray(rawModes)) {
+    return rawModes.some((m) => {
+      const s = String(m ?? "").toLowerCase();
+      return s === "home_visit" || s === "home";
+    });
+  }
+  return false;
+}
+
+/**
+ * Build the best geocodable address string from a provider row (works with both
+ * snake_case DB rows and camelCase Drizzle objects).
+ */
+export function getProviderAddressQuery(prov: Record<string, any> | null | undefined): string | null {
+  if (!prov) return null;
+
+  const clinicFormatted = (prov.clinic_formatted_address ?? prov.clinicFormattedAddress ?? "") as string;
+  if (clinicFormatted && clinicFormatted.trim().length >= 5) {
+    return clinicFormatted.trim();
+  }
+
+  const clinicLine1 = prov.clinic_address_line1 ?? prov.clinicAddressLine1;
+  const permLine1 = prov.permanent_address_line1 ?? prov.permanentAddressLine1;
+  const primaryLoc = prov.primary_service_location ?? prov.primaryServiceLocation;
+  const businessAddr = prov.business_address ?? prov.businessAddress;
+
+  const city = prov.city ?? prov.permanent_city ?? prov.permanentCity;
+  const state = prov.state ?? prov.permanent_state_region ?? prov.permanentStateRegion;
+  const postalCode =
+    prov.clinic_postal_code ??
+    prov.clinicPostalCode ??
+    prov.permanent_postal_code ??
+    prov.permanentPostalCode;
+  const country =
+    prov.permanent_country ??
+    prov.permanentCountry ??
+    prov.country ??
+    prov.country_code ??
+    prov.countryCode;
+
+  // Prefer structured clinic address, then permanent address, then primary location.
+  const street = [clinicLine1, permLine1, primaryLoc, businessAddr]
+    .map((v) => (typeof v === "string" ? v.trim() : ""))
+    .find((v) => v.length > 0 && !/^(n\/a|none|-+)$/i.test(v));
+
+  const query = buildFormattedAddress({
+    addressLine1: street,
+    city: typeof city === "string" ? city : undefined,
+    state: typeof state === "string" ? state : undefined,
+    postalCode: typeof postalCode === "string" ? postalCode : undefined,
+    country: typeof country === "string" ? country : undefined,
+  });
+
+  if (query.trim().length >= 3) return query;
+
+  // Final fallback: city + country alone is still useful for approximate distance.
+  const cityFallback = [city, country].filter((v) => typeof v === "string" && v.trim()).join(", ");
+  return cityFallback.length >= 3 ? cityFallback : null;
+}
+
+/**
+ * Resolve a provider's coordinates: uses stored numeric latitude/longitude when
+ * valid, and otherwise geocodes their saved clinic/permanent address (cached).
+ * Returns `{ coords, source }` where `source` tells callers if coords came from
+ * the DB or fallback geocoding.
+ */
+export async function resolveProviderCoordinates(
+  prov: Record<string, any> | null | undefined,
+  lang?: string,
+): Promise<{ coords: Coordinates | null; source: "stored" | "geocoded" | "city_fallback" | "none" }> {
+  if (!prov) return { coords: null, source: "none" };
+
+  const storedLat = parseCoordinate(prov.latitude);
+  const storedLng = parseCoordinate(prov.longitude);
+  if (storedLat !== null && storedLng !== null && isValidCoordinates(storedLat, storedLng)) {
+    return { coords: { latitude: storedLat, longitude: storedLng }, source: "stored" };
+  }
+
+  const addrQuery = getProviderAddressQuery(prov);
+  if (addrQuery) {
+    const geo = await geocodeAddressCached(addrQuery, lang);
+    if (
+      geo &&
+      geo.latitude !== undefined &&
+      geo.longitude !== undefined &&
+      isValidCoordinates(geo.latitude, geo.longitude)
+    ) {
+      return { coords: { latitude: geo.latitude, longitude: geo.longitude }, source: "geocoded" };
+    }
+  }
+
+  // Fallback to city + country if the full street string didn't match OSM (e.g. clinic name in street field)
+  const city = prov.city ?? prov.permanent_city ?? prov.permanentCity;
+  const postalCode =
+    prov.clinic_postal_code ??
+    prov.clinicPostalCode ??
+    prov.permanent_postal_code ??
+    prov.permanentPostalCode;
+  const country =
+    prov.permanent_country ??
+    prov.permanentCountry ??
+    prov.country ??
+    prov.country_code ??
+    prov.countryCode;
+  const cityQuery = [postalCode, city, country]
+    .filter((v) => typeof v === "string" && v.trim())
+    .join(", ");
+  if (cityQuery && cityQuery !== addrQuery) {
+    const geo = await geocodeAddressCached(cityQuery, lang);
+    if (
+      geo &&
+      geo.latitude !== undefined &&
+      geo.longitude !== undefined &&
+      isValidCoordinates(geo.latitude, geo.longitude)
+    ) {
+      return { coords: { latitude: geo.latitude, longitude: geo.longitude }, source: "city_fallback" };
+    }
+  }
+
+  return { coords: null, source: "none" };
 }
 
 /**

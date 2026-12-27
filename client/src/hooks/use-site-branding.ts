@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 export interface PublicSiteBranding {
   faviconUrl: string;
   logoUrl: string | null;
+  authLogoUrl: string | null;
+  useSiteLogoForAuth: boolean;
   invoiceLogoUrl: string | null;
   useSiteLogoForInvoices: boolean;
   updatedAt: string;

@@ -1447,19 +1447,25 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     const pageLimit = Math.min(opts.limit ?? 20, 100);
     const pageOffset = opts.offset ?? 0;
 
-    // ── Full-text search path (when a query term is present) ─────────────────
-    // Uses the GIN-indexed tsvector generated column on providers plus a
-    // functional index on users(first_name || last_name). Country filter is
-    // pushed into the WHERE clause BEFORE ts_rank so Postgres evaluates the
-    // cheap equality check first and never leaks cross-country rows.
+    // ── Multi-word cross-field search path (when a query term is present) ────
+    // Splits the query into words and requires EVERY word to match across the
+    // combined provider profile (name, title, clinic, specialty, city, bio,
+    // languages, address) and active services/sub-services/catalog (EN/HU/FA)/
+    // categories. Country isolation is always evaluated first.
     if (opts.q && opts.q.trim().length > 0) {
       const q = opts.q.trim();
+      const rawTokens = q
+        .toLowerCase()
+        .split(/[\s,;/|]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 1);
+      const tokens = Array.from(new Set(rawTokens)).slice(0, 8);
+      const escapeLike = (s: string) => s.replace(/[\\%_]/g, "\\$&");
 
-      // Structural filter conditions (applied BEFORE ranking)
       const structConds: string[] = [];
-      const params: unknown[] = [q]; // $1 = tsquery term
+      const params: unknown[] = [];
 
-      // Country isolation — always first, evaluated before FTS
+      // Country isolation — always first
       if (opts.countryCode) {
         params.push(opts.countryCode);
         structConds.push(`p.country_code = $${params.length}`);
@@ -1468,9 +1474,19 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         params.push(opts.type);
         structConds.push(`p.provider_type = $${params.length}`);
       }
-      if (opts.city) {
-        params.push(`%${opts.city}%`);
-        structConds.push(`(p.city ILIKE $${params.length} OR u.city ILIKE $${params.length})`);
+      if (opts.city && opts.city.trim()) {
+        const cityTokens = opts.city
+          .trim()
+          .split(/[\s,]+/)
+          .filter(Boolean)
+          .slice(0, 5);
+        for (const ct of cityTokens) {
+          params.push(`%${escapeLike(ct)}%`);
+          const cp = `$${params.length}`;
+          structConds.push(
+            `(COALESCE(p.city, '') ILIKE ${cp} ESCAPE '\\' OR COALESCE(u.city, '') ILIKE ${cp} ESCAPE '\\' OR COALESCE(p.clinic_formatted_address, '') ILIKE ${cp} ESCAPE '\\' OR COALESCE(p.business_address, '') ILIKE ${cp} ESCAPE '\\')`,
+          );
+        }
       }
       if (opts.verifiedOnly) {
         structConds.push(`p.is_verified = true`);
@@ -1482,8 +1498,6 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         params.push(opts.minRating);
         structConds.push(`p.rating::numeric >= $${params.length}`);
       }
-      // Visit modes and price are service-level facts. Keep them in the same
-      // WHERE clause as the FTS query so pagination totals remain accurate.
       if (opts.homeVisit) {
         structConds.push(`EXISTS (
           SELECT 1 FROM services s
@@ -1512,21 +1526,80 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         structConds.push(`EXISTS (SELECT 1 FROM services s WHERE ${priceConds.join(" AND ")})`);
       }
 
-      // FTS match condition (providers-side tsvector OR users-side name vector)
-      const ftsMatch = `(
-        p.search_vector @@ websearch_to_tsquery('simple', $1)
-        OR to_tsvector('simple', coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')) @@ websearch_to_tsquery('simple', $1)
-      )`;
-      structConds.push(ftsMatch);
+      // Build cross-field token AND conditions first so countParams contains
+      // ONLY parameters actually referenced in WHERE.
+      const effectiveTokens = tokens.length > 0 ? tokens : [q];
+      const tokenParams: string[] = [];
+      const tokenServiceSqls: string[] = [];
+
+      for (const tok of effectiveTokens) {
+        params.push(`%${escapeLike(tok)}%`);
+        const tp = `$${params.length}`;
+        tokenParams.push(tp);
+
+        const serviceExistsSql = `EXISTS (
+          SELECT 1 FROM services s
+            LEFT JOIN sub_services ss ON ss.id = s.sub_service_id
+            LEFT JOIN catalog_services cs ON cs.id = ss.catalog_service_id
+            LEFT JOIN categories cat ON cat.id = cs.category_id
+           WHERE s.provider_id = p.id
+             AND s.is_active = true
+             AND (
+               COALESCE(s.name, '') ILIKE ${tp} ESCAPE '\\'
+               OR COALESCE(s.description, '') ILIKE ${tp} ESCAPE '\\'
+               OR COALESCE(ss.name, '') ILIKE ${tp} ESCAPE '\\'
+               OR COALESCE(cs.name, '') ILIKE ${tp} ESCAPE '\\'
+               OR COALESCE(cs.name_en, '') ILIKE ${tp} ESCAPE '\\'
+               OR COALESCE(cs.name_hu, '') ILIKE ${tp} ESCAPE '\\'
+               OR COALESCE(cs.name_fa, '') ILIKE ${tp} ESCAPE '\\'
+               OR COALESCE(cat.name, '') ILIKE ${tp} ESCAPE '\\'
+             )
+        )`;
+        tokenServiceSqls.push(serviceExistsSql);
+
+        // Every token must match at least one searchable provider/service field
+        structConds.push(`(
+          COALESCE(u.first_name, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(u.last_name, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(p.professional_title, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(p.clinic_name, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(p.specialization, '') ILIKE ${tp} ESCAPE '\\'
+          OR REPLACE(COALESCE(p.provider_type, ''), '_', ' ') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(p.bio, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(p.city, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(u.city, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(p.clinic_formatted_address, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(p.business_address, '') ILIKE ${tp} ESCAPE '\\'
+          OR COALESCE(array_to_string(p.languages, ' '), '') ILIKE ${tp} ESCAPE '\\'
+          OR ${serviceExistsSql}
+        )`);
+      }
 
       const whereSQL = structConds.length > 0 ? `WHERE ${structConds.join(" AND ")}` : "";
+      const countParams = [...params];
 
-      // ts_rank computed over providers-side vector + users name vector, combined
-      const rankExpr = `ts_rank(
-        coalesce(p.search_vector, ''::tsvector) ||
-        to_tsvector('simple', coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')),
-        websearch_to_tsquery('simple', $1)
-      )`;
+      // Now add SELECT-only ranking phrase + pagination params
+      params.push(`%${escapeLike(q)}%`);
+      const phraseParam = `$${params.length}`;
+
+      const scoreParts: string[] = [
+        `(CASE WHEN (COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) ILIKE ${phraseParam} ESCAPE '\\' THEN 12 ELSE 0 END)`,
+        `(CASE WHEN COALESCE(p.clinic_name, '') ILIKE ${phraseParam} ESCAPE '\\' THEN 10 ELSE 0 END)`,
+        `(CASE WHEN COALESCE(p.specialization, '') ILIKE ${phraseParam} ESCAPE '\\' THEN 10 ELSE 0 END)`,
+      ];
+      for (let i = 0; i < tokenParams.length; i++) {
+        const tp = tokenParams[i];
+        const serviceExistsSql = tokenServiceSqls[i];
+        scoreParts.push(
+          `(CASE WHEN COALESCE(u.first_name, '') ILIKE ${tp} ESCAPE '\\' OR COALESCE(u.last_name, '') ILIKE ${tp} ESCAPE '\\' THEN 5 ELSE 0 END)`,
+          `(CASE WHEN COALESCE(p.specialization, '') ILIKE ${tp} ESCAPE '\\' OR COALESCE(p.clinic_name, '') ILIKE ${tp} ESCAPE '\\' OR REPLACE(COALESCE(p.provider_type, ''), '_', ' ') ILIKE ${tp} ESCAPE '\\' THEN 4 ELSE 0 END)`,
+          `(CASE WHEN ${serviceExistsSql} THEN 4 ELSE 0 END)`,
+          `(CASE WHEN COALESCE(p.city, '') ILIKE ${tp} ESCAPE '\\' OR COALESCE(u.city, '') ILIKE ${tp} ESCAPE '\\' OR COALESCE(array_to_string(p.languages, ' '), '') ILIKE ${tp} ESCAPE '\\' THEN 2 ELSE 0 END)`,
+          `(CASE WHEN COALESCE(p.bio, '') ILIKE ${tp} ESCAPE '\\' THEN 1 ELSE 0 END)`,
+        );
+      }
+
+      const rankExpr = `(${scoreParts.join(" + ")})`;
 
       // Pagination params
       params.push(pageLimit);
@@ -1548,23 +1621,20 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
           u.avatar_url    AS u_avatar_url,
           u.date_of_birth AS u_date_of_birth,
           u.gender        AS u_gender,
-          u.language      AS u_language,
-          u.is_active     AS u_is_active,
+          u.language_preference AS u_language_preference,
+          (NOT COALESCE(u.is_suspended, false) AND NOT COALESCE(u.is_deleted, false)) AS u_is_active,
           u.created_at    AS u_created_at,
-          u.updated_at    AS u_updated_at,
           ${rankExpr} AS _rank
         FROM providers p
         INNER JOIN users u ON u.id = p.user_id
         ${whereSQL}
         ORDER BY
-          p.is_verified DESC,
           _rank DESC,
+          p.is_verified DESC,
           p.rating DESC
         LIMIT ${limitParam} OFFSET ${offsetParam}
       `;
 
-      // Count query uses same WHERE but no ORDER/LIMIT
-      const countParams = params.slice(0, params.length - 2); // strip limit + offset
       const countSQL = `
         SELECT count(*)::int AS total
         FROM providers p
@@ -1580,15 +1650,14 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       const total = countResult.rows[0]?.total ?? 0;
       const durationMs = Date.now() - _searchStart;
       if (durationMs > 300) {
-        console.warn(`[storage] searchProviders (FTS) slow: ${durationMs}ms q="${q}" country=${opts.countryCode ?? "any"}`);
+        console.warn(`[storage] searchProviders (multi-word) slow: ${durationMs}ms q="${q}" country=${opts.countryCode ?? "any"}`);
       }
 
-      // Map raw rows → ProviderWithUser shape
       const rows: ProviderWithUser[] = dataResult.rows.map((r: any) => {
         const { u_id, u_email, u_first_name, u_last_name, u_phone, u_role,
                 u_country_code, u_city, u_avatar_url, u_date_of_birth, u_gender,
-                u_language, u_is_active, u_created_at, u_updated_at, _rank,
-                search_vector, // strip generated column
+                u_language_preference, u_is_active, u_created_at, _rank,
+                search_vector,
                 ...providerCols } = r;
         return {
           ...providerCols,
@@ -1596,8 +1665,8 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
             id: u_id, email: u_email, firstName: u_first_name, lastName: u_last_name,
             phone: u_phone, role: u_role, countryCode: u_country_code, city: u_city,
             avatarUrl: u_avatar_url, dateOfBirth: u_date_of_birth, gender: u_gender,
-            language: u_language, isActive: u_is_active,
-            createdAt: u_created_at, updatedAt: u_updated_at,
+            language: u_language_preference, languagePreference: u_language_preference,
+            isActive: u_is_active, createdAt: u_created_at,
           } as any,
         };
       });
@@ -4252,7 +4321,8 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       .select()
       .from(invoices)
       .where(and(
-        sql`${invoices.status} <> 'paid'`,
+        sql`${invoices.status} NOT IN ('paid', 'cancelled', 'canceled', 'void', 'refunded')`,
+        sql`COALESCE(${invoices.invoiceType}, 'service_invoice') <> 'commission_invoice'`,
         lt(invoices.dueDate, now),
         or(
           isNull(invoices.lastReminderAt),

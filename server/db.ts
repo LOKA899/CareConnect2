@@ -1785,6 +1785,21 @@ async function seedRbacRoles(): Promise<void> {
     await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_name TEXT`);
     await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_tax_id TEXT`);
     await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_address TEXT`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS service_date TEXT`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_method TEXT`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS void_reason TEXT`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`);
+
+    // Widen monetary columns from NUMERIC(10,2) to NUMERIC(16,2) so high-value IRR invoices never overflow.
+    await pool.query(`ALTER TABLE invoices ALTER COLUMN subtotal TYPE NUMERIC(16,2)`);
+    await pool.query(`ALTER TABLE invoices ALTER COLUMN tax_amount TYPE NUMERIC(16,2)`);
+    await pool.query(`ALTER TABLE invoices ALTER COLUMN total_amount TYPE NUMERIC(16,2)`);
+    await pool.query(`ALTER TABLE invoice_items ALTER COLUMN unit_price TYPE NUMERIC(16,2)`);
+    await pool.query(`ALTER TABLE invoice_items ALTER COLUMN total_price TYPE NUMERIC(16,2)`);
+
+    // Gap-free sequences for platform fee & B2B commission invoices.
+    await pool.query(`CREATE SEQUENCE IF NOT EXISTS gl_fee_invoice_seq START 1`);
+    await pool.query(`CREATE SEQUENCE IF NOT EXISTS gl_commission_invoice_seq START 1`);
 
     // Drop legacy single-column UNIQUE constraint/index on invoices(appointment_id)
     // so one appointment can carry service_invoice, platform_fee_invoice, and commission_invoice rows.

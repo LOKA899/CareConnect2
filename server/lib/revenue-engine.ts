@@ -483,13 +483,15 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
   // base.total already contains base.platformFee from computeFinalPrice.
   // When the engine overrides with a rule-based fee, add the delta so the
   // patient is actually charged the rule amount, not the sub-service default.
+  // Surcharges are fixed by and paid directly to the service provider, so they
+  // belong in the provider's taxable service subtotal — never the platform fee.
   const serviceGrossSubtotal = roundAmount(Math.max(
     0,
-    base.base - base.membershipDiscount + base.visitTypeFee + base.surge + base.emergencyFee + engineTravelFee,
+    base.base - base.membershipDiscount + base.visitTypeFee + base.surge + base.emergencyFee + engineTravelFee + paymentParts.surcharge,
   ));
   const taxBreakdown = calculateResolvedTax({
     serviceSubtotal: serviceGrossSubtotal,
-    platformSubtotal: Math.max(0, enginePlatformFee + paymentParts.surcharge),
+    platformSubtotal: Math.max(0, enginePlatformFee),
     currency: bookingCurrency,
     discount: base.discount,
     paymentDiscount: paymentParts.discount,
@@ -502,16 +504,15 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
   const patientPayable = total;
 
   // 7. Provider economics are independent from the patient total. Service
-  // charges and service tax belong to the provider; platform tax does not.
-  // The tax engine has already allocated discounts across the two domains, so
-  // serviceTaxableSubtotal is the authoritative provider service base.
+  // charges, provider surcharges, and service tax belong to the provider;
+  // platform fee and platform tax do not.
   const providerGrossEarnings = roundAmount(
     taxBreakdown.serviceTaxableSubtotal + taxBreakdown.serviceTax,
   );
   const providerEarnings = roundAmount(Math.max(0, providerGrossEarnings - commissionAmount));
 
-  // 8. Platform revenue = fees + commission + surcharge (in bookingCurrency)
-  const platformRevenue = roundAmount(enginePlatformFee + commissionAmount + Math.max(0, paymentSurcharge));
+  // 8. Platform revenue = platform fee + commission (in bookingCurrency)
+  const platformRevenue = roundAmount(enginePlatformFee + commissionAmount);
 
   // 9. Revenue shares
   const revenueShares: RevenueShare[] = rules.revenueShareRules
@@ -668,13 +669,14 @@ export function runRevenueEngineSync(
    const paymentParts = paymentAdjustmentParts(pmRule, paymentBase, bookingCurrency);
    const paymentSurcharge = roundAmount(paymentParts.surcharge - paymentParts.discount);
  
+   // Surcharges are fixed by and paid directly to the service provider.
    const serviceGrossSubtotal = roundAmount(Math.max(
     0,
-    base.base - base.membershipDiscount + base.visitTypeFee + base.surge + base.emergencyFee + engineTravelFee,
+    base.base - base.membershipDiscount + base.visitTypeFee + base.surge + base.emergencyFee + engineTravelFee + paymentParts.surcharge,
   ));
   const taxBreakdown = calculateResolvedTax({
     serviceSubtotal: serviceGrossSubtotal,
-    platformSubtotal: Math.max(0, enginePlatformFee + paymentSurcharge),
+    platformSubtotal: Math.max(0, enginePlatformFee),
     currency: bookingCurrency,
     discount: base.discount,
     paymentDiscount: paymentParts.discount,
@@ -689,7 +691,7 @@ export function runRevenueEngineSync(
     taxBreakdown.serviceTaxableSubtotal + taxBreakdown.serviceTax,
   );
    const providerEarnings = roundAmount(Math.max(0, providerGrossEarnings - commissionAmount));
-   const platformRevenue = roundAmount(enginePlatformFee + commissionAmount + Math.max(0, paymentSurcharge));
+   const platformRevenue = roundAmount(enginePlatformFee + commissionAmount);
 
   const revenueShares: RevenueShare[] = rules.revenueShareRules
     .filter(r => (!r.countryCode || r.countryCode === input.countryCode))

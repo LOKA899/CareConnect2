@@ -19,6 +19,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useAuth } from "@/lib/auth";
+import { useSiteBranding } from "@/hooks/use-site-branding";
 import { apiRequest } from "@/lib/queryClient";
 import {
   Loader2, Eye, EyeOff, ShieldCheck, Stethoscope,
@@ -56,8 +57,14 @@ export default function Register() {
   const refParam = params.get("ref")?.trim() || "";
 
   const { register } = useAuth();
+  const { data: branding } = useSiteBranding();
+  const [authLogoFailed, setAuthLogoFailed] = useState(false);
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    setAuthLogoFailed(false);
+  }, [branding?.authLogoUrl]);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [referralCode] = useState(refParam);
@@ -244,14 +251,27 @@ export default function Register() {
         >
           <Card className="backdrop-blur-sm bg-card/95 shadow-xl border-2">
             <CardHeader className="text-center pb-4">
-              <motion.div
-                className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/70 shadow-lg"
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={{ delay: 0.2, type: "spring", stiffness: 200 }}
-              >
-                <Stethoscope className="h-7 w-7 text-primary-foreground" />
-              </motion.div>
+              {branding?.authLogoUrl && !authLogoFailed ? (
+                <motion.img
+                  src={branding.authLogoUrl}
+                  alt="Golden Life"
+                  onError={() => setAuthLogoFailed(true)}
+                  className="mx-auto mb-4 h-16 max-w-[200px] w-auto object-contain"
+                  initial={{ scale: 0.9, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ delay: 0.15, duration: 0.25 }}
+                  data-testid="img-auth-logo"
+                />
+              ) : (
+                <motion.div
+                  className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/70 shadow-lg"
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1 }}
+                  transition={{ delay: 0.2, type: "spring", stiffness: 200 }}
+                >
+                  <Stethoscope className="h-7 w-7 text-primary-foreground" />
+                </motion.div>
+              )}
               <CardTitle className="text-2xl font-bold">{t("common.create_account")}</CardTitle>
               <CardDescription>{t("common.join_golden_life")}</CardDescription>
               {referrerName && (
