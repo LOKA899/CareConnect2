@@ -45,7 +45,7 @@ import {
 } from "../../middleware/country";
 import { providerListCache, providerSearchCache } from "../../lib/cache";
 import { dispatchNotification } from "../../services/notification-dispatcher";
-import { sendAppointmentEmail } from "../shared/helpers";
+import { sendAppointmentEmail, fireAdminNotification } from "../shared/helpers";
 import { round2 } from "../../lib/math";
 
 export function registerAdminProvidersRoutes(app: Express): void {
@@ -124,6 +124,29 @@ export function registerAdminProvidersRoutes(app: Express): void {
             data:    JSON.stringify({ docId: (doc as any).id, documentType: (doc as any).documentType, status: canonicalStatus }),
           }).catch(() => {});
         }
+        const docLabel = ((doc as any).documentType ?? "document").replace(/_/g, " ");
+        const notifType =
+          canonicalStatus === "approved"
+            ? "document_approved"
+            : canonicalStatus === "rejected"
+              ? "document_rejected"
+              : "document_reupload_required";
+        fireAdminNotification(
+          notifType,
+          canonicalStatus === "approved"
+            ? `Document approved: ${docLabel}`
+            : canonicalStatus === "rejected"
+              ? `Document rejected: ${docLabel}`
+              : `Document re-upload requested: ${docLabel}`,
+          `${docLabel} was marked ${canonicalStatus.replace(/_/g, " ")} by ${req.user?.email || "admin"}${adminNote ? ` — "${adminNote}"` : ""}.`,
+          {
+            providerId: (doc as any).providerId ?? null,
+            countryCode: (prov as any)?.countryCode ?? (doc as any).countryCode ?? null,
+            severity: canonicalStatus === "rejected" ? "warning" : "info",
+            actionType: notifType,
+            metadata: { docId: (doc as any).id, documentType: (doc as any).documentType, status: canonicalStatus },
+          },
+        );
       }
 
       pool.query(
@@ -332,6 +355,21 @@ export function registerAdminProvidersRoutes(app: Express): void {
          VALUES ($1, 'credential_verify', 'provider_credential', $2, $3, $4)`,
         [req.user!.id, req.params.id, JSON.stringify({ verified, adminNote: adminNote || null }), req.user!.countryCode ?? null]
       ).catch(() => {});
+      storage.getProvider((cred as any).providerId).then((prov) => {
+        const credTitle = (cred as any).title || "credential";
+        fireAdminNotification(
+          verified ? "credential_verified" : "credential_unverified",
+          verified ? `Credential verified: ${credTitle}` : `Credential unverified: ${credTitle}`,
+          `Credential "${credTitle}" was marked ${verified ? "verified" : "unverified"} by ${req.user?.email || "admin"}${adminNote ? ` — "${adminNote}"` : ""}.`,
+          {
+            providerId: (cred as any).providerId ?? null,
+            countryCode: (prov as any)?.countryCode ?? req.user!.countryCode ?? null,
+            severity: verified ? "info" : "warning",
+            actionType: verified ? "credential_verified" : "credential_unverified",
+            metadata: { credentialId: (cred as any).id, verified },
+          },
+        );
+      }).catch(() => {});
       res.json(cred);
     } catch (err) {
       res.status(500).json({ message: "Failed to update credential verification" });
@@ -1246,6 +1284,19 @@ export function registerAdminProvidersRoutes(app: Express): void {
             ctaKey: "provider.service_request.approved.cta",
           });
         }
+        fireAdminNotification(
+          "service_approved",
+          `Service approved: ${svc.name}`,
+          `"${svc.name}" was approved by ${req.user?.email || "admin"} and is now live.`,
+          {
+            providerId: (svc as any).providerId ?? null,
+            providerName: owner?.first_name ?? null,
+            countryCode: (svc as any).countryCode ?? null,
+            severity: "info",
+            actionType: "service_approved",
+            metadata: { serviceId: svc.id, serviceName: svc.name },
+          },
+        );
         return res.json(activated);
       }
       const staged: Record<string, any> = svc.pendingChanges || {};
@@ -1265,6 +1316,19 @@ export function registerAdminProvidersRoutes(app: Express): void {
         [req.user!.id, req.params.id],
       );
       const updated = await storage.getService(req.params.id);
+      fireAdminNotification(
+        "service_edit_approved",
+        `Service edit approved: ${svc.name}`,
+        `Requested edits to "${svc.name}" were approved by ${req.user?.email || "admin"}.`,
+        {
+          providerId: (svc as any).providerId ?? null,
+          providerName: owner?.first_name ?? null,
+          countryCode: (svc as any).countryCode ?? null,
+          severity: "info",
+          actionType: "service_edit_approved",
+          metadata: { serviceId: svc.id, serviceName: svc.name, fields: Object.keys(safe) },
+        },
+      );
       if (owner) {
         await storage.createNotification({
           userId: owner.user_id,

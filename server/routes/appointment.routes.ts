@@ -2406,18 +2406,10 @@ export function registerAppointmentRoutes(app: Express): void {
         }
       }
 
-      // Auto-generate invoice when an appointment is completed (provider/admin path).
+      // Auto-generate split invoices when an appointment is completed (provider/admin path).
+      // Record provider earning FIRST so the B2B commission invoice reads the exact platform_fee.
       let invoiceResult: { created: boolean; invoiceNumber?: string } | undefined;
       if (status === "completed") {
-        try {
-          invoiceResult = await createInvoiceForAppointment(req.params.id);
-        } catch (invErr) {
-          console.error("[routes] auto invoice generation failed:", invErr);
-          logSystemEvent("failed_job", "error", "invoice-generation",
-            `Invoice generation failed for appointment ${req.params.id}`,
-            { appointmentId: req.params.id, error: (invErr as Error).message, status: "completed" },
-          ).catch(() => {});
-        }
         // Record provider earning (idempotent — unique on appointmentId)
         try {
           await storage.recordProviderEarning(req.params.id);
@@ -2426,6 +2418,15 @@ export function registerAppointmentRoutes(app: Express): void {
           logSystemEvent("failed_job", "error", "provider-earnings",
             `Provider earnings record failed for appointment ${req.params.id}`,
             { appointmentId: req.params.id, error: (earnErr as Error).message },
+          ).catch(() => {});
+        }
+        try {
+          invoiceResult = await createInvoiceForAppointment(req.params.id);
+        } catch (invErr) {
+          console.error("[routes] auto invoice generation failed:", invErr);
+          logSystemEvent("failed_job", "error", "invoice-generation",
+            `Invoice generation failed for appointment ${req.params.id}`,
+            { appointmentId: req.params.id, error: (invErr as Error).message, status: "completed" },
           ).catch(() => {});
         }
         // Qualify referral (idempotent — guarded by status='pending' in storage).
@@ -2613,20 +2614,8 @@ export function registerAppointmentRoutes(app: Express): void {
         }
         const updated = await storage.getPayment(payment.id);
 
-      // If we just marked it paid AND the appointment is already completed, regenerate / refresh the invoice status.
-       if (status === "paid" && appointment.status === "completed" && !appointment.invoiceGenerated) {
-        try {
-          await createInvoiceForAppointment(appointment.id);
-        } catch (invErr) {
-          console.error("[routes] invoice generation after payment update failed:", invErr);
-          logSystemEvent("failed_job", "error", "invoice-generation",
-            `Invoice generation failed (payment update) for appointment ${appointment.id}`,
-            { appointmentId: appointment.id, error: (invErr as Error).message, trigger: "payment_update" },
-          ).catch(() => {});
-        }
-      }
-
-      // Payment now successful & appointment completed → generate provider earning record (idempotent)
+      // Payment now successful & appointment completed → record provider earning FIRST (idempotent)
+      // so split invoice generation can also issue the B2B commission invoice.
        if (status === "paid" && appointment.status === "completed") {
         try {
           await storage.recordProviderEarning(appointment.id);
@@ -2635,6 +2624,19 @@ export function registerAppointmentRoutes(app: Express): void {
           logSystemEvent("failed_job", "error", "provider-earnings",
             `Provider earnings record failed (payment update) for appointment ${appointment.id}`,
             { appointmentId: appointment.id, error: (earnErr as Error).message, trigger: "payment_update" },
+          ).catch(() => {});
+        }
+      }
+
+      // If we just marked it paid AND the appointment is already completed, generate split invoices.
+       if (status === "paid" && appointment.status === "completed" && !appointment.invoiceGenerated) {
+        try {
+          await createInvoiceForAppointment(appointment.id);
+        } catch (invErr) {
+          console.error("[routes] invoice generation after payment update failed:", invErr);
+          logSystemEvent("failed_job", "error", "invoice-generation",
+            `Invoice generation failed (payment update) for appointment ${appointment.id}`,
+            { appointmentId: appointment.id, error: (invErr as Error).message, trigger: "payment_update" },
           ).catch(() => {});
         }
       }

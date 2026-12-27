@@ -39,6 +39,8 @@ export type FinancialDomain = Pick<
   | "getEarningsSummary"
   | "getInvoice"
   | "getInvoiceByAppointment"
+  | "getInvoicesByAppointment"
+  | "getInvoiceByAppointmentAndType"
   | "getInvoicesByPatient"
   | "getInvoicesByProvider"
   | "getAllInvoices"

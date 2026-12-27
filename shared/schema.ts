@@ -261,6 +261,10 @@ export const providers = pgTable("providers", {
   permanentStateRegion: text("permanent_state_region"),
   permanentPostalCode: text("permanent_postal_code"),
   permanentCountry: text("permanent_country"),
+  // ── Invoicing identity (used on provider-issued Service Invoices) ──
+  taxId: text("tax_id"),
+  invoicePrefix: text("invoice_prefix"),
+  invoiceSequence: integer("invoice_sequence").notNull().default(0),
   supportEmail: text("support_email"),
   supportPhone: text("support_phone"),
   // Where services are delivered: online, home_visit, clinic_visit (multi-select).
@@ -637,11 +641,24 @@ export const invoices = pgTable("invoices", {
   // honors a per-invoice cooldown so we never spam the patient.
   lastReminderAt: timestamp("last_reminder_at"),
   reminderCount: integer("reminder_count").notNull().default(0),
+  // Split marketplace invoice metadata (Amazon-style intermediary model):
+  //   service_invoice      — Provider → Patient (medical/healthcare service + service tax)
+  //   platform_fee_invoice — GoldenLife → Patient (booking/platform fee + payment surcharge + platform tax)
+  //   commission_invoice   — GoldenLife → Provider (B2B marketplace commission)
+  invoiceType: text("invoice_type").notNull().default("service_invoice"),
+  issuerType: text("issuer_type").notNull().default("provider"),
+  recipientType: text("recipient_type").notNull().default("patient"),
+  currency: text("currency"),
+  sellerName: text("seller_name"),
+  sellerTaxId: text("seller_tax_id"),
+  sellerAddress: text("seller_address"),
   // Multi-country tenancy: copied from appointment on insert.
   countryCode: countryCodeEnum("country_code").notNull().default("HU"),
   createdAt: timestamp("created_at").defaultNow(),
 }, (t) => [
   index("idx_invoices_country_code").on(t.countryCode),
+  index("idx_invoices_type").on(t.invoiceType),
+  uniqueIndex("uq_invoices_appointment_type").on(t.appointmentId, t.invoiceType),
 ]);
 
 export const invoiceItems = pgTable("invoice_items", {

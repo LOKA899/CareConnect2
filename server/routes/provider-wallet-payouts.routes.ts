@@ -566,20 +566,30 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
       client.release();
 
       // ── Notify admins (best-effort, outside transaction) ──────────────────
-      pool.query(`SELECT id FROM users WHERE role IN ('admin','global_admin') LIMIT 5`)
-        .then(async (admins) => {
-          for (const a of admins.rows) {
-            await storage.createUserNotification({
-              userId: a.id, type: "payment",
-              title: "New payout request",
-              message: `A provider has requested a payout of ${formatSync(_prAmtUSD, _prLocalCurrency, _prRates)}.`,
-              isRead: false,
-            });
-          }
-        })
-        .catch((notifyErr: any) => {
-          console.error("[PAYOUT_ERROR] Core wallet adjustment operations encountered an update failure:", notifyErr);
-        });
+      storage.getUser(req.user!.id).then((u) => {
+        const provName = u ? `${u.firstName} ${u.lastName}`.trim() : null;
+        const formattedAmount = formatSync(_prAmtUSD, _prLocalCurrency, _prRates);
+        fireAdminNotification(
+          "payout_requested",
+          "New payout request",
+          `${provName || "A provider"} requested a payout of ${formattedAmount}.`,
+          {
+            providerId: provider.id,
+            providerName: provName,
+            countryCode: provider.countryCode || "HU",
+            severity: "warning",
+            actionType: "payout_requested",
+            metadata: {
+              payoutRequestId: newRequest.id,
+              amountUsd: Number(_prAmtUSD.toFixed(2)),
+              currency: _prLocalCurrency,
+              method: method || "bank_transfer",
+            },
+          },
+        );
+      }).catch((notifyErr: any) => {
+        console.error("[PAYOUT_ERROR] Admin payout notification failed:", notifyErr);
+      });
 
        res.status(201).json({
          ...newRequest,

@@ -824,6 +824,8 @@ export interface IStorage {
   // Invoices
   getInvoice(id: string): Promise<Invoice | undefined>;
   getInvoiceByAppointment(appointmentId: string): Promise<Invoice | undefined>;
+  getInvoicesByAppointment(appointmentId: string): Promise<Invoice[]>;
+  getInvoiceByAppointmentAndType(appointmentId: string, invoiceType: string): Promise<Invoice | undefined>;
   getInvoicesByPatient(patientId: string): Promise<Invoice[]>;
   getInvoicesByProvider(providerId: string): Promise<Invoice[]>;
   getAllInvoices(): Promise<Invoice[]>;

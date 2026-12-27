@@ -5,16 +5,22 @@
  *   - ZERO external login walls (no meet.jit.si "waiting for moderator" lock!)
  *   - Host-controlled start/end (provider MUST start before member joins live)
  *   - Real waiting room with live notifications when member is waiting / provider starts
- *   - 100% free STUN servers (plus optional TURN env vars for strict NATs)
+ *   - 100% free STUN servers (plus managed TURN over TLS port 443 for strict NATs)
  *
  * Optional env vars:
- *   VIDEO_PROVIDER  = "webrtc" | "daily" | "jitsi"   (default: "webrtc")
- *   DAILY_API_KEY   = ...   (if VIDEO_PROVIDER=daily)
- *   DAILY_DOMAIN    = "yourdomain.daily.co"
- *   JITSI_DOMAIN    = "your-selfhosted-jitsi.example" (only if VIDEO_PROVIDER=jitsi)
- *   TURN_URL        = "turn:your-turn.example:3478"   (optional)
- *   TURN_USERNAME   = ...
- *   TURN_CREDENTIAL = ...
+ *   VIDEO_PROVIDER            = "webrtc" | "daily" | "jitsi"   (default: "webrtc")
+ *   DAILY_API_KEY             = ...   (if VIDEO_PROVIDER=daily)
+ *   DAILY_DOMAIN              = "yourdomain.daily.co"
+ *   JITSI_DOMAIN              = "your-selfhosted-jitsi.example" (only if VIDEO_PROVIDER=jitsi)
+ *   CLOUDFLARE_TURN_KEY_ID    = ...   (recommended: Cloudflare Realtime TURN Key ID)
+ *   CLOUDFLARE_TURN_API_TOKEN = ...   (Cloudflare Realtime TURN API Token — server-only)
+ *   TURN_TTL_SECONDS          = 3600  (ephemeral TURN credential TTL, 300..86400)
+ *   METERED_APP_NAME          = "yourapp.metered.live" (alternative: Metered.ca TURN)
+ *   METERED_API_KEY           = ...   (Metered.ca API key — server-only)
+ *   TURN_URL                  = "turns:turn.example:443?transport=tcp,turn:turn.example:3478" (static fallback)
+ *   TURN_USERNAME             = ...
+ *   TURN_CREDENTIAL           = ...
+ *   TURN_FORCE_RELAY          = "true" | "false" (optional, default "false")
  */
 import { randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from "crypto";
 import { promisify } from "util";
@@ -161,25 +167,224 @@ export interface IceServerConfig {
   credential?: string;
 }
 
-export function getIceServers(): IceServerConfig[] {
-  const servers: IceServerConfig[] = [
-    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
-    { urls: "stun:stun.cloudflare.com:3478" },
-  ];
+export type TurnProviderName = "cloudflare" | "metered" | "static" | "none";
+
+export interface ResolvedIceConfig {
+  iceServers: IceServerConfig[];
+  turnConfigured: boolean;
+  turnProvider: TurnProviderName;
+  iceTransportPolicy: "all" | "relay";
+}
+
+const DEFAULT_STUN_SERVERS: IceServerConfig[] = [
+  { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+  { urls: "stun:stun.cloudflare.com:3478" },
+];
+
+let turnCache: {
+  provider: TurnProviderName;
+  servers: IceServerConfig[];
+  expiresAt: number;
+} | null = null;
+
+function sanitizeIceServerList(raw: unknown): IceServerConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const out: IceServerConfig[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as Record<string, unknown>;
+    const rawUrls = Array.isArray(entry.urls)
+      ? entry.urls
+      : typeof entry.urls === "string"
+        ? [entry.urls]
+        : [];
+    const urls = rawUrls
+      .map((u) => (typeof u === "string" ? u.trim() : ""))
+      .filter((u) => /^(stun|stuns|turn|turns):/i.test(u));
+    if (urls.length === 0) continue;
+    const server: IceServerConfig = {
+      urls: urls.length === 1 ? urls[0] : urls,
+    };
+    if (typeof entry.username === "string" && entry.username.trim()) {
+      server.username = entry.username.trim();
+    }
+    if (typeof entry.credential === "string" && entry.credential.trim()) {
+      server.credential = entry.credential.trim();
+    }
+    out.push(server);
+  }
+  return out;
+}
+
+function getStaticTurnServers(): IceServerConfig[] {
   const turnUrls = (process.env.TURN_URL || "")
     .split(",")
     .map((u) => u.trim())
     .filter((u) => u.startsWith("turn:") || u.startsWith("turns:"));
   const turnUsername = (process.env.TURN_USERNAME || "").trim();
   const turnCredential = (process.env.TURN_CREDENTIAL || "").trim();
-  if (turnUrls.length > 0) {
-    servers.push({
+  if (turnUrls.length === 0) return [];
+  return [
+    {
       urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
       ...(turnUsername ? { username: turnUsername } : {}),
       ...(turnCredential ? { credential: turnCredential } : {}),
-    });
+    },
+  ];
+}
+
+function hasTurnUrl(servers: IceServerConfig[]): boolean {
+  return servers.some((s) => {
+    const list = Array.isArray(s.urls) ? s.urls : [s.urls];
+    return list.some((u) => /^turns?:/i.test(u));
+  });
+}
+
+function getTurnTtlSeconds(): number {
+  const parsed = Number(process.env.TURN_TTL_SECONDS || 3600);
+  if (!Number.isFinite(parsed)) return 3600;
+  return Math.max(300, Math.min(86400, Math.floor(parsed)));
+}
+
+async function fetchCloudflareTurnServers(): Promise<IceServerConfig[] | null> {
+  const keyId = (process.env.CLOUDFLARE_TURN_KEY_ID || "").trim();
+  const apiToken = (process.env.CLOUDFLARE_TURN_API_TOKEN || "").trim();
+  if (!keyId || !apiToken) return null;
+
+  const ttl = getTurnTtlSeconds();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ttl }),
+        signal: controller.signal,
+      },
+    );
+    if (!resp.ok) {
+      console.warn(`[video/turn] Cloudflare TURN returned HTTP ${resp.status}`);
+      return null;
+    }
+    const data = (await resp.json()) as { iceServers?: unknown };
+    const servers = sanitizeIceServerList(data?.iceServers);
+    if (!hasTurnUrl(servers)) return null;
+    const cacheMs = Math.max(60_000, (ttl - 300) * 1000);
+    turnCache = {
+      provider: "cloudflare",
+      servers,
+      expiresAt: Date.now() + cacheMs,
+    };
+    return servers;
+  } catch (err: any) {
+    console.warn("[video/turn] Cloudflare TURN fetch failed:", err?.message || err);
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
-  return servers;
+}
+
+async function fetchMeteredTurnServers(): Promise<IceServerConfig[] | null> {
+  const rawApp = (process.env.METERED_APP_NAME || "").trim().toLowerCase();
+  const apiKey = (process.env.METERED_API_KEY || "").trim();
+  if (!rawApp || !apiKey) return null;
+
+  const cleanedHost = rawApp.replace(/^https?:\/\//, "").split("/")[0];
+  const domain = cleanedHost.includes(".") ? cleanedHost : `${cleanedHost}.metered.live`;
+  if (!/^[a-z0-9.-]+$/i.test(domain)) {
+    console.warn("[video/turn] Invalid METERED_APP_NAME format");
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://${domain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) {
+      console.warn(`[video/turn] Metered TURN returned HTTP ${resp.status}`);
+      return null;
+    }
+    const data = await resp.json();
+    const servers = sanitizeIceServerList(data);
+    if (!hasTurnUrl(servers)) return null;
+    turnCache = {
+      provider: "metered",
+      servers,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    };
+    return servers;
+  } catch (err: any) {
+    console.warn("[video/turn] Metered TURN fetch failed:", err?.message || err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function getIceServers(): IceServerConfig[] {
+  return [...DEFAULT_STUN_SERVERS, ...getStaticTurnServers()];
+}
+
+export async function resolveIceServers(): Promise<ResolvedIceConfig> {
+  const forceRelayEnv = (process.env.TURN_FORCE_RELAY || "").trim().toLowerCase() === "true";
+
+  // Serve cached ephemeral TURN servers while valid.
+  if (turnCache && turnCache.expiresAt > Date.now() && hasTurnUrl(turnCache.servers)) {
+    const merged = [...DEFAULT_STUN_SERVERS, ...turnCache.servers];
+    return {
+      iceServers: merged,
+      turnConfigured: true,
+      turnProvider: turnCache.provider,
+      iceTransportPolicy: forceRelayEnv ? "relay" : "all",
+    };
+  }
+
+  // 1. Prefer Cloudflare Realtime TURN (global anycast, port 443 TLS, short-lived creds)
+  const cfServers = await fetchCloudflareTurnServers();
+  if (cfServers) {
+    return {
+      iceServers: [...DEFAULT_STUN_SERVERS, ...cfServers],
+      turnConfigured: true,
+      turnProvider: "cloudflare",
+      iceTransportPolicy: forceRelayEnv ? "relay" : "all",
+    };
+  }
+
+  // 2. Next try Metered.ca TURN (port 443 TLS, dynamic creds)
+  const meteredServers = await fetchMeteredTurnServers();
+  if (meteredServers) {
+    return {
+      iceServers: [...DEFAULT_STUN_SERVERS, ...meteredServers],
+      turnConfigured: true,
+      turnProvider: "metered",
+      iceTransportPolicy: forceRelayEnv ? "relay" : "all",
+    };
+  }
+
+  // 3. Fallback to static TURN_URL env vars if configured
+  const staticTurn = getStaticTurnServers();
+  if (staticTurn.length > 0) {
+    return {
+      iceServers: [...DEFAULT_STUN_SERVERS, ...staticTurn],
+      turnConfigured: true,
+      turnProvider: "static",
+      iceTransportPolicy: forceRelayEnv ? "relay" : "all",
+    };
+  }
+
+  // 4. STUN-only baseline (direct P2P)
+  return {
+    iceServers: [...DEFAULT_STUN_SERVERS],
+    turnConfigured: false,
+    turnProvider: "none",
+    iceTransportPolicy: "all",
+  };
 }
 
 function makeRoomName(): string {
@@ -338,6 +543,9 @@ export interface VideoJoinPayload {
   peerName?: string;
   wsToken?: string;
   iceServers?: IceServerConfig[];
+  iceTransportPolicy?: "all" | "relay";
+  turnConfigured?: boolean;
+  turnProvider?: TurnProviderName;
   state: VideoRoomStateSnapshot;
 }
 
@@ -379,6 +587,8 @@ export async function getVideoJoinPayload(opts: {
       })
     : undefined;
 
+  const iceConfig = isWebRtc ? await resolveIceServers() : null;
+
   return {
     id: session.id,
     appointmentId: session.appointmentId,
@@ -396,7 +606,10 @@ export async function getVideoJoinPayload(opts: {
     displayName: opts.displayName,
     peerName: opts.peerName,
     wsToken,
-    iceServers: isWebRtc ? getIceServers() : undefined,
+    iceServers: iceConfig?.iceServers,
+    iceTransportPolicy: iceConfig?.iceTransportPolicy,
+    turnConfigured: iceConfig?.turnConfigured,
+    turnProvider: iceConfig?.turnProvider,
     state,
   };
 }

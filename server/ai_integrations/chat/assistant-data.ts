@@ -200,7 +200,6 @@ export async function lookupUserAppointments(
        a.status,
        a.display_amount,
        a.display_currency,
-       a.booking_currency,
        a.total_amount,
        a.country_code,
        a.pricing_breakdown,

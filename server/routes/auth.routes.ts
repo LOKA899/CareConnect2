@@ -79,6 +79,7 @@ import {
   hashOtp,
   generateOtp,
   OTP_COOLDOWN,
+  fireAdminNotification,
 } from "./shared/helpers";
 import {
   evaluateLoginMfa,
@@ -241,6 +242,23 @@ export function registerAuthRoutes(app: Express): void {
         isEmailVerified: false,
         referredByUserId: referrerUser ? referrerUser.id : null,
       } as any);
+
+      {
+        const fullName = `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || "New user";
+        const isProviderSignup = safeRole === "provider";
+        fireAdminNotification(
+          isProviderSignup ? "provider_registered" : "user_registered",
+          isProviderSignup ? "New provider signed up" : "New member signed up",
+          `${fullName} registered as a ${isProviderSignup ? "provider" : "member"} via email.`,
+          {
+            providerName: isProviderSignup ? fullName : null,
+            countryCode: resolvedCountry,
+            severity: isProviderSignup ? "warning" : "info",
+            actionType: isProviderSignup ? "provider_registered" : "user_registered",
+            metadata: { userId: user.id, role: safeRole, method: "email", countryCode: resolvedCountry },
+          },
+        );
+      }
 
       if (referrerUser && referrerUser.id !== user.id) {
         try {
@@ -1307,6 +1325,28 @@ export function registerAuthRoutes(app: Express): void {
     const { accessToken } = await issueAuthTokens(res, createdUser);
     invalidateAuthCache(createdUser.id);
     pool.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [createdUser.id]).catch(() => null);
+
+    {
+      const fullName = `${createdUser.firstName ?? ""} ${createdUser.lastName ?? ""}`.trim() || "New user";
+      const isProviderSignup = createdUser.role === "provider";
+      fireAdminNotification(
+        isProviderSignup ? "provider_registered" : "user_registered",
+        isProviderSignup ? "New provider signed up" : "New member signed up",
+        `${fullName} registered as a ${isProviderSignup ? "provider" : "member"} via Google.`,
+        {
+          providerName: isProviderSignup ? fullName : null,
+          countryCode: (createdUser as any).countryCode ?? null,
+          severity: isProviderSignup ? "warning" : "info",
+          actionType: isProviderSignup ? "provider_registered" : "user_registered",
+          metadata: {
+            userId: createdUser.id,
+            role: createdUser.role,
+            method: "google",
+            countryCode: (createdUser as any).countryCode ?? null,
+          },
+        },
+      );
+    }
 
     const { password: _, ...userWithoutPassword } = createdUser;
     return {

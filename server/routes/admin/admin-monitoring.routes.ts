@@ -117,14 +117,14 @@ export function registerAdminMonitoringRoutes(app: Express): void {
       }
       if (!updated) return res.status(404).json({ message: "Booking not found" });
 
-      if (status === "completed" && !booking.invoiceGenerated) {
-        try { await createInvoiceForAppointment(booking.id); } catch (genError) {
-          console.error("Auto invoice generation error:", genError);
-        }
-      }
       if (status === "completed") {
         try { await storage.recordProviderEarning(booking.id); } catch (earnErr) {
           console.error("[routes] earnings record failed (admin booking update):", earnErr);
+        }
+      }
+      if (status === "completed" && !booking.invoiceGenerated) {
+        try { await createInvoiceForAppointment(booking.id); } catch (genError) {
+          console.error("Auto invoice generation error:", genError);
         }
       }
 
