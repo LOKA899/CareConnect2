@@ -1593,53 +1593,82 @@ export default function PatientDashboard() {
                     <Skeleton className="h-32 w-full" />
                   ) : invoices && invoices.length > 0 ? (
                     <div className="divide-y">
-                      {invoices.map((inv: any) => (
-                        <div
-                          key={inv.id}
-                          className="flex items-center justify-between py-4"
-                          data-testid={`row-invoice-${inv.id}`}
-                        >
-                          <div className="flex items-center gap-4 min-w-0">
-                            <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary shrink-0">
-                              <FileText className="h-5 w-5" />
+                      {invoices.map((inv: any) => {
+                        const invType = inv.invoiceType || "service_invoice";
+                        const typeLabel =
+                          invType === "platform_fee_invoice"
+                            ? t("split_invoice.type_platform_fee", "Platform Fee Invoice")
+                            : t("split_invoice.type_service", "Service Invoice");
+                        return (
+                          <div
+                            key={inv.id}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4"
+                            data-testid={`row-invoice-${inv.id}`}
+                          >
+                            <div className="flex items-center gap-4 min-w-0">
+                              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                                <FileText className="h-5 w-5" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="font-medium truncate" data-testid={`text-invoice-number-${inv.id}`}>
+                                    {inv.invoiceNumber}
+                                  </p>
+                                  <Badge variant="outline" className="text-[11px] font-normal">
+                                    {typeLabel}
+                                  </Badge>
+                                </div>
+                                <p className="text-sm text-muted-foreground">
+                                  {inv.sellerName ? `${t("split_invoice.issued_by", "Issued by")} ${inv.sellerName} • ` : ""}
+                                  {inv.issueDate ? formatDateTz(inv.issueDate) : "—"}
+                                  {inv.dueDate ? ` • ${t("patient_dashboard.due_label", "Due")} ${formatDateTz(inv.dueDate)}` : ""}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <p className="font-medium truncate" data-testid={`text-invoice-number-${inv.id}`}>
-                                {inv.invoiceNumber}
-                              </p>
-                              <p className="text-sm text-muted-foreground">
-                                {inv.issueDate ? formatDateTz(inv.issueDate) : "—"}
-                                {inv.dueDate ? ` • ${t("patient_dashboard.due_label", "Due")} ${formatDateTz(inv.dueDate)}` : ""}
-                              </p>
+                            <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
+                              <div className="sm:text-right">
+                                <p className="font-semibold">{formatConverted(Number(inv.totalAmount || 0), inv.currency || (inv.countryCode === "IR" ? "IRR" : inv.countryCode === "HU" ? "HUF" : "USD"))}</p>
+                                <Badge
+                                  variant={inv.status === "paid" ? "default" : inv.status === "due" ? "outline" : "secondary"}
+                                  data-testid={`status-invoice-${inv.id}`}
+                                >
+                                  {String(t(`patient_dashboard.status_${inv.status}`, inv.status))}
+                                </Badge>
+                              </div>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                asChild
+                                data-testid={`button-download-invoice-${inv.id}`}
+                              >
+                                <a
+                                  href={`/api/invoices/${inv.id}/download?lang=${encodeURIComponent(activeLng)}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {t("patient_dashboard.download_pdf", "Download PDF")}
+                                </a>
+                              </Button>
+                              {invType === "service_invoice" && inv.appointmentId && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  asChild
+                                  data-testid={`button-download-receipt-${inv.id}`}
+                                >
+                                  <a
+                                    href={`/api/invoices/by-appointment/${inv.appointmentId}/download?type=payment_receipt&lang=${encodeURIComponent(activeLng)}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                  >
+                                    {t("split_invoice.payment_receipt", "Receipt")}
+                                  </a>
+                                </Button>
+                              )}
                             </div>
                           </div>
-                          <div className="flex items-center gap-3 shrink-0">
-                            <div className="text-right">
-                              <p className="font-semibold">{formatConverted(Number(inv.totalAmount || 0), inv.countryCode === "IR" ? "IRR" : inv.countryCode === "HU" ? "HUF" : "USD")}</p>
-                              <Badge
-                                variant={inv.status === "paid" ? "default" : inv.status === "due" ? "outline" : "secondary"}
-                                data-testid={`status-invoice-${inv.id}`}
-                              >
-                                {String(t(`patient_dashboard.status_${inv.status}`, inv.status))}
-                              </Badge>
-                            </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              asChild
-                              data-testid={`button-download-invoice-${inv.id}`}
-                            >
-                              <a
-                                href={`/api/invoices/${inv.id}/download?lang=${encodeURIComponent(activeLng)}`}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                {t("patient_dashboard.download_pdf", "Download PDF")}
-                              </a>
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="py-12 text-center">

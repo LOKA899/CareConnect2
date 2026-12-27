@@ -895,13 +895,25 @@ export function registerProviderRoutes(app: Express): void {
         "permanentStateRegion",
         "permanentPostalCode",
         "permanentCountry",
+        "taxId",
+        "invoicePrefix",
         "displayTitle",
       ] as const;
 
       const providerUpdate: Record<string, unknown> = {};
       for (const field of PROVIDER_FIELDS) {
         if (req.body[field] !== undefined) {
-          providerUpdate[field] = req.body[field];
+          if (field === "taxId") {
+            const raw = req.body.taxId == null ? "" : String(req.body.taxId).trim().slice(0, 64);
+            providerUpdate.taxId = raw || null;
+          } else if (field === "invoicePrefix") {
+            const raw = req.body.invoicePrefix == null
+              ? ""
+              : String(req.body.invoicePrefix).toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 12);
+            providerUpdate.invoicePrefix = raw || null;
+          } else {
+            providerUpdate[field] = req.body[field];
+          }
         }
       }
 
@@ -1562,6 +1574,22 @@ export function registerProviderRoutes(app: Express): void {
         [JSON.stringify(staged), req.user!.id, reason, req.params.id],
       );
       const updated = await storage.getService(req.params.id);
+      storage.getUser(req.user!.id).then((u) => {
+        const provName = u ? `${u.firstName} ${u.lastName}`.trim() : null;
+        fireAdminNotification(
+          "service_edit_submitted",
+          `Service edit requested: ${svc.name}`,
+          `${provName || "A provider"} submitted edits to "${svc.name}"${reason ? ` (${reason})` : ""}`,
+          {
+            providerId: provider.id,
+            providerName: provName,
+            countryCode: (provider as any).countryCode ?? (svc as any).countryCode ?? null,
+            severity: "warning",
+            actionType: "service_edit_submitted",
+            metadata: { serviceId: svc.id, serviceName: svc.name, fields: Object.keys(staged) },
+          },
+        );
+      }).catch(() => {});
       res.json(updated);
     } catch (error) {
       console.error("[POST /api/provider/services/:id/submit-changes] error:", error);
@@ -2248,6 +2276,23 @@ export function registerProviderRoutes(app: Express): void {
       providerListCache.clear();
       providerSearchCache.clear();
       invalidateAuthCache(req.user.id);
+
+      storage.getUser(req.user.id).then((u) => {
+        const provName = u ? `${u.firstName} ${u.lastName}`.trim() : null;
+        fireAdminNotification(
+          isResubmission ? "kyc_resubmitted" : "kyc_submitted",
+          isResubmission ? "Provider profile resubmitted" : "New provider submitted for review",
+          `${provName || "A provider"} ${isResubmission ? "resubmitted" : "submitted"} their profile for verification review.`,
+          {
+            providerId: provider.id,
+            providerName: provName,
+            countryCode: (provider as any).countryCode ?? null,
+            severity: "warning",
+            actionType: isResubmission ? "kyc_resubmitted" : "kyc_submitted",
+            metadata: { isResubmission, providerType: (provider as any).providerType ?? null },
+          },
+        );
+      }).catch(() => {});
 
       res.json({ message: "Profile submitted for review successfully", status: "submitted" });
     } catch (error: any) {
@@ -3203,22 +3248,28 @@ export function registerProviderRoutes(app: Express): void {
       if (requestedSpecialization?.trim()) changeParts.push(`Specialization → "${requestedSpecialization}"`);
       if (requestedDisplayTitle?.trim())  changeParts.push(`Display Title → "${requestedDisplayTitle}"`);
 
-      // Notify admins
-      await pool.query(
-        `INSERT INTO admin_notifications (type, severity, title, message, provider_id, provider_name, action_type, metadata)
-         SELECT 'category_change_request', 'info', $1, $2, $3, u.first_name || ' ' || u.last_name, 'review_category_change', $4::jsonb
-         FROM users u WHERE u.id = $5`,
-        [
-          "Provider Profile Change Request",
-          `${changeParts.join("; ")}. Reason: ${reason || "Not provided"}`,
-          provider.id,
-          JSON.stringify({
-            currentCategory: (provider as any).providerCategory,
-            requestedCategory, requestedSubcategory, requestedSpecialization, requestedDisplayTitle, reason,
-          }),
-          userId,
-        ],
-      ).catch(() => {}); // non-fatal
+      // Notify admins (country-scoped via helper)
+      const requester = await storage.getUser(userId).catch(() => null);
+      const requesterName = requester ? `${requester.firstName} ${requester.lastName}`.trim() : null;
+      fireAdminNotification(
+        "category_change_request",
+        "Provider profile change request",
+        `${requesterName ? `${requesterName}: ` : ""}${changeParts.join("; ")}. Reason: ${reason || "Not provided"}`,
+        {
+          providerId: provider.id,
+          providerName: requesterName,
+          countryCode: (provider as any).countryCode ?? null,
+          severity: "warning",
+          actionType: "category_change_request",
+          metadata: {
+            currentCategory: (provider as any).providerCategory ?? null,
+            requestedCategory: requestedCategory?.trim() || null,
+            requestedSubcategory: requestedSubcategory?.trim() || null,
+            requestedSpecialization: requestedSpecialization?.trim() || null,
+            requestedDisplayTitle: requestedDisplayTitle?.trim() || null,
+          },
+        },
+      );
 
       res.json({ message: "Change request submitted. An admin will review and respond within 1–3 business days." });
     } catch (err: any) {

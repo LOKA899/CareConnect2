@@ -203,7 +203,7 @@ if (databaseUrl) {
     connectionString: databaseUrl,
     max: 5,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 15_000,
     keepAlive: true,
     options: "-c TimeZone=UTC",
   });
@@ -212,81 +212,8 @@ if (databaseUrl) {
     console.warn("[db] Pool background error:", err.message);
   });
 
-  const origQuery = poolInstance.query.bind(poolInstance);
-  const origConnect = poolInstance.connect.bind(poolInstance);
-
-  const activateOfflineFallback = (err: any) => {
-    if (!devOfflineFallback) {
-      devOfflineFallback = true;
-      console.warn("[db] Continuing dev server startup with offline DB fallback:", err?.message || err);
-    }
-  };
-
-  (poolInstance as any).query = (...args: any[]) => {
-    const maybeCb = args[args.length - 1];
-    if (devOfflineFallback) {
-      const emptyResult = { ...EMPTY_QUERY_RESULT };
-      if (typeof maybeCb === "function") {
-        maybeCb(null, emptyResult);
-        return;
-      }
-      return Promise.resolve(emptyResult);
-    }
-    if (!isProd) {
-      if (typeof maybeCb === "function") {
-        const userArgs = args.slice(0, -1);
-        return (origQuery as any)(...userArgs, (err: any, res: any) => {
-          if (err && isConnectivityError(err)) {
-            activateOfflineFallback(err);
-            return maybeCb(null, { ...EMPTY_QUERY_RESULT });
-          }
-          return maybeCb(err, res);
-        });
-      }
-      return Promise.resolve((origQuery as any)(...args)).catch((err: any) => {
-        if (isConnectivityError(err)) {
-          activateOfflineFallback(err);
-          return { ...EMPTY_QUERY_RESULT };
-        }
-        throw err;
-      });
-    }
-    return (origQuery as any)(...args);
-  };
-
-  (poolInstance as any).connect = (...args: any[]) => {
-    const maybeCb = args[args.length - 1];
-    if (devOfflineFallback) {
-      const client = createMockClient();
-      if (typeof maybeCb === "function") {
-        maybeCb(null, client, () => {});
-        return;
-      }
-      return Promise.resolve(client);
-    }
-    if (!isProd) {
-      if (typeof maybeCb === "function") {
-        return (origConnect as any)((err: any, client: any, done: any) => {
-          if (err && isConnectivityError(err)) {
-            activateOfflineFallback(err);
-            return maybeCb(null, createMockClient(), () => {});
-          }
-          return maybeCb(err, client, done);
-        });
-      }
-      return Promise.resolve((origConnect as any)(...args)).catch((err: any) => {
-        if (isConnectivityError(err)) {
-          activateOfflineFallback(err);
-          return createMockClient();
-        }
-        throw err;
-      });
-    }
-    return (origConnect as any)(...args);
-  };
-
   const _poolConnectStart = Date.now();
-  origConnect()
+  poolInstance.connect()
     .then(client => {
       _dbStartupMetrics.connectMs = Date.now() - _poolConnectStart;
       _dbStartupMetrics.connectedAt = new Date().toISOString();
@@ -308,7 +235,7 @@ if (databaseUrl) {
       if (isProd) {
         process.exit(1);
       } else {
-        activateOfflineFallback(err);
+        console.warn("[db] Transient startup connection error; pool will reconnect on subsequent queries.");
       }
     });
 
@@ -1843,6 +1770,66 @@ async function seedRbacRoles(): Promise<void> {
     console.log("[db] invoices reminder columns ready");
   } catch (err: any) {
     console.warn("[db] invoices reminder columns migration error:", err.message);
+  }
+
+  // Marketplace split-invoice architecture (Provider Service Invoice / Platform Fee Invoice / Commission Invoice)
+  try {
+    await pool.query(`ALTER TABLE providers ADD COLUMN IF NOT EXISTS tax_id TEXT`);
+    await pool.query(`ALTER TABLE providers ADD COLUMN IF NOT EXISTS invoice_prefix TEXT`);
+    await pool.query(`ALTER TABLE providers ADD COLUMN IF NOT EXISTS invoice_sequence INTEGER NOT NULL DEFAULT 0`);
+
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS invoice_type TEXT NOT NULL DEFAULT 'service_invoice'`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS issuer_type TEXT NOT NULL DEFAULT 'provider'`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS recipient_type TEXT NOT NULL DEFAULT 'patient'`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS currency TEXT`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_name TEXT`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_tax_id TEXT`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_address TEXT`);
+
+    // Drop legacy single-column UNIQUE constraint/index on invoices(appointment_id)
+    // so one appointment can carry service_invoice, platform_fee_invoice, and commission_invoice rows.
+    await pool.query(`
+      DO $$
+      DECLARE
+        r RECORD;
+      BEGIN
+        FOR r IN
+          SELECT con.conname
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_attribute att ON att.attrelid = rel.oid AND att.attnum = ANY(con.conkey)
+          WHERE rel.relname = 'invoices'
+            AND con.contype = 'u'
+            AND array_length(con.conkey, 1) = 1
+            AND att.attname = 'appointment_id'
+        LOOP
+          EXECUTE format('ALTER TABLE invoices DROP CONSTRAINT IF EXISTS %I', r.conname);
+        END LOOP;
+
+        FOR r IN
+          SELECT idx.relname AS index_name
+          FROM pg_index i
+          JOIN pg_class tbl ON tbl.oid = i.indrelid
+          JOIN pg_class idx ON idx.oid = i.indexrelid
+          JOIN pg_attribute att ON att.attrelid = tbl.oid AND att.attnum = ANY(i.indkey)
+          WHERE tbl.relname = 'invoices'
+            AND i.indisunique = true
+            AND i.indisprimary = false
+            AND array_length(i.indkey::int2[], 1) = 1
+            AND att.attname = 'appointment_id'
+            AND NOT EXISTS (
+              SELECT 1 FROM pg_constraint c WHERE c.conindid = idx.oid
+            )
+        LOOP
+          EXECUTE format('DROP INDEX IF EXISTS %I', r.index_name);
+        END LOOP;
+      END $$;
+    `);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_invoices_type ON invoices(invoice_type)`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_invoices_appointment_type ON invoices(appointment_id, invoice_type)`);
+    console.log("[db] split-invoice schema ready");
+  } catch (err: any) {
+    console.warn("[db] split-invoice migration error:", err.message);
   }
 
   // Sprint C14.5 — Part 1: promo code base currency

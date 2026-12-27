@@ -7,6 +7,12 @@ import { formatLocalizedDate, localizeInvoiceMedicalTerm, normalizeLang, t, type
 import { localizeClinicName, localizeDisplayName, localizePersonName, localizePlace } from "@shared/display-localization";
 import { hasRtlCharacters } from "./pdf-bidi";
 
+export type InvoiceDocumentKind =
+  | "service_invoice"
+  | "platform_fee_invoice"
+  | "commission_invoice"
+  | "payment_receipt";
+
 type CurrencyConfig = {
   code: string;
   locale: string;
@@ -20,8 +26,6 @@ function getCurrency(code: string | null | undefined): CurrencyConfig {
 }
 
 function sanitizePdfCurrencyText(text: string): string {
-  // Strip invisible bidi marks (LRM/RLM) and replace NBSP with regular space
-  // so jsPDF font glyph lookup and bidi reordering handle IRR/HUF cleanly.
   return String(text ?? "")
     .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
     .replace(/\u00a0/g, " ")
@@ -50,6 +54,19 @@ function resolveCurrencyCode(
   return "USD";
 }
 
+function resolveDocumentKind(invoice: any, explicit?: InvoiceDocumentKind): InvoiceDocumentKind {
+  const raw = explicit || invoice?.documentKind || invoice?.invoiceType || invoice?.invoice_type || "service_invoice";
+  if (
+    raw === "service_invoice"
+    || raw === "platform_fee_invoice"
+    || raw === "commission_invoice"
+    || raw === "payment_receipt"
+  ) {
+    return raw;
+  }
+  return "service_invoice";
+}
+
 function makeFormatter(code: string | null | undefined) {
   const cfg = getCurrency(code);
   return (value: any): string => {
@@ -65,7 +82,7 @@ function formatDate(d: any, locale = "en-US"): string {
   return formatLocalizedDate(d, lang, { year: "numeric", month: "short", day: "numeric" });
 }
 
-function configurePdfLanguage(doc: any, _lang: Lang, _currencyCode: string): string {
+function configurePdfLanguage(doc: any): string {
   try {
     const regular = readFileSync("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").toString("base64");
     const bold = readFileSync("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf").toString("base64");
@@ -83,22 +100,17 @@ function configurePdfLanguage(doc: any, _lang: Lang, _currencyCode: string): str
 
 type RGB = [number, number, number];
 
-// Golden Life palette — warm gold + deep navy
-const BRAND: RGB = [201, 162, 39];        // gold
-const ACCENT: RGB = [30, 41, 59];         // slate-800 (deep navy)
-const TEXT: RGB = [17, 24, 39];           // gray-900
-const MUTED: RGB = [107, 114, 128];       // gray-500
-const SUBTLE: RGB = [156, 163, 175];      // gray-400
-const LINE: RGB = [229, 231, 235];        // gray-200
-const BG_SOFT: RGB = [250, 247, 237];     // soft cream
+const BRAND: RGB = [201, 162, 39];
+const ACCENT: RGB = [30, 41, 59];
+const TEXT: RGB = [17, 24, 39];
+const MUTED: RGB = [107, 114, 128];
+const SUBTLE: RGB = [156, 163, 175];
+const LINE: RGB = [229, 231, 235];
+const BG_SOFT: RGB = [250, 247, 237];
+const SLATE_BG: RGB = [248, 250, 252];
+const AMBER_BG: RGB = [254, 243, 199];
+const AMBER_TEXT: RGB = [146, 64, 14];
 
-/**
- * Convert an admin-supplied logo URL into a data URL + image format that
- * jsPDF can embed via `addImage`. Supports:
- *   - data:image/(png|jpeg|jpg);base64,…  (returned as-is, parsed for format)
- *   - http(s)://…                          (fetched server-side; png/jpeg only)
- * Returns null on any failure so the PDF still renders without a logo.
- */
 async function resolveLogoData(
   logoUrl: string | null | undefined,
 ): Promise<{ dataUrl: string; format: "PNG" | "JPEG" } | null> {
@@ -151,9 +163,52 @@ function statusColors(status: string, lang: Lang): { fill: RGB; text: RGB; label
   return { fill: [254, 243, 199], text: [146, 64, 14], label: t("invoice.status.due", lang) };
 }
 
+function buildProviderLegalAddress(provider: any, lang: Lang): string {
+  const perm = [
+    provider?.permanentAddressLine1,
+    provider?.permanentAddressLine2,
+    [provider?.permanentPostalCode, provider?.permanentCity].filter(Boolean).join(" "),
+    provider?.permanentStateRegion,
+    provider?.permanentCountry,
+  ].filter(Boolean);
+  if (perm.length) {
+    return perm.map((p) => localizePlace(String(p), lang)).join(", ");
+  }
+  const fallback = [
+    provider?.businessAddress || provider?.clinicFormattedAddress || provider?.address,
+    [provider?.zipCode || provider?.clinicPostalCode, provider?.city].filter(Boolean).join(" "),
+    provider?.country,
+  ].filter(Boolean);
+  return fallback.map((p) => localizePlace(String(p), lang)).join(", ");
+}
+
+function buildProviderDisplayName(provider: any, invoice: any, lang: Lang): string {
+  const raw =
+    invoice?.sellerName && invoice?.issuerType === "provider"
+      ? invoice.sellerName
+      : provider?.clinicName
+        || provider?.businessName
+        || [provider?.firstName, provider?.lastName].filter(Boolean).join(" ").trim()
+        || [provider?.user?.firstName, provider?.user?.lastName].filter(Boolean).join(" ").trim();
+  return raw
+    ? localizeDisplayName(String(raw), lang)
+    : provider?.email || provider?.user?.email || t("invoice.provider_fallback", lang);
+}
+
+function buildPlatformAddress(tpl: InvoiceTemplate, lang: Lang): string {
+  const bits = [
+    tpl.addressLine1,
+    tpl.addressLine2,
+    tpl.city,
+    tpl.country,
+  ].filter(Boolean);
+  return bits.map((b) => localizePlace(String(b), lang)).join(", ");
+}
+
 export interface GenerateInvoiceOptions {
   template?: Partial<InvoiceTemplate>;
   lang?: Lang | string | null;
+  documentKind?: InvoiceDocumentKind;
 }
 
 export async function generateInvoicePDF(
@@ -166,10 +221,14 @@ export async function generateInvoicePDF(
   const doc = new jsPDF({ unit: "mm", format: "a4" }) as any;
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
-  const M = 18; // page margin
+  const M = 18;
 
-  // Merge template overrides with defaults so callers may pass a partial.
   const tpl: InvoiceTemplate = { ...DEFAULT_INVOICE_TEMPLATE, ...(options.template || {}) };
+  const docKind = resolveDocumentKind(invoice, options.documentKind);
+  const isServiceInvoice = docKind === "service_invoice";
+  const isPlatformFeeInvoice = docKind === "platform_fee_invoice";
+  const isCommissionInvoice = docKind === "commission_invoice";
+  const isReceipt = docKind === "payment_receipt";
 
   const lang = normalizeLang(
     options.lang
@@ -178,19 +237,14 @@ export async function generateInvoicePDF(
       || patient?.languagePreference
       || patient?.language_preference,
   );
-  // Resolve currency: invoice > booking > display > provider > countryCode > lang default
   const currencyCode = resolveCurrencyCode(invoice, provider, lang);
   const fmt = makeFormatter(currencyCode);
   const cfg = getCurrency(currencyCode);
   const isRtl = lang === "fa";
   const invoiceText = (key: string, variables?: Record<string, unknown>) => t(key, lang, variables);
   const dateLocale = lang === "fa" ? "fa-IR-u-ca-persian" : lang === "hu" ? "hu-HU" : "en-US";
-  const pdfFont = configurePdfLanguage(doc, lang, currencyCode);
+  const pdfFont = configurePdfLanguage(doc);
 
-  // IMPORTANT: jsPDF v4 runs its own Arabic shaper & UAX #9 bidi engine inside
-  // `doc.text(...)` via the `preProcessText` event. Passing manually-reversed
-  // visual strings into `doc.text(...)` double-reverses Persian text backwards.
-  // Always pass logical-order strings to `doc.text(...)` with explicit bidi flags!
   const pdfText = (s: string) => String(s ?? "");
   const pdfLines = (s: string, maxW: number) =>
     doc.splitTextToSize(String(s ?? ""), maxW) as string[];
@@ -223,23 +277,21 @@ export async function generateInvoicePDF(
     extra: Record<string, any> = {},
   ) => doc.text(text, x, y, bidiOpts(text, extra));
 
-  // Localize unmodified English template defaults when generating hu/fa invoices,
-  // while preserving custom admin-configured template strings.
   const normCmp = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
-  const rawCompanyName = (tpl.companyName || "Golden Life").trim();
-  const resolvedCompanyName = localizeClinicName(rawCompanyName, lang) || rawCompanyName;
-  const rawTagline = (tpl.tagline || "").trim();
-  const knownDefaultTaglines = new Set([
-    normCmp(DEFAULT_INVOICE_TEMPLATE.tagline),
-    "quality healthcare delivered",
-    "quality healthcare delivered.",
-    "quality health care",
-    "healthcare platform",
-  ]);
-  const resolvedTagline =
-    !rawTagline || knownDefaultTaglines.has(normCmp(rawTagline))
-      ? invoiceText("invoice.default_tagline")
-      : rawTagline;
+  const rawPlatformName = (tpl.companyName || "Golden Life").trim();
+  const platformName = localizeClinicName(rawPlatformName, lang) || rawPlatformName;
+  const providerDisplayName = buildProviderDisplayName(provider, invoice, lang);
+  const providerTaxId = String(invoice?.sellerTaxId && isServiceInvoice ? invoice.sellerTaxId : (provider?.taxId || provider?.tax_id || "")).trim();
+  const providerRegNo = String(provider?.clinicRegistrationNumber || provider?.clinic_registration_number || "").trim();
+  const providerLicenseNo = String(provider?.licenseNumber || provider?.license_number || "").trim();
+  const providerLegalAddress = String(
+    (invoice?.sellerAddress && isServiceInvoice ? invoice.sellerAddress : "") || buildProviderLegalAddress(provider, lang),
+  ).trim();
+  const platformTaxId = String(tpl.taxId || (invoice?.issuerType === "platform" ? invoice?.sellerTaxId || "" : "")).trim();
+  const platformAddress = String(
+    (invoice?.issuerType === "platform" && invoice?.sellerAddress ? invoice.sellerAddress : "") || buildPlatformAddress(tpl, lang),
+  ).trim();
+
   const rawInstructions = (tpl.paymentInstructions || "").trim();
   const knownDefaultInstructions = new Set([
     normCmp(DEFAULT_INVOICE_TEMPLATE.paymentInstructions),
@@ -250,24 +302,7 @@ export async function generateInvoicePDF(
     !rawInstructions || knownDefaultInstructions.has(normCmp(rawInstructions))
       ? invoiceText("invoice.default_payment_instructions")
       : rawInstructions;
-  const rawFooter = (tpl.footerText || "").trim();
-  const knownDefaultFooters = new Set([
-    normCmp(DEFAULT_INVOICE_TEMPLATE.footerText),
-    "thank you for choosing our services.",
-    "thank you for choosing our services",
-    "thank you for choosing golden life.",
-    "thank you for choosing goldenlife.",
-  ]);
-  const resolvedFooterText = !rawFooter
-    ? `${resolvedCompanyName} · ${invoiceText("invoice.platform_footer")}`
-    : knownDefaultFooters.has(normCmp(rawFooter))
-      ? invoiceText("invoice.default_footer_text", {
-          companyName: resolvedCompanyName,
-          email: tpl.email || DEFAULT_INVOICE_TEMPLATE.email,
-        })
-      : rawFooter;
 
-  // Resolve brand colors from template (with defaults).
   const BRAND_RGB = hexToRgb(tpl.brandColorHex, BRAND);
   const ACCENT_RGB = hexToRgb(tpl.accentColorHex, ACCENT);
   const BRAND_DARK_RGB: RGB = [
@@ -277,13 +312,17 @@ export async function generateInvoicePDF(
   ];
 
   // ---------- TOP BRAND BAND ----------
-  doc.setFillColor(...BRAND_RGB);
+  const bandColor = isReceipt ? ACCENT_RGB : BRAND_RGB;
+  doc.setFillColor(...bandColor);
   doc.rect(0, 0, pageW, 8, "F");
-  doc.setFillColor(...ACCENT_RGB);
+  doc.setFillColor(...(isReceipt ? BRAND_RGB : ACCENT_RGB));
   doc.rect(0, 8, pageW, 1.5, "F");
 
-  // ---------- LOGO (optional) ----------
-  const logoData = await resolveLogoData(tpl.logoUrl);
+  // ---------- HEADER: ISSUER IDENTITY ----------
+  // On Service Invoices, the PROVIDER/CLINIC is the legal seller & issuer.
+  // On Platform Fee Invoices, Commission Invoices, and Payment Receipts, GOLDENLIFE is the header entity.
+  const showPlatformLogo = !isServiceInvoice;
+  const logoData = showPlatformLogo ? await resolveLogoData(tpl.logoUrl) : null;
   const LOGO_BOX = 16;
   const logoY = 14;
   let brandAnchorX = isRtl ? pageW - M : M;
@@ -297,62 +336,130 @@ export async function generateInvoicePDF(
     }
   }
 
-  // ---------- HEADER ----------
   const brandAlign = isRtl ? "right" : "left";
   const invAlign = isRtl ? "left" : "right";
   const invAnchorX = isRtl ? M : pageW - M;
+  const headerMaxW = pageW - 2 * M - (logoData ? LOGO_BOX + 6 : 0) - 64;
 
+  const headerTitle = isServiceInvoice ? providerDisplayName : platformName;
   doc.setFont(pdfFont, "bold");
-  doc.setFontSize(20);
+  let titleFontSize = 18;
+  doc.setFontSize(titleFontSize);
   doc.setTextColor(...ACCENT_RGB);
-  drawText(pdfText(resolvedCompanyName), brandAnchorX, 24, { align: brandAlign });
+  while (titleFontSize > 12 && doc.getTextWidth(headerTitle) > headerMaxW) {
+    titleFontSize -= 1;
+    doc.setFontSize(titleFontSize);
+  }
+  drawText(pdfText(headerTitle), brandAnchorX, 22, { align: brandAlign });
 
   doc.setFont(pdfFont, "normal");
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setTextColor(...MUTED);
-  if (resolvedTagline) {
-    drawText(pdfText(resolvedTagline), brandAnchorX, 29, { align: brandAlign });
-  }
-  const contactBits = [tpl.website, tpl.email, tpl.phone].filter(Boolean).join("  ·  ");
-  if (contactBits) {
-    drawText(pdfText(contactBits), brandAnchorX, 34, { align: brandAlign });
+  if (isServiceInvoice) {
+    const provMeta: string[] = [];
+    if (providerTaxId) provMeta.push(`${invoiceText("invoice.tax_id")}: ${providerTaxId}`);
+    if (providerLicenseNo) provMeta.push(`${invoiceText("label.license")}: ${providerLicenseNo}`);
+    if (providerRegNo) provMeta.push(`${invoiceText("invoice.registration_no")}: ${providerRegNo}`);
+    if (provMeta.length) {
+      drawText(pdfLines(provMeta.join(" · "), headerMaxW).slice(0, 1), brandAnchorX, 27.5, { align: brandAlign });
+    }
+    const provSub = [
+      providerLegalAddress || null,
+      provider?.email || provider?.user?.email || null,
+    ].filter(Boolean).join(" · ");
+    if (provSub) {
+      drawText(pdfLines(provSub, headerMaxW).slice(0, 1), brandAnchorX, 32, { align: brandAlign });
+    }
+    doc.setFontSize(7.5);
+    doc.setTextColor(...SUBTLE);
+    drawText(
+      pdfLines(
+        invoiceText("invoice.issued_on_behalf", { platformName, providerName: providerDisplayName }),
+        headerMaxW,
+      ).slice(0, 1),
+      brandAnchorX,
+      36.5,
+      { align: brandAlign },
+    );
+  } else {
+    const subtitle = isReceipt
+      ? invoiceText("invoice.receipt_not_tax_invoice")
+      : isCommissionInvoice
+        ? invoiceText("invoice.platform_service_provider")
+        : invoiceText("invoice.default_tagline");
+    drawText(pdfLines(subtitle, headerMaxW).slice(0, 1), brandAnchorX, 27.5, { align: brandAlign });
+    const platMeta = [
+      platformTaxId ? `${invoiceText("invoice.tax_id")}: ${platformTaxId}` : null,
+      platformAddress || null,
+    ].filter(Boolean).join(" · ");
+    if (platMeta) {
+      drawText(pdfLines(platMeta, headerMaxW).slice(0, 1), brandAnchorX, 32, { align: brandAlign });
+    }
+    const contactBits = [tpl.website, tpl.email, tpl.phone].filter(Boolean).join("  ·  ");
+    if (contactBits) {
+      drawText(pdfLines(contactBits, headerMaxW).slice(0, 1), brandAnchorX, 36.5, { align: brandAlign });
+    }
   }
 
-  // INVOICE title
+  // Document type title (top-right / top-left in RTL)
+  const docTitleKey = isServiceInvoice
+    ? "invoice.title_service"
+    : isPlatformFeeInvoice
+      ? "invoice.title_platform_fee"
+      : isCommissionInvoice
+        ? "invoice.title_commission"
+        : "invoice.title_receipt";
+  const docTitleText = invoiceText(docTitleKey);
   doc.setFont(pdfFont, "bold");
-  doc.setFontSize(28);
-  doc.setTextColor(...BRAND_DARK_RGB);
-  drawText(pdfText(invoiceText("invoice.title")), invAnchorX, 24, { align: invAlign });
+  let docTitleSize = 18;
+  doc.setFontSize(docTitleSize);
+  doc.setTextColor(...(isReceipt ? ACCENT_RGB : BRAND_DARK_RGB));
+  while (docTitleSize > 11 && doc.getTextWidth(docTitleText) > 76) {
+    docTitleSize -= 1;
+    doc.setFontSize(docTitleSize);
+  }
+  drawText(pdfText(docTitleText), invAnchorX, 22, { align: invAlign });
 
   doc.setFont(pdfFont, "normal");
   doc.setFontSize(9);
   doc.setTextColor(...MUTED);
-  drawText(pdfText(`#${invoice.invoiceNumber || ""}`), invAnchorX, 30, { align: invAlign });
+  drawText(pdfText(`#${invoice.invoiceNumber || ""}`), invAnchorX, 28, { align: invAlign });
 
-  // Status pill — size dynamically to fit Hungarian/Persian labels
+  // Status pill
   const status = statusColors(invoice.status, lang);
   const statusVis = pdfText(status.label);
   doc.setFont(pdfFont, "bold");
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   const pillW = Math.max(26, Math.ceil(doc.getTextWidth(statusVis) + 8));
-  const pillH = 7;
+  const pillH = 6.5;
   const pillX = isRtl ? M : pageW - M - pillW;
-  const pillY = 33;
+  const pillY = 31.5;
   doc.setFillColor(...status.fill);
-  doc.roundedRect(pillX, pillY, pillW, pillH, 3.5, 3.5, "F");
+  doc.roundedRect(pillX, pillY, pillW, pillH, 3.25, 3.25, "F");
   doc.setTextColor(...status.text);
-  drawText(statusVis, pillX + pillW / 2, pillY + 4.8, { align: "center" });
+  drawText(statusVis, pillX + pillW / 2, pillY + 4.4, { align: "center" });
 
   // Header divider
   doc.setDrawColor(...LINE);
   doc.setLineWidth(0.3);
-  doc.line(M, 46, pageW - M, 46);
+  doc.line(M, 43, pageW - M, 43);
+
+  // ---------- RECEIPT DISCLOSURE BANNER ----------
+  let metaY = 50;
+  if (isReceipt) {
+    doc.setFillColor(...AMBER_BG);
+    doc.roundedRect(M, 46, pageW - 2 * M, 9, 1.5, 1.5, "F");
+    doc.setFont(pdfFont, "bold");
+    doc.setFontSize(8.2);
+    doc.setTextColor(...AMBER_TEXT);
+    drawText(pdfText(invoiceText("invoice.receipt_not_tax_invoice")), pageW / 2, 51.7, { align: "center" });
+    metaY = 62;
+  }
 
   // ---------- META PANEL ----------
-  const metaY = 54;
   const metaItems: Array<{ label: string; value: string; weight: number }> = [
-    { label: invoiceText("label.issue_date"), value: formatDate(invoice.issueDate || new Date(), dateLocale), weight: 0.22 },
-    { label: invoiceText("label.due_date"), value: formatDate(invoice.dueDate, dateLocale), weight: 0.22 },
+    { label: invoiceText("label.issue_date"), value: formatDate(invoice.issueDate || invoice.issuedAt || new Date(), dateLocale), weight: 0.22 },
+    { label: invoiceText("label.due_date"), value: formatDate(invoice.dueDate || invoice.issueDate || new Date(), dateLocale), weight: 0.22 },
     {
       label: invoiceText("label.invoice_number"),
       value: invoice.invoiceNumber || "—",
@@ -373,7 +480,7 @@ export async function generateInvoicePDF(
     const maxTextW = Math.max(12, colW - 4);
     const labelStr = isRtl ? m.label : m.label.toLocaleUpperCase(dateLocale);
     doc.setFont(pdfFont, "normal");
-    let labelFontSize = 8;
+    let labelFontSize = 7.5;
     doc.setFontSize(labelFontSize);
     doc.setTextColor(...SUBTLE);
     const labelVis = pdfText(labelStr);
@@ -384,149 +491,148 @@ export async function generateInvoicePDF(
     doc.text(labelVis, x, metaY, bidiOpts(labelVis, { align }));
 
     doc.setFont(pdfFont, "bold");
-    let valFontSize = 10.5;
+    let valFontSize = 10;
     doc.setFontSize(valFontSize);
     doc.setTextColor(...TEXT);
     const valVis = pdfText(String(m.value));
-    while (valFontSize > 7 && doc.getTextWidth(valVis) > maxTextW) {
+    while (valFontSize > 6.5 && doc.getTextWidth(valVis) > maxTextW) {
       valFontSize -= 0.5;
       doc.setFontSize(valFontSize);
     }
-    drawText(valVis, x, metaY + 5.5, { align });
+    drawText(valVis, x, metaY + 5.2, { align });
   });
 
-  // ---------- BILL TO / FROM ----------
-  const bfY = metaY + 18;
+  // ---------- BILL TO / SELLER PANELS ----------
+  const bfY = metaY + 15;
   const colWidth = (pageW - 2 * M - 6) / 2;
-  const billX = isRtl ? M + colWidth + 6 : M;
-  const fromX = isRtl ? M : M + colWidth + 6;
+  const leftPanelX = isRtl ? M + colWidth + 6 : M;
+  const rightPanelX = isRtl ? M : M + colWidth + 6;
   const panelAlign = isRtl ? "right" : "left";
-  const billTextX = isRtl ? billX + colWidth - 4 : billX + 4;
-  const fromTextX = isRtl ? fromX + colWidth - 4 : fromX + 4;
+  const leftTextX = isRtl ? leftPanelX + colWidth - 4 : leftPanelX + 4;
+  const rightTextX = isRtl ? rightPanelX + colWidth - 4 : rightPanelX + 4;
 
-  // Bill To panel
-  doc.setFillColor(...BG_SOFT);
-  doc.roundedRect(billX, bfY, colWidth, 42, 2, 2, "F");
-  doc.setFont(pdfFont, "bold");
-  doc.setFontSize(8);
-  doc.setTextColor(...BRAND_DARK_RGB);
-  drawText(pdfText(invoiceText("label.bill_to_member")), billTextX, bfY + 6, { align: panelAlign });
+  const drawPartyBox = (x: number, textX: number, heading: string, primaryName: string, lines: string[]) => {
+    doc.setFillColor(...BG_SOFT);
+    doc.roundedRect(x, bfY, colWidth, 42, 2, 2, "F");
+    doc.setFont(pdfFont, "bold");
+    doc.setFontSize(7.8);
+    doc.setTextColor(...BRAND_DARK_RGB);
+    drawText(pdfText(isRtl ? heading : heading.toLocaleUpperCase(dateLocale)), textX, bfY + 6, { align: panelAlign });
 
-  doc.setFont(pdfFont, "bold");
-  doc.setFontSize(11);
-  doc.setTextColor(...TEXT);
+    doc.setFont(pdfFont, "bold");
+    doc.setFontSize(10.5);
+    doc.setTextColor(...TEXT);
+    const nameLines = pdfLines(primaryName, colWidth - 8).slice(0, 2);
+    drawText(nameLines, textX, bfY + 12.5, { align: panelAlign });
+
+    doc.setFont(pdfFont, "normal");
+    doc.setFontSize(8.2);
+    doc.setTextColor(...MUTED);
+    let cy = bfY + 18 + Math.max(0, nameLines.length - 1) * 4;
+    for (const raw of lines) {
+      if (!raw) continue;
+      const wrapped = pdfLines(raw, colWidth - 8);
+      const room = Math.max(0, Math.floor((bfY + 40.5 - cy) / 3.8));
+      const vis = wrapped.slice(0, room);
+      if (!vis.length) break;
+      drawText(vis, textX, cy, { align: panelAlign });
+      cy += vis.length * 3.8;
+    }
+  };
+
   const rawPatientName = [patient?.firstName, patient?.lastName].filter(Boolean).join(" ").trim();
   const patientName = rawPatientName
     ? localizePersonName(rawPatientName, lang)
     : patient?.email || invoiceText("label.member");
-  const patientNameLines = pdfLines(patientName, colWidth - 8);
-  drawText(patientNameLines, billTextX, bfY + 13, { align: panelAlign });
+  const patientLines = [
+    patient?.email ? String(patient.email) : "",
+    patient?.phone ? String(patient.phone) : "",
+    patient?.address ? localizePlace(String(patient.address), lang) : "",
+    [patient?.zipCode, patient?.city ? localizePlace(String(patient.city), lang) : ""].filter(Boolean).join(" "),
+  ];
 
-  doc.setFont(pdfFont, "normal");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...MUTED);
-  let pY = bfY + 18.5 + Math.max(0, patientNameLines.length - 1) * 4;
-  const patientLine = (value: string) => {
-    const lines = pdfLines(value, colWidth - 8);
-    const room = Math.max(0, Math.floor((bfY + 41 - pY) / 3.8));
-    const visibleLines = lines.slice(0, room);
-    if (visibleLines.length) {
-      drawText(visibleLines, billTextX, pY, { align: panelAlign });
-      pY += visibleLines.length * 3.8;
-    }
-  };
-  if (patient?.email) patientLine(String(patient.email));
-  if (patient?.phone) patientLine(String(patient.phone));
-  if (patient?.address) patientLine(localizePlace(String(patient.address), lang));
-  const cityLine = [patient?.zipCode, patient?.city ? localizePlace(String(patient.city), lang) : ""].filter(Boolean).join(" ");
-  if (cityLine) patientLine(cityLine);
+  const providerPartyLines = [
+    provider?.email || provider?.user?.email || "",
+    provider?.phone || provider?.user?.phone || "",
+    providerTaxId ? `${invoiceText("invoice.tax_id")}: ${providerTaxId}` : "",
+    providerLicenseNo ? `${invoiceText("label.license")}: ${providerLicenseNo}` : "",
+    providerRegNo ? `${invoiceText("invoice.registration_no")}: ${providerRegNo}` : "",
+    providerLegalAddress,
+  ];
 
-  // Provider panel
-  doc.setFillColor(...BG_SOFT);
-  doc.roundedRect(fromX, bfY, colWidth, 42, 2, 2, "F");
-  doc.setFont(pdfFont, "bold");
-  doc.setFontSize(8);
-  doc.setTextColor(...BRAND_DARK_RGB);
-  const providerHeading = isRtl ? invoiceText("label.provider") : invoiceText("label.provider").toLocaleUpperCase(dateLocale);
-  drawText(pdfText(providerHeading), fromTextX, bfY + 6, { align: panelAlign });
+  const platformPartyLines = [
+    tpl.email || "",
+    tpl.phone || "",
+    platformTaxId ? `${invoiceText("invoice.tax_id")}: ${platformTaxId}` : "",
+    platformAddress,
+    tpl.website || "",
+  ];
 
-  doc.setFont(pdfFont, "bold");
-  doc.setFontSize(11);
-  doc.setTextColor(...TEXT);
-  const rawProviderName = provider?.businessName
-    || provider?.clinicName
-    || [provider?.firstName, provider?.lastName].filter(Boolean).join(" ").trim()
-    || [provider?.user?.firstName, provider?.user?.lastName].filter(Boolean).join(" ").trim();
-  const providerName = rawProviderName
-    ? localizeDisplayName(String(rawProviderName), lang)
-    : provider?.email
-      || provider?.user?.email
-      || invoiceText("invoice.provider_fallback");
-  const providerNameLines = pdfLines(String(providerName), colWidth - 8);
-  drawText(providerNameLines, fromTextX, bfY + 13, { align: panelAlign });
-
-  doc.setFont(pdfFont, "normal");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...MUTED);
-  let fY = bfY + 18.5 + Math.max(0, providerNameLines.length - 1) * 4;
-  const providerLine = (value: string) => {
-    const lines = pdfLines(value, colWidth - 8);
-    const room = Math.max(0, Math.floor((bfY + 41 - fY) / 3.8));
-    const visibleLines = lines.slice(0, room);
-    if (visibleLines.length) {
-      drawText(visibleLines, fromTextX, fY, { align: panelAlign });
-      fY += visibleLines.length * 3.8;
-    }
-  };
-  const providerEmail = provider?.email || provider?.user?.email;
-  const providerPhone = provider?.phone || provider?.user?.phone;
-  if (providerEmail) providerLine(String(providerEmail));
-  if (providerPhone) providerLine(String(providerPhone));
-  if (provider?.licenseNumber) {
-    providerLine(`${invoiceText("label.license")}: ${provider.licenseNumber}`);
+  if (isCommissionInvoice) {
+    // B2B: GoldenLife (Seller) → Provider (Buyer)
+    drawPartyBox(leftPanelX, leftTextX, invoiceText("invoice.buyer_provider_label"), providerDisplayName, providerPartyLines);
+    drawPartyBox(rightPanelX, rightTextX, invoiceText("invoice.seller_label"), platformName, platformPartyLines);
+  } else if (isPlatformFeeInvoice) {
+    // GoldenLife (Seller) → Patient (Buyer)
+    drawPartyBox(leftPanelX, leftTextX, invoiceText("label.bill_to_member"), patientName, patientLines);
+    drawPartyBox(rightPanelX, rightTextX, invoiceText("invoice.seller_label"), platformName, platformPartyLines);
+  } else {
+    // Service Invoice & Payment Receipt: Bill To Patient | Provider details
+    drawPartyBox(leftPanelX, leftTextX, invoiceText("label.bill_to_member"), patientName, patientLines);
+    drawPartyBox(
+      rightPanelX,
+      rightTextX,
+      isServiceInvoice ? invoiceText("invoice.seller_label") : invoiceText("label.provider"),
+      providerDisplayName,
+      providerPartyLines,
+    );
   }
-  if (provider?.address) providerLine(localizePlace(String(provider.address), lang));
-  const provCityLine = [provider?.zipCode, provider?.city ? localizePlace(String(provider.city), lang) : ""].filter(Boolean).join(" ");
-  if (provCityLine) providerLine(provCityLine);
 
-  // ---------- APPOINTMENT REF ROW ----------
-  let appointmentRefY = bfY + 48;
-  if (invoice.appointmentDate || invoice.appointmentNumber || invoice.visitType) {
-    const refParts = [
-      invoice.appointmentNumber ? `${invoiceText("label.reference")} ${invoice.appointmentNumber}` : null,
-      invoice.appointmentDate ? formatDate(invoice.appointmentDate, dateLocale) : null,
-      invoice.visitType
-        ? invoiceText(
-            invoice.visitType === "home"
-              ? "label.home_visit"
-              : invoice.visitType === "clinic"
-                ? "label.clinic_visit"
-                : "label.online_consultation",
-          )
-        : null,
-    ].filter(Boolean).join("   ·   ");
+  // ---------- APPOINTMENT / LINKED INVOICE REF ROW ----------
+  let appointmentRefY = bfY + 47;
+  const linkedRefs: string[] = [];
+  if (isReceipt) {
+    if (invoice.linkedServiceInvoiceNumber) {
+      linkedRefs.push(`${invoiceText("invoice.linked_service_invoice")}: #${invoice.linkedServiceInvoiceNumber}`);
+    }
+    if (invoice.linkedPlatformInvoiceNumber) {
+      linkedRefs.push(`${invoiceText("invoice.linked_platform_invoice")}: #${invoice.linkedPlatformInvoiceNumber}`);
+    }
+  }
+  const refParts = [
+    invoice.appointmentNumber ? `${invoiceText("label.reference")} ${invoice.appointmentNumber}` : null,
+    invoice.appointmentDate ? formatDate(invoice.appointmentDate, dateLocale) : null,
+    invoice.visitType
+      ? invoiceText(
+          invoice.visitType === "home"
+            ? "label.home_visit"
+            : invoice.visitType === "clinic"
+              ? "label.clinic_visit"
+              : "label.online_consultation",
+        )
+      : null,
+    ...linkedRefs,
+  ].filter(Boolean).join("   ·   ");
+
+  if (refParts) {
     const refLines = pdfLines(refParts, pageW - 2 * M - 8);
     const refBoxH = Math.max(10, 6 + refLines.length * 4);
     const refTextX = isRtl ? pageW - M - 4 : M + 4;
     const refAlign = isRtl ? "right" : "left";
-    doc.setFillColor(248, 250, 252);
+    doc.setFillColor(...SLATE_BG);
     doc.roundedRect(M, appointmentRefY, pageW - 2 * M, refBoxH, 2, 2, "F");
     doc.setFont(pdfFont, "bold");
-    doc.setFontSize(8);
+    doc.setFontSize(7.8);
     doc.setTextColor(...SUBTLE);
     drawText(pdfText(invoiceText("label.appointment")), refTextX, appointmentRefY + 4, { align: refAlign });
     doc.setFont(pdfFont, "normal");
-    doc.setFontSize(9);
+    doc.setFontSize(8.8);
     doc.setTextColor(...TEXT);
-    if (refLines.length) drawText(refLines, refTextX, appointmentRefY + 8.5, { align: refAlign });
+    drawText(refLines, refTextX, appointmentRefY + 8.3, { align: refAlign });
     appointmentRefY += refBoxH + 2;
-  } else {
-    appointmentRefY = bfY + 48;
   }
 
-  // Pre-compute invoice totals before rendering the items table so a single
-  // line item originally stored at the tax-inclusive total displays its clean
-  // pre-tax, pre-platform-fee service price — matching the Subtotal row below.
+  // ---------- TOTALS COMPUTATION ----------
   const rawSubtotal = Number(invoice.subtotal || 0);
   const tax = Number(invoice.taxAmount || 0);
   const serviceTaxRate = Number(invoice.serviceTaxRate ?? 0);
@@ -545,30 +651,32 @@ export async function generateInvoicePDF(
   const explicitServiceSubtotal = Number(invoice.serviceSubtotal);
   const hasExplicitServiceSubtotal =
     Number.isFinite(explicitServiceSubtotal) && explicitServiceSubtotal > 0;
-  // Historical invoices store `subtotal = total - tax` (which already includes
-  // `platformFee`, `paymentSurcharge`, and net discounts). Back those out so
-  // every row adds up cleanly without double-counting the platform fee.
   const subtotalIncludesFeeAndDiscounts =
-    Math.abs((rawSubtotal + tax) - total) <= 1 && (platformFee > 0 || paymentSurcharge !== 0 || totalDiscount > 0);
-  const displaySubtotal = hasExplicitServiceSubtotal
-    ? explicitServiceSubtotal + pkgDiscount
-    : subtotalIncludesFeeAndDiscounts
-      ? Math.max(0, rawSubtotal - platformFee - paymentSurcharge + totalDiscount)
-      : rawSubtotal;
+    isReceipt
+    && Math.abs((rawSubtotal + tax) - total) <= 1
+    && (platformFee > 0 || paymentSurcharge !== 0 || totalDiscount > 0);
+
+  const displaySubtotal = isServiceInvoice || isReceipt
+    ? (hasExplicitServiceSubtotal
+        ? explicitServiceSubtotal + pkgDiscount
+        : subtotalIncludesFeeAndDiscounts
+          ? Math.max(0, rawSubtotal - platformFee - paymentSurcharge + totalDiscount)
+          : rawSubtotal)
+    : rawSubtotal;
 
   // ---------- ITEMS TABLE ----------
   const tableStartY = appointmentRefY + 4;
-
   const localizedRows = items.map((item) => {
     const rawDesc = String(item.description || "").trim();
     const localizedDesc = rawDesc
-      ? localizeInvoiceMedicalTerm(rawDesc, lang)
+      ? (isServiceInvoice || isReceipt ? localizeInvoiceMedicalTerm(rawDesc, lang) : rawDesc)
       : invoiceText("invoice.healthcare_service");
     const qtyNum = Math.max(1, Number(item.quantity ?? 1) || 1);
     const qty = String(item.quantity ?? 1);
     const rawItemTotal = Number(item.totalPrice ?? 0);
     const usePreTaxServicePrice =
-      items.length === 1
+      (isServiceInvoice || isReceipt)
+      && items.length === 1
       && total > 0
       && Math.abs(rawItemTotal - total) <= 1
       && displaySubtotal > 0
@@ -606,13 +714,13 @@ export async function generateInvoicePDF(
     margin: { left: M, right: M },
     styles: {
       font: pdfFont,
-      fontSize: 10,
+      fontSize: 9.8,
       cellPadding: { top: 3.5, bottom: 3.5, left: 4, right: 4 },
       textColor: TEXT as any,
       lineWidth: 0,
     },
     headStyles: {
-      fillColor: ACCENT as any,
+      fillColor: ACCENT_RGB as any,
       textColor: [255, 255, 255] as any,
       fontStyle: "bold",
       fontSize: 9,
@@ -636,9 +744,6 @@ export async function generateInvoicePDF(
         },
     didParseCell: (data: any) => {
       if (!isRtl) return;
-      // Keep cell text in logical order: jsPDF v4 runs its own Arabic shaper &
-      // UAX #9 bidi engine inside doc.text(...). Manually shaping/reversing here
-      // double-reverses Persian headers and service names.
       if (data.section === "head") {
         if (data.column.index === 0 || data.column.index === 1) data.cell.styles.halign = "left";
         else if (data.column.index === 2) data.cell.styles.halign = "center";
@@ -646,17 +751,14 @@ export async function generateInvoicePDF(
       }
     },
     didDrawPage: () => {
-      // Re-draw the brand strip on each page
-      doc.setFillColor(...BRAND_RGB);
+      doc.setFillColor(...bandColor);
       doc.rect(0, 0, pageW, 8, "F");
-      doc.setFillColor(...ACCENT_RGB);
+      doc.setFillColor(...(isReceipt ? BRAND_RGB : ACCENT_RGB));
       doc.rect(0, 8, pageW, 1.5, "F");
     },
   });
 
   const finalY = (doc as any).lastAutoTable?.finalY || tableStartY + 30;
-
-  // Subtle bottom border for the table
   doc.setDrawColor(...LINE);
   doc.setLineWidth(0.3);
   doc.line(M, finalY + 0.5, pageW - M, finalY + 0.5);
@@ -684,7 +786,7 @@ export async function generateInvoicePDF(
       doc.roundedRect(totalsX, rowY - 4, totalsW, rowHeight, 1, 1, "F");
     }
     doc.setFont(pdfFont, opts.bold ? "bold" : "normal");
-    doc.setFontSize(9.5);
+    doc.setFontSize(9.2);
     doc.setTextColor(...(opts.color ?? MUTED));
     const labelX = isRtl ? totalsX + totalsW - 4 : totalsX + 4;
     const valueX = isRtl ? totalsX + 4 : totalsX + totalsW - 4;
@@ -701,67 +803,100 @@ export async function generateInvoicePDF(
 
   drawTotalsRow(invoiceText("invoice.subtotal"), fmt(displaySubtotal));
 
-  if (platformFee > 0) {
-    drawTotalsRow(invoiceText("invoice.platform_fee"), fmt(platformFee));
+  if (isServiceInvoice) {
+    // STRICT INTERMEDIARY SEPARATION: Provider's Service Invoice only contains
+    // service price, service-level discounts, and Service Tax (NO platform fee/tax!).
+    if (promoDiscount > 0) {
+      const promoLabel = promoCode
+        ? `${invoiceText("invoice.promo_discount")} (${promoCode})`
+        : invoiceText("invoice.promo_discount");
+      drawTotalsRow(promoLabel, `-${fmt(promoDiscount)}`, {
+        color: GREEN,
+        valueColor: GREEN,
+        background: GREEN_BG,
+        bold: true,
+      });
+    }
+    if (pkgDiscount > 0) {
+      const pkgLabel = membershipLabel || invoiceText("invoice.member_discount");
+      drawTotalsRow(pkgLabel, `-${fmt(pkgDiscount)}`, {
+        color: GREEN,
+        valueColor: GREEN,
+        background: GREEN_BG,
+        bold: true,
+      });
+    }
+    drawTotalsRow(
+      invoiceText("invoice.service_tax", { rate: String(serviceTaxRate).replace(/\s*[%٪]\s*$/g, "") }),
+      fmt(serviceTax || tax),
+    );
+  } else if (isPlatformFeeInvoice) {
+    // GoldenLife Platform Fee Invoice: platform fee/surcharge + Platform Tax only.
+    drawTotalsRow(
+      invoiceText("invoice.platform_tax", { rate: String(platformTaxRate).replace(/\s*[%٪]\s*$/g, "") }),
+      fmt(platformTax || tax),
+    );
+  } else if (isCommissionInvoice) {
+    // GoldenLife → Provider B2B Commission Invoice
+    drawTotalsRow(invoiceText("invoice.total_tax"), fmt(tax));
+  } else {
+    // Payment Receipt (full checkout summary — clearly NOT a tax invoice)
+    if (platformFee > 0) {
+      drawTotalsRow(invoiceText("invoice.platform_fee"), fmt(platformFee));
+    }
+    if (paymentSurcharge !== 0) {
+      const pmLabel = paymentSurcharge > 0
+        ? invoiceText("label.payment_surcharge")
+        : invoiceText("label.payment_discount");
+      const pmValue = paymentSurcharge > 0 ? fmt(paymentSurcharge) : `-${fmt(Math.abs(paymentSurcharge))}`;
+      drawTotalsRow(pmLabel, pmValue);
+    }
+    if (promoDiscount > 0) {
+      const promoLabel = promoCode
+        ? `${invoiceText("invoice.promo_discount")} (${promoCode})`
+        : invoiceText("invoice.promo_discount");
+      drawTotalsRow(promoLabel, `-${fmt(promoDiscount)}`, {
+        color: GREEN,
+        valueColor: GREEN,
+        background: GREEN_BG,
+        bold: true,
+      });
+    }
+    if (pkgDiscount > 0) {
+      const pkgLabel = membershipLabel || invoiceText("invoice.member_discount");
+      drawTotalsRow(pkgLabel, `-${fmt(pkgDiscount)}`, {
+        color: GREEN,
+        valueColor: GREEN,
+        background: GREEN_BG,
+        bold: true,
+      });
+    }
+    const walletUsed = Number((invoice as any).walletAmountUsed || 0);
+    if (walletUsed > 0) {
+      const BLUE_BG: RGB = [219, 234, 254];
+      const BLUE: RGB = [29, 78, 216];
+      drawTotalsRow(invoiceText("invoice.wallet_credits"), `-${fmt(walletUsed)}`, {
+        color: BLUE,
+        valueColor: BLUE,
+        background: BLUE_BG,
+        bold: true,
+      });
+    }
+    drawTotalsRow(invoiceText("invoice.service_tax", { rate: String(serviceTaxRate).replace(/\s*[%٪]\s*$/g, "") }), fmt(serviceTax));
+    drawTotalsRow(invoiceText("invoice.platform_tax", { rate: String(platformTaxRate).replace(/\s*[%٪]\s*$/g, "") }), fmt(platformTax));
+    doc.setDrawColor(...LINE);
+    doc.setLineWidth(0.25);
+    doc.line(totalsX + 4, rowY - 4.2, totalsX + totalsW - 4, rowY - 4.2);
+    drawTotalsRow(invoiceText("invoice.total_tax"), fmt(tax), { color: TEXT, valueColor: TEXT, bold: true });
   }
 
-  if (paymentSurcharge !== 0) {
-    const pmLabel = paymentSurcharge > 0
-      ? invoiceText("label.payment_surcharge")
-      : invoiceText("label.payment_discount");
-    const pmValue = paymentSurcharge > 0 ? fmt(paymentSurcharge) : `-${fmt(Math.abs(paymentSurcharge))}`;
-    drawTotalsRow(pmLabel, pmValue);
-  }
-
-  if (promoDiscount > 0) {
-    const promoLabel = promoCode
-      ? `${invoiceText("invoice.promo_discount")} (${promoCode})`
-      : invoiceText("invoice.promo_discount");
-    drawTotalsRow(promoLabel, `-${fmt(promoDiscount)}`, {
-      color: GREEN,
-      valueColor: GREEN,
-      background: GREEN_BG,
-      bold: true,
-    });
-  }
-
-  if (pkgDiscount > 0) {
-    const pkgLabel = membershipLabel || invoiceText("invoice.member_discount");
-    drawTotalsRow(pkgLabel, `-${fmt(pkgDiscount)}`, {
-      color: GREEN,
-      valueColor: GREEN,
-      background: GREEN_BG,
-      bold: true,
-    });
-  }
-
-  const walletUsed = Number((invoice as any).walletAmountUsed || 0);
-  if (walletUsed > 0) {
-    const BLUE_BG: RGB = [219, 234, 254];
-    const BLUE: RGB = [29, 78, 216];
-    drawTotalsRow(invoiceText("invoice.wallet_credits"), `-${fmt(walletUsed)}`, {
-      color: BLUE,
-      valueColor: BLUE,
-      background: BLUE_BG,
-      bold: true,
-    });
-  }
-
-  drawTotalsRow(invoiceText("invoice.service_tax", { rate: String(serviceTaxRate).replace(/\s*[%٪]\s*$/g, "") }), fmt(serviceTax));
-  drawTotalsRow(invoiceText("invoice.platform_tax", { rate: String(platformTaxRate).replace(/\s*[%٪]\s*$/g, "") }), fmt(platformTax));
-  doc.setDrawColor(...LINE);
-  doc.setLineWidth(0.25);
-  doc.line(totalsX + 4, rowY - 4.2, totalsX + totalsW - 4, rowY - 4.2);
-  drawTotalsRow(invoiceText("invoice.total_tax"), fmt(tax), { color: TEXT, valueColor: TEXT, bold: true });
-
-  // Total — highlighted bar (gold)
+  // Total bar
   const totalBarY = rowY + 1;
-  const totalLabel = (invoice.status || "").toLowerCase() === "paid"
-    ? invoiceText("invoice.total_paid")
-    : invoiceText("invoice.total_due");
+  const isPaid = (invoice.status || "").toLowerCase() === "paid";
+  const totalLabel = isPaid ? invoiceText("invoice.total_paid") : invoiceText("invoice.total_due");
   const totalLabelLines = pdfLines(totalLabel, totalsW - 38);
   const totalBarH = Math.max(12, totalLabelLines.length * 4.4 + 4);
-  doc.setFillColor(...BRAND_RGB);
+  doc.setFillColor(...bandColor);
   doc.roundedRect(totalsX, totalBarY, totalsW, totalBarH, 2, 2, "F");
   doc.setFont(pdfFont, "bold");
   doc.setFontSize(10.5);
@@ -780,8 +915,7 @@ export async function generateInvoicePDF(
     { align: isRtl ? "left" : "right" },
   );
 
-  // "You saved X!" callout below total bar when discounts were applied
-  if (totalDiscount > 0) {
+  if ((isServiceInvoice || isReceipt) && totalDiscount > 0) {
     const savingsY = totalBarY + totalBarH + 3;
     const savingsLines = pdfLines(
       invoiceText("invoice.saved", { amount: fmt(totalDiscount) }),
@@ -793,41 +927,47 @@ export async function generateInvoicePDF(
     doc.setFont(pdfFont, "bold");
     doc.setFontSize(9);
     doc.setTextColor(...GREEN);
-    drawText(
-      savingsLines,
-      totalsX + totalsW / 2,
-      savingsY + savingsH / 2 + 1.5,
-      { align: "center" },
-    );
+    drawText(savingsLines, totalsX + totalsW / 2, savingsY + savingsH / 2 + 1.5, { align: "center" });
   }
 
   // Payment status / instructions panel
-  const isPaid = (invoice.status || "").toLowerCase() === "paid";
   const payAlign = isRtl ? "right" : "left";
-  if (isPaid) {
+  if (isCommissionInvoice) {
+    const payTextX = isRtl ? payX + payW - 4 : payX + 4;
+    doc.setFillColor(...SLATE_BG);
+    doc.roundedRect(payX, totalsY, payW, 24, 2, 2, "F");
+    doc.setFont(pdfFont, "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(...ACCENT_RGB);
+    drawText(pdfLines(invoiceText("invoice.deducted_from_payout"), payW - 8).slice(0, 2), payTextX, totalsY + 9, { align: payAlign });
+    doc.setFont(pdfFont, "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...MUTED);
+    drawText(pdfLines(invoiceText("invoice.intermediary_note", { platformName }), payW - 8).slice(0, 2), payTextX, totalsY + 16.5, { align: payAlign });
+  } else if (isPaid) {
     const payTextX = isRtl ? payX + payW - 4 : payX + 4;
     doc.setFillColor(220, 252, 231);
     doc.roundedRect(payX, totalsY, payW, 24, 2, 2, "F");
     doc.setFont(pdfFont, "bold");
-    doc.setFontSize(11);
+    doc.setFontSize(10.5);
     doc.setTextColor(22, 101, 52);
     drawText(pdfText(invoiceText("invoice.payment_received")), payTextX, totalsY + 8, { align: payAlign });
     doc.setFont(pdfFont, "normal");
-    doc.setFontSize(9);
+    doc.setFontSize(8.8);
     doc.setTextColor(...MUTED);
     drawText(pdfText(invoiceText("invoice.payment_thanks_1")), payTextX, totalsY + 14, { align: payAlign });
     drawText(pdfText(invoiceText("invoice.payment_thanks_2")), payTextX, totalsY + 18.5, { align: payAlign });
   } else {
     const payTextX = isRtl ? payX + payW : payX;
     doc.setFont(pdfFont, "bold");
-    doc.setFontSize(10);
+    doc.setFontSize(9.8);
     doc.setTextColor(...TEXT);
     drawText(pdfText(invoiceText("invoice.payment_instructions")), payTextX, totalsY + 5, { align: payAlign });
     doc.setFont(pdfFont, "normal");
-    doc.setFontSize(9);
+    doc.setFontSize(8.8);
     doc.setTextColor(...MUTED);
     drawText(
-      pdfText(invoiceText("invoice.payment_due_by", { date: formatDate(invoice.dueDate, dateLocale) })),
+      pdfText(invoiceText("invoice.payment_due_by", { date: formatDate(invoice.dueDate || new Date(), dateLocale) })),
       payTextX,
       totalsY + 11,
       { align: payAlign },
@@ -844,18 +984,27 @@ export async function generateInvoicePDF(
   const footerLineY = pageH - 6.5;
   doc.setDrawColor(...LINE);
   doc.setLineWidth(0.3);
-  doc.line(M, pageH - 21, pageW - M, pageH - 21);
+  doc.line(M, pageH - 23, pageW - M, pageH - 23);
+
+  const footerDisclosure = isServiceInvoice
+    ? `${invoiceText("invoice.issued_on_behalf", { platformName, providerName: providerDisplayName })} · ${invoiceText("invoice.intermediary_note", { platformName })}`
+    : isReceipt
+      ? `${invoiceText("invoice.receipt_not_tax_invoice")} · ${invoiceText("invoice.intermediary_note", { platformName })}`
+      : invoiceText("invoice.default_footer_text", {
+          companyName: platformName,
+          email: tpl.email || DEFAULT_INVOICE_TEMPLATE.email,
+        });
 
   doc.setFont(pdfFont, "normal");
-  doc.setFontSize(7.2);
+  doc.setFontSize(7.1);
   doc.setTextColor(...MUTED);
   const contactFooter = [tpl.website, tpl.email].filter(Boolean).join(" · ");
-  const rightFooterW = contactFooter ? Math.min(64, Math.ceil(doc.getTextWidth(contactFooter) + 4)) : 0;
+  const rightFooterW = contactFooter ? Math.min(60, Math.ceil(doc.getTextWidth(contactFooter) + 4)) : 0;
   const leftFooterMaxW = Math.max(60, pageW - 2 * M - rightFooterW - 6);
-  const footerLines = pdfLines(resolvedFooterText, leftFooterMaxW).slice(0, 2);
-  const footerTextY = footerLines.length > 1 ? pageH - 16.5 : pageH - 14;
+  const footerLines = pdfLines(footerDisclosure, leftFooterMaxW).slice(0, 3);
+  const footerTextY = footerLines.length > 2 ? pageH - 19 : footerLines.length > 1 ? pageH - 17 : pageH - 14.5;
   drawText(
-    footerLines.length ? footerLines : pdfText(resolvedFooterText),
+    footerLines,
     isRtl ? pageW - M : M,
     footerTextY,
     { align: isRtl ? "right" : "left", lineHeightFactor: 1.25 },
@@ -867,7 +1016,7 @@ export async function generateInvoicePDF(
   }
 
   doc.setTextColor(...SUBTLE);
-  doc.setFontSize(7);
+  doc.setFontSize(6.9);
   drawText(
     pdfText(
       invoiceText("invoice.generated", {

@@ -1,0 +1,6 @@
+{
+  "name": "GoldenLife",
+  "description": "Book trusted physiotherapists, doctors, and home care nurses with GoldenLife.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

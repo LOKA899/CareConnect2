@@ -8,7 +8,7 @@ import {
   Video, VideoOff, Mic, MicOff, PhoneOff,
   Maximize2, Minimize2, Shield, Loader2, ExternalLink, Copy, Check,
   AlertCircle, Monitor, MonitorOff, Bell, Clock, Users, RefreshCw,
-  SwitchCamera, Volume2, WifiOff, Share2,
+  SwitchCamera, Volume2, Wifi, WifiOff, Share2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatTime } from "@/lib/datetime";
@@ -42,8 +42,25 @@ export interface VideoSessionPayload {
   shareCode?: string;
   wsToken?: string;
   iceServers?: RTCIceServer[];
+  iceTransportPolicy?: "all" | "relay";
+  turnConfigured?: boolean;
+  turnProvider?: "cloudflare" | "metered" | "static" | "none";
   state?: VideoRoomState;
 }
+
+type NetworkQuality = "unknown" | "good" | "fair" | "poor";
+type VideoQualityTier = "high" | "medium" | "low";
+
+const VIDEO_BITRATE_PROFILES: Record<
+  VideoQualityTier,
+  { maxBitrate: number; maxFramerate: number; scaleResolutionDownBy: number }
+> = {
+  high:   { maxBitrate: 1_200_000, maxFramerate: 24, scaleResolutionDownBy: 1 },
+  medium: { maxBitrate:   550_000, maxFramerate: 20, scaleResolutionDownBy: 1.5 },
+  low:    { maxBitrate:   200_000, maxFramerate: 15, scaleResolutionDownBy: 3 },
+};
+
+const TIER_ORDER: VideoQualityTier[] = ["high", "medium", "low"];
 
 interface TelehealthRoomProps {
   appointmentId: string;
@@ -142,6 +159,17 @@ export function TelehealthRoom({
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [waitingNotified, setWaitingNotified] = useState(false);
+  const [netQuality, setNetQuality] = useState<NetworkQuality>("unknown");
+  const [qualityTier, setQualityTier] = useState<VideoQualityTier>(() =>
+    isMobileViewport() ? "medium" : "high",
+  );
+  const [netStats, setNetStats] = useState<{
+    rttMs: number | null;
+    lossPct: number | null;
+    relayed: boolean;
+  }>({ rttMs: null, lossPct: null, relayed: false });
+  const [weakNetworkPrompt, setWeakNetworkPrompt] = useState(false);
+  const [autoAudioOnly, setAutoAudioOnly] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
@@ -168,11 +196,19 @@ export function TelehealthRoom({
   const micOnRef = useRef(true);
   const facingModeRef = useRef<"user" | "environment">("user");
   const chimePlayedRef = useRef(false);
+  const statsTimerRef = useRef<number | null>(null);
+  const prevPacketsRef = useRef<{ sent: number; lost: number; ts: number } | null>(null);
+  const badStreakRef = useRef(0);
+  const goodStreakRef = useRef(0);
+  const qualityTierRef = useRef<VideoQualityTier>(isMobileViewport() ? "medium" : "high");
+  const screenSharingRef = useRef(false);
 
   useEffect(() => { phaseRef.current = phase; }, [phase]);
   useEffect(() => { sessionRef.current = session; }, [session]);
   useEffect(() => { camOnRef.current = camOn; }, [camOn]);
   useEffect(() => { micOnRef.current = micOn; }, [micOn]);
+  useEffect(() => { qualityTierRef.current = qualityTier; }, [qualityTier]);
+  useEffect(() => { screenSharingRef.current = screenSharing; }, [screenSharing]);
   useEffect(() => { facingModeRef.current = facingMode; }, [facingMode]);
 
   // Detect screen-share capability & camera count (mobile vs desktop UX).
@@ -327,7 +363,27 @@ export function TelehealthRoom({
       await sender.replaceTrack(camTrack).catch(() => {});
     }
     setScreenSharing(false);
+    screenSharingRef.current = false;
     attachLocalPreview();
+    const pc = pcRef.current;
+    if (pc && pc.connectionState !== "closed") {
+      const profile = VIDEO_BITRATE_PROFILES[qualityTierRef.current];
+      const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
+      if (videoSender) {
+        try {
+          const params = videoSender.getParameters();
+          if (params.encodings?.length) {
+            params.encodings[0].maxBitrate = profile.maxBitrate;
+            params.encodings[0].maxFramerate = profile.maxFramerate;
+            params.encodings[0].scaleResolutionDownBy = profile.scaleResolutionDownBy;
+            params.degradationPreference = "maintain-framerate";
+            videoSender.setParameters(params).catch(() => {});
+          }
+        } catch {
+          // Browser may reject encoding parameter updates mid-transition
+        }
+      }
+    }
   }, [attachLocalPreview]);
 
   const closePeerConnection = useCallback(() => {
@@ -350,6 +406,16 @@ export function TelehealthRoom({
       remoteVideoRef.current.srcObject = null;
     }
     remoteStreamRef.current = null;
+    if (statsTimerRef.current) {
+      window.clearInterval(statsTimerRef.current);
+      statsTimerRef.current = null;
+    }
+    prevPacketsRef.current = null;
+    badStreakRef.current = 0;
+    goodStreakRef.current = 0;
+    setNetQuality("unknown");
+    setNetStats({ rttMs: null, lossPct: null, relayed: false });
+    setWeakNetworkPrompt(false);
     setRemoteConnected(false);
     setNeedsTapToPlay(false);
   }, [clearRecoveryTimers]);
@@ -407,6 +473,164 @@ export function TelehealthRoom({
     return false;
   }, []);
 
+  // Apply adaptive encoding parameters (bitrate cap, framerate, downscale) to active senders.
+  const applyAdaptiveEncoding = useCallback((tier: VideoQualityTier) => {
+    const pc = pcRef.current;
+    if (!pc || pc.connectionState === "closed") return;
+    const isSharing = screenSharingRef.current;
+    const profile = VIDEO_BITRATE_PROFILES[tier];
+    for (const sender of pc.getSenders()) {
+      if (!sender.track) continue;
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings || params.encodings.length === 0) {
+          params.encodings = [{}];
+        }
+        if (sender.track.kind === "video") {
+          if (isSharing) {
+            params.encodings[0].maxBitrate = 1_500_000;
+            params.encodings[0].maxFramerate = 15;
+            params.encodings[0].scaleResolutionDownBy = 1;
+            params.degradationPreference = "maintain-resolution";
+          } else {
+            params.encodings[0].maxBitrate = profile.maxBitrate;
+            params.encodings[0].maxFramerate = profile.maxFramerate;
+            params.encodings[0].scaleResolutionDownBy = profile.scaleResolutionDownBy;
+            params.degradationPreference = "maintain-framerate";
+          }
+          sender.setParameters(params).catch(() => {});
+        } else if (sender.track.kind === "audio") {
+          params.encodings[0].maxBitrate = 48_000;
+          sender.setParameters(params).catch(() => {});
+        }
+      } catch {
+        // Older browsers / Safari may ignore unsupported encoding keys
+      }
+    }
+  }, []);
+
+  // Poll RTCPeerConnection.getStats() every 2.5s while live to monitor RTT, packet loss,
+  // and relay path, and step video quality smoothly with hysteresis.
+  useEffect(() => {
+    if (phase !== "live" || !remoteConnected) {
+      if (statsTimerRef.current) {
+        window.clearInterval(statsTimerRef.current);
+        statsTimerRef.current = null;
+      }
+      prevPacketsRef.current = null;
+      return;
+    }
+
+    const sampleStats = async () => {
+      const pc = pcRef.current;
+      if (!pc || pc.connectionState === "closed") return;
+      try {
+        const report = await pc.getStats();
+        let rttMs: number | null = null;
+        let relayed = false;
+        let totalSent = 0;
+        let totalLost = 0;
+        let selectedLocalId: string | null = null;
+
+        report.forEach((stat: any) => {
+          if (stat.type === "candidate-pair" && (stat.nominated || stat.state === "succeeded")) {
+            if (typeof stat.currentRoundTripTime === "number") {
+              rttMs = Math.round(stat.currentRoundTripTime * 1000);
+            }
+            if (typeof stat.localCandidateId === "string") {
+              selectedLocalId = stat.localCandidateId;
+            }
+          }
+          if (stat.type === "outbound-rtp" && stat.kind === "video") {
+            if (typeof stat.packetsSent === "number") totalSent += stat.packetsSent;
+          }
+          if (stat.type === "remote-inbound-rtp" && stat.kind === "video") {
+            if (typeof stat.packetsLost === "number") totalLost += Math.max(0, stat.packetsLost);
+            if (rttMs === null && typeof stat.roundTripTime === "number") {
+              rttMs = Math.round(stat.roundTripTime * 1000);
+            }
+          }
+        });
+
+        if (selectedLocalId) {
+          const localCand: any = report.get(selectedLocalId);
+          if (localCand?.candidateType === "relay") relayed = true;
+        }
+
+        const now = Date.now();
+        let lossPct: number | null = null;
+        if (prevPacketsRef.current && totalSent > prevPacketsRef.current.sent) {
+          const dSent = totalSent - prevPacketsRef.current.sent;
+          const dLost = Math.max(0, totalLost - prevPacketsRef.current.lost);
+          const denom = dSent + dLost;
+          lossPct = denom > 0 ? Math.min(100, Math.round((dLost / denom) * 1000) / 10) : 0;
+        }
+        prevPacketsRef.current = { sent: totalSent, lost: totalLost, ts: now };
+
+        let quality: NetworkQuality = "good";
+        if ((rttMs !== null && rttMs >= 320) || (lossPct !== null && lossPct >= 7)) {
+          quality = "poor";
+        } else if ((rttMs !== null && rttMs >= 160) || (lossPct !== null && lossPct >= 2.5)) {
+          quality = "fair";
+        }
+
+        if (!mountedRef.current) return;
+        setNetQuality(quality);
+        setNetStats({ rttMs, lossPct, relayed });
+
+        // Adaptive bitrate ladder (only when camera video is active and not screen sharing)
+        if (!camOnRef.current || screenSharingRef.current) {
+          badStreakRef.current = 0;
+          goodStreakRef.current = 0;
+          return;
+        }
+
+        const curIdx = TIER_ORDER.indexOf(qualityTierRef.current);
+        if (quality === "poor") {
+          badStreakRef.current += 1;
+          goodStreakRef.current = 0;
+          if (badStreakRef.current >= 2) {
+            badStreakRef.current = 0;
+            if (curIdx < TIER_ORDER.length - 1) {
+              const nextTier = TIER_ORDER[curIdx + 1];
+              qualityTierRef.current = nextTier;
+              setQualityTier(nextTier);
+              applyAdaptiveEncoding(nextTier);
+            } else {
+              // Already on lowest video tier and still poor — offer audio-only fallback
+              setWeakNetworkPrompt(true);
+            }
+          }
+        } else if (quality === "good") {
+          goodStreakRef.current += 1;
+          badStreakRef.current = 0;
+          setWeakNetworkPrompt(false);
+          if (goodStreakRef.current >= 4 && curIdx > 0) {
+            goodStreakRef.current = 0;
+            const nextTier = TIER_ORDER[curIdx - 1];
+            qualityTierRef.current = nextTier;
+            setQualityTier(nextTier);
+            applyAdaptiveEncoding(nextTier);
+          }
+        } else {
+          badStreakRef.current = 0;
+          goodStreakRef.current = 0;
+        }
+      } catch {
+        // Ignore transient getStats errors during ICE restart
+      }
+    };
+
+    sampleStats();
+    statsTimerRef.current = window.setInterval(sampleStats, 2500);
+    return () => {
+      if (statsTimerRef.current) {
+        window.clearInterval(statsTimerRef.current);
+        statsTimerRef.current = null;
+      }
+    };
+  }, [phase, remoteConnected, applyAdaptiveEncoding]);
+
   // Hot-sync local tracks onto an existing RTCPeerConnection so granting
   // permissions late or flipping cameras updates the live call seamlessly.
   const syncTracksToPeerConnection = useCallback((stream: MediaStream) => {
@@ -427,7 +651,8 @@ export function TelehealthRoom({
         }
       }
     }
-  }, []);
+    applyAdaptiveEncoding(qualityTierRef.current);
+  }, [applyAdaptiveEncoding]);
 
   const acquireLocalMedia = useCallback(async (
     wantVideo: boolean,
@@ -609,7 +834,8 @@ export function TelehealthRoom({
 
     const pc = new RTCPeerConnection({
       iceServers,
-      iceCandidatePoolSize: 2,
+      iceCandidatePoolSize: 4,
+      iceTransportPolicy: sessionRef.current?.iceTransportPolicy ?? "all",
     });
     pcRef.current = pc;
 
@@ -636,6 +862,7 @@ export function TelehealthRoom({
       setRemoteConnected(true);
       setConnState("connected");
       clearRecoveryTimers();
+      applyAdaptiveEncoding(qualityTierRef.current);
       attachRemoteVideo();
     };
 
@@ -648,7 +875,7 @@ export function TelehealthRoom({
     };
 
     return pc;
-  }, [attachRemoteVideo, clearRecoveryTimers, handleLinkStateChange, sendSignal]);
+  }, [applyAdaptiveEncoding, attachRemoteVideo, clearRecoveryTimers, handleLinkStateChange, sendSignal]);
 
   ensurePeerConnectionRef.current = ensurePeerConnection;
 
@@ -1115,8 +1342,24 @@ export function TelehealthRoom({
   const handleToggleCam = () => {
     const next = !camOn;
     setCamOn(next);
+    if (next) {
+      setAutoAudioOnly(false);
+      setWeakNetworkPrompt(false);
+    }
     localStreamRef.current?.getVideoTracks().forEach((tr) => { tr.enabled = next; });
     sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: next });
+  };
+
+  const handleSwitchToAudioOnly = () => {
+    setCamOn(false);
+    setAutoAudioOnly(true);
+    setWeakNetworkPrompt(false);
+    localStreamRef.current?.getVideoTracks().forEach((tr) => { tr.enabled = false; });
+    sendSignal({ type: "media-state", micOn: micOnRef.current, camOn: false });
+    toast({
+      title: t("telehealth.audio_mode_enabled", "Audio-only mode enabled"),
+      description: t("telehealth.audio_mode_enabled_desc", "Video paused to keep your audio clear on a weak connection."),
+    });
   };
 
   const handleSwitchCamera = async () => {
@@ -1146,6 +1389,8 @@ export function TelehealthRoom({
       }
       screenTrack.onended = () => { stopScreenShare(); };
       setScreenSharing(true);
+      screenSharingRef.current = true;
+      applyAdaptiveEncoding(qualityTierRef.current);
       attachLocalPreview();
     } catch {
       // User cancelled picker
@@ -1317,6 +1562,39 @@ export function TelehealthRoom({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {remoteConnected && netQuality !== "unknown" && (
+              <Badge
+                variant="outline"
+                data-testid="badge-network-quality"
+                title={[
+                  netQuality === "good"
+                    ? t("telehealth.quality_good", "Good")
+                    : netQuality === "fair"
+                      ? t("telehealth.quality_fair", "Fair")
+                      : t("telehealth.quality_poor", "Poor"),
+                  netStats.rttMs !== null ? `${netStats.rttMs}ms` : null,
+                  netStats.lossPct !== null ? `${netStats.lossPct}% loss` : null,
+                  netStats.relayed ? t("telehealth.quality_relay", "Relay") : null,
+                  qualityTier !== "high" && camOn ? qualityTier.toUpperCase() : null,
+                ].filter(Boolean).join(" · ")}
+                className={cn(
+                  "text-[10px] gap-1 px-1.5 h-6 shrink-0 tabular-nums",
+                  netQuality === "good" && "border-emerald-500/40 text-emerald-300",
+                  netQuality === "fair" && "border-amber-500/50 text-amber-300",
+                  netQuality === "poor" && "border-rose-500/60 text-rose-300",
+                )}
+              >
+                <Wifi className="h-3 w-3" />
+                <span className="hidden md:inline">
+                  {netQuality === "good"
+                    ? t("telehealth.quality_good", "Good")
+                    : netQuality === "fair"
+                      ? t("telehealth.quality_fair", "Fair")
+                      : t("telehealth.quality_poor", "Poor")}
+                </span>
+                {netStats.rttMs !== null && <span className="hidden sm:inline">{netStats.rttMs}ms</span>}
+              </Badge>
+            )}
             {!wsConnected && (
               <Badge variant="outline" className="border-amber-500/50 text-amber-300 text-[10px] gap-1 px-1.5 h-6">
                 <WifiOff className="h-3 w-3" />
@@ -1475,6 +1753,59 @@ export function TelehealthRoom({
             )}
           </div>
         </div>
+
+        {weakNetworkPrompt && camOn && (
+          <div
+            data-testid="banner-weak-network"
+            className="px-3 sm:px-4 py-2 bg-amber-950/95 border-t border-amber-700/60 text-xs text-amber-100 flex items-center justify-between gap-2 shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <WifiOff className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+              <span className="truncate">
+                {t("telehealth.weak_network_hint", "Weak connection detected. Switch to audio-only for clearer sound.")}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-7 px-2.5 text-[11px] rounded-full"
+                onClick={handleSwitchToAudioOnly}
+                data-testid="button-audio-only-fallback"
+              >
+                {t("telehealth.switch_audio_only", "Audio only")}
+              </Button>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7 text-amber-200 hover:text-white hover:bg-amber-900/60"
+                onClick={() => setWeakNetworkPrompt(false)}
+                aria-label={t("common.dismiss", "Dismiss")}
+              >
+                ×
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {autoAudioOnly && !camOn && (
+          <div className="px-3 sm:px-4 py-2 bg-slate-800/95 border-t border-slate-700 text-xs text-slate-200 flex items-center justify-between gap-2 shrink-0">
+            <span className="truncate">
+              {t("telehealth.audio_mode_active", "Audio-only mode is active to prevent disconnects.")}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-[11px] rounded-full border-slate-500 text-white hover:bg-slate-700 shrink-0"
+              onClick={handleToggleCam}
+            >
+              {t("telehealth.resume_video", "Resume video")}
+            </Button>
+          </div>
+        )}
 
         {mediaError && (
           <div className="px-3 sm:px-4 py-2 bg-amber-950/90 border-t border-amber-800/60 text-xs text-amber-200 flex items-center gap-2 shrink-0">

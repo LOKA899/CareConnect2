@@ -315,20 +315,36 @@ export async function fireAdminNotification(
   } = {}
 ): Promise<void> {
   try {
+    const safeType = String(type || "system").trim().slice(0, 80);
+    const safeTitle = String(title || "Notification").trim().slice(0, 200);
+    const safeMessage = String(message || "").trim().slice(0, 1000);
+    const safeProviderName = opts.providerName ? String(opts.providerName).trim().slice(0, 160) : null;
+    const safeCountry = opts.countryCode ? String(opts.countryCode).trim().toUpperCase().slice(0, 8) : null;
+    const safeSeverity =
+      opts.severity === "critical" || opts.severity === "warning" ? opts.severity : "info";
+    const safeAction = String(opts.actionType ?? safeType).trim().slice(0, 80);
+    let safeMeta: string | null = null;
+    if (opts.metadata) {
+      try {
+        safeMeta = JSON.stringify(opts.metadata);
+      } catch {
+        safeMeta = null;
+      }
+    }
     await pool.query(
       `INSERT INTO admin_notifications
          (type, severity, title, message, provider_id, provider_name, country_code, action_type, metadata)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
-        type,
-        opts.severity ?? "info",
-        title,
-        message,
+        safeType,
+        safeSeverity,
+        safeTitle,
+        safeMessage,
         opts.providerId ?? null,
-        opts.providerName ?? null,
-        opts.countryCode ?? null,
-        opts.actionType ?? type,
-        opts.metadata ? JSON.stringify(opts.metadata) : null,
+        safeProviderName,
+        safeCountry,
+        safeAction,
+        safeMeta,
       ]
     );
   } catch (err: any) {

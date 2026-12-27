@@ -15,6 +15,10 @@ export interface CreateInvoiceResult {
   created: boolean;
   invoiceId?: string;
   invoiceNumber?: string;
+  platformFeeInvoiceId?: string;
+  platformFeeInvoiceNumber?: string;
+  commissionInvoiceId?: string;
+  commissionInvoiceNumber?: string;
   reason?: string;
 }
 
@@ -54,9 +58,52 @@ export async function resolveLocalizedServiceDescription(
     : t("invoice.healthcare_service", lang);
 }
 
+export function formatProviderLegalAddress(provider: any): string {
+  const perm = [
+    provider?.permanentAddressLine1,
+    provider?.permanentAddressLine2,
+    [provider?.permanentPostalCode, provider?.permanentCity].filter(Boolean).join(" "),
+    provider?.permanentStateRegion,
+    provider?.permanentCountry,
+  ].filter(Boolean);
+  if (perm.length) return perm.join(", ");
+  return [
+    provider?.businessAddress || provider?.clinicFormattedAddress || provider?.address,
+    [provider?.zipCode || provider?.clinicPostalCode, provider?.city].filter(Boolean).join(" "),
+    provider?.country,
+  ].filter(Boolean).join(", ");
+}
+
+async function allocateNextProviderServiceInvoiceNumber(providerId: string): Promise<string> {
+  const year = new Date().getUTCFullYear();
+  const fallbackPrefix = `PROV-${providerId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6).toUpperCase()}`;
+  try {
+    const { rows } = await pool.query<{ invoice_prefix: string | null; invoice_sequence: number }>(
+      `UPDATE providers
+          SET invoice_sequence = COALESCE(invoice_sequence, 0) + 1
+        WHERE id = $1
+        RETURNING invoice_prefix, invoice_sequence`,
+      [providerId],
+    );
+    const row = rows[0];
+    if (row) {
+      const cleanPrefix = (row.invoice_prefix || "")
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]/g, "")
+        .slice(0, 12) || fallbackPrefix;
+      const seq = String(row.invoice_sequence || 1).padStart(4, "0");
+      return `${cleanPrefix}-${year}-${seq}`;
+    }
+  } catch (err) {
+    console.warn("[invoice-helper] provider invoice_sequence allocation fallback:", err);
+  }
+  return `${fallbackPrefix}-${year}-${String(Date.now()).slice(-6)}`;
+}
+
 export function buildInvoiceEmailPayload(params: {
   lang: Lang;
   invoiceNumber: string;
+  platformFeeInvoiceNumber?: string | null;
   appointmentNumber?: string | null;
   patientFirstName?: string | null;
   providerName: string;
@@ -66,11 +113,23 @@ export function buildInvoiceEmailPayload(params: {
   formattedTotal: string;
   invoiceStatus: string;
 }) {
-  const { lang, invoiceNumber, appointmentNumber, patientFirstName, providerName, serviceDescription, issueDate, dueDate, formattedTotal, invoiceStatus } = params;
+  const {
+    lang,
+    invoiceNumber,
+    platformFeeInvoiceNumber,
+    appointmentNumber,
+    patientFirstName,
+    providerName,
+    serviceDescription,
+    issueDate,
+    dueDate,
+    formattedTotal,
+    invoiceStatus,
+  } = params;
   const fmtDate = (d: Date | string) => formatLocalizedDate(d, lang, { year: "numeric", month: "short", day: "numeric" });
   const appointmentRef = appointmentNumber ? ` (${appointmentNumber})` : "";
   const greeting = t("email.greeting", lang, { name: patientFirstName || t("label.member", lang) });
-  const introBody = t("invoice.email_intro", lang, { appointmentRef, providerName });
+  const introBody = t("invoice.email_intro_split", lang, { appointmentRef, providerName });
   const normalizedStatus = (invoiceStatus || "due").toLowerCase();
   const statusKey =
     normalizedStatus === "paid" || normalizedStatus === "overdue" || normalizedStatus === "refunded" || normalizedStatus === "cancelled" || normalizedStatus === "void"
@@ -80,15 +139,16 @@ export function buildInvoiceEmailPayload(params: {
     ? t("invoice.payment_received", lang)
     : t("invoice.payment_due_by", lang, { date: fmtDate(dueDate) });
 
-  const subject = `${t("invoice.title", lang)} ${invoiceNumber}${appointmentRef} — GoldenLife`;
-  const heading = `${t("invoice.title", lang)} #${invoiceNumber}`;
+  const subject = `${t("invoice.title_service", lang)} ${invoiceNumber}${appointmentRef} — GoldenLife`;
+  const heading = `${t("invoice.title_service", lang)} #${invoiceNumber}`;
   const html = renderEvent({
     lang,
-    headingKey: "invoice.title",
+    headingKey: "invoice.title_service",
     heading,
     intro: `${greeting} ${introBody}`,
     details: [
-      { label: t("label.invoice_number", lang), value: invoiceNumber },
+      { label: t("invoice.linked_service_invoice", lang), value: invoiceNumber },
+      ...(platformFeeInvoiceNumber ? [{ label: t("invoice.linked_platform_invoice", lang), value: platformFeeInvoiceNumber }] : []),
       ...(appointmentNumber ? [{ label: t("label.appointment_reference", lang), value: appointmentNumber }] : []),
       { label: t("label.provider", lang), value: providerName },
       { label: t("label.service", lang), value: serviceDescription },
@@ -97,14 +157,19 @@ export function buildInvoiceEmailPayload(params: {
       { label: t("label.total_amount", lang), value: formattedTotal },
       { label: t("label.status", lang), value: t(`invoice.status.${statusKey}`, lang) },
     ],
-    notes: [statusLine, t("invoice.view_in_dashboard", lang)],
+    notes: [
+      statusLine,
+      t("invoice.intermediary_note", lang, { platformName: "GoldenLife" }),
+      t("invoice.view_in_dashboard", lang),
+    ],
   });
   const text = [
     greeting,
     "",
     introBody,
     "",
-    `${t("label.invoice_number", lang)}: ${invoiceNumber}`,
+    `${t("invoice.linked_service_invoice", lang)}: ${invoiceNumber}`,
+    ...(platformFeeInvoiceNumber ? [`${t("invoice.linked_platform_invoice", lang)}: ${platformFeeInvoiceNumber}`] : []),
     ...(appointmentNumber ? [`${t("label.appointment_reference", lang)}: ${appointmentNumber}`] : []),
     `${t("label.provider", lang)}: ${providerName}`,
     `${t("label.service", lang)}: ${serviceDescription}`,
@@ -112,6 +177,7 @@ export function buildInvoiceEmailPayload(params: {
     `${t("label.status", lang)}: ${t(`invoice.status.${statusKey}`, lang)}`,
     "",
     statusLine,
+    t("invoice.intermediary_note", lang, { platformName: "GoldenLife" }),
     t("invoice.view_in_dashboard", lang),
     "",
     t("footer.signature", lang),
@@ -125,8 +191,28 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
   if (!booking) {
     return { created: false, reason: "appointment_not_found" };
   }
+
+  const existingServiceInv = await storage
+    .getInvoiceByAppointmentAndType(booking.id, "service_invoice")
+    .catch(() => undefined);
+  if (existingServiceInv) {
+    return {
+      created: false,
+      invoiceId: existingServiceInv.id,
+      invoiceNumber: existingServiceInv.invoiceNumber,
+      reason: "already_generated",
+    };
+  }
   if (booking.invoiceGenerated) {
-    return { created: false, reason: "already_generated" };
+    const legacy = await storage.getInvoiceByAppointment(booking.id).catch(() => undefined);
+    if (legacy) {
+      return {
+        created: false,
+        invoiceId: legacy.id,
+        invoiceNumber: legacy.invoiceNumber,
+        reason: "already_generated",
+      };
+    }
   }
 
   const appointment = await storage.getAppointmentWithDetails(booking.id);
@@ -139,13 +225,12 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     ? "paid"
     : "due";
 
-  // Resolve currency from the immutable appointment snapshot, then country/provider
-  // fallback so Hungarian/Iranian invoices never default to USD ($).
-  const _countryForCurrency = String(
+  const countryCode = String(
     (booking as any).countryCode
       || (appointment.provider as any)?.countryCode
-      || "",
+      || "HU",
   ).toUpperCase();
+
   const invoiceCurrency =
     (booking as any).bookingCurrency
     || (booking as any).booking_currency
@@ -154,7 +239,8 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     || payment?.displayCurrency
     || payment?.currency
     || (appointment.provider as any)?.currency
-    || (_countryForCurrency === "IR" ? "IRR" : _countryForCurrency === "HU" ? "HUF" : "USD");
+    || (countryCode === "IR" ? "IRR" : countryCode === "HU" ? "HUF" : "USD");
+
   const patientProfile = await storage.getUser(booking.patientId).catch(() => undefined);
   const invoiceLang = normalizeLang(
     patientProfile?.languagePreference
@@ -166,65 +252,97 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     invoiceLang,
   );
 
-  // `totalAmount`, `taxAmount`, and pricingBreakdown are booking-time values.
-  // Never load the current service, tax settings, or pricing rules here.
+  const template = await loadInvoiceTemplate();
+  const roundInv = (v: number) => roundCurrencyAmount(v, invoiceCurrency);
+  const pricingSnapshot = ((booking as any).pricingBreakdown || (booking as any).pricing_breakdown || {}) as Record<string, any>;
   const _snapshotDisplayAmt = (booking as any).displayAmount || (booking as any).display_amount;
   const _snapshotRate = (booking as any).exchangeRateUsed || (booking as any).exchange_rate_used;
   const _exchangeRate = _snapshotRate ? Number(_snapshotRate) : 1;
 
-  const invoiceNumber = `INV-${Date.now()}-${booking.id.slice(0, 4)}`.toUpperCase();
+  // Compute component amounts strictly from the immutable booking-time snapshot.
+  const checkoutTotal = _snapshotDisplayAmt
+    ? Number(roundInv(Number(_snapshotDisplayAmt)))
+    : Number(roundInv(Number(booking.totalAmount || pricingSnapshot.patientPayable || pricingSnapshot.total || 0)));
+
+  const platformFee = Number(roundInv(Number((booking as any).platformFeeAmount ?? pricingSnapshot.platformFee ?? 0)));
+  const paymentSurcharge = Number(roundInv(Number((booking as any).paymentSurchargeAmount ?? (booking as any).payment_surcharge_amount ?? pricingSnapshot.paymentSurcharge ?? 0)));
+  const serviceTaxRate = Number((booking as any).serviceTaxRate ?? 0);
+  const serviceTax = Number(roundInv(Number((booking as any).serviceTaxAmount ?? 0)));
+  const platformTaxRate = Number((booking as any).platformTaxRate ?? 0);
+  const platformTax = Number(roundInv(Number((booking as any).platformTaxAmount ?? 0)));
+  const promoDiscount = Number(roundInv(Number((booking as any).promoDiscount ?? 0)));
+  const packageDiscount = Number(roundInv(Number((booking as any).packageDiscountAmount ?? 0)));
+  const rawTotalTax = Number((booking as any).taxAmount ?? (booking as any).tax_amount ?? pricingSnapshot.tax ?? 0);
+
+  // Determine the Provider's Service Invoice net/tax/total (EXCLUDING platform fee & platform tax)
+  const explicitServiceSub = Number((booking as any).serviceSubtotal ?? (booking as any).service_subtotal ?? 0);
+  const positiveSurcharge = Math.max(0, paymentSurcharge);
+  const hasSplitPlatformCharges = (platformFee + positiveSurcharge + platformTax) > 0;
+  const effectiveServiceTax = serviceTax > 0 ? serviceTax : (hasSplitPlatformCharges ? 0 : Math.max(0, rawTotalTax - platformTax));
+
+  const serviceNetBase = explicitServiceSub > 0
+    ? Number(roundInv(explicitServiceSub + packageDiscount))
+    : Number(roundInv(Math.max(0, checkoutTotal - platformFee - paymentSurcharge - effectiveServiceTax - platformTax + promoDiscount + packageDiscount)));
+  const serviceInvoiceSubtotal = Number(roundInv(Math.max(0, serviceNetBase - promoDiscount - packageDiscount)));
+  const serviceInvoiceTotal = Number(roundInv(Math.max(0, serviceInvoiceSubtotal + effectiveServiceTax)));
+
+  // Snapshot seller details for immutable legal record-keeping
+  const providerSellerName =
+    (appointment.provider as any)?.clinicName
+    || (appointment.provider as any)?.businessName
+    || [appointment.provider?.user?.firstName, appointment.provider?.user?.lastName].filter(Boolean).join(" ").trim()
+    || "Provider";
+  const providerSellerTaxId = String((appointment.provider as any)?.taxId || (appointment.provider as any)?.tax_id || "").trim() || null;
+  const providerSellerAddress = formatProviderLegalAddress(appointment.provider) || null;
+
+  const platformSellerName = (template.companyName || "Golden Life").trim();
+  const platformSellerTaxId = (template.taxId || "").trim() || null;
+  const platformSellerAddress = [template.addressLine1, template.addressLine2, template.city, template.country].filter(Boolean).join(", ") || null;
+
+  const year = new Date().getUTCFullYear();
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + 7);
+  const serviceInvoiceNumber = await allocateNextProviderServiceInvoiceNumber(booking.providerId);
 
-  const pricingSnapshot = ((booking as any).pricingBreakdown
-    || (booking as any).pricing_breakdown
-    || {}) as Record<string, any>;
-  const roundInvoice = (value: number) => roundCurrencyAmount(value, invoiceCurrency);
-  const invoiceDisplayTotal = _snapshotDisplayAmt
-    ? String(roundInvoice(Number(_snapshotDisplayAmt)))
-    : String(roundInvoice(Number(booking.totalAmount || pricingSnapshot.patientPayable || pricingSnapshot.total || 0)));
-  const snapshotTax = Number(
-    (booking as any).taxAmount
-    ?? (booking as any).tax_amount
-    ?? pricingSnapshot.tax
-    ?? 0,
-  );
-  const taxAmount = String(roundInvoice(snapshotTax));
-  const subtotal = String(roundInvoice(Math.max(0, Number(invoiceDisplayTotal) - snapshotTax)));
-
-  let invoice;
+  // 1. Create PROVIDER → PATIENT Service Invoice (always generated)
+  let serviceInvoice;
   try {
-    invoice = await storage.createInvoice(
+    serviceInvoice = await storage.createInvoice(
       {
         appointmentId: booking.id,
         patientId: booking.patientId,
         providerId: booking.providerId,
-        invoiceNumber,
+        invoiceNumber: serviceInvoiceNumber,
         dueDate,
-        subtotal,
-        taxAmount,
-        totalAmount: invoiceDisplayTotal,
+        subtotal: String(roundInv(serviceInvoiceSubtotal)),
+        taxAmount: String(roundInv(effectiveServiceTax)),
+        totalAmount: String(roundInv(serviceInvoiceTotal)),
         status: invoiceStatus,
         currency: invoiceCurrency,
-        countryCode: (booking as any).countryCode || "HU",
+        countryCode,
+        invoiceType: "service_invoice",
+        issuerType: "provider",
+        recipientType: "patient",
+        sellerName: providerSellerName,
+        sellerTaxId: providerSellerTaxId,
+        sellerAddress: providerSellerAddress,
       } as any,
       [
         {
           invoiceId: "",
           description: localizedServiceDescription,
           quantity: 1,
-          unitPrice: invoiceDisplayTotal,
-          totalPrice: invoiceDisplayTotal,
+          unitPrice: String(roundInv(serviceNetBase)),
+          totalPrice: String(roundInv(serviceNetBase)),
           practitionerId: null,
         },
       ],
     );
   } catch (error: any) {
-    // invoice.appointment_id is unique, so concurrent completion/payment/admin
-    // triggers cannot create two invoices. Treat that race as an idempotent hit.
     const pgCode = error?.code ?? error?.cause?.code;
     if (pgCode === "23505") {
-      const existing = await storage.getInvoiceByAppointment(booking.id);
+      const existing = await storage.getInvoiceByAppointmentAndType(booking.id, "service_invoice")
+        || await storage.getInvoiceByAppointment(booking.id);
       if (existing) {
         return {
           created: false,
@@ -237,65 +355,185 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     throw error;
   }
 
+  // 2. Create GOLDENLIFE → PATIENT Platform Fee Invoice (only when patient pays a platform fee/surcharge/tax)
+  let platformFeeInvoice: any = null;
+  const platformFeeSubtotal = Number(roundInv(platformFee + positiveSurcharge));
+  const platformFeeTotal = Number(roundInv(platformFeeSubtotal + platformTax));
+  if (platformFeeTotal > 0) {
+    const apptRef = String((booking as any).appointmentNumber || booking.id.slice(0, 6)).toUpperCase();
+    const platformFeeInvoiceNumber = `GL-FEE-${year}-${apptRef}`.replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+    const feeItems: any[] = [];
+    if (platformFee > 0) {
+      feeItems.push({
+        invoiceId: "",
+        description: t("invoice.platform_fee_line_desc", invoiceLang, { appointmentRef: apptRef }),
+        quantity: 1,
+        unitPrice: String(roundInv(platformFee)),
+        totalPrice: String(roundInv(platformFee)),
+        practitionerId: null,
+      });
+    }
+    if (positiveSurcharge > 0) {
+      feeItems.push({
+        invoiceId: "",
+        description: t("invoice.payment_surcharge_line_desc", invoiceLang),
+        quantity: 1,
+        unitPrice: String(roundInv(positiveSurcharge)),
+        totalPrice: String(roundInv(positiveSurcharge)),
+        practitionerId: null,
+      });
+    }
+    if (!feeItems.length) {
+      feeItems.push({
+        invoiceId: "",
+        description: t("invoice.platform_fee_line_desc", invoiceLang, { appointmentRef: apptRef }),
+        quantity: 1,
+        unitPrice: String(roundInv(platformFeeSubtotal)),
+        totalPrice: String(roundInv(platformFeeSubtotal)),
+        practitionerId: null,
+      });
+    }
+    try {
+      platformFeeInvoice = await storage.createInvoice(
+        {
+          appointmentId: booking.id,
+          patientId: booking.patientId,
+          providerId: booking.providerId,
+          invoiceNumber: platformFeeInvoiceNumber,
+          dueDate,
+          subtotal: String(roundInv(platformFeeSubtotal)),
+          taxAmount: String(roundInv(platformTax)),
+          totalAmount: String(roundInv(platformFeeTotal)),
+          status: invoiceStatus,
+          currency: invoiceCurrency,
+          countryCode,
+          invoiceType: "platform_fee_invoice",
+          issuerType: "platform",
+          recipientType: "patient",
+          sellerName: platformSellerName,
+          sellerTaxId: platformSellerTaxId,
+          sellerAddress: platformSellerAddress,
+        } as any,
+        feeItems,
+      );
+    } catch (err: any) {
+      if ((err?.code ?? err?.cause?.code) !== "23505") {
+        console.warn("[invoice-helper] platform_fee_invoice creation failed:", err?.message || err);
+      }
+    }
+  }
+
+  // 3. Create GOLDENLIFE → PROVIDER B2B Commission Invoice (when provider earnings record a platform commission)
+  let commissionInvoice: any = null;
+  try {
+    const { rows: earnRows } = await pool.query<{ platform_fee: string | null }>(
+      `SELECT platform_fee FROM provider_earnings WHERE appointment_id = $1 LIMIT 1`,
+      [booking.id],
+    );
+    const rawCommissionUSD = Number(earnRows[0]?.platform_fee ?? 0);
+    const commissionDisplay = rawCommissionUSD > 0
+      ? Number(roundInv(rawCommissionUSD * _exchangeRate))
+      : 0;
+    if (commissionDisplay > 0) {
+      const apptRef = String((booking as any).appointmentNumber || booking.id.slice(0, 6)).toUpperCase();
+      const commissionInvoiceNumber = `GL-COM-${year}-${apptRef}`.replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+      commissionInvoice = await storage.createInvoice(
+        {
+          appointmentId: booking.id,
+          patientId: booking.patientId,
+          providerId: booking.providerId,
+          invoiceNumber: commissionInvoiceNumber,
+          dueDate: new Date(),
+          subtotal: String(roundInv(commissionDisplay)),
+          taxAmount: "0.00",
+          totalAmount: String(roundInv(commissionDisplay)),
+          status: "paid",
+          currency: invoiceCurrency,
+          countryCode,
+          invoiceType: "commission_invoice",
+          issuerType: "platform",
+          recipientType: "provider",
+          sellerName: platformSellerName,
+          sellerTaxId: platformSellerTaxId,
+          sellerAddress: platformSellerAddress,
+        } as any,
+        [
+          {
+            invoiceId: "",
+            description: t("invoice.commission_line_desc", invoiceLang, { appointmentRef: apptRef }),
+            quantity: 1,
+            unitPrice: String(roundInv(commissionDisplay)),
+            totalPrice: String(roundInv(commissionDisplay)),
+            practitionerId: null,
+          },
+        ],
+      );
+    }
+  } catch (err: any) {
+    if ((err?.code ?? err?.cause?.code) !== "23505") {
+      console.warn("[invoice-helper] commission_invoice creation failed:", err?.message || err);
+    }
+  }
+
+  // 4. Send email to patient with Service Invoice (+ Platform Fee Invoice if created)
   if (resend && appointment.patient?.email) {
     try {
       const lang = invoiceLang;
-      const invoiceWithRef = {
-        ...invoice,
-        appointmentNumber: (booking as any).appointmentNumber || null,
-        languagePreference: lang,
-      };
-      const template = await loadInvoiceTemplate();
-      // Convert wallet amount (stored in USD) to the invoice display currency
-      // using the same exchange rate snapshotted at booking time.
-      const _rawWalletUSD = Number((booking as any).walletAmountUsed ?? 0);
-      const _walletDisplay = _rawWalletUSD > 0
-        ? String(roundInvoice(_rawWalletUSD * _exchangeRate))
-        : String(roundInvoice(0));
-      const enrichedInvoiceRef = {
-        ...invoiceWithRef,
-        serviceSubtotal: (booking as any).serviceSubtotal ?? (booking as any).service_subtotal ?? null,
-        platformFee: (booking as any).platformFeeAmount ?? "0.00",
-        paymentSurcharge: (booking as any).paymentSurchargeAmount ?? (booking as any).payment_surcharge_amount ?? "0.00",
-        serviceTaxRate: (booking as any).serviceTaxRate ?? "0.00",
-        serviceTaxAmount: (booking as any).serviceTaxAmount ?? "0.00",
-        platformTaxRate: (booking as any).platformTaxRate ?? "0.00",
-        platformTaxAmount: (booking as any).platformTaxAmount ?? "0.00",
-        promoDiscount: (booking as any).promoDiscount ?? "0.00",
-        promoCode: (booking as any).promoCode ?? null,
-        packageDiscountAmount: (booking as any).packageDiscountAmount ?? "0.00",
-        membershipLabel: (booking as any).packageIdUsed
-          ? t("invoice.member_discount", lang)
-          : null,
-        walletAmountUsed: _walletDisplay,
-        appointmentDate: booking.date ?? null,
-        visitType: booking.visitType ?? null,
-      };
-      const pdfBuffer = await generateInvoicePDF(enrichedInvoiceRef, appointment.patient, appointment.provider, [
-        {
-          description: localizedServiceDescription,
-          quantity: 1,
-          unitPrice: invoiceDisplayTotal,
-          totalPrice: invoiceDisplayTotal,
-        },
-      ], { template, lang });
+      const attachments: Array<{ filename: string; content: Buffer }> = [];
 
-      const providerName =
-        (appointment.provider as any)?.businessName
-        || (appointment.provider as any)?.clinicName
-        || [appointment.provider?.user?.firstName, appointment.provider?.user?.lastName].filter(Boolean).join(" ").trim()
-        || t("invoice.provider_fallback", lang);
+      const servicePdf = await generateInvoicePDF(
+        {
+          ...serviceInvoice,
+          languagePreference: lang,
+          appointmentNumber: (booking as any).appointmentNumber || null,
+          appointmentDate: booking.date ?? null,
+          visitType: booking.visitType ?? null,
+          serviceSubtotal: String(roundInv(serviceInvoiceSubtotal)),
+          serviceTaxRate: String(serviceTaxRate),
+          serviceTaxAmount: String(roundInv(effectiveServiceTax)),
+          promoDiscount: String(roundInv(promoDiscount)),
+          promoCode: (booking as any).promoCode ?? null,
+          packageDiscountAmount: String(roundInv(packageDiscount)),
+          membershipLabel: (booking as any).packageIdUsed ? t("invoice.member_discount", lang) : null,
+        },
+        appointment.patient,
+        appointment.provider,
+        [{ description: localizedServiceDescription, quantity: 1, unitPrice: String(roundInv(serviceNetBase)), totalPrice: String(roundInv(serviceNetBase)) }],
+        { template, lang, documentKind: "service_invoice" },
+      );
+      attachments.push({ filename: `service-invoice-${serviceInvoiceNumber}.pdf`, content: servicePdf });
+
+      if (platformFeeInvoice) {
+        const feeDbItems = await storage.getInvoiceItems(platformFeeInvoice.id).catch(() => []);
+        const feePdf = await generateInvoicePDF(
+          {
+            ...platformFeeInvoice,
+            languagePreference: lang,
+            appointmentNumber: (booking as any).appointmentNumber || null,
+            appointmentDate: booking.date ?? null,
+            visitType: booking.visitType ?? null,
+            platformTaxRate: String(platformTaxRate),
+            platformTaxAmount: String(roundInv(platformTax)),
+          },
+          appointment.patient,
+          appointment.provider,
+          feeDbItems,
+          { template, lang, documentKind: "platform_fee_invoice" },
+        );
+        attachments.push({ filename: `platform-fee-invoice-${platformFeeInvoice.invoiceNumber}.pdf`, content: feePdf });
+      }
 
       const emailPayload = buildInvoiceEmailPayload({
         lang,
-        invoiceNumber,
+        invoiceNumber: serviceInvoiceNumber,
+        platformFeeInvoiceNumber: platformFeeInvoice?.invoiceNumber || null,
         appointmentNumber: (booking as any).appointmentNumber || null,
         patientFirstName: localizeDisplayName(appointment.patient.firstName, lang),
-        providerName: localizeDisplayName(providerName, lang),
+        providerName: localizeDisplayName(providerSellerName, lang),
         serviceDescription: localizedServiceDescription,
-        issueDate: invoice.issueDate || new Date(),
-        dueDate: invoice.dueDate,
-        formattedTotal: formatCurrencyAmount(Number(invoiceDisplayTotal), invoiceCurrency),
+        issueDate: serviceInvoice.issueDate || new Date(),
+        dueDate: serviceInvoice.dueDate,
+        formattedTotal: formatCurrencyAmount(checkoutTotal, invoiceCurrency),
         invoiceStatus,
       });
 
@@ -305,17 +543,20 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
         subject: emailPayload.subject,
         html: emailPayload.html,
         text: emailPayload.text,
-        attachments: [
-          {
-            filename: `invoice-${invoiceNumber}.pdf`,
-            content: pdfBuffer,
-          },
-        ],
+        attachments,
       });
     } catch (mailErr) {
-      console.error("[invoice-helper] failed to send invoice email:", mailErr);
+      console.error("[invoice-helper] failed to send split invoice email:", mailErr);
     }
   }
 
-  return { created: true, invoiceId: invoice.id, invoiceNumber };
+  return {
+    created: true,
+    invoiceId: serviceInvoice.id,
+    invoiceNumber: serviceInvoice.invoiceNumber,
+    platformFeeInvoiceId: platformFeeInvoice?.id,
+    platformFeeInvoiceNumber: platformFeeInvoice?.invoiceNumber,
+    commissionInvoiceId: commissionInvoice?.id,
+    commissionInvoiceNumber: commissionInvoice?.invoiceNumber,
+  };
 }

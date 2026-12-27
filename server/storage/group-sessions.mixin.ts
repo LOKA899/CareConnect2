@@ -1588,16 +1588,46 @@ export abstract class GroupSessionsMixin {
   }
 
   async getInvoiceByAppointment(appointmentId: string): Promise<Invoice | undefined> {
-    const [invoice] = await db.select().from(invoices).where(eq(invoices.appointmentId, appointmentId));
+    const rows = await db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.appointmentId, appointmentId));
+    if (!rows.length) return undefined;
+    return rows.find((r) => (r as any).invoiceType === "service_invoice") || rows[0];
+  }
+
+  async getInvoicesByAppointment(appointmentId: string): Promise<Invoice[]> {
+    return db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.appointmentId, appointmentId))
+      .orderBy(desc(invoices.issueDate));
+  }
+
+  async getInvoiceByAppointmentAndType(appointmentId: string, invoiceType: string): Promise<Invoice | undefined> {
+    const [invoice] = await db
+      .select()
+      .from(invoices)
+      .where(and(eq(invoices.appointmentId, appointmentId), eq(invoices.invoiceType, invoiceType)));
     return invoice || undefined;
   }
 
   async getInvoicesByPatient(patientId: string): Promise<Invoice[]> {
-    return db.select().from(invoices).where(eq(invoices.patientId, patientId)).orderBy(desc(invoices.issueDate));
+    const rows = await db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.patientId, patientId))
+      .orderBy(desc(invoices.issueDate));
+    // Patients must never see B2B platform-to-provider commission invoices.
+    return rows.filter((r) => (r as any).invoiceType !== "commission_invoice");
   }
 
   async getInvoicesByProvider(providerId: string): Promise<Invoice[]> {
-    return db.select().from(invoices).where(eq(invoices.providerId, providerId)).orderBy(desc(invoices.issueDate));
+    return db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.providerId, providerId))
+      .orderBy(desc(invoices.issueDate));
   }
 
   async getAllInvoices(): Promise<Invoice[]> {

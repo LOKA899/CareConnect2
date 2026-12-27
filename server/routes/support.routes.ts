@@ -32,6 +32,7 @@ import { classifyTicket, recommendFaqs, autoCategorizePendingTickets } from "../
 import { uploadDocumentFile, isCloudinaryConfigured } from "../services/cloudinary";
 import { dispatchNotification, notify } from "../services/notification-dispatcher";
 import { requireAdmin, authenticateToken, optionalAuth, type AuthRequest } from "../middleware/auth";
+import { fireAdminNotification } from "./shared/helpers";
 
 // Screenshot multer — memory-only, 5 MB cap, image + PDF
 const bugScreenshotUpload = multer({
@@ -58,6 +59,17 @@ export function registerSupportRoutes(app: Express): void {
         userId: req.user?.id || null,
         status: "open",
       });
+      fireAdminNotification(
+        "support_ticket",
+        `New support ticket: ${ticket.subject || "Inquiry"}`,
+        `${ticket.name || req.user?.email || "A visitor"} opened a support ticket${ticket.subject ? ` — "${ticket.subject}"` : ""}.`,
+        {
+          countryCode: req.user?.countryCode ?? null,
+          severity: "info",
+          actionType: "support_ticket",
+          metadata: { ticketId: ticket.id, category: (ticket as any).category ?? null, guest: !req.user },
+        },
+      );
       res.status(201).json(ticket);
     } catch (error) {
       console.error("Create ticket error:", error);
@@ -277,6 +289,17 @@ export function registerSupportRoutes(app: Express): void {
           countryCode: user.countryCode ?? null,
         } as any);
 
+        fireAdminNotification(
+          "bug_report",
+          `New bug report: ${report.title}`,
+          `${(user as any).firstName ?? ""} ${(user as any).lastName ?? ""} (${user.role}) reported: ${report.title}`.trim(),
+          {
+            countryCode: user.countryCode ?? "HU",
+            severity: report.severity === "critical" ? "critical" : report.severity === "high" ? "warning" : "info",
+            actionType: "bug_report",
+            metadata: { bugReportId: report.id, severity: report.severity, category: report.category },
+          },
+        );
         pool.query(
           `SELECT id FROM users WHERE role IN ('admin','global_admin','country_admin') AND country_code::text = $1 AND is_email_verified = true AND is_suspended = false LIMIT 20`,
           [user.countryCode ?? "HU"],

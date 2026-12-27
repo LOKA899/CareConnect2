@@ -32,9 +32,12 @@ import {
   Wallet as WalletIcon, Banknote, Gift, TrendingUp, Lock,
   Globe, Percent, Clock, ChevronRight, Wallet, Zap, BookOpen, MapPin, Layers,
   AlertTriangle, CreditCard, Database, Sprout, RotateCcw,
-  Star, Palette,
+  Star, Palette, Bot,
   PanelLeftClose, PanelLeftOpen, Menu, X,
 } from "lucide-react";
+const AdminAgentConsole = lazy(() =>
+  import("@/components/admin/admin-agent-console").then((m) => ({ default: m.AdminAgentConsole })),
+);
 import { RefundManagementPanel, RefundRulesPanel } from "@/components/admin/refund-management";
 import { RevenueBillingCenter } from "@/components/admin/dashboard/revenue-billing-center";
 import { DatabaseHealthPanel } from "@/components/admin/dashboard/database-health-panel";
@@ -162,6 +165,7 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
       label: t("admin.nav_overview", "Overview"),
       icon: BarChart3,
       items: [
+        { value: "ai-agent", label: t("ai_chat.admin_agent_badge", "AI Agent"), icon: Bot },
         { value: "reports", label: t("admin.reports", "Reports"), icon: BarChart3 },
         { value: "custom-reports", label: t("admin.custom_reports", "Custom Reports"), icon: FileText },
         { value: "monitoring", label: t("admin.tab_monitoring", "Monitoring"), icon: Activity },
@@ -353,7 +357,7 @@ export default function AdminDashboard() {
             )}
             <AdminNotificationCenter
               onSelectProvider={(id) => openProvider(id)}
-              onOpenDocQueue={() => setActiveTab("doc-queue")}
+              onOpenDocQueue={() => setActiveTab("verification-queue")}
               onNavigate={setActiveTab}
             />
           </div>
@@ -681,6 +685,14 @@ export default function AdminDashboard() {
               <PanelErrorBoundary>
                 <Suspense fallback={<PanelSkeleton />}>
                   <SupportTickets />
+                </Suspense>
+              </PanelErrorBoundary>
+            )}
+
+            {activeTab === "ai-agent" && (
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelSkeleton />}>
+                  <AdminAgentConsole />
                 </Suspense>
               </PanelErrorBoundary>
             )}

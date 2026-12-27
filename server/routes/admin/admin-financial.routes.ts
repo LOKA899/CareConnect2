@@ -1399,10 +1399,10 @@ export function registerAdminFinancialRoutes(app: Express): void {
       const countryFilter = listingCountryFilter(req.user!, req.query as any);
       const dueDays = Math.max(0, Number(req.query.dueDays || 0));
       const params: any[] = [new Date(Date.now() - dueDays * 86_400_000)];
-      let where = "WHERE i.status NOT IN ('paid','cancelled') AND i.due_date < $1";
+      let where = "WHERE i.status NOT IN ('paid','cancelled') AND COALESCE(i.invoice_type, 'service_invoice') <> 'commission_invoice' AND i.due_date < $1";
       if (countryFilter) { params.push(countryFilter); where += ` AND i.country_code = $${params.length}`; }
       const { rows } = await pool.query(`
-        SELECT i.id, i.invoice_number, i.due_date, i.total_amount AS amount,
+        SELECT i.id, i.invoice_number, i.invoice_type, i.due_date, i.total_amount AS amount,
                COALESCE(NULLIF(a.display_currency, ''), CASE WHEN i.country_code = 'IR' THEN 'IRR' WHEN i.country_code = 'HU' THEN 'HUF' ELSE 'USD' END) AS currency,
                i.status, i.country_code, i.created_at,
                u.first_name, u.last_name, u.email
@@ -1420,6 +1420,9 @@ export function registerAdminFinancialRoutes(app: Express): void {
     try {
       const inv = await storage.getInvoice(req.params.id);
       if (!inv) return res.status(404).json({ message: "Invoice not found" });
+      if ((inv as any).invoiceType === "commission_invoice") {
+        return res.status(400).json({ message: "Payment reminders cannot be sent to patients for B2B commission invoices" });
+      }
       if (!canAccessCountry(req.user!, (inv as any).countryCode)) {
         return res.status(403).json({ message: "Cross-country access denied" });
       }
@@ -2932,7 +2935,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
     LEFT JOIN services svc  ON svc.id  = a.service_id
     LEFT JOIN payments pay  ON pay.appointment_id = a.id
     LEFT JOIN provider_earnings pe ON pe.appointment_id = a.id
-    LEFT JOIN invoices inv ON inv.appointment_id = a.id
+    LEFT JOIN invoices inv ON inv.appointment_id = a.id AND COALESCE(inv.invoice_type, 'service_invoice') = 'service_invoice'
   `;
 
   // GET /api/admin/financial/master-report — paginated rows

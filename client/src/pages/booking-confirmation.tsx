@@ -927,7 +927,8 @@ export default function BookingConfirmation() {
                 onClick={async () => {
                   setDownloadingInvoice(true);
                   try {
-                    const url = `/api/invoices/by-appointment/${encodeURIComponent(appt.id)}/download?lang=${encodeURIComponent(activeLng)}`;
+                    const docType = appt.status === "completed" ? "service_invoice" : "payment_receipt";
+                    const url = `/api/invoices/by-appointment/${encodeURIComponent(appt.id)}/download?type=${docType}&lang=${encodeURIComponent(activeLng)}`;
                     const res = await fetch(url, { credentials: "include" });
                     if (!res.ok) {
                       const err = await res.json().catch(() => ({}));

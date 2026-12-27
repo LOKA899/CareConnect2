@@ -595,11 +595,18 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             )}
             {appointment.status === "completed" && (
               (appointment as any).invoiceGenerated ? (
-                <Button size="sm" variant="outline" asChild data-testid={`button-download-invoice-${appointment.id}`}>
-                  <a href={`/api/invoices/by-appointment/${appointment.id}/download?lang=${encodeURIComponent(activeLng)}`} target="_blank" rel="noreferrer">
-                    <FileText className="h-3 w-3 mr-1" />{t("provider_dashboard.download_invoice", "Download invoice")}
-                  </a>
-                </Button>
+                <>
+                  <Button size="sm" variant="outline" asChild data-testid={`button-download-invoice-${appointment.id}`}>
+                    <a href={`/api/invoices/by-appointment/${appointment.id}/download?type=service_invoice&lang=${encodeURIComponent(activeLng)}`} target="_blank" rel="noreferrer">
+                      <FileText className="h-3 w-3 mr-1" />{t("split_invoice.type_service", "Service Invoice")}
+                    </a>
+                  </Button>
+                  <Button size="sm" variant="ghost" asChild data-testid={`button-download-receipt-${appointment.id}`}>
+                    <a href={`/api/invoices/by-appointment/${appointment.id}/download?type=payment_receipt&lang=${encodeURIComponent(activeLng)}`} target="_blank" rel="noreferrer">
+                      <FileText className="h-3 w-3 mr-1" />{t("split_invoice.payment_receipt", "Receipt")}
+                    </a>
+                  </Button>
+                </>
               ) : (
                 <Button size="sm" variant="outline"
                   disabled={generateInvoiceMutation.isPending && generateInvoiceMutation.variables === appointment.id}

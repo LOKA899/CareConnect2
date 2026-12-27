@@ -726,7 +726,7 @@ export default function AppointmentDetails() {
                 data-testid="button-download-invoice"
                 onClick={async () => {
                   try {
-                    const url = `/api/invoices/by-appointment/${encodeURIComponent(appt.id)}/download?lang=${encodeURIComponent(activeLng)}`;
+                    const url = `/api/invoices/by-appointment/${encodeURIComponent(appt.id)}/download?type=service_invoice&lang=${encodeURIComponent(activeLng)}`;
                     const res = await fetch(url, { credentials: "include" });
                     if (!res.ok) {
                       const err = await res.json().catch(() => ({}));

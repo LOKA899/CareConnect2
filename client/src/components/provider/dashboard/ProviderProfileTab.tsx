@@ -815,6 +815,7 @@ export function ProviderProfileTab({
     clinicName: string; primaryServiceLocation: string; city: string; country: string;
     permanentAddressLine1: string; permanentAddressLine2: string; permanentCity: string;
     permanentStateRegion: string; permanentPostalCode: string; permanentCountry: string;
+    taxId: string; invoicePrefix: string;
     maxTravelDistanceKm: string;
   } | null>(null);
 
@@ -829,6 +830,8 @@ export function ProviderProfileTab({
     permanentStateRegion: provider?.permanentStateRegion ?? "",
     permanentPostalCode: provider?.permanentPostalCode ?? "",
     permanentCountry: provider?.permanentCountry ?? "",
+    taxId: (provider as any)?.taxId ?? "",
+    invoicePrefix: (provider as any)?.invoicePrefix ?? "",
     maxTravelDistanceKm: provider?.maxTravelDistanceKm != null ? String(provider.maxTravelDistanceKm) : "",
   };
 
@@ -849,6 +852,8 @@ export function ProviderProfileTab({
           permanentStateRegion: data.permanentStateRegion || null,
           permanentPostalCode: data.permanentPostalCode || null,
           permanentCountry: data.permanentCountry || null,
+          taxId: data.taxId || null,
+          invoicePrefix: data.invoicePrefix || null,
         }),
       ]);
       return { setup: await setupRes.json(), addr: await addrRes.json() };
@@ -1739,7 +1744,22 @@ export function ProviderProfileTab({
                   onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), permanentCountry: e.target.value }))}
                   data-testid="input-permanent-country" />
               </div>
+              <div className="space-y-1.5">
+                 <Label>{t("split_invoice.provider_tax_id", "Tax ID / VAT Number")}</Label>
+                 <Input placeholder={t("split_invoice.ph_tax_id", "e.g. HU12345678")} value={workplaceData.taxId}
+                  onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), taxId: e.target.value }))}
+                  data-testid="input-provider-tax-id" />
+              </div>
+              <div className="space-y-1.5">
+                 <Label>{t("split_invoice.invoice_prefix", "Invoice Number Prefix")} <span className="text-muted-foreground font-normal text-xs">({t("provider_dashboard.optional", "optional")})</span></Label>
+                 <Input placeholder={t("split_invoice.ph_invoice_prefix", "e.g. DRSMITH")} maxLength={12} value={workplaceData.invoicePrefix}
+                  onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), invoicePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "") }))}
+                  data-testid="input-provider-invoice-prefix" />
+              </div>
             </div>
+            <p className="text-xs text-muted-foreground">
+              {t("split_invoice.provider_invoicing_note", "These details appear on the legal Service Invoices issued on your behalf for completed appointments.")}
+            </p>
           </div>
         </div>
 

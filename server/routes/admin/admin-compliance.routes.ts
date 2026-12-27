@@ -30,6 +30,7 @@ import {
   type RefundDestination,
 } from "../../services/payment.service";
 import { isCloudinaryConfigured, deleteCloudinaryFile, cloudinary } from "../../services/cloudinary";
+import { fireAdminNotification } from "../shared/helpers";
 
 export function registerAdminComplianceRoutes(app: Express): void {
 
@@ -180,12 +181,38 @@ export function registerAdminComplianceRoutes(app: Express): void {
   });
 
   // ── Admin activity notifications ──────────────────────────────────────────
+  const ADMIN_NOTIF_CATEGORIES: Record<string, string[]> = {
+    users: ["user_registered", "provider_registered", "provider_signup", "referral_qualified"],
+    providers: [
+      "provider_registered", "provider_signup", "kyc_submitted", "kyc_resubmitted",
+      "provider_suspended", "provider_deactivated", "category_change_request",
+      "title_request", "type_change_request",
+    ],
+    documents: [
+      "document_uploaded", "document_deleted", "document_approved", "document_rejected",
+      "document_reupload_required", "document_expiring_soon",
+      "credential_uploaded", "credential_updated", "credential_deleted",
+      "credential_verified", "credential_unverified",
+      "kyc_submitted", "kyc_resubmitted",
+    ],
+    services: [
+      "service_added", "service_request", "service_edit_submitted",
+      "service_approved", "service_edit_approved",
+      "category_change_request", "title_request", "type_change_request",
+    ],
+    finance: ["payout_requested", "payout_overdue", "refund_requested", "referral_qualified"],
+    support: ["support_ticket", "bug_report", "dispute_opened"],
+  };
+
   app.get("/api/admin/notifications", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const isGlobal = req.user?.role === "global_admin";
-      const countryCode = isGlobal ? (req.query.country as string | undefined) : req.user?.countryCode;
+      const countryCode = isGlobal ? (req.query.country as string | undefined)?.trim().toUpperCase() : req.user?.countryCode;
       const unreadOnly = req.query.unread === "true";
-      const severity   = req.query.severity as string | undefined;
+      const severity   = (req.query.severity as string | undefined)?.trim();
+      const category   = (req.query.category as string | undefined)?.trim().toLowerCase();
+      const notifType  = (req.query.type as string | undefined)?.trim();
+      const searchQ    = (req.query.q as string | undefined)?.trim();
       const page  = Math.max(1, Number(req.query.page)  || 1);
       const limit = Math.min(100, Number(req.query.limit) || 30);
       const offset = (page - 1) * limit;
@@ -195,7 +222,22 @@ export function registerAdminComplianceRoutes(app: Express): void {
       let i = 1;
       if (countryCode) { conds.push(`an.country_code = $${i++}`); params.push(countryCode); }
       if (unreadOnly) conds.push(`an.is_read = false`);
-      if (severity)   { conds.push(`an.severity = $${i++}`); params.push(severity); }
+      if (severity && ["info", "warning", "critical"].includes(severity)) {
+        conds.push(`an.severity = $${i++}`); params.push(severity);
+      }
+      if (notifType) {
+        conds.push(`an.type = $${i++}`); params.push(notifType);
+      } else if (category && category !== "all" && category !== "unread" && ADMIN_NOTIF_CATEGORIES[category]) {
+        conds.push(`an.type = ANY($${i++}::text[])`); params.push(ADMIN_NOTIF_CATEGORIES[category]);
+      }
+      if (category === "unread") {
+        conds.push(`an.is_read = false`);
+      }
+      if (searchQ) {
+        conds.push(`(an.title ILIKE $${i} OR an.message ILIKE $${i} OR COALESCE(an.provider_name,'') ILIKE $${i})`);
+        params.push(`%${searchQ}%`);
+        i++;
+      }
       const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
 
       const [totalR, unreadR, dataR] = await Promise.all([
@@ -233,22 +275,55 @@ export function registerAdminComplianceRoutes(app: Express): void {
       const isGlobal = req.user?.role === "global_admin";
       const countryCode = isGlobal ? undefined : req.user?.countryCode;
       await pool.query(
-        `UPDATE admin_notifications SET is_read=true, read_by=$1, read_at=NOW()${countryCode ? " WHERE country_code=$2" : ""}`,
+        `UPDATE admin_notifications SET is_read=true, read_by=$1, read_at=NOW()
+         WHERE is_read=false${countryCode ? " AND country_code=$2" : ""}`,
         countryCode ? [req.user!.id, countryCode] : [req.user!.id]
       );
       res.json({ ok: true });
     } catch (err: any) { res.status(500).json({ message: "Failed" }); }
   });
 
+  app.delete("/api/admin/notifications/clear-read", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const isGlobal = req.user?.role === "global_admin";
+      const countryCode = isGlobal ? undefined : req.user?.countryCode;
+      const result = await pool.query(
+        `DELETE FROM admin_notifications
+         WHERE is_read=true${countryCode ? " AND country_code=$1" : ""}`,
+        countryCode ? [countryCode] : []
+      );
+      res.json({ ok: true, deleted: result.rowCount ?? 0 });
+    } catch (err: any) { res.status(500).json({ message: "Failed to clear read notifications" }); }
+  });
+
   app.patch("/api/admin/notifications/:id/read", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      const isGlobal = req.user?.role === "global_admin";
+      const countryCode = isGlobal ? undefined : req.user?.countryCode;
       const { rows } = await pool.query(
-        `UPDATE admin_notifications SET is_read=true, read_by=$1, read_at=NOW() WHERE id=$2 RETURNING *`,
-        [req.user!.id, req.params.id]
+        `UPDATE admin_notifications SET is_read=true, read_by=$1, read_at=NOW()
+         WHERE id=$2${countryCode ? " AND country_code=$3" : ""}
+         RETURNING *`,
+        countryCode ? [req.user!.id, req.params.id, countryCode] : [req.user!.id, req.params.id]
       );
       if (!rows[0]) return res.status(404).json({ message: "Notification not found" });
       res.json(rows[0]);
     } catch (err: any) { res.status(500).json({ message: "Failed" }); }
+  });
+
+  app.delete("/api/admin/notifications/:id", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const isGlobal = req.user?.role === "global_admin";
+      const countryCode = isGlobal ? undefined : req.user?.countryCode;
+      const { rows } = await pool.query(
+        `DELETE FROM admin_notifications
+         WHERE id=$1${countryCode ? " AND country_code=$2" : ""}
+         RETURNING id`,
+        countryCode ? [req.params.id, countryCode] : [req.params.id]
+      );
+      if (!rows[0]) return res.status(404).json({ message: "Notification not found" });
+      res.json({ ok: true });
+    } catch (err: any) { res.status(500).json({ message: "Failed to delete notification" }); }
   });
 
   // ── Disputes ──────────────────────────────────────────────────────────────
@@ -277,11 +352,17 @@ export function registerAdminComplianceRoutes(app: Express): void {
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
         [appointmentId, req.user!.id, appt.provider_id, reason, description || null, appt.country_code || "HU"],
       );
-      await pool.query(
-        `INSERT INTO user_notifications (user_id, type, title, message)
-          SELECT u.id, 'system', 'New dispute filed', 'A member filed a dispute for appointment #' || $1
-         FROM users u WHERE u.role IN ('admin','global_admin','country_admin')`,
-        [appointmentId],
+      fireAdminNotification(
+        "dispute_opened",
+        "New dispute filed",
+        `A member filed a dispute for appointment #${appt.appointment_number || appointmentId}: ${reason}`,
+        {
+          providerId: appt.provider_id ?? null,
+          countryCode: appt.country_code || "HU",
+          severity: "critical",
+          actionType: "dispute_opened",
+          metadata: { disputeId: result.rows[0]?.id, appointmentId, appointmentNumber: appt.appointment_number ?? null },
+        },
       );
       res.status(201).json(result.rows[0]);
     } catch (e: any) {

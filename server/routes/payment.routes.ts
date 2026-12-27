@@ -318,7 +318,11 @@ export function registerPaymentRoutes(app: Express): void {
 
   app.get("/api/invoices/appointment/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const invoice = await storage.getInvoiceByAppointment(req.params.appointmentId);
+      const allDocs = await storage.getInvoicesByAppointment(req.params.appointmentId);
+      const visibleDocs = req.user?.role === "patient"
+        ? allDocs.filter((d: any) => d.invoiceType !== "commission_invoice")
+        : allDocs;
+      const invoice = visibleDocs.find((d: any) => d.invoiceType === "service_invoice") || visibleDocs[0];
       if (!invoice) return res.status(404).json({ message: "Invoice not found" });
       if (req.user?.role === "patient" && invoice.patientId !== req.user.id) {
         return res.status(403).json({ message: "Access denied" });
@@ -329,7 +333,7 @@ export function registerPaymentRoutes(app: Express): void {
           return res.status(403).json({ message: "Access denied" });
         }
       }
-      res.json(invoice);
+      res.json({ ...invoice, documents: visibleDocs });
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch invoice" });
     }
@@ -340,9 +344,32 @@ export function registerPaymentRoutes(app: Express): void {
     res: Response;
     appointment: any;
     invoice: any;
-    filenamePrefix?: "invoice" | "receipt";
+    documentKind?: "service_invoice" | "platform_fee_invoice" | "commission_invoice" | "payment_receipt";
+    linkedServiceInvoiceNumber?: string | null;
+    linkedPlatformInvoiceNumber?: string | null;
   }) {
-    const { req, res, appointment, invoice, filenamePrefix = "invoice" } = opts;
+    const {
+      req,
+      res,
+      appointment,
+      invoice,
+      documentKind,
+      linkedServiceInvoiceNumber,
+      linkedPlatformInvoiceNumber,
+    } = opts;
+    const resolvedKind =
+      documentKind
+      || (invoice as any).invoiceType
+      || (invoice as any).invoice_type
+      || "service_invoice";
+    const filenamePrefix =
+      resolvedKind === "payment_receipt"
+        ? "receipt"
+        : resolvedKind === "platform_fee_invoice"
+          ? "platform-fee-invoice"
+          : resolvedKind === "commission_invoice"
+            ? "commission-invoice"
+            : "service-invoice";
     const rawHeaderLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").toLowerCase();
     const headerLang = ["en", "hu", "fa"].find((l) => rawHeaderLang.startsWith(l)) ?? null;
     const requestedLang =
@@ -362,17 +389,18 @@ export function registerPaymentRoutes(app: Express): void {
       (appointment as any).service,
       lang,
     );
-    const dbItems = invoice.id ? await storage.getInvoiceItems(invoice.id) : [];
+    const dbItems = invoice.id && resolvedKind !== "payment_receipt"
+      ? await storage.getInvoiceItems(invoice.id)
+      : [];
     const items = dbItems.length
       ? dbItems.map((i: any) => {
           const rawDesc = String(i.description || "").trim();
-          const translatedDesc = rawDesc ? localizeInvoiceMedicalTerm(rawDesc, lang) : "";
+          const shouldLocalizeMedical = resolvedKind === "service_invoice" || resolvedKind === "payment_receipt";
+          const translatedDesc = rawDesc && shouldLocalizeMedical ? localizeInvoiceMedicalTerm(rawDesc, lang) : rawDesc;
           const description =
-            translatedDesc && translatedDesc !== rawDesc
-              ? translatedDesc
-              : dbItems.length === 1 && (appointment as any).service?.subServiceId && localizedServiceName
-                ? localizedServiceName
-                : translatedDesc || localizedServiceName;
+            shouldLocalizeMedical && dbItems.length === 1 && (appointment as any).service?.subServiceId && localizedServiceName && translatedDesc === rawDesc
+              ? localizedServiceName
+              : translatedDesc || localizedServiceName;
           return {
             description,
             quantity: i.quantity ?? 1,
@@ -412,6 +440,7 @@ export function registerPaymentRoutes(app: Express): void {
         : String(roundCurrencyAmount(0, invoiceCurrency));
     const enrichedInvoice = {
       ...invoice,
+      documentKind: resolvedKind,
       currency: invoiceCurrency,
       languagePreference: lang,
       serviceSubtotal: (appointment as any).serviceSubtotal ?? (appointment as any).service_subtotal ?? null,
@@ -429,6 +458,8 @@ export function registerPaymentRoutes(app: Express): void {
       appointmentNumber: (appointment as any).appointmentNumber ?? null,
       appointmentDate: appointment.date ?? null,
       visitType: appointment.visitType ?? null,
+      linkedServiceInvoiceNumber: linkedServiceInvoiceNumber ?? null,
+      linkedPlatformInvoiceNumber: linkedPlatformInvoiceNumber ?? null,
     };
     const { loadInvoiceTemplate } = await import("../utils/invoice-template");
     const template = await loadInvoiceTemplate();
@@ -438,7 +469,7 @@ export function registerPaymentRoutes(app: Express): void {
       (appointment as any).patient,
       (appointment as any).provider,
       items,
-      { template, lang },
+      { template, lang, documentKind: resolvedKind },
     );
     const safeFilename = `${filenamePrefix}-${String(invoice.invoiceNumber || appointment.id).replace(/[^a-zA-Z0-9._-]/g, "")}.pdf`;
     res.setHeader("Content-Type", "application/pdf");
@@ -452,8 +483,10 @@ export function registerPaymentRoutes(app: Express): void {
       if (!invoice) return res.status(404).json({ message: "Invoice not found" });
       const appointment = await storage.getAppointmentWithDetails(invoice.appointmentId);
       if (!appointment) return res.status(404).json({ message: "Appointment not found" });
-      if (req.user?.role === "patient" && invoice.patientId !== req.user.id) {
-        return res.status(403).json({ message: "Access denied" });
+      if (req.user?.role === "patient") {
+        if (invoice.patientId !== req.user.id || (invoice as any).invoiceType === "commission_invoice") {
+          return res.status(403).json({ message: "Access denied" });
+        }
       }
       if (req.user?.role === "provider") {
         const prov = await storage.getProviderByUserId(req.user.id);
@@ -461,7 +494,7 @@ export function registerPaymentRoutes(app: Express): void {
           return res.status(403).json({ message: "Access denied" });
         }
       }
-      await streamAppointmentInvoicePdf({ req, res, appointment, invoice, filenamePrefix: "invoice" });
+      await streamAppointmentInvoicePdf({ req, res, appointment, invoice });
     } catch (error) {
       console.error("Invoice download error:", error);
       res.status(500).json({ message: "Failed to generate invoice PDF" });
@@ -485,13 +518,15 @@ export function registerPaymentRoutes(app: Express): void {
       if (appointment.status !== "completed") {
         return res.status(400).json({ message: "Invoice can only be generated for completed appointments" });
       }
-      const existing = await storage.getInvoiceByAppointment(appointment.id);
+      const existing = await storage.getInvoiceByAppointmentAndType(appointment.id, "service_invoice")
+        || await storage.getInvoiceByAppointment(appointment.id);
       if (existing) {
         return res.json({ created: false, invoice: existing });
       }
       const { createInvoiceForAppointment } = await import("../utils/invoice-helper");
       const result = await createInvoiceForAppointment(appointment.id);
-      const invoice = await storage.getInvoiceByAppointment(appointment.id);
+      const invoice = await storage.getInvoiceByAppointmentAndType(appointment.id, "service_invoice")
+        || await storage.getInvoiceByAppointment(appointment.id);
       return res.json({ ...result, invoice });
     } catch (err) {
       console.error("Manual invoice generation error:", err);
@@ -513,15 +548,39 @@ export function registerPaymentRoutes(app: Express): void {
         }
       }
 
-      const invoice = await storage.getInvoiceByAppointment(appointment.id);
-      if (invoice) {
-        await streamAppointmentInvoicePdf({ req, res, appointment, invoice, filenamePrefix: "invoice" });
+      const requestedType = typeof req.query.type === "string" ? req.query.type.trim().toLowerCase() : "";
+      if (requestedType === "commission_invoice" && req.user?.role === "patient") {
+        return res.status(403).json({ message: "Access denied" });
+      }
+
+      const allDocs = await storage.getInvoicesByAppointment(appointment.id);
+      const serviceInv = allDocs.find((d: any) => d.invoiceType === "service_invoice") || allDocs[0] || null;
+      const platformFeeInv = allDocs.find((d: any) => d.invoiceType === "platform_fee_invoice") || null;
+      const commissionInv = allDocs.find((d: any) => d.invoiceType === "commission_invoice") || null;
+
+      if (requestedType === "platform_fee_invoice") {
+        if (!platformFeeInv) {
+          return res.status(404).json({ message: "No platform fee invoice is available for this appointment." });
+        }
+        await streamAppointmentInvoicePdf({ req, res, appointment, invoice: platformFeeInv, documentKind: "platform_fee_invoice" });
         return;
       }
 
-      // No official invoice exists yet (appointments generate accounting invoices on completion).
-      // Provide an on-the-fly booking receipt PDF for active/newly booked appointments.
-      if (["cancelled", "rejected", "expired"].includes(String(appointment.status))) {
+      if (requestedType === "commission_invoice") {
+        if (!commissionInv) {
+          return res.status(404).json({ message: "No commission invoice is available for this appointment." });
+        }
+        await streamAppointmentInvoicePdf({ req, res, appointment, invoice: commissionInv, documentKind: "commission_invoice" });
+        return;
+      }
+
+      if (requestedType !== "payment_receipt" && serviceInv) {
+        await streamAppointmentInvoicePdf({ req, res, appointment, invoice: serviceInv, documentKind: "service_invoice" });
+        return;
+      }
+
+      // Unified non-tax Payment Receipt / Booking Summary (with linked invoice numbers when issued)
+      if (["cancelled", "rejected", "expired"].includes(String(appointment.status)) && !serviceInv) {
         return res.status(404).json({ message: "No invoice is available for this appointment." });
       }
 
@@ -539,6 +598,7 @@ export function registerPaymentRoutes(app: Express): void {
 
       const receiptPayload = {
         id: null,
+        invoiceType: "payment_receipt",
         invoiceNumber: `REC-${refNum}`,
         appointmentId: appointment.id,
         patientId: appointment.patientId,
@@ -548,8 +608,9 @@ export function registerPaymentRoutes(app: Express): void {
         status: paymentPaid ? "paid" : "due",
         subtotal: (appointment as any).serviceSubtotal ?? appointment.totalAmount ?? "0.00",
         taxAmount: (appointment as any).taxAmount ?? "0.00",
-        totalAmount: appointment.totalAmount ?? "0.00",
-        issuedAt: (appointment as any).createdAt ?? new Date(),
+        totalAmount: (appointment as any).displayAmount ?? appointment.totalAmount ?? "0.00",
+        issueDate: (appointment as any).createdAt ?? new Date(),
+        dueDate: (appointment as any).createdAt ?? new Date(),
         createdAt: (appointment as any).createdAt ?? new Date(),
       };
 
@@ -558,7 +619,9 @@ export function registerPaymentRoutes(app: Express): void {
         res,
         appointment,
         invoice: receiptPayload,
-        filenamePrefix: "receipt",
+        documentKind: "payment_receipt",
+        linkedServiceInvoiceNumber: serviceInv?.invoiceNumber ?? null,
+        linkedPlatformInvoiceNumber: platformFeeInv?.invoiceNumber ?? null,
       });
     } catch (err) {
       console.error("Invoice by-appointment download error:", err);

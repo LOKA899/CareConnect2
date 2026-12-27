@@ -346,6 +346,23 @@ export function registerProviderMediaRoutes(app: Express): void {
         `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code) VALUES ($1, 'delete', 'provider_document', $2, $3, $4)`,
         [req.user!.id, doc.id, JSON.stringify({ documentType: doc.documentType, softDeleted: true }), (provider as any).countryCode ?? null]
       ).catch(() => {});
+      storage.getUser(req.user!.id).then((u) => {
+        const name = u ? `${u.firstName} ${u.lastName}`.trim() : null;
+        const docLabel = (doc.documentType || "document").replace(/_/g, " ");
+        fireAdminNotification(
+          "document_deleted",
+          `Document removed: ${docLabel}`,
+          `${name || "A provider"} removed a ${docLabel} document.`,
+          {
+            providerId: provider.id,
+            providerName: name,
+            countryCode: (provider as any).countryCode ?? null,
+            severity: "warning",
+            actionType: "document_deleted",
+            metadata: { documentType: doc.documentType, docId: doc.id },
+          },
+        );
+      }).catch(() => {});
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ message: "Failed to delete document" });
@@ -394,6 +411,22 @@ export function registerProviderMediaRoutes(app: Express): void {
          VALUES ($1, 'credential_upload', 'provider_credential', $2, $3, $4)`,
         [req.user!.id, cred.id, JSON.stringify({ credentialType, title }), (provider as any).countryCode ?? null]
       ).catch(() => {});
+      storage.getUser(req.user!.id).then((u) => {
+        const name = u ? `${u.firstName} ${u.lastName}`.trim() : null;
+        fireAdminNotification(
+          "credential_uploaded",
+          `Credential uploaded: ${title}`,
+          `${name || "A provider"} uploaded a ${String(credentialType).replace(/_/g, " ")} credential ("${title}").`,
+          {
+            providerId: provider.id,
+            providerName: name,
+            countryCode: (provider as any).countryCode ?? null,
+            severity: "info",
+            actionType: "credential_uploaded",
+            metadata: { credentialId: cred.id, credentialType, title },
+          },
+        );
+      }).catch(() => {});
       res.status(201).json(cred);
     } catch (err: any) {
       res.status(500).json({ message: err?.message || "Upload failed" });
@@ -407,6 +440,23 @@ export function registerProviderMediaRoutes(app: Express): void {
       const { credentialType, title, licenseNumber, issuingBody } = req.body;
       const updated = await storage.updateProviderCredential(req.params.id, provider.id, { credentialType, title, licenseNumber, issuingBody });
       if (!updated) return res.status(404).json({ message: "Credential not found" });
+      storage.getUser(req.user!.id).then((u) => {
+        const name = u ? `${u.firstName} ${u.lastName}`.trim() : null;
+        const label = title || updated.title || "credential";
+        fireAdminNotification(
+          "credential_updated",
+          `Credential updated: ${label}`,
+          `${name || "A provider"} updated credential "${label}".`,
+          {
+            providerId: provider.id,
+            providerName: name,
+            countryCode: (provider as any).countryCode ?? null,
+            severity: "info",
+            actionType: "credential_updated",
+            metadata: { credentialId: updated.id, credentialType: updated.credentialType ?? credentialType ?? null },
+          },
+        );
+      }).catch(() => {});
       res.json(updated);
     } catch (err) {
       res.status(500).json({ message: "Failed to update credential" });
@@ -421,6 +471,22 @@ export function registerProviderMediaRoutes(app: Express): void {
       if (!cred || cred.providerId !== provider.id) return res.status(404).json({ message: "Credential not found" });
       if (cred.cloudinaryPublicId) await deleteCloudinaryFile(cred.cloudinaryPublicId);
       await storage.deleteProviderCredential(cred.id);
+      storage.getUser(req.user!.id).then((u) => {
+        const name = u ? `${u.firstName} ${u.lastName}`.trim() : null;
+        fireAdminNotification(
+          "credential_deleted",
+          `Credential removed: ${cred.title || "credential"}`,
+          `${name || "A provider"} removed credential "${cred.title || cred.credentialType}".`,
+          {
+            providerId: provider.id,
+            providerName: name,
+            countryCode: (provider as any).countryCode ?? null,
+            severity: "warning",
+            actionType: "credential_deleted",
+            metadata: { credentialId: cred.id, credentialType: cred.credentialType ?? null },
+          },
+        );
+      }).catch(() => {});
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ message: "Failed to delete credential" });

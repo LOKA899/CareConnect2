@@ -343,6 +343,17 @@ export function InvoiceManagement() {
     },
   });
 
+  const [typeFilter, setTypeFilter] = useState<string>("all");
+  const filteredInvoices = (invoices ?? []).filter((inv: any) =>
+    typeFilter === "all" ? true : (inv.invoiceType || "service_invoice") === typeFilter,
+  );
+  const typeLabel = (kind?: string) => {
+    const k = kind || "service_invoice";
+    if (k === "platform_fee_invoice") return t("split_invoice.type_platform_fee", "Platform Fee Invoice");
+    if (k === "commission_invoice") return t("split_invoice.type_commission", "Commission Invoice");
+    return t("split_invoice.type_service", "Service Invoice");
+  };
+
   if (isLoading)
     return (
       <div className="flex justify-center p-12">
@@ -368,7 +379,7 @@ export function InvoiceManagement() {
       </TabsContent>
 
       <TabsContent value="list" className="space-y-6">
-        <div className="flex justify-between items-center">
+        <div className="flex flex-wrap justify-between items-center gap-3">
           <div>
             <h3 className="text-lg font-medium">
               {t("admin_dashboard.invoice_management")}
@@ -391,14 +402,40 @@ export function InvoiceManagement() {
           </Button>
         </div>
 
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: "all", label: t("split_invoice.filter_all", "All") },
+            { id: "service_invoice", label: t("split_invoice.type_service", "Service Invoice") },
+            { id: "platform_fee_invoice", label: t("split_invoice.type_platform_fee", "Platform Fee Invoice") },
+            { id: "commission_invoice", label: t("split_invoice.type_commission", "Commission Invoice") },
+          ].map((opt) => (
+            <Button
+              key={opt.id}
+              type="button"
+              size="sm"
+              variant={typeFilter === opt.id ? "default" : "outline"}
+              onClick={() => setTypeFilter(opt.id)}
+              data-testid={`button-filter-invoice-${opt.id}`}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+
         <Card>
           <CardContent className="p-0">
             <div className="rounded-md border overflow-x-auto">
-              <table className="w-full text-sm min-w-[500px]">
+              <table className="w-full text-sm min-w-[680px]">
                 <thead>
                   <tr className="border-b bg-muted/50">
                     <th className="h-10 px-4 text-left font-medium">
                       {t("admin_dashboard.invoice_number")}
+                    </th>
+                    <th className="h-10 px-4 text-left font-medium">
+                      {t("split_invoice.col_type", "Type")}
+                    </th>
+                    <th className="h-10 px-4 text-left font-medium">
+                      {t("split_invoice.col_issuer", "Issuer")}
                     </th>
                     <th className="h-10 px-4 text-left font-medium">
                       {t("admin_dashboard.date")}
@@ -415,17 +452,17 @@ export function InvoiceManagement() {
                   </tr>
                 </thead>
                 <tbody>
-                  {invoices?.length === 0 ? (
+                  {filteredInvoices.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={7}
                         className="p-8 text-center text-muted-foreground"
                       >
                         {t("admin_dashboard.no_invoices")}
                       </td>
                     </tr>
                   ) : (
-                    invoices?.map((invoice) => (
+                    filteredInvoices.map((invoice) => (
                       <tr
                         key={invoice.id}
                         className="border-b last:border-0"
@@ -435,9 +472,19 @@ export function InvoiceManagement() {
                           {invoice.invoiceNumber}
                         </td>
                         <td className="p-4">
+                          <Badge variant="outline" className="whitespace-nowrap">
+                            {typeLabel(invoice.invoiceType)}
+                          </Badge>
+                        </td>
+                        <td className="p-4 text-muted-foreground">
+                          {invoice.sellerName || (invoice.issuerType === "platform" ? "GoldenLife" : t("split_invoice.provider", "Provider"))}
+                        </td>
+                        <td className="p-4 whitespace-nowrap">
                           {formatDate(invoice.issueDate)}
                         </td>
-                        <td className="p-4">{formatInCurrency(Number(invoice.totalAmount || 0), invoice.currency || (invoice.countryCode === "IR" ? "IRR" : invoice.countryCode === "HU" ? "HUF" : "USD"))}</td>
+                        <td className="p-4 whitespace-nowrap">
+                          {formatInCurrency(Number(invoice.totalAmount || 0), invoice.currency || (invoice.countryCode === "IR" ? "IRR" : invoice.countryCode === "HU" ? "HUF" : "USD"))}
+                        </td>
                         <td className="p-4">
                           <Badge
                             variant={
