@@ -89,7 +89,14 @@ import { sanitizeUser } from "../utils/sanitize";
 import { getRates, fromUSDSync, toUSDSync, formatSync, formatLocal } from "../services/currency";
 import { round2, roundBookingAmount } from "../lib/math";
 import { currencyFractionDigits } from "@shared/currency";
-import { checkHomeVisitCoverage, haversineDistance, isValidCoordinates } from "../services/location.service";
+import {
+  checkHomeVisitCoverage,
+  geocodeAddressCached,
+  haversineDistance,
+  isValidCoordinates,
+  parseCoordinate,
+  resolveProviderCoordinates,
+} from "../services/location.service";
 import { getOrCreateVideoSession } from "../services/video";
 import { slog } from "../lib/logger";
 import { pushToUser, isUserOnline } from "../chat/ws";
@@ -764,6 +771,8 @@ export function registerAppointmentRoutes(app: Express): void {
             svcBufAfter = svc?.bufferAfter ?? 0;
           } catch { /* non-fatal */ }
         }
+        const parsedConflictLat = parseCoordinate(patientLatitude);
+        const parsedConflictLng = parseCoordinate(patientLongitude);
         const conflictReport = await checkConflict({
           providerId,
           practitionerId: practitionerId ?? null,
@@ -771,8 +780,14 @@ export function registerAppointmentRoutes(app: Express): void {
           startTime,
           endTime,
           visitType: visitType as "clinic" | "home" | "online",
-          patientLatitude: patientLatitude ?? null,
-          patientLongitude: patientLongitude ?? null,
+          patientLatitude:
+            parsedConflictLat !== null && parsedConflictLng !== null && isValidCoordinates(parsedConflictLat, parsedConflictLng)
+              ? parsedConflictLat
+              : null,
+          patientLongitude:
+            parsedConflictLat !== null && parsedConflictLng !== null && isValidCoordinates(parsedConflictLat, parsedConflictLng)
+              ? parsedConflictLng
+              : null,
           serviceBufferBefore: svcBufBefore,
           serviceBufferAfter: svcBufAfter,
           // A patient's own slot-hold must NEVER block their own booking.
@@ -969,35 +984,49 @@ export function registerAppointmentRoutes(app: Express): void {
         });
       }
 
+      // Resolve numeric coordinates once so coverage checks, travel fees, and
+      // persisted appointment rows all stay consistent (including string inputs
+      // and fallback geocoding when a provider or member address lacks coords).
+      let resolvedPatientLat = parseCoordinate(patientLatitude);
+      let resolvedPatientLng = parseCoordinate(patientLongitude);
+      if (resolvedPatientLat === null || resolvedPatientLng === null || !isValidCoordinates(resolvedPatientLat, resolvedPatientLng)) {
+        resolvedPatientLat = null;
+        resolvedPatientLng = null;
+      }
+
       // Home visit coverage guard — enforce radius if provider has one set.
       // Only runs when: visit is home-type AND provider has a non-zero radius AND
       // both provider and patient coordinates are available.
       if (visitType === "home") {
+        if ((resolvedPatientLat === null || resolvedPatientLng === null) && typeof patientAddress === "string" && patientAddress.trim().length >= 3) {
+          const geo = await geocodeAddressCached(patientAddress.trim());
+          if (geo && geo.latitude !== undefined && geo.longitude !== undefined && isValidCoordinates(geo.latitude, geo.longitude)) {
+            resolvedPatientLat = geo.latitude;
+            resolvedPatientLng = geo.longitude;
+          }
+        }
+
         const provRadiusKm =
-          parseInt((provider as any).maxTravelDistanceKm ?? "0") ||
-          parseInt((provider as any).serviceRadiusKm ?? "0") ||
+          parseInt(String((provider as any).maxTravelDistanceKm ?? "0"), 10) ||
+          parseInt(String((provider as any).serviceRadiusKm ?? "0"), 10) ||
           0;
-        const provLat = parseFloat((provider as any).latitude ?? "0");
-        const provLng = parseFloat((provider as any).longitude ?? "0");
-        const pLat = typeof patientLatitude === "number" ? patientLatitude : parseFloat(String(patientLatitude ?? "0"));
-        const pLng = typeof patientLongitude === "number" ? patientLongitude : parseFloat(String(patientLongitude ?? "0"));
+        const { coords: provCoords } = await resolveProviderCoordinates(provider as any);
         const hasTravelCoordinates =
-          isValidCoordinates(provLat, provLng) && isValidCoordinates(pLat, pLng);
+          provCoords !== null &&
+          resolvedPatientLat !== null &&
+          resolvedPatientLng !== null &&
+          isValidCoordinates(resolvedPatientLat, resolvedPatientLng);
         const travelDistanceKm = hasTravelCoordinates
           ? haversineDistance(
-              { latitude: pLat, longitude: pLng },
-              { latitude: provLat, longitude: provLng },
+              { latitude: resolvedPatientLat!, longitude: resolvedPatientLng! },
+              provCoords!,
             )
           : null;
 
-        if (
-          provRadiusKm > 0 &&
-          isValidCoordinates(provLat, provLng) &&
-          isValidCoordinates(pLat, pLng)
-        ) {
+        if (provRadiusKm > 0 && hasTravelCoordinates) {
           const coverage = checkHomeVisitCoverage(
-            { latitude: pLat, longitude: pLng },
-            { latitude: provLat, longitude: provLng },
+            { latitude: resolvedPatientLat!, longitude: resolvedPatientLng! },
+            provCoords!,
             provRadiusKm,
           );
           if (!coverage.isEligible) {
@@ -1263,8 +1292,8 @@ export function registerAppointmentRoutes(app: Express): void {
           status: "pending",
           notes: notes || null,
           patientAddress: patientAddress || null,
-          patientLatitude: typeof patientLatitude === "number" ? patientLatitude : null,
-          patientLongitude: typeof patientLongitude === "number" ? patientLongitude : null,
+          patientLatitude: resolvedPatientLat,
+          patientLongitude: resolvedPatientLng,
           totalAmount: formatBookingMoneyForStorage(fee, _bookingCurrency),
           platformFeeAmount: formatBookingMoneyForStorage(platformFee, _bookingCurrency),
           // Lock the base service price at booking time — never changes after creation.
@@ -1513,8 +1542,8 @@ export function registerAppointmentRoutes(app: Express): void {
               visitType: (visitType || "clinic") as "clinic" | "home" | "online",
               serviceBufferBefore: Number(svcRecord?.bufferBefore ?? 0),
               serviceBufferAfter: Number(svcRecord?.bufferAfter ?? 0),
-              patientLatitude: typeof patientLatitude === "number" ? patientLatitude : null,
-              patientLongitude: typeof patientLongitude === "number" ? patientLongitude : null,
+              patientLatitude: resolvedPatientLat,
+              patientLongitude: resolvedPatientLng,
               excludePatientId: userId,
             });
             if (extraConflict.result.hasConflict) {
@@ -1539,8 +1568,8 @@ export function registerAppointmentRoutes(app: Express): void {
                 status: "pending",
                 notes: notes || null,
                 patientAddress: patientAddress || null,
-                patientLatitude: typeof patientLatitude === "number" ? patientLatitude : null,
-                patientLongitude: typeof patientLongitude === "number" ? patientLongitude : null,
+                patientLatitude: resolvedPatientLat,
+                patientLongitude: resolvedPatientLng,
                 totalAmount: "0.00",
                 platformFeeAmount: "0.00",
                 promoCode: null,
@@ -1608,8 +1637,8 @@ export function registerAppointmentRoutes(app: Express): void {
         try {
           await storage.updateUser(userId, {
             address: patientAddress,
-            ...(typeof patientLatitude === "number" ? { savedLatitude: patientLatitude } : {}),
-            ...(typeof patientLongitude === "number" ? { savedLongitude: patientLongitude } : {}),
+            ...(resolvedPatientLat !== null ? { savedLatitude: resolvedPatientLat } : {}),
+            ...(resolvedPatientLng !== null ? { savedLongitude: resolvedPatientLng } : {}),
           } as any);
         } catch (saveErr) {
           console.error("Failed to save address to profile:", saveErr);

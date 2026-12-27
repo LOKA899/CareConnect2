@@ -4,6 +4,8 @@ import { loadInvoiceTemplate, saveInvoiceTemplate } from "./invoice-template";
 export interface SiteBranding {
   faviconUrl: string;
   logoUrl: string;
+  authLogoUrl: string;
+  useSiteLogoForAuth: boolean;
   invoiceLogoUrl: string;
   useSiteLogoForInvoices: boolean;
   updatedAt: string;
@@ -12,6 +14,8 @@ export interface SiteBranding {
 export interface SiteBrandingPublic {
   faviconUrl: string;
   logoUrl: string | null;
+  authLogoUrl: string | null;
+  useSiteLogoForAuth: boolean;
   invoiceLogoUrl: string | null;
   useSiteLogoForInvoices: boolean;
   updatedAt: string;
@@ -20,6 +24,8 @@ export interface SiteBrandingPublic {
 export const DEFAULT_SITE_BRANDING: SiteBranding = {
   faviconUrl: "",
   logoUrl: "",
+  authLogoUrl: "",
+  useSiteLogoForAuth: true,
   invoiceLogoUrl: "",
   useSiteLogoForInvoices: true,
   updatedAt: "",
@@ -132,7 +138,7 @@ export function parseDataUrlToBuffer(
 
 export function validateBrandingAsset(
   rawInput: unknown,
-  kind: "favicon" | "logo" | "invoiceLogo",
+  kind: "favicon" | "logo" | "authLogo" | "invoiceLogo",
 ): { ok: true; value: string } | { ok: false; message: string } {
   if (rawInput == null) return { ok: true, value: "" };
   if (typeof rawInput !== "string") {
@@ -144,16 +150,22 @@ export function validateBrandingAsset(
   const allowedMimes =
     kind === "favicon"
       ? FAVICON_MIMES
-      : kind === "logo"
+      : kind === "logo" || kind === "authLogo"
         ? SITE_LOGO_MIMES
         : INVOICE_LOGO_MIMES;
   const maxBytes = kind === "favicon" ? MAX_FAVICON_BYTES : MAX_LOGO_BYTES;
   const label =
-    kind === "favicon" ? "Favicon" : kind === "logo" ? "Site logo" : "Invoice logo";
+    kind === "favicon"
+      ? "Favicon"
+      : kind === "logo"
+        ? "Site logo"
+        : kind === "authLogo"
+          ? "Login & auth logo"
+          : "Invoice logo";
   const formatHint =
     kind === "favicon"
       ? "PNG, ICO, JPEG, or WebP"
-      : kind === "logo"
+      : kind === "logo" || kind === "authLogo"
         ? "PNG, JPEG, or WebP"
         : "PNG or JPEG";
 
@@ -201,6 +213,8 @@ export async function loadSiteBranding(): Promise<SiteBranding> {
       const val = row.value ?? "";
       if (field === "faviconUrl") out.faviconUrl = val;
       else if (field === "logoUrl") out.logoUrl = val;
+      else if (field === "authLogoUrl") out.authLogoUrl = val;
+      else if (field === "useSiteLogoForAuth") out.useSiteLogoForAuth = val !== "false";
       else if (field === "invoiceLogoUrl") out.invoiceLogoUrl = val;
       else if (field === "useSiteLogoForInvoices") out.useSiteLogoForInvoices = val !== "false";
       else if (field === "updatedAt") out.updatedAt = val;
@@ -223,6 +237,13 @@ export async function loadSiteBranding(): Promise<SiteBranding> {
   }
 }
 
+export function getEffectiveAuthLogo(branding: SiteBranding): string {
+  if (branding.useSiteLogoForAuth && branding.logoUrl) {
+    return branding.logoUrl;
+  }
+  return branding.authLogoUrl || "";
+}
+
 export function getEffectiveInvoiceLogo(branding: SiteBranding): string {
   if (branding.useSiteLogoForInvoices && branding.logoUrl) {
     return branding.logoUrl;
@@ -232,10 +253,13 @@ export function getEffectiveInvoiceLogo(branding: SiteBranding): string {
 
 export function toPublicSiteBranding(branding: SiteBranding): SiteBrandingPublic {
   const version = branding.updatedAt ? `?v=${encodeURIComponent(branding.updatedAt)}` : "";
+  const effectiveAuthLogo = getEffectiveAuthLogo(branding);
   const effectiveInvLogo = getEffectiveInvoiceLogo(branding);
   return {
     faviconUrl: `/api/branding/favicon${version}`,
     logoUrl: branding.logoUrl ? `/api/branding/logo${version}` : null,
+    authLogoUrl: effectiveAuthLogo ? `/api/branding/auth-logo${version}` : null,
+    useSiteLogoForAuth: branding.useSiteLogoForAuth,
     invoiceLogoUrl: effectiveInvLogo ? `/api/branding/invoice-logo${version}` : null,
     useSiteLogoForInvoices: branding.useSiteLogoForInvoices,
     updatedAt: branding.updatedAt,
@@ -256,12 +280,27 @@ async function upsertSetting(key: string, value: string): Promise<void> {
 }
 
 export async function saveSiteBranding(
-  patch: Partial<Pick<SiteBranding, "faviconUrl" | "logoUrl" | "invoiceLogoUrl" | "useSiteLogoForInvoices">>,
+  patch: Partial<
+    Pick<
+      SiteBranding,
+      | "faviconUrl"
+      | "logoUrl"
+      | "authLogoUrl"
+      | "useSiteLogoForAuth"
+      | "invoiceLogoUrl"
+      | "useSiteLogoForInvoices"
+    >
+  >,
 ): Promise<SiteBranding> {
   const current = await loadSiteBranding();
   const next: SiteBranding = {
     faviconUrl: patch.faviconUrl !== undefined ? patch.faviconUrl : current.faviconUrl,
     logoUrl: patch.logoUrl !== undefined ? patch.logoUrl : current.logoUrl,
+    authLogoUrl: patch.authLogoUrl !== undefined ? patch.authLogoUrl : current.authLogoUrl,
+    useSiteLogoForAuth:
+      patch.useSiteLogoForAuth !== undefined
+        ? patch.useSiteLogoForAuth
+        : current.useSiteLogoForAuth,
     invoiceLogoUrl:
       patch.invoiceLogoUrl !== undefined ? patch.invoiceLogoUrl : current.invoiceLogoUrl,
     useSiteLogoForInvoices:
@@ -278,6 +317,8 @@ export async function saveSiteBranding(
     await Promise.all([
       upsertSetting(`${KEY_PREFIX}faviconUrl`, next.faviconUrl),
       upsertSetting(`${KEY_PREFIX}logoUrl`, next.logoUrl),
+      upsertSetting(`${KEY_PREFIX}authLogoUrl`, next.authLogoUrl),
+      upsertSetting(`${KEY_PREFIX}useSiteLogoForAuth`, next.useSiteLogoForAuth ? "true" : "false"),
       upsertSetting(`${KEY_PREFIX}invoiceLogoUrl`, next.invoiceLogoUrl),
       upsertSetting(`${KEY_PREFIX}useSiteLogoForInvoices`, next.useSiteLogoForInvoices ? "true" : "false"),
       upsertSetting(`${KEY_PREFIX}updatedAt`, next.updatedAt),

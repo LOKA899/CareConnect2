@@ -76,7 +76,7 @@ export function exportSessionMarkdown(
 export function stripMarkdownForSpeech(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\|[-:\s]+\|/g, " ")
+    .replace(/\|[\s:-]+\|/g, " ")
     .replace(/[#*_`>|]/g, " ")
     .replace(/\s+/g, " ")
     .trim();

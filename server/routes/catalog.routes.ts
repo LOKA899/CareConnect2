@@ -31,7 +31,13 @@ import {
 import { eq, and, gte, lte, inArray } from "drizzle-orm";
 import { isProviderApproved } from "../lib/provider-visibility";
 import { resolvePaymentMethod } from "../lib/payment-method";
-import { haversineDistance, isValidCoordinates } from "../services/location.service";
+import {
+  geocodeAddressCached,
+  haversineDistance,
+  isValidCoordinates,
+  parseCoordinate,
+  resolveProviderCoordinates,
+} from "../services/location.service";
 import { roundBookingAmount } from "../lib/math";
 
 export function registerCatalogRoutes(app: Express): void {
@@ -455,6 +461,7 @@ export function registerCatalogRoutes(app: Express): void {
         surgeMultiplier,
         packagePrice,
         paymentMethod,
+        patientAddress,
         patientLatitude,
         patientLongitude,
       } = req.body as {
@@ -469,8 +476,9 @@ export function registerCatalogRoutes(app: Express): void {
         surgeMultiplier?: number;
         packagePrice?: number;
         paymentMethod?: "card" | "wallet" | "cash" | "bank_transfer";
-        patientLatitude?: number;
-        patientLongitude?: number;
+        patientAddress?: string;
+        patientLatitude?: number | string | null;
+        patientLongitude?: number | string | null;
       };
 
       if (!visitType || !["online", "home", "clinic"].includes(visitType)) {
@@ -603,15 +611,25 @@ export function registerCatalogRoutes(app: Express): void {
       // platform fee rules (country-scoped, provider-type-scoped, etc.).
       const quoteProviderType = (quoteProvider as any)?.providerType ?? null;
       const quoteServiceCategory = (sub as any)?.category ?? quoteProviderType ?? null;
-      const quoteTravelDistanceKm =
-        visitType === "home" &&
-        isValidCoordinates(Number(patientLatitude), Number(patientLongitude)) &&
-        isValidCoordinates(Number((quoteProvider as any)?.latitude), Number((quoteProvider as any)?.longitude))
-          ? haversineDistance(
-              { latitude: Number(patientLatitude), longitude: Number(patientLongitude) },
-              { latitude: Number((quoteProvider as any).latitude), longitude: Number((quoteProvider as any).longitude) },
-            )
-          : null;
+      let quoteTravelDistanceKm: number | null = null;
+      if (visitType === "home" && quoteProvider) {
+        let pLat = parseCoordinate(patientLatitude);
+        let pLng = parseCoordinate(patientLongitude);
+        if ((pLat === null || pLng === null || !isValidCoordinates(pLat, pLng)) && typeof patientAddress === "string" && patientAddress.trim().length >= 3) {
+          const geo = await geocodeAddressCached(patientAddress.trim());
+          if (geo && geo.latitude !== undefined && geo.longitude !== undefined && isValidCoordinates(geo.latitude, geo.longitude)) {
+            pLat = geo.latitude;
+            pLng = geo.longitude;
+          }
+        }
+        const { coords: provCoords } = await resolveProviderCoordinates(quoteProvider as any);
+        if (pLat !== null && pLng !== null && isValidCoordinates(pLat, pLng) && provCoords) {
+          quoteTravelDistanceKm = haversineDistance(
+            { latitude: pLat, longitude: pLng },
+            provCoords,
+          );
+        }
+      }
 
       const breakdown = await runRevenueEngine({
         subService: sub ?? null,
@@ -636,7 +654,11 @@ export function registerCatalogRoutes(app: Express): void {
         travelDistanceKm: quoteTravelDistanceKm,
       });
 
-      res.json({ ...breakdown, membershipApplied: membershipDiscountInput !== null });
+      res.json({
+        ...breakdown,
+        membershipApplied: membershipDiscountInput !== null,
+        travelDistanceKm: quoteTravelDistanceKm,
+      });
     } catch (e: any) {
       console.error("Pricing quote error:", e);
       if (e?.code === "TAX_CONFIGURATION_MISSING") {

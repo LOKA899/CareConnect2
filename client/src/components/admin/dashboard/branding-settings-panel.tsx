@@ -7,9 +7,11 @@ import {
   HeartPulse,
   Image as ImageIcon,
   Loader2,
+  LogIn,
   Palette,
   RotateCcw,
   Save,
+  Stethoscope,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -25,6 +27,9 @@ import { BRANDING_QUERY_KEY } from "@/hooks/use-site-branding";
 interface AdminBrandingResponse {
   faviconUrl: string;
   logoUrl: string;
+  authLogoUrl: string;
+  useSiteLogoForAuth: boolean;
+  effectiveAuthLogoUrl: string;
   invoiceLogoUrl: string;
   useSiteLogoForInvoices: boolean;
   effectiveInvoiceLogoUrl: string;
@@ -34,6 +39,8 @@ interface AdminBrandingResponse {
 interface BrandingFormState {
   faviconUrl: string;
   logoUrl: string;
+  authLogoUrl: string;
+  useSiteLogoForAuth: boolean;
   invoiceLogoUrl: string;
   useSiteLogoForInvoices: boolean;
 }
@@ -41,6 +48,8 @@ interface BrandingFormState {
 const EMPTY_FORM: BrandingFormState = {
   faviconUrl: "",
   logoUrl: "",
+  authLogoUrl: "",
+  useSiteLogoForAuth: true,
   invoiceLogoUrl: "",
   useSiteLogoForInvoices: true,
 };
@@ -200,6 +209,8 @@ export function BrandingSettingsPanel() {
     const next: BrandingFormState = {
       faviconUrl: data.faviconUrl || "",
       logoUrl: data.logoUrl || "",
+      authLogoUrl: data.authLogoUrl || "",
+      useSiteLogoForAuth: data.useSiteLogoForAuth !== false,
       invoiceLogoUrl: data.invoiceLogoUrl || "",
       useSiteLogoForInvoices: Boolean(data.useSiteLogoForInvoices),
     };
@@ -218,6 +229,8 @@ export function BrandingSettingsPanel() {
       const next: BrandingFormState = {
         faviconUrl: saved.faviconUrl || "",
         logoUrl: saved.logoUrl || "",
+        authLogoUrl: saved.authLogoUrl || "",
+        useSiteLogoForAuth: saved.useSiteLogoForAuth !== false,
         invoiceLogoUrl: saved.invoiceLogoUrl || "",
         useSiteLogoForInvoices: Boolean(saved.useSiteLogoForInvoices),
       };
@@ -230,7 +243,7 @@ export function BrandingSettingsPanel() {
         title: t("admin.branding_saved", "Branding saved"),
         description: t(
           "admin.branding_saved_desc",
-          "Favicon, site logo, and invoice logo have been updated across the site.",
+          "Favicon, site logo, login logo, and invoice logo have been updated across the site.",
         ),
       });
     },
@@ -267,6 +280,9 @@ export function BrandingSettingsPanel() {
     return "";
   };
 
+  const effectiveAuthPreview = safePreviewUrl(
+    form.useSiteLogoForAuth ? form.logoUrl : form.authLogoUrl,
+  );
   const effectiveInvoicePreview = safePreviewUrl(
     form.useSiteLogoForInvoices ? form.logoUrl : form.invoiceLogoUrl,
   );
@@ -289,7 +305,7 @@ export function BrandingSettingsPanel() {
             <p className="text-sm text-muted-foreground">
               {t(
                 "admin.site_branding_desc",
-                "Upload or replace your browser favicon, header/footer logo, and invoice PDF logo in one place.",
+                "Upload or replace your browser favicon, header/footer logo, login screen logo, and invoice PDF logo in one place.",
               )}
             </p>
           </div>
@@ -326,7 +342,7 @@ export function BrandingSettingsPanel() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* 1. Browser Favicon */}
         <Card className="flex flex-col">
           <CardHeader className="pb-3">
@@ -443,7 +459,82 @@ export function BrandingSettingsPanel() {
           </CardContent>
         </Card>
 
-        {/* 3. Invoice Logo */}
+        {/* 3. Login & Auth Logo */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <LogIn className="h-4 w-4 text-primary" />
+              {t("admin.auth_logo_title", "Login & Auth Logo")}
+            </CardTitle>
+            <CardDescription>
+              {t("admin.auth_logo_desc", "Shown on the Sign In, Sign Up, and Forgot Password cards.")}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1 flex flex-col gap-4">
+            {/* Dark login card preview */}
+            <div className="rounded-lg border bg-muted/40 p-3 space-y-2.5">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {t("admin.branding_auth_preview", { defaultValue: "Login card preview" })}
+              </div>
+              <div className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-5 flex flex-col items-center text-center">
+                {effectiveAuthPreview ? (
+                  <img
+                    src={effectiveAuthPreview}
+                    alt={t("admin.branding_auth_logo_preview_alt", { defaultValue: "Login logo preview" })}
+                    className="h-14 max-w-[160px] w-auto object-contain mb-3"
+                    data-testid="preview-branding-auth-logo"
+                  />
+                ) : (
+                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600">
+                    <Stethoscope className="h-6 w-6 text-white" />
+                  </div>
+                )}
+                <div className="text-sm font-bold text-zinc-100">
+                  {t("common.welcome_back", { defaultValue: "Welcome Back" })}
+                </div>
+                <div className="text-[11px] text-zinc-400 mt-0.5">
+                  {t("auth.signin_description", { defaultValue: "Sign in to your Golden Life account" })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
+              <div className="space-y-0.5">
+                <Label htmlFor="use-site-logo-auth" className="text-sm font-medium cursor-pointer">
+                  {t("admin.branding_use_site_logo_auth", { defaultValue: "Use same logo as Site Logo" })}
+                </Label>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("admin.branding_use_site_logo_auth_desc", { defaultValue: "Turn off to upload a separate logo just for Sign In, Sign Up, and password reset pages." })}
+                </p>
+              </div>
+              <Switch
+                id="use-site-logo-auth"
+                checked={form.useSiteLogoForAuth}
+                onCheckedChange={(checked) =>
+                  setForm((f) => ({ ...f, useSiteLogoForAuth: checked }))
+                }
+                data-testid="switch-use-site-logo-auth"
+              />
+            </div>
+
+            {!form.useSiteLogoForAuth && (
+              <AssetUploadControls
+                idPrefix="branding-auth-logo"
+                value={form.authLogoUrl}
+                accept="image/png,image/jpeg,image/webp"
+                maxBytes={1024 * 1024}
+                allowedTypes={["image/png", "image/jpeg", "image/webp"]}
+                label={t("admin.branding_auth_logo_label", { defaultValue: "Login & auth logo" })}
+                helpText={t("admin.branding_auth_logo_help", { defaultValue: "Transparent PNG, JPEG, or WebP. Max 1 MB. Replaces the stethoscope icon on Login, Sign Up, and Forgot Password." })}
+                urlPlaceholder="https://example.com/login-logo.png"
+                onChange={(next) => setForm((f) => ({ ...f, authLogoUrl: next }))}
+                onError={handleUploadError}
+              />
+            )}
+          </CardContent>
+        </Card>
+
+        {/* 4. Invoice Logo */}
         <Card className="flex flex-col">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">

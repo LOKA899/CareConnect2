@@ -425,16 +425,32 @@ export default function PatientDashboard() {
 
   const filterList = useCallback(
     (list: AppointmentWithDetails[]) => {
-      const q = searchQuery.trim().toLowerCase();
+      const tokens = searchQuery
+        .trim()
+        .toLowerCase()
+        .split(/[\s,;/|]+/)
+        .filter(Boolean);
       return list.filter((a) => {
-        const providerName = `${a.provider?.user?.firstName || ""} ${a.provider?.user?.lastName || ""}`.toLowerCase();
-        const matchesSearch =
-          !q ||
-          providerName.includes(q) ||
-          (a.service?.name?.toLowerCase().includes(q) ?? false) ||
-          (a.id?.toLowerCase().includes(q) ?? false);
         const matchesVisit = visitTypeFilter === "all" || a.visitType === visitTypeFilter;
-        return matchesSearch && matchesVisit;
+        if (!matchesVisit) return false;
+        if (tokens.length === 0) return true;
+        const haystack = [
+          a.provider?.user?.firstName,
+          a.provider?.user?.lastName,
+          (a.provider as any)?.clinicName,
+          (a.provider as any)?.specialization,
+          (a.provider as any)?.city,
+          a.service?.name,
+          (a as any).appointmentNumber,
+          a.id,
+          a.status,
+          a.visitType,
+          typeof a.date === "string" ? a.date.slice(0, 10) : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return tokens.every((tok) => haystack.includes(tok));
       });
     },
     [searchQuery, visitTypeFilter]
@@ -1697,7 +1713,7 @@ export default function PatientDashboard() {
                         .map((a) => {
                           const payment = a.payment!;
                           return (
-          <div className="flex items-center justify-between py-4 border-b last:border-0" data-testid={`row-payment-${payment.id}`}>
+          <div key={payment.id ?? a.id} className="flex items-center justify-between py-4 border-b last:border-0" data-testid={`row-payment-${payment.id}`}>
             <div className="flex items-center gap-4">
               <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary">
                 {(payment as any).paymentMethod === 'crypto' ? <Bitcoin className="h-5 w-5" /> : 

@@ -255,7 +255,7 @@ function Timeline({ id }: { id: string }) {
              {fmtDateTime(ev.created_at)} · {ev.actor_first_name ? `${ev.actor_first_name} ${ev.actor_last_name}` : ev.actor_role ?? t("admin.system", "System")}
           </p>
            {ev.from_status && ev.to_status && (
-             <p className="ps-2 text-muted-foreground"><SBadge value={ev.from_status} /> → <SBadge value={ev.to_status} /></p>
+             <div className="ps-2 mt-1 flex flex-wrap items-center gap-1.5 text-muted-foreground"><SBadge value={ev.from_status} /> <span aria-hidden="true">→</span> <SBadge value={ev.to_status} /></div>
            )}
           {ev.reason && <p className="ps-2 italic text-muted-foreground">"{ev.reason}"</p>}
         </div>

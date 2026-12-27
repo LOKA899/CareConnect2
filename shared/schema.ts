@@ -631,10 +631,10 @@ export const invoices = pgTable("invoices", {
   providerId: varchar("provider_id").notNull().references(() => providers.id),
   issueDate: timestamp("issue_date").defaultNow().notNull(),
   dueDate: timestamp("due_date").notNull(),
-  subtotal: decimal("subtotal", { precision: 10, scale: 2 }).notNull(),
-  taxAmount: decimal("tax_amount", { precision: 10, scale: 2 }).default("0.00"),
-  totalAmount: decimal("total_amount", { precision: 10, scale: 2 }).notNull(),
-  status: text("status").notNull().default("paid"), // Assuming payment is handled before completion
+  subtotal: decimal("subtotal", { precision: 16, scale: 2 }).notNull(),
+  taxAmount: decimal("tax_amount", { precision: 16, scale: 2 }).default("0.00"),
+  totalAmount: decimal("total_amount", { precision: 16, scale: 2 }).notNull(),
+  status: text("status").notNull().default("paid"), // paid | due | overdue | refunded | cancelled | void
   pdfUrl: text("pdf_url"),
   // Overdue-reminder bookkeeping. `lastReminderAt` is set after each successful
   // reminder dispatch; `reminderCount` is incremented in lockstep. The cron
@@ -652,6 +652,10 @@ export const invoices = pgTable("invoices", {
   sellerName: text("seller_name"),
   sellerTaxId: text("seller_tax_id"),
   sellerAddress: text("seller_address"),
+  serviceDate: text("service_date"),
+  paymentMethod: text("payment_method"),
+  voidReason: text("void_reason"),
+  updatedAt: timestamp("updated_at").defaultNow(),
   // Multi-country tenancy: copied from appointment on insert.
   countryCode: countryCodeEnum("country_code").notNull().default("HU"),
   createdAt: timestamp("created_at").defaultNow(),
@@ -666,8 +670,8 @@ export const invoiceItems = pgTable("invoice_items", {
   invoiceId: varchar("invoice_id").notNull().references(() => invoices.id),
   description: text("description").notNull(),
   quantity: integer("quantity").notNull().default(1),
-  unitPrice: decimal("unit_price", { precision: 10, scale: 2 }).notNull(),
-  totalPrice: decimal("total_price", { precision: 10, scale: 2 }).notNull(),
+  unitPrice: decimal("unit_price", { precision: 16, scale: 2 }).notNull(),
+  totalPrice: decimal("total_price", { precision: 16, scale: 2 }).notNull(),
   practitionerId: varchar("practitioner_id").references(() => practitioners.id),
 });
 

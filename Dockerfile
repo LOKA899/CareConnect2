@@ -3,6 +3,9 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
+# Unicode font required for Hungarian & Persian invoice PDFs
+RUN apk add --no-cache font-dejavu
+
 # Install dependencies first (layer cache friendly)
 COPY .npmrc package*.json ./
 RUN npm ci --registry=https://registry.npmjs.org/
@@ -15,6 +18,9 @@ RUN npm run build
 FROM node:22-alpine AS runner
 
 WORKDIR /app
+
+# Unicode font required for Hungarian & Persian invoice PDFs
+RUN apk add --no-cache font-dejavu
 
 # Non-root user for security
 RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001

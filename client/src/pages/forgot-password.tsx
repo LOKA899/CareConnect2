@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -21,6 +21,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { apiRequest } from "@/lib/queryClient";
+import { useSiteBranding } from "@/hooks/use-site-branding";
 import { Loader2, Stethoscope, Mail, ArrowLeft, CheckCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -29,8 +30,14 @@ type ForgotPasswordFormData = { email: string };
 export default function ForgotPassword() {
   const [, navigate] = useLocation();
   const { t } = useTranslation();
+  const { data: branding } = useSiteBranding();
+  const [authLogoFailed, setAuthLogoFailed] = useState(false);
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    setAuthLogoFailed(false);
+  }, [branding?.authLogoUrl]);
   const [isSent, setIsSent] = useState(false);
   const [resetCode, setResetCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -185,11 +192,21 @@ export default function ForgotPassword() {
                 <ArrowLeft className="h-4 w-4 me-2 rtl:rotate-180" />
                 {t("public_pages.forgot_back_login")}
               </Button>
-              <motion.div 
-                className="mx-auto mb-4 mt-4 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/70 shadow-lg"
-              >
-                <Stethoscope className="h-7 w-7 text-primary-foreground" />
-              </motion.div>
+              {branding?.authLogoUrl && !authLogoFailed ? (
+                <motion.img
+                  src={branding.authLogoUrl}
+                  alt="Golden Life"
+                  onError={() => setAuthLogoFailed(true)}
+                  className="mx-auto mb-4 mt-4 h-16 max-w-[200px] w-auto object-contain"
+                  data-testid="img-auth-logo"
+                />
+              ) : (
+                <motion.div
+                  className="mx-auto mb-4 mt-4 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/70 shadow-lg"
+                >
+                  <Stethoscope className="h-7 w-7 text-primary-foreground" />
+                </motion.div>
+              )}
               <CardTitle className="text-2xl font-bold">{t("public_pages.forgot_title")}</CardTitle>
               <CardDescription>
                 {t("public_pages.forgot_description")}

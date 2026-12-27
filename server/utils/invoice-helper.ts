@@ -100,6 +100,42 @@ async function allocateNextProviderServiceInvoiceNumber(providerId: string): Pro
   return `${fallbackPrefix}-${year}-${String(Date.now()).slice(-6)}`;
 }
 
+async function allocateNextPlatformInvoiceNumber(kind: "platform_fee_invoice" | "commission_invoice"): Promise<string> {
+  const year = new Date().getUTCFullYear();
+  const prefix = kind === "platform_fee_invoice" ? "GL-FEE" : "GL-COM";
+  const seqName = kind === "platform_fee_invoice" ? "gl_fee_invoice_seq" : "gl_commission_invoice_seq";
+  try {
+    const { rows } = await pool.query<{ next_val: string }>(`SELECT nextval('${seqName}')::text AS next_val`);
+    const n = String(rows[0]?.next_val || "1").padStart(5, "0");
+    return `${prefix}-${year}-${n}`;
+  } catch {
+    return `${prefix}-${year}-${String(Date.now()).slice(-6)}`;
+  }
+}
+
+export async function syncInvoiceStatusForAppointmentRefund(
+  appointmentId: string,
+  targetStatus: "refunded" | "cancelled",
+  reason?: string,
+): Promise<number> {
+  try {
+    const res = await pool.query(
+      `UPDATE invoices
+          SET status = $1,
+              void_reason = COALESCE($2, void_reason),
+              updated_at = NOW()
+        WHERE appointment_id = $3
+          AND COALESCE(invoice_type, 'service_invoice') <> 'commission_invoice'
+          AND status NOT IN ('refunded', 'cancelled', 'void')`,
+      [targetStatus, reason ? String(reason).slice(0, 300) : null, appointmentId],
+    );
+    return res.rowCount ?? 0;
+  } catch (err) {
+    console.warn("[invoice-helper] syncInvoiceStatusForAppointmentRefund failed:", (err as Error).message);
+    return 0;
+  }
+}
+
 export function buildInvoiceEmailPayload(params: {
   lang: Lang;
   invoiceNumber: string;
@@ -252,7 +288,9 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     invoiceLang,
   );
 
-  const template = await loadInvoiceTemplate();
+  const template = await loadInvoiceTemplate(countryCode);
+  const serviceDateSnapshot = booking.date ? String(booking.date).slice(0, 10) : null;
+  const paymentMethodSnapshot = payment?.paymentMethod ? String(payment.paymentMethod).slice(0, 40) : null;
   const roundInv = (v: number) => roundCurrencyAmount(v, invoiceCurrency);
   const pricingSnapshot = ((booking as any).pricingBreakdown || (booking as any).pricing_breakdown || {}) as Record<string, any>;
   const _snapshotDisplayAmt = (booking as any).displayAmount || (booking as any).display_amount;
@@ -274,16 +312,24 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
   const packageDiscount = Number(roundInv(Number((booking as any).packageDiscountAmount ?? 0)));
   const rawTotalTax = Number((booking as any).taxAmount ?? (booking as any).tax_amount ?? pricingSnapshot.tax ?? 0);
 
-  // Determine the Provider's Service Invoice net/tax/total (EXCLUDING platform fee & platform tax)
+  // Determine the Provider's Service Invoice net/tax/total.
+  // Surcharges are fixed by the provider and belong on the Provider Service Invoice.
+  // GoldenLife's Platform Fee Invoice carries ONLY platform fee + tax on platform fee.
   const explicitServiceSub = Number((booking as any).serviceSubtotal ?? (booking as any).service_subtotal ?? 0);
   const positiveSurcharge = Math.max(0, paymentSurcharge);
-  const hasSplitPlatformCharges = (platformFee + positiveSurcharge + platformTax) > 0;
+  const hasSplitPlatformCharges = (platformFee + platformTax) > 0;
   const effectiveServiceTax = serviceTax > 0 ? serviceTax : (hasSplitPlatformCharges ? 0 : Math.max(0, rawTotalTax - platformTax));
 
-  const serviceNetBase = explicitServiceSub > 0
-    ? Number(roundInv(explicitServiceSub + packageDiscount))
-    : Number(roundInv(Math.max(0, checkoutTotal - platformFee - paymentSurcharge - effectiveServiceTax - platformTax + promoDiscount + packageDiscount)));
-  const serviceInvoiceSubtotal = Number(roundInv(Math.max(0, serviceNetBase - promoDiscount - packageDiscount)));
+  const derivedServiceSubtotal = Number(roundInv(Math.max(
+    0,
+    checkoutTotal - platformFee - platformTax - effectiveServiceTax,
+  )));
+  const serviceInvoiceSubtotal =
+    explicitServiceSub > 0 && Math.abs((explicitServiceSub + effectiveServiceTax) - (checkoutTotal - platformFee - platformTax)) <= 1
+      ? Number(roundInv(explicitServiceSub))
+      : derivedServiceSubtotal;
+  const serviceNetBase = Number(roundInv(Math.max(0, serviceInvoiceSubtotal + promoDiscount + packageDiscount)));
+  const serviceCoreItemAmount = Number(roundInv(Math.max(0, serviceNetBase - positiveSurcharge)));
   const serviceInvoiceTotal = Number(roundInv(Math.max(0, serviceInvoiceSubtotal + effectiveServiceTax)));
 
   // Snapshot seller details for immutable legal record-keeping
@@ -304,7 +350,35 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
   dueDate.setDate(dueDate.getDate() + 7);
   const serviceInvoiceNumber = await allocateNextProviderServiceInvoiceNumber(booking.providerId);
 
-  // 1. Create PROVIDER → PATIENT Service Invoice (always generated)
+  // 1. Create PROVIDER → PATIENT Service Invoice (service + provider-fixed surcharge + service tax)
+  const serviceItems: Array<{
+    invoiceId: string;
+    description: string;
+    quantity: number;
+    unitPrice: string;
+    totalPrice: string;
+    practitionerId: null;
+  }> = [
+    {
+      invoiceId: "",
+      description: localizedServiceDescription,
+      quantity: 1,
+      unitPrice: String(roundInv(serviceCoreItemAmount)),
+      totalPrice: String(roundInv(serviceCoreItemAmount)),
+      practitionerId: null,
+    },
+  ];
+  if (positiveSurcharge > 0) {
+    serviceItems.push({
+      invoiceId: "",
+      description: t("invoice.payment_surcharge_line_desc", invoiceLang),
+      quantity: 1,
+      unitPrice: String(roundInv(positiveSurcharge)),
+      totalPrice: String(roundInv(positiveSurcharge)),
+      practitionerId: null,
+    });
+  }
+
   let serviceInvoice;
   try {
     serviceInvoice = await storage.createInvoice(
@@ -326,17 +400,10 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
         sellerName: providerSellerName,
         sellerTaxId: providerSellerTaxId,
         sellerAddress: providerSellerAddress,
+        serviceDate: serviceDateSnapshot,
+        paymentMethod: paymentMethodSnapshot,
       } as any,
-      [
-        {
-          invoiceId: "",
-          description: localizedServiceDescription,
-          quantity: 1,
-          unitPrice: String(roundInv(serviceNetBase)),
-          totalPrice: String(roundInv(serviceNetBase)),
-          practitionerId: null,
-        },
-      ],
+      serviceItems,
     );
   } catch (error: any) {
     const pgCode = error?.code ?? error?.cause?.code;
@@ -355,44 +422,23 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     throw error;
   }
 
-  // 2. Create GOLDENLIFE → PATIENT Platform Fee Invoice (only when patient pays a platform fee/surcharge/tax)
+  // 2. Create GOLDENLIFE → PATIENT Platform Fee Invoice (ONLY platform fee + tax on platform fee)
   let platformFeeInvoice: any = null;
-  const platformFeeSubtotal = Number(roundInv(platformFee + positiveSurcharge));
+  const platformFeeSubtotal = Number(roundInv(platformFee));
   const platformFeeTotal = Number(roundInv(platformFeeSubtotal + platformTax));
   if (platformFeeTotal > 0) {
     const apptRef = String((booking as any).appointmentNumber || booking.id.slice(0, 6)).toUpperCase();
-    const platformFeeInvoiceNumber = `GL-FEE-${year}-${apptRef}`.replace(/[^A-Z0-9-]/g, "").slice(0, 32);
-    const feeItems: any[] = [];
-    if (platformFee > 0) {
-      feeItems.push({
-        invoiceId: "",
-        description: t("invoice.platform_fee_line_desc", invoiceLang, { appointmentRef: apptRef }),
-        quantity: 1,
-        unitPrice: String(roundInv(platformFee)),
-        totalPrice: String(roundInv(platformFee)),
-        practitionerId: null,
-      });
-    }
-    if (positiveSurcharge > 0) {
-      feeItems.push({
-        invoiceId: "",
-        description: t("invoice.payment_surcharge_line_desc", invoiceLang),
-        quantity: 1,
-        unitPrice: String(roundInv(positiveSurcharge)),
-        totalPrice: String(roundInv(positiveSurcharge)),
-        practitionerId: null,
-      });
-    }
-    if (!feeItems.length) {
-      feeItems.push({
+    const platformFeeInvoiceNumber = await allocateNextPlatformInvoiceNumber("platform_fee_invoice");
+    const feeItems = [
+      {
         invoiceId: "",
         description: t("invoice.platform_fee_line_desc", invoiceLang, { appointmentRef: apptRef }),
         quantity: 1,
         unitPrice: String(roundInv(platformFeeSubtotal)),
         totalPrice: String(roundInv(platformFeeSubtotal)),
         practitionerId: null,
-      });
-    }
+      },
+    ];
     try {
       platformFeeInvoice = await storage.createInvoice(
         {
@@ -413,6 +459,8 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
           sellerName: platformSellerName,
           sellerTaxId: platformSellerTaxId,
           sellerAddress: platformSellerAddress,
+          serviceDate: serviceDateSnapshot,
+          paymentMethod: paymentMethodSnapshot,
         } as any,
         feeItems,
       );
@@ -436,7 +484,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
       : 0;
     if (commissionDisplay > 0) {
       const apptRef = String((booking as any).appointmentNumber || booking.id.slice(0, 6)).toUpperCase();
-      const commissionInvoiceNumber = `GL-COM-${year}-${apptRef}`.replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+      const commissionInvoiceNumber = await allocateNextPlatformInvoiceNumber("commission_invoice");
       commissionInvoice = await storage.createInvoice(
         {
           appointmentId: booking.id,
@@ -456,6 +504,8 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
           sellerName: platformSellerName,
           sellerTaxId: platformSellerTaxId,
           sellerAddress: platformSellerAddress,
+          serviceDate: serviceDateSnapshot,
+          paymentMethod: paymentMethodSnapshot,
         } as any,
         [
           {
@@ -487,6 +537,8 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
           languagePreference: lang,
           appointmentNumber: (booking as any).appointmentNumber || null,
           appointmentDate: booking.date ?? null,
+          serviceDate: serviceDateSnapshot,
+          paymentMethod: paymentMethodSnapshot,
           visitType: booking.visitType ?? null,
           serviceSubtotal: String(roundInv(serviceInvoiceSubtotal)),
           serviceTaxRate: String(serviceTaxRate),
@@ -498,7 +550,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
         },
         appointment.patient,
         appointment.provider,
-        [{ description: localizedServiceDescription, quantity: 1, unitPrice: String(roundInv(serviceNetBase)), totalPrice: String(roundInv(serviceNetBase)) }],
+        serviceItems,
         { template, lang, documentKind: "service_invoice" },
       );
       attachments.push({ filename: `service-invoice-${serviceInvoiceNumber}.pdf`, content: servicePdf });
@@ -511,6 +563,8 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
             languagePreference: lang,
             appointmentNumber: (booking as any).appointmentNumber || null,
             appointmentDate: booking.date ?? null,
+            serviceDate: serviceDateSnapshot,
+            paymentMethod: paymentMethodSnapshot,
             visitType: booking.visitType ?? null,
             platformTaxRate: String(platformTaxRate),
             platformTaxAmount: String(roundInv(platformTax)),

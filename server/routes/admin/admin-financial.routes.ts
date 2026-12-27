@@ -153,7 +153,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
   });
 
   // ── Invoices ──────────────────────────────────────────────────────────────
-  app.get("/api/admin/invoices", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.get("/api/admin/invoices", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (req: AuthRequest, res: Response) => {
     try {
       const allInvoices = await storage.getAllInvoices();
       const countryFilter = listingCountryFilter(req.user!, req.query as any);
@@ -163,6 +163,71 @@ export function registerAdminFinancialRoutes(app: Express): void {
       res.json(invoices);
     } catch (error) {
       res.status(500).json({ message: "Failed to get invoices" });
+    }
+  });
+
+  app.post("/api/admin/invoices/generate-pending", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_MANAGE), async (req: AuthRequest, res: Response) => {
+    try {
+      const countryFilter = listingCountryFilter(req.user!, req.query as any);
+      const pending = await storage.getPendingInvoiceAppointments();
+      const scoped = countryFilter
+        ? pending.filter((a: any) => (a.countryCode || a.country_code) === countryFilter)
+        : pending;
+      let generated = 0;
+      let skipped = 0;
+      let failed = 0;
+      for (const appt of scoped.slice(0, 100)) {
+        try {
+          const result = await createInvoiceForAppointment(appt.id);
+          if (result.created) generated++;
+          else skipped++;
+        } catch (err) {
+          failed++;
+          console.warn("[admin/invoices/generate-pending]", appt.id, (err as Error).message);
+        }
+      }
+      res.json({ ok: true, total: scoped.length, generated, skipped, failed });
+    } catch (error: any) {
+      console.error("[admin/invoices/generate-pending] error:", error?.message || error);
+      res.status(500).json({ message: "Failed to generate pending invoices" });
+    }
+  });
+
+  app.patch("/api/admin/invoices/:id/status", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_MANAGE), async (req: AuthRequest, res: Response) => {
+    try {
+      const inv = await storage.getInvoice(req.params.id);
+      if (!inv) return res.status(404).json({ message: "Invoice not found" });
+      if (!canAccessCountry(req.user!, (inv as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const schema = z.object({
+        status: z.enum(["paid", "due", "overdue", "refunded", "cancelled", "void"]),
+        reason: z.string().max(300).optional(),
+      });
+      const data = schema.parse(req.body);
+      const { rows } = await pool.query(
+        `UPDATE invoices
+            SET status = $1,
+                void_reason = COALESCE($2, void_reason),
+                updated_at = NOW()
+          WHERE id = $3
+          RETURNING *`,
+        [data.status, data.reason?.trim() || null, inv.id],
+      );
+      await pool.query(
+        `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
+         VALUES ($1, 'update', 'invoice', $2, $3, $4)`,
+        [
+          req.user!.id,
+          inv.id,
+          JSON.stringify({ from: inv.status, to: data.status, reason: data.reason || null, invoiceNumber: inv.invoiceNumber }),
+          (inv as any).countryCode || null,
+        ],
+      ).catch(() => {});
+      res.json(rows[0] || inv);
+    } catch (e: any) {
+      if (e?.name === "ZodError") return res.status(400).json({ message: e.errors?.[0]?.message || "Invalid status" });
+      res.status(500).json({ message: e.message || "Failed to update invoice status" });
     }
   });
 
@@ -1173,238 +1238,178 @@ export function registerAdminFinancialRoutes(app: Express): void {
     }
   });
 
-  // ── Invoice template ──────────────────────────────────────────────────────
-  app.get("/api/admin/invoice-template", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  // ── Invoice template (unified on platform_settings) ───────────────────────
+  app.get("/api/admin/invoice-template", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (req: AuthRequest, res: Response) => {
     try {
-      const countryCode = (req.query.countryCode as string) ?? req.user!.countryCode ?? "HU";
-      const { rows } = await pool.query(
-        `SELECT * FROM invoice_templates WHERE country_code = $1 ORDER BY is_default DESC LIMIT 1`,
-        [countryCode]
-      );
-      res.json(rows[0] || null);
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
-  });
-
-  app.put("/api/admin/invoice-template", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
-    try {
-      const targetCountry = req.body.countryCode ?? req.user!.countryCode ?? "HU";
-      if (!canAccessCountry(req.user!, targetCountry)) {
-        return res.status(403).json({ message: "Cross-country template modification denied" });
+      const countryCode = String(req.query.countryCode || req.user!.countryCode || "HU").toUpperCase();
+      if (!canAccessCountry(req.user!, countryCode)) {
+        return res.status(403).json({ message: "Cross-country template access denied" });
       }
-      const schema = z.object({
-        logoUrl: z.string().url().optional().nullable(),
-        companyName: z.string().optional().nullable(),
-        companyAddress: z.string().optional().nullable(),
-        taxId: z.string().optional().nullable(),
-        footerText: z.string().optional().nullable(),
-        colorScheme: z.record(z.string()).optional().nullable(),
-        isDefault: z.boolean().default(true),
-        countryCode: z.string().optional(),
-      });
-      const data = schema.parse(req.body);
-      const { rows } = await pool.query(
-        `INSERT INTO invoice_templates (country_code, logo_url, company_name, company_address, tax_id, footer_text, color_scheme, is_default, updated_by, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
-         ON CONFLICT (country_code, is_default) DO UPDATE
-           SET logo_url=$2, company_name=$3, company_address=$4, tax_id=$5,
-               footer_text=$6, color_scheme=$7, is_default=$8, updated_by=$9, updated_at=NOW()
-         RETURNING *`,
-        [targetCountry, data.logoUrl ?? null, data.companyName ?? null, data.companyAddress ?? null, data.taxId ?? null, data.footerText ?? null, data.colorScheme ? JSON.stringify(data.colorScheme) : null, data.isDefault, req.user!.id]
-      );
-      res.json(rows[0]);
+      const { loadInvoiceTemplate } = await import("../../utils/invoice-template");
+      const tpl = await loadInvoiceTemplate(countryCode);
+      res.json({ ...tpl, countryCode });
     } catch (e: any) {
-      if (e?.name === "ZodError") return res.status(400).json({ message: e.errors?.[0]?.message || "Invalid payload" });
-      res.status(500).json({ message: e.message });
+      res.status(500).json({ message: e.message || "Failed to load invoice template" });
     }
   });
 
-  // ── Invoice template preview ──────────────────────────────────────────────
-  app.post("/api/admin/invoice-template/preview", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.put("/api/admin/invoice-template", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_MANAGE), async (req: AuthRequest, res: Response) => {
     try {
-      const { normalizeLang, t } = await import("../../services/i18n");
-      const { localizeClinicName, localizeDisplayName, localizePlace } = await import("@shared/display-localization");
-      const { localizeSharedMedicalTerm } = await import("@shared/medical-catalog");
-      const { formatCurrencyAmount } = await import("@shared/currency");
-      const tpl = req.body || {};
-      const headerLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").slice(0, 2);
-      const lang = normalizeLang(tpl.lang || (req.query.lang as string) || headerLang || req.user?.languagePreference);
-      const isRtl = lang === "fa";
-      const dateLocale = lang === "fa" ? "fa-IR-u-ca-persian" : lang === "hu" ? "hu-HU" : "en-US";
-      const curCode = lang === "fa" ? "IRR" : lang === "hu" ? "HUF" : "USD";
-      const fmtSample = (usd: number) => {
-        const mult = curCode === "IRR" ? 42000 : curCode === "HUF" ? 360 : 1;
-        return formatCurrencyAmount(usd * mult, curCode);
-      };
-
-      const brandColor = tpl.brandColorHex || tpl.color_scheme?.primary || "#2563eb";
-      const accentColor = tpl.accentColorHex || tpl.color_scheme?.accent || "#f59e0b";
-      const rawCompany = tpl.companyName || tpl.company_name || "Golden Life Health Care";
-      const companyName = localizeClinicName(rawCompany, lang) || rawCompany;
-      const rawTagline = String(tpl.tagline || "").trim();
-      const tagline = !rawTagline || rawTagline.toLowerCase().includes("quality healthcare")
-        ? t("invoice.default_tagline", lang)
-        : rawTagline;
-      const addressLine1 = localizePlace(tpl.addressLine1 || tpl.company_address || "", lang);
-      const addressLine2 = localizePlace(tpl.addressLine2 || "", lang);
-      const city = localizePlace(tpl.city || "", lang);
-      const country = localizePlace(tpl.country || "", lang);
-      const email = tpl.email || "";
-      const phone = tpl.phone || "";
-      const website = tpl.website || "";
-      const taxId = tpl.taxId || tpl.tax_id || "";
-      const rawFooter = String(tpl.footerText || tpl.footer_text || "").trim();
-      const footerText = !rawFooter || rawFooter.toLowerCase().includes("thank you for choosing")
-        ? t("invoice.default_footer_text", lang, { companyName, email: email || "billing@goldenlife.health" })
-        : rawFooter;
-      const rawInstructions = String(tpl.paymentInstructions || "").trim();
-      const paymentInstructions = !rawInstructions || rawInstructions.toLowerCase().includes("please complete payment")
-        ? t("invoice.default_payment_instructions", lang)
-        : rawInstructions;
-      const rawTerms = String(tpl.termsText || "").trim();
-      const termsText = !rawTerms || rawTerms.toLowerCase().includes("payment is due within")
-        ? t("invoice.default_terms_text", lang)
-        : rawTerms;
-      const logoUrl = tpl.logoUrl || tpl.logo_url || "";
-      const today = new Intl.DateTimeFormat(dateLocale, { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date());
-      const dueDate = new Intl.DateTimeFormat(dateLocale, { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.now() + 7 * 864e5));
-
-      const labels = {
-        previewTitle: lang === "fa" ? "پیش‌نمایش فاکتور" : lang === "hu" ? "Számla előnézet" : "Invoice Preview",
-        banner: lang === "fa"
-          ? "⚠ پیش‌نمایش — فقط داده‌های نمونه. فاکتورهای واقعی از جزئیات نوبت استفاده می‌کنند."
-          : lang === "hu"
-            ? "⚠ Előnézet — csak mintaadatok. A valódi számlák a tényleges időpont adatait tartalmazzák."
-            : "⚠ Preview — sample data only. Actual invoices will use real appointment details.",
-        issued: lang === "fa" ? "تاریخ صدور" : lang === "hu" ? "Kiállítva" : "Issued",
-        due: lang === "fa" ? "سررسید" : lang === "hu" ? "Fizetési határidő" : "Due",
-        sample: lang === "fa" ? "نمونه" : lang === "hu" ? "MINTA" : "SAMPLE",
-        visitType: lang === "fa" ? "نوع ویزیت" : lang === "hu" ? "Látogatás típusa" : "Visit Type",
-        terms: lang === "fa" ? "شرایط پرداخت" : lang === "hu" ? "Feltételek" : "Terms",
-        contact: lang === "fa" ? "اطلاعات تماس" : lang === "hu" ? "Kapcsolat" : "Contact",
-      };
-      const sampleMember = localizeDisplayName("Sample Member", lang);
-      const sampleStreet = localizePlace("123 Sample Street", lang);
-      const sampleCity = `${localizePlace("Budapest", lang)}, ${localizePlace("Hungary", lang)}`;
-      const sampleProvider = localizeDisplayName("Dr. Sample Provider", lang);
-      const sampleSpec = localizeSharedMedicalTerm("Physiotherapy", lang);
-      const item1 = localizeSharedMedicalTerm("Physiotherapy session", lang);
-      const item2 = localizeSharedMedicalTerm("Home visit nursing", lang);
-      const item3 = localizeSharedMedicalTerm("Platform service fee", lang);
-      const vtClinic = localizeSharedMedicalTerm("In-clinic", lang);
-      const vtHome = localizeSharedMedicalTerm("Home visit", lang);
-      const alignStart = isRtl ? "right" : "left";
-      const alignEnd = isRtl ? "left" : "right";
-
-      const html = `<!DOCTYPE html>
-<html lang="${lang}" dir="${isRtl ? "rtl" : "ltr"}">
-<head>
-  <meta charset="UTF-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>${labels.previewTitle} — ${companyName}</title>
-  <style>
-    *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:${isRtl ? "'Vazirmatn','Tahoma','DejaVu Sans',sans-serif" : "'Segoe UI',Arial,sans-serif"};background:#f3f4f6;color:#111827;padding:24px;direction:${isRtl ? "rtl" : "ltr"}}
-    .page{max-width:760px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.10)}
-    .header{background:${brandColor};color:#fff;padding:36px 40px;display:flex;justify-content:space-between;align-items:flex-start;gap:20px;flex-wrap:wrap}
-    .header-left h1{font-size:26px;font-weight:700;margin-bottom:2px}
-    .header-left p{font-size:13px;opacity:.85}
-    .header-right{text-align:${alignEnd}}
-    .header-right .inv-num{font-size:22px;font-weight:700;letter-spacing:.5px}
-    .header-right .inv-date{font-size:13px;opacity:.85;margin-top:4px}
-    .logo{height:52px;width:auto;border-radius:6px;background:#fff;padding:4px;object-fit:contain}
-    .body{padding:36px 40px}
-    .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:28px}
-    .box h3{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:#6b7280;margin-bottom:8px}
-    .box p{font-size:14px;color:#111827;line-height:1.6}
-    table{width:100%;border-collapse:collapse;margin-bottom:24px}
-    th{text-align:${alignStart};font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:#6b7280;border-bottom:2px solid ${brandColor};padding:8px 0}
-    td{padding:12px 0;font-size:14px;border-bottom:1px solid #f3f4f6}
-    .amount{text-align:${alignEnd}}
-    .totals{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-bottom:28px}
-    .total-row{display:flex;gap:32px;justify-content:space-between;min-width:260px;font-size:14px}
-    .total-row.grand{font-size:17px;font-weight:700;color:${brandColor};margin-top:8px;padding-top:8px;border-top:2px solid ${brandColor}}
-    .badge{display:inline-block;background:${accentColor};color:#fff;border-radius:20px;padding:3px 14px;font-size:12px;font-weight:600;margin-bottom:16px}
-    .section{margin-bottom:20px}
-    .section h4{font-size:12px;text-transform:uppercase;letter-spacing:.7px;color:#6b7280;margin-bottom:6px}
-    .section p{font-size:13px;color:#374151;line-height:1.55}
-    .footer{background:#f9fafb;border-top:1px solid #e5e7eb;padding:20px 40px;text-align:center;font-size:12px;color:#6b7280}
-    .preview-banner{background:${accentColor}22;border:1.5px dashed ${accentColor};border-radius:8px;padding:8px 16px;text-align:center;font-size:12px;font-weight:600;color:${accentColor};margin-bottom:24px}
-  </style>
-</head>
-<body>
-  <div class="preview-banner">${labels.banner}</div>
-  <div class="page">
-    <div class="header">
-      <div class="header-left">
-        ${logoUrl ? `<img src="${logoUrl}" alt="${t("invoice.title", lang)}" class="logo" style="margin-bottom:10px"/>` : ""}
-        <h1>${companyName}</h1>
-        ${tagline ? `<p>${tagline}</p>` : ""}
-        ${addressLine1 ? `<p style="margin-top:6px;font-size:12px;opacity:.75">${[addressLine1, addressLine2, city, country].filter(Boolean).join(", ")}</p>` : ""}
-        ${taxId ? `<p style="font-size:12px;opacity:.75;margin-top:2px">${t("invoice.tax_id", lang)}: ${taxId}</p>` : ""}
-      </div>
-      <div class="header-right">
-        <div class="inv-num">${t("invoice.title", lang)} #GL-2024-0001</div>
-        <div class="inv-date">${labels.issued}: ${today}</div>
-        <div class="inv-date">${labels.due}: ${dueDate}</div>
-        <div style="margin-top:10px"><span class="badge">${labels.sample}</span></div>
-      </div>
-    </div>
-    <div class="body">
-      <div class="grid-2">
-        <div class="box">
-          <h3>${t("label.bill_to_member", lang)}</h3>
-          <p><strong>${sampleMember}</strong><br/>${sampleStreet}<br/>${sampleCity}<br/>jane@example.com</p>
-        </div>
-        <div class="box">
-          <h3>${t("label.provider", lang)}</h3>
-          <p><strong>${sampleProvider}</strong><br/>${sampleSpec}</p>
-        </div>
-      </div>
-      <table>
-        <thead><tr><th>${t("label.description", lang)}</th><th>${labels.visitType}</th><th>${t("label.date", lang)}</th><th class="amount">${t("label.amount", lang)}</th></tr></thead>
-        <tbody>
-          <tr><td>${item1}</td><td>${vtClinic}</td><td>${today}</td><td class="amount">${fmtSample(65)}</td></tr>
-          <tr><td>${item2}</td><td>${vtHome}</td><td>${today}</td><td class="amount">${fmtSample(45)}</td></tr>
-          <tr><td>${item3}</td><td>—</td><td>—</td><td class="amount">${fmtSample(5.5)}</td></tr>
-        </tbody>
-      </table>
-      <div class="totals">
-        <div class="total-row"><span>${t("invoice.subtotal", lang)}</span><span>${fmtSample(110)}</span></div>
-        <div class="total-row"><span>${t("invoice.platform_fee", lang)}</span><span>${fmtSample(5.5)}</span></div>
-        <div class="total-row"><span>${t("invoice.service_tax", lang, { rate: "0" })}</span><span>${fmtSample(0)}</span></div>
-        <div class="total-row"><span>${t("invoice.platform_tax", lang, { rate: "5" })}</span><span>${fmtSample(5.5)}</span></div>
-        <div class="total-row"><span>${t("invoice.total_tax", lang)}</span><span>${fmtSample(5.5)}</span></div>
-        <div class="total-row grand"><span>${t("label.total", lang)}</span><span>${fmtSample(121)}</span></div>
-      </div>
-      ${paymentInstructions ? `<div class="section"><h4>${t("invoice.payment_instructions", lang)}</h4><p>${paymentInstructions}</p></div>` : ""}
-      ${termsText ? `<div class="section"><h4>${labels.terms}</h4><p>${termsText}</p></div>` : ""}
-      ${email || phone || website ? `<div class="section"><h4>${labels.contact}</h4><p>${[email, phone, website].filter(Boolean).join(" · ")}</p></div>` : ""}
-    </div>
-    <div class="footer">${footerText}</div>
-  </div>
-</body>
-</html>`;
-
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.setHeader("Content-Disposition", "inline; filename=invoice-preview.html");
-      res.send(html);
+      const targetCountry = String(req.body?.countryCode || req.user!.countryCode || "HU").toUpperCase();
+      if (!canAccessCountry(req.user!, targetCountry)) {
+        return res.status(403).json({ message: "Cross-country template modification denied" });
+      }
+      const hexRegex = /^#?[0-9a-fA-F]{6}$/;
+      const schema = z.object({
+        companyName: z.string().max(120).optional(),
+        tagline: z.string().max(160).optional(),
+        addressLine1: z.string().max(180).optional(),
+        addressLine2: z.string().max(180).optional(),
+        city: z.string().max(80).optional(),
+        country: z.string().max(80).optional(),
+        email: z.string().max(120).optional(),
+        phone: z.string().max(60).optional(),
+        website: z.string().max(120).optional(),
+        taxId: z.string().max(80).optional(),
+        logoUrl: z.string().optional(),
+        brandColorHex: z.string().regex(hexRegex, "Invalid brand hex color").optional(),
+        accentColorHex: z.string().regex(hexRegex, "Invalid accent hex color").optional(),
+        footerText: z.string().max(500).optional(),
+        paymentInstructions: z.string().max(500).optional(),
+        termsText: z.string().max(600).optional(),
+        countryCode: z.string().optional(),
+      });
+      const data = schema.parse(req.body || {});
+      const { validateBrandingAsset } = await import("../../utils/site-branding");
+      if (data.logoUrl !== undefined && data.logoUrl.trim() !== "") {
+        const checked = validateBrandingAsset(data.logoUrl, "invoiceLogo");
+        if (!checked.ok) return res.status(400).json({ message: checked.message });
+        data.logoUrl = checked.value;
+      }
+      const { countryCode: _omit, ...patch } = data;
+      const { saveInvoiceTemplate } = await import("../../utils/invoice-template");
+      const saved = await saveInvoiceTemplate(patch, targetCountry);
+      res.json({ ...saved, countryCode: targetCountry });
     } catch (e: any) {
-      res.status(500).json({ message: e.message });
+      if (e?.name === "ZodError") return res.status(400).json({ message: e.errors?.[0]?.message || "Invalid payload" });
+      res.status(500).json({ message: e.message || "Failed to save invoice template" });
+    }
+  });
+
+  // ── Invoice template preview (real PDF rendered with invoice-gen.ts) ──────
+  app.post("/api/admin/invoice-template/preview", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (req: AuthRequest, res: Response) => {
+    try {
+      const { normalizeLang } = await import("../../services/i18n");
+      const { generateInvoicePDF } = await import("../../utils/invoice-gen");
+      const { loadInvoiceTemplate } = await import("../../utils/invoice-template");
+      const { validateBrandingAsset } = await import("../../utils/site-branding");
+      const body = req.body || {};
+      const headerLang = String(req.headers["x-app-language"] || req.headers["accept-language"] || "").slice(0, 2);
+      const lang = normalizeLang(body.lang || (req.query.lang as string) || headerLang || req.user?.languagePreference);
+      const cc = String(body.countryCode || req.user?.countryCode || (lang === "fa" ? "IR" : "HU")).toUpperCase();
+      const base = await loadInvoiceTemplate(cc);
+      const curCode = cc === "IR" ? "IRR" : cc === "HU" ? "HUF" : "USD";
+      const mult = curCode === "IRR" ? 42000 : curCode === "HUF" ? 360 : 1;
+
+      let safeLogoUrl = base.logoUrl;
+      if (typeof body.logoUrl === "string") {
+        if (body.logoUrl.trim() === "") safeLogoUrl = "";
+        else {
+          const check = validateBrandingAsset(body.logoUrl, "invoiceLogo");
+          if (check.ok) safeLogoUrl = check.value;
+        }
+      }
+
+      const mergedTpl = {
+        ...base,
+        companyName: typeof body.companyName === "string" ? body.companyName : base.companyName,
+        tagline: typeof body.tagline === "string" ? body.tagline : base.tagline,
+        addressLine1: typeof body.addressLine1 === "string" ? body.addressLine1 : base.addressLine1,
+        addressLine2: typeof body.addressLine2 === "string" ? body.addressLine2 : base.addressLine2,
+        city: typeof body.city === "string" ? body.city : base.city,
+        country: typeof body.country === "string" ? body.country : base.country,
+        email: typeof body.email === "string" ? body.email : base.email,
+        phone: typeof body.phone === "string" ? body.phone : base.phone,
+        website: typeof body.website === "string" ? body.website : base.website,
+        taxId: typeof body.taxId === "string" ? body.taxId : base.taxId,
+        logoUrl: safeLogoUrl,
+        brandColorHex: typeof body.brandColorHex === "string" ? body.brandColorHex : base.brandColorHex,
+        accentColorHex: typeof body.accentColorHex === "string" ? body.accentColorHex : base.accentColorHex,
+        footerText: typeof body.footerText === "string" ? body.footerText : base.footerText,
+        paymentInstructions: typeof body.paymentInstructions === "string" ? body.paymentInstructions : base.paymentInstructions,
+        termsText: typeof body.termsText === "string" ? body.termsText : base.termsText,
+      };
+
+      const now = new Date();
+      const due = new Date(Date.now() + 7 * 86_400_000);
+      const pdfBuffer = await generateInvoicePDF(
+        {
+          invoiceNumber: `GL-PREVIEW-${now.getUTCFullYear()}-0001`,
+          invoiceType: "platform_fee_invoice",
+          issuerType: "platform",
+          status: "due",
+          currency: curCode,
+          countryCode: cc,
+          issueDate: now,
+          dueDate: due,
+          serviceDate: now.toISOString().slice(0, 10),
+          paymentMethod: "card",
+          subtotal: String(100 * mult),
+          platformTaxRate: "27",
+          platformTaxAmount: String(27 * mult),
+          taxAmount: String(27 * mult),
+          totalAmount: String(127 * mult),
+          appointmentNumber: "APPT-SAMPLE",
+          appointmentDate: now.toISOString().slice(0, 10),
+          visitType: "clinic",
+        },
+        {
+          firstName: "Sample",
+          lastName: "Member",
+          email: "member@example.com",
+          address: "123 Sample Street",
+          zipCode: "1051",
+          city: cc === "IR" ? "Tehran" : "Budapest",
+          languagePreference: lang,
+        },
+        {
+          clinicName: "Golden Life Partner Clinic",
+          email: "clinic@example.com",
+          city: cc === "IR" ? "Tehran" : "Budapest",
+          country: cc === "IR" ? "Iran" : "Hungary",
+          taxId: cc === "IR" ? "IR-1234567890" : "HU12345678",
+        },
+        [
+          {
+            description: "Platform booking & coordination fee (APPT-SAMPLE)",
+            quantity: 1,
+            unitPrice: String(100 * mult),
+            totalPrice: String(100 * mult),
+          },
+        ],
+        { template: mergedTpl, lang, documentKind: "platform_fee_invoice" },
+      );
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", "inline; filename=invoice-preview.pdf");
+      res.send(pdfBuffer);
+    } catch (e: any) {
+      res.status(500).json({ message: e.message || "Preview generation failed" });
     }
   });
 
   // ── Overdue invoices ──────────────────────────────────────────────────────
-  app.get("/api/admin/overdue-invoices", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.get("/api/admin/overdue-invoices", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (req: AuthRequest, res: Response) => {
     try {
       const countryFilter = listingCountryFilter(req.user!, req.query as any);
       const dueDays = Math.max(0, Number(req.query.dueDays || 0));
       const params: any[] = [new Date(Date.now() - dueDays * 86_400_000)];
-      let where = "WHERE i.status NOT IN ('paid','cancelled') AND COALESCE(i.invoice_type, 'service_invoice') <> 'commission_invoice' AND i.due_date < $1";
+      let where = "WHERE i.status NOT IN ('paid','cancelled','canceled','void','refunded') AND COALESCE(i.invoice_type, 'service_invoice') <> 'commission_invoice' AND i.due_date < $1";
       if (countryFilter) { params.push(countryFilter); where += ` AND i.country_code = $${params.length}`; }
       const { rows } = await pool.query(`
         SELECT i.id, i.invoice_number, i.invoice_type, i.due_date, i.total_amount AS amount,
-               COALESCE(NULLIF(a.display_currency, ''), CASE WHEN i.country_code = 'IR' THEN 'IRR' WHEN i.country_code = 'HU' THEN 'HUF' ELSE 'USD' END) AS currency,
-               i.status, i.country_code, i.created_at,
+               COALESCE(NULLIF(i.currency, ''), NULLIF(a.display_currency, ''), CASE WHEN i.country_code = 'IR' THEN 'IRR' WHEN i.country_code = 'HU' THEN 'HUF' ELSE 'USD' END) AS currency,
+               i.status, i.country_code, i.reminder_count, i.last_reminder_at, i.created_at,
                u.first_name, u.last_name, u.email
         FROM invoices i
         JOIN users u ON u.id = i.patient_id
@@ -1416,7 +1421,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
-  app.post("/api/admin/invoices/:id/send-reminder", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.post("/api/admin/invoices/:id/send-reminder", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (req: AuthRequest, res: Response) => {
     try {
       const inv = await storage.getInvoice(req.params.id);
       if (!inv) return res.status(404).json({ message: "Invoice not found" });
