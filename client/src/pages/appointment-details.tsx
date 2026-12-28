@@ -14,6 +14,8 @@ import { Footer } from "@/components/footer";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { TelehealthRoom } from "@/components/video/TelehealthRoom";
 import { AppointmentTimingCard } from "@/components/appointment/AppointmentTimingCard";
+import { GoogleMapEmbed } from "@/components/location/GoogleMapEmbed";
+import { getAppointmentDirectionsUrl } from "@/lib/directions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +33,7 @@ import {
   Calendar as CalendarIcon,
   Clock,
   MapPin,
+  Navigation,
   Video,
   Building2,
   User as UserIcon,
@@ -200,6 +203,22 @@ export default function AppointmentDetails() {
     queryKey: QK.appointmentEvents(appointmentId),
     enabled: !!appointmentId && isAuthenticated && !!appt,
   });
+
+  const { data: invoiceBundle } = useQuery<{ documents?: Array<{ invoiceType?: string | null }> } | null>({
+    queryKey: ["/api/invoices/appointment", appointmentId],
+    queryFn: async () => {
+      const res = await fetch(`/api/invoices/appointment/${encodeURIComponent(appointmentId!)}`, {
+        credentials: "include",
+      });
+      if (!res.ok) return null;
+      return res.json();
+    },
+    enabled: !!appointmentId && isAuthenticated && user?.role !== "provider" && appt?.status === "completed",
+    staleTime: 60_000,
+  });
+  const hasPlatformFeeInvoice =
+    user?.role !== "provider" &&
+    Boolean(invoiceBundle?.documents?.some((d) => (d.invoiceType || "service_invoice") === "platform_fee_invoice"));
 
   /* ── Derived values ─────────────────────────────────────────────── */
 
@@ -565,12 +584,34 @@ export default function AppointmentDetails() {
 
           {/* ── Location / meeting link ── */}
           {locationLine && (
-            <DetailRow
-              icon={MapPin}
-              label={t("appt_details.address", "Address")}
-              value={locationLine}
-              testId="row-address"
-            />
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <DetailRow
+                  icon={MapPin}
+                  label={t("appt_details.address", "Address")}
+                  value={locationLine}
+                  testId="row-address"
+                />
+              </div>
+              {(() => {
+                const directionsUrl = getAppointmentDirectionsUrl(appt);
+                if (!directionsUrl) return null;
+                return (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5 shrink-0 self-center"
+                    asChild
+                    data-testid="button-directions-details"
+                  >
+                    <a href={directionsUrl} target="_blank" rel="noopener noreferrer">
+                      <Navigation className="h-3.5 w-3.5" />
+                      {t("provider.get_directions", "Get Directions")}
+                    </a>
+                  </Button>
+                );
+              })()}
+            </div>
           )}
           {/* ── Home visit coverage info ── */}
           {appt.visitType === "home" && (
@@ -579,6 +620,33 @@ export default function AppointmentDetails() {
               providerCity={(appt as any).provider?.city}
               homeVisitRadiusKm={(appt as any).provider?.homeVisitRadiusKm}
               distanceKm={(appt as any).distanceKm}
+            />
+          )}
+          {/* ── Embedded Google Map for home & clinic visits ── */}
+          {(appt.visitType === "home" || appt.visitType === "clinic") && (
+            <GoogleMapEmbed
+              latitude={
+                appt.visitType === "home"
+                  ? (appt as any).patientLatitude
+                  : (appt as any).provider?.latitude
+              }
+              longitude={
+                appt.visitType === "home"
+                  ? (appt as any).patientLongitude
+                  : (appt as any).provider?.longitude
+              }
+              address={
+                appt.visitType === "home"
+                  ? (appt as any).patientAddress
+                  : (appt as any).provider?.primaryServiceLocation || (appt as any).provider?.city
+              }
+              title={
+                appt.visitType === "clinic"
+                  ? t("appt_details.clinic_location", "Clinic location")
+                  : t("appt_details.visit_location", "Visit location")
+              }
+              height={220}
+              data-testid="appointment-details-map"
             />
           )}
 
@@ -757,6 +825,43 @@ export default function AppointmentDetails() {
                 {t("appt_details.download_invoice", "Download invoice")}
               </Button>
             )}
+            {appt.status === "completed" && hasPlatformFeeInvoice && (
+              <Button
+                variant="outline"
+                data-testid="button-download-platform-invoice"
+                onClick={async () => {
+                  try {
+                    const url = `/api/invoices/by-appointment/${encodeURIComponent(appt.id)}/download?type=platform_fee_invoice&lang=${encodeURIComponent(activeLng)}`;
+                    const res = await fetch(url, { credentials: "include" });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      throw new Error(err?.message || "Failed to download platform fee invoice");
+                    }
+                    const blob = await res.blob();
+                    const cd = res.headers.get("content-disposition") || "";
+                    const match = cd.match(/filename=([^;\s]+)/i);
+                    const filename = match ? match[1].replace(/["']/g, "") : `platform-fee-invoice-${appt.id.slice(0, 8)}.pdf`;
+                    const blobUrl = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = blobUrl;
+                    link.download = filename;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    URL.revokeObjectURL(blobUrl);
+                  } catch (e: any) {
+                    toast({
+                      title: t("booking_confirmation.download_failed", "Download failed"),
+                      description: e?.message || t("common.try_again", "Please try again."),
+                      variant: "destructive",
+                    });
+                  }
+                }}
+              >
+                <Download className="h-4 w-4 me-2" />
+                {t("split_invoice.type_platform_fee", "Platform Fee Invoice")}
+              </Button>
+            )}
             {canRebook && appt.providerId && appt.serviceId && (
               <Button
                 variant="outline"
@@ -830,6 +935,7 @@ export default function AppointmentDetails() {
           providerName={providerName}
           hasReview={!!(appt as any).hasReview}
           invoiceGenerated={!!(appt as any).invoiceGenerated}
+          hasPlatformFeeInvoice={hasPlatformFeeInvoice}
           prescriptionsCount={(appt as any).prescriptionsCount ?? 0}
           totalAmount={appt?.servicePriceSnapshot != null
             ? baseAmount + visitFee + platformFee + taxAmount - promoDiscount - packageDiscountAmount

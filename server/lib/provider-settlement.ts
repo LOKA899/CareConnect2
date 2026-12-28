@@ -94,7 +94,7 @@ export function calculateProviderSettlement(input: ProviderSettlementInput): Pro
     cashPlatformTaxDeductionUsd,
     cashCommissionDeductionUsd,
   ] = usdParts;
-  const grossProviderPayoutUsd = round2(providerNetEarningsLocal / exchangeRateUsed);
+  const grossProviderPayoutUsd = providerNetEarningsUsd;
   const providerPayoutUsd = isOffline
     ? 0
     : grossProviderPayoutUsd;

@@ -89,18 +89,26 @@ export function registerMfaRoutes(app: Express): void {
   // ── GET /api/auth/mfa/status ────────────────────────────────────────────────
   app.get("/api/auth/mfa/status", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const [status, policy] = await Promise.all([
+      const isAdmin = isAdminAccountRole(req.user!.role);
+      const [status, user, policy] = await Promise.all([
         getMfaStatus(req.user!.id),
-        getAdminMfaPolicy(),
+        storage.getUser(req.user!.id),
+        isAdmin ? getAdminMfaPolicy() : Promise.resolve(null),
       ]);
+      const requiresPasswordToDisable = Boolean(
+        user?.password && (user as any).authProvider !== "google",
+      );
       res.json({
         ...status,
-        policy: {
-          mode: policy.mode,
-          allowTotp: policy.allowTotp,
-          allowEmailOtp: policy.allowEmailOtp,
-          emailConfigured: policy.emailConfigured,
-        },
+        requiresPasswordToDisable,
+        policy: policy
+          ? {
+              mode: policy.mode,
+              allowTotp: policy.allowTotp,
+              allowEmailOtp: policy.allowEmailOtp,
+              emailConfigured: policy.emailConfigured,
+            }
+          : null,
       });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
@@ -242,6 +250,10 @@ export function registerMfaRoutes(app: Express): void {
       const user = await storage.getUser(payload.userId);
       if (!user) return res.status(401).json({ error: "User not found" });
 
+      if (!isAdminAccountRole(user.role)) {
+        return res.status(403).json({ error: "Email OTP backup is only available for admin accounts." });
+      }
+
       const result = await sendMfaEmailOtp({
         userId: user.id,
         email: user.email,
@@ -269,6 +281,10 @@ export function registerMfaRoutes(app: Express): void {
 
       const user = await storage.getUser(payload.userId);
       if (!user) return res.status(401).json({ error: "User not found" });
+
+      if (!isAdminAccountRole(user.role)) {
+        return res.status(403).json({ error: "Email OTP backup is only available for admin accounts." });
+      }
 
       const result = await verifyMfaEmailOtp({ userId: user.id, code });
       if (!result.ok) {
@@ -316,31 +332,43 @@ export function registerMfaRoutes(app: Express): void {
   app.post("/api/auth/mfa/disable", authenticateToken, otpLimiter, async (req: AuthRequest, res: Response) => {
     try {
       const { code, password } = req.body as { code?: string; password?: string };
-      if (!code || !password) {
-        return res.status(400).json({ error: "Authenticator code and current password are required" });
+      if (!code) {
+        return res.status(400).json({ error: "Authenticator code is required" });
       }
 
       const user = await storage.getUser(req.user!.id);
       if (!user) return res.status(401).json({ error: "User not found" });
 
-      const policy = await getAdminMfaPolicy();
-      if (policy.mode === "required" && isAdminAccountRole(user.role)) {
-        return res.status(403).json({
-          error: "Admin MFA is required by policy. Switch the policy to Optional before disabling your authenticator.",
-        });
+      const isAdmin = isAdminAccountRole(user.role);
+      if (isAdmin) {
+        const policy = await getAdminMfaPolicy();
+        if (policy.mode === "required") {
+          return res.status(403).json({
+            error: "Admin MFA is required by policy. Switch the policy to Optional before disabling your authenticator.",
+          });
+        }
       }
 
-      if (!user.password) {
-        return res.status(400).json({ error: "Password verification is required to disable MFA." });
+      const isGoogleOnly = (user as any).authProvider === "google";
+      if (!isGoogleOnly) {
+        if (!password) {
+          return res.status(400).json({ error: "Authenticator code and current password are required" });
+        }
+        if (!user.password) {
+          return res.status(400).json({ error: "Password verification is required to disable MFA." });
+        }
+        const validPassword = await bcrypt.compare(password, user.password);
+        if (!validPassword) return res.status(401).json({ error: "Incorrect password" });
       }
-      const validPassword = await bcrypt.compare(password, user.password);
-      if (!validPassword) return res.status(401).json({ error: "Incorrect password" });
 
       const validCode = await verifyMfaToken(req.user!.id, toAsciiDigits(String(code)).trim());
       if (!validCode) return res.status(401).json({ error: "Invalid authenticator code" });
 
       await disableMfa(req.user!.id);
-      await writeMfaAudit(req.user!.id, "delete", "mfa_disabled", { ip: req.ip });
+      await writeMfaAudit(req.user!.id, "delete", "mfa_disabled", {
+        ip: req.ip,
+        method: isGoogleOnly ? "totp_google_oauth" : "password_and_totp",
+      });
       res.json({ success: true, message: "MFA has been disabled" });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });

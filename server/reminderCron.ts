@@ -19,6 +19,12 @@ import {
   resolvePaymentRefundDestination,
 } from "./services/payment.service";
 import { syncInvoiceStatusForAppointmentRefund } from "./utils/invoice-helper";
+import {
+  claimNotificationKey,
+  getIsoWeekKey,
+  hasRecentUserNotification,
+  releaseNotificationKey,
+} from "./lib/notification-dedup";
 
 // Cooldown between successive overdue-invoice reminders for the same invoice.
 // Override with INVOICE_REMINDER_COOLDOWN_DAYS. Default 7 days keeps it polite.
@@ -38,10 +44,10 @@ const PENDING_EXPIRY_HOURS = Number(process.env.PENDING_APPT_EXPIRY_HOURS || 24)
  *   • 15m before (tick: every 5 min)
  * Plus a "post-visit" prompt 1h after the appointment ended (tick: every 5 min).
  *
- * Memo prevents duplicate sends per (appointment, tier).
+ * Persistent DB dedup keys (in `idempotency_keys`) prevent duplicate sends
+ * per (appointment, tier, recipient) even across server restarts and multiple
+ * instances.
  */
-
-const sentMemo = new Set<string>();
 
 function isoDate(d: Date) { return d.toISOString().slice(0, 10); }
 // hhmm() always uses UTC so it matches the UTC-based windowAheadMinutes fallback.
@@ -119,23 +125,48 @@ async function sendForTier(tier: "24h" | "1h" | "15m") {
 
   let sent = 0;
   for (const appt of upcoming) {
-    const memoKey = `appt:${appt.id}:${tier}`;
-    if (sentMemo.has(memoKey)) continue;
     try {
-      await notify.reminder(appt.patient_id, tier, {
-        date: appt.date, time: appt.start_time, appointmentId: appt.id,
-        lang: langByUser.get(appt.patient_id),
+      const patientKey = `notif:appt:${appt.id}:reminder:${tier}:${appt.patient_id}`;
+      // Also guard against rows written before persistent dedup was deployed
+      const alreadyPatient = await hasRecentUserNotification({
+        userId: appt.patient_id,
+        dataContainsAll: [
+          `"appointmentId":"${appt.id}"`,
+          `"_eventKey":"appointment.reminder.${tier}"`,
+        ],
+        lookbackHours: 72,
       });
-      sent++;
-      const providerUserId = providerUserMap.get(appt.provider_id);
-      if (providerUserId) {
-        await notify.reminder(providerUserId, tier, {
+      if (!alreadyPatient) {
+        await notify.reminder(appt.patient_id, tier, {
           date: appt.date, time: appt.start_time, appointmentId: appt.id,
-          lang: langByUser.get(providerUserId),
+          lang: langByUser.get(appt.patient_id),
         });
         sent++;
+      } else {
+        await claimNotificationKey(patientKey, 30, "notification");
       }
-      sentMemo.add(memoKey);
+
+      const providerUserId = providerUserMap.get(appt.provider_id);
+      if (providerUserId) {
+        const providerKey = `notif:appt:${appt.id}:reminder:${tier}:${providerUserId}`;
+        const alreadyProvider = await hasRecentUserNotification({
+          userId: providerUserId,
+          dataContainsAll: [
+            `"appointmentId":"${appt.id}"`,
+            `"_eventKey":"appointment.reminder.${tier}"`,
+          ],
+          lookbackHours: 72,
+        });
+        if (!alreadyProvider) {
+          await notify.reminder(providerUserId, tier, {
+            date: appt.date, time: appt.start_time, appointmentId: appt.id,
+            lang: langByUser.get(providerUserId),
+          });
+          sent++;
+        } else {
+          await claimNotificationKey(providerKey, 30, "notification");
+        }
+      }
     } catch (err) {
       log(`reminderCron[${tier}]: failed for appt ${appt.id}: ${(err as Error).message}`);
     }
@@ -184,17 +215,27 @@ async function sendPostVisit() {
 
   let sent = 0;
   for (const appt of recent) {
-    const memoKey = `appt:${appt.id}:postvisit`;
-    if (sentMemo.has(memoKey)) continue;
+    const postKey = `notif:appt:${appt.id}:postvisit:${appt.patient_id}`;
     const providerUserId = providerUserById.get(appt.provider_id);
     const provUser = providerUserId ? userById.get(providerUserId) : null;
     const providerName = provUser ? `${provUser.firstName} ${provUser.lastName}` : "your provider";
     try {
+      const already = await hasRecentUserNotification({
+        userId: appt.patient_id,
+        dataContainsAll: [
+          `"_eventKey":"appointment.postvisit"`,
+          `"appointmentId":"${appt.id}"`,
+        ],
+        lookbackHours: 72,
+      });
+      if (already) {
+        await claimNotificationKey(postKey, 30, "notification");
+        continue;
+      }
       await notify.postVisit(appt.patient_id, {
         providerName,
         appointmentId: appt.id,
       });
-      sentMemo.add(memoKey);
       sent++;
     } catch (e) {
       log(`reminderCron[postvisit]: failed for appt ${appt.id}: ${(e as Error).message}`);
@@ -250,14 +291,18 @@ async function expireStalePending() {
         }
       }
       try {
-        const apptRef = appt.appointmentNumber ? ` (${appt.appointmentNumber})` : "";
-        await storage.createUserNotification({
-          userId: appt.patientId,
-          type: "appointment",
-          title: "Appointment Expired",
-          message: `Your appointment request${apptRef} expired because the provider didn't respond within ${PENDING_EXPIRY_HOURS} hours. Please book again or choose a different provider.`,
-          isRead: false,
-        });
+        const expKey = `cron:appt:${appt.id}:expired:${appt.patientId}`;
+        if (await claimNotificationKey(expKey, 30, "notification")) {
+          const apptRef = appt.appointmentNumber ? ` (${appt.appointmentNumber})` : "";
+          await storage.createUserNotification({
+            userId: appt.patientId,
+            type: "appointment",
+            title: "Appointment Expired",
+            message: `Your appointment request${apptRef} expired because the provider didn't respond within ${PENDING_EXPIRY_HOURS} hours. Please book again or choose a different provider.`,
+            data: JSON.stringify({ _eventKey: "appointment.expired", appointmentId: appt.id }),
+            isRead: false,
+          });
+        }
       } catch (notifyErr) {
         log(`reminderCron[expire]: notify failed for appt ${appt.id}: ${(notifyErr as Error).message}`);
       }
@@ -314,14 +359,18 @@ async function cancelStaleConfirmed() {
       }
       // Notify the patient so they are not left wondering what happened.
       try {
-        const apptRef = appt.appointmentNumber ? ` (${appt.appointmentNumber})` : "";
-        await storage.createUserNotification({
-          userId: appt.patientId,
-          type: "appointment",
-          title: "Appointment Automatically Closed",
-          message: `Your appointment${apptRef} on ${appt.date} was automatically closed because the visit was not marked as completed by the provider. If you believe this is an error, please contact support.`,
-          isRead: false,
-        });
+        const staleKey = `cron:appt:${appt.id}:stale-closed:${appt.patientId}`;
+        if (await claimNotificationKey(staleKey, 30, "notification")) {
+          const apptRef = appt.appointmentNumber ? ` (${appt.appointmentNumber})` : "";
+          await storage.createUserNotification({
+            userId: appt.patientId,
+            type: "appointment",
+            title: "Appointment Automatically Closed",
+            message: `Your appointment${apptRef} on ${appt.date} was automatically closed because the visit was not marked as completed by the provider. If you believe this is an error, please contact support.`,
+            data: JSON.stringify({ _eventKey: "appointment.auto_closed", appointmentId: appt.id }),
+            isRead: false,
+          });
+        }
       } catch (notifyErr) {
         log(`reminderCron[stale]: notify failed for appt ${appt.id}: ${(notifyErr as Error).message}`);
       }
@@ -406,6 +455,8 @@ async function expireAndNotifySlotHolds(): Promise<number> {
             await dispatchNotification({
               userId: entry.patientId,
               eventKey: "waitlist.slot_available",
+              dedupKey: `cron:waitlist:${entry.id}:slot:${row.date}:${row.start_time}`,
+              dedupTtlDays: 14,
               title: `A slot just opened with ${providerName}`,
               body: `Good news — a slot you were waiting for is now available on ${row.date} at ${row.start_time}. Tap to book before someone else grabs it.`,
               data: {
@@ -450,24 +501,32 @@ async function runSubtask(name: string, fn: () => Promise<number>): Promise<numb
   }
 }
 
+let _tickRunning = false;
+
 async function tick() {
-  // Tasks run SEQUENTIALLY to stay within the pool limit (max 12 connections).
-  // Each subtask is independently isolated via runSubtask — one failure never
-  // aborts the others or marks the whole tick as failed.
-  let sum = 0;
-  sum += await runSubtask("reminder_1h",    () => sendForTier("1h"));
-  sum += await runSubtask("reminder_15m",   () => sendForTier("15m"));
-  sum += await runSubtask("post_visit",     () => sendPostVisit());
-  sum += await runSubtask("expire_pending", () => expireStalePending());
-  sum += await runSubtask("cancel_stale",   () => cancelStaleConfirmed());
-  sum += await runSubtask("slot_holds",     () => expireAndNotifySlotHolds());
-  sum += await runSubtask("group_sessions", async () => {
-    const gs = await storage.tickGroupSessionStatuses();
-    const n = (gs.toLive || 0) + (gs.toCompleted || 0);
-    if (n > 0) log(`reminderCron[group]: live=${gs.toLive} completed=${gs.toCompleted}`);
-    return n;
-  });
-  if (sum > 0) log(`reminderCron: 5-min tick processed ${sum} item(s)`);
+  if (_tickRunning) return;
+  _tickRunning = true;
+  try {
+    // Tasks run SEQUENTIALLY to stay within the pool limit (max 12 connections).
+    // Each subtask is independently isolated via runSubtask — one failure never
+    // aborts the others or marks the whole tick as failed.
+    let sum = 0;
+    sum += await runSubtask("reminder_1h",    () => sendForTier("1h"));
+    sum += await runSubtask("reminder_15m",   () => sendForTier("15m"));
+    sum += await runSubtask("post_visit",     () => sendPostVisit());
+    sum += await runSubtask("expire_pending", () => expireStalePending());
+    sum += await runSubtask("cancel_stale",   () => cancelStaleConfirmed());
+    sum += await runSubtask("slot_holds",     () => expireAndNotifySlotHolds());
+    sum += await runSubtask("group_sessions", async () => {
+      const gs = await storage.tickGroupSessionStatuses();
+      const n = (gs.toLive || 0) + (gs.toCompleted || 0);
+      if (n > 0) log(`reminderCron[group]: live=${gs.toLive} completed=${gs.toCompleted}`);
+      return n;
+    });
+    if (sum > 0) log(`reminderCron: 5-min tick processed ${sum} item(s)`);
+  } finally {
+    _tickRunning = false;
+  }
 }
 
 /**
@@ -522,6 +581,8 @@ async function sendOverdueInvoiceReminders() {
       await dispatchNotification({
         userId: patient.id,
         eventKey: "invoice.overdue",
+        dedupKey: `cron:invoice:${inv.id}:reminder:${remindersBefore + 1}`,
+        dedupTtlDays: Math.max(14, INVOICE_REMINDER_COOLDOWN_DAYS + 7),
         title: localizedTitle,
         body: localizedBody,
         data: {
@@ -582,16 +643,31 @@ async function sendPrepReminders() {
 
   let sent = 0;
   for (const appt of upcoming) {
-    const memoKey = `appt:${appt.id}:48h`;
-    if (sentMemo.has(memoKey)) continue;
+    const prepKey = `cron:appt:${appt.id}:prep48h:${appt.patient_id}`;
+    const claimed = await claimNotificationKey(prepKey, 30, "notification");
+    if (!claimed) continue;
     try {
-      await notify.reminder(appt.patient_id, "24h", {
-        date: appt.date, time: appt.start_time, appointmentId: appt.id,
-        lang: langByUser.get(appt.patient_id),
+      // Use skipEventTemplate so the 48h prep reminder is NOT overwritten with
+      // the "Appointment in 24 hours" template (which caused duplicate 24h alerts).
+      await dispatchNotification({
+        userId: appt.patient_id,
+        eventKey: "appointment.reminder.24h",
+        skipEventTemplate: true,
+        dedupKey: `notif:appt:${appt.id}:prep48h:${appt.patient_id}`,
+        dedupTtlDays: 30,
+        title: "Upcoming appointment in 2 days",
+        body: `Reminder: your appointment is on ${appt.date} at ${appt.start_time}. Please prepare any needed documents ahead of time.`,
+        email: {
+          subject: `Upcoming appointment reminder — ${appt.date} at ${appt.start_time}`,
+          heading: "Your appointment is in 2 days",
+          intro: `Your appointment is scheduled for ${appt.date} at ${appt.start_time}. Please prepare any documents or notes you may need.`,
+        },
+        data: { appointmentId: appt.id, date: appt.date, time: appt.start_time, _eventKey: "appointment.prep_48h" },
+        push: { url: `/patient/appointments/${appt.id}`, tag: `appt-prep48h-${appt.id}` },
       });
-      sentMemo.add(memoKey);
       sent++;
     } catch (err) {
+      await releaseNotificationKey(prepKey, "notification");
       log(`reminderCron[48h-prep]: failed for appt ${appt.id}: ${(err as Error).message}`);
     }
   }
@@ -745,24 +821,20 @@ let lastRetentionRun = 0;
 let lastRollingScheduleDate = "";
 
 // ── Provider weekly / monthly summary notifications ───────────────────────
-// Sent at most once per day on Mondays (weekly) and on the 1st (monthly).
-// In-memory dedup prevents duplicate sends within the same server process
-// even if tickHourly fires multiple times.
-let lastWeeklySummaryDate = "";
-let lastMonthlySummaryDate = "";
+// Sent at most once per ISO week (weekly) and once per calendar month (monthly).
+// Persisted in PostgreSQL `idempotency_keys` per provider so server restarts
+// or multi-instance deploys never resend summaries as fresh notifications.
 
 async function sendProviderSummaries(window: "week" | "month"): Promise<number> {
-  const todayKey = new Date().toISOString().slice(0, 10);
-  if (window === "week") {
-    if (lastWeeklySummaryDate === todayKey) return 0;
-    lastWeeklySummaryDate = todayKey;
-  } else {
-    if (lastMonthlySummaryDate === todayKey) return 0;
-    lastMonthlySummaryDate = todayKey;
-  }
+  const now = new Date();
+  const periodKey = window === "week"
+    ? getIsoWeekKey(now)
+    : now.toISOString().slice(0, 7); // YYYY-MM
+  const ttlDays = window === "week" ? 14 : 45;
 
   const intervalSql = window === "week" ? "7 days" : "30 days";
   const windowLabel = window === "week" ? "last week" : "last month";
+  const title = `Your ${window === "week" ? "weekly" : "monthly"} summary`;
 
   let sent = 0;
   try {
@@ -772,7 +844,20 @@ async function sendProviderSummaries(window: "week" | "month"): Promise<number> 
     if (!providerRows.rows.length) return 0;
 
     for (const row of providerRows.rows) {
+      const dedupKey = `cron:summary:${window}:${periodKey}:${row.id}`;
       try {
+        const already = await hasRecentUserNotification({
+          userId: row.user_id,
+          titleEquals: title,
+          lookbackHours: window === "week" ? 144 : 600,
+        });
+        if (already) {
+          await claimNotificationKey(dedupKey, ttlDays, "notification");
+          continue;
+        }
+        const claimed = await claimNotificationKey(dedupKey, ttlDays, "notification");
+        if (!claimed) continue;
+
         const stats = await pool.query<{ completed: string; revenue: string }>(
           `SELECT COUNT(*) FILTER (WHERE status = 'completed') AS completed,
                   COALESCE(SUM(total_amount::numeric) FILTER (WHERE status = 'completed'), 0) AS revenue
@@ -787,12 +872,13 @@ async function sendProviderSummaries(window: "week" | "month"): Promise<number> 
         await storage.createUserNotification({
           userId: row.user_id,
           type: "system",
-          title: `Your ${window === "week" ? "weekly" : "monthly"} summary`,
+          title,
           message: `${windowLabel.charAt(0).toUpperCase() + windowLabel.slice(1)}: ${completed} appointment${completed !== 1 ? "s" : ""} completed, revenue ${formatLocal(revenue, providerCurrency)}. Open your Insights tab to see full details.`,
           isRead: false,
         } as any);
         sent++;
       } catch (e) {
+        await releaseNotificationKey(dedupKey, "notification");
         log(`reminderCron[${window}Summary]: failed for provider ${row.id}: ${(e as Error).message}`);
       }
     }
@@ -802,7 +888,19 @@ async function sendProviderSummaries(window: "week" | "month"): Promise<number> 
   return sent;
 }
 
+let _tickHourlyRunning = false;
+
 async function tickHourly() {
+  if (_tickHourlyRunning) return;
+  _tickHourlyRunning = true;
+  try {
+    await tickHourlyInner();
+  } finally {
+    _tickHourlyRunning = false;
+  }
+}
+
+async function tickHourlyInner() {
   // Sync exchange rates first so financial ops always have fresh rates
   try {
     const { syncRates } = await import("./services/currency");
@@ -942,9 +1040,8 @@ async function expireNotifiedWaitlistEntries(): Promise<number> {
 
 // ── Module 4: Proactive document expiry reminders ────────────────────────────
 // Sends advance alerts to providers when their documents are 30 / 14 / 7 days
-// from expiry. Uses memo keys so we never send the same tier twice per document.
-
-const docExpiryMemo = new Set<string>();
+// from expiry. Uses persistent DB keys so we never send the same tier twice
+// across server restarts or multiple instances.
 
 async function sendDocumentExpiryReminders(): Promise<number> {
   const TIERS = [
@@ -980,10 +1077,11 @@ async function sendDocumentExpiryReminders(): Promise<number> {
       const userByProvider = new Map(provRows.map(p => [p.id, p.user_id]));
 
       for (const doc of rows) {
-        const memoKey = `doc:${doc.id}:${tier.days}d`;
-        if (docExpiryMemo.has(memoKey)) continue;
         const userId = userByProvider.get(doc.provider_id);
         if (!userId) continue;
+        const dedupKey = `cron:doc:${doc.id}:${tier.days}d:${doc.expiry_date}`;
+        const claimed = await claimNotificationKey(dedupKey, 60, "notification");
+        if (!claimed) continue;
         try {
           await storage.createUserNotification({
             userId,
@@ -992,7 +1090,6 @@ async function sendDocumentExpiryReminders(): Promise<number> {
             message: `Your ${doc.document_type.replace(/_/g, " ")} document expires on ${doc.expiry_date}. Please upload an updated version to keep your profile compliant.`,
             isRead: false,
           } as any);
-          docExpiryMemo.add(memoKey);
           sent++;
           // Alert admins on the 7-day tier so the verification queue stays clean
           if (tier.days === 7) {
@@ -1000,10 +1097,16 @@ async function sendDocumentExpiryReminders(): Promise<number> {
               "document_expiring_soon",
               `Provider document expiring in 7 days`,
               `A provider's ${doc.document_type.replace(/_/g, " ")} document expires on ${doc.expiry_date}. Review the provider's verification queue.`,
-              { severity: "warning", providerId: doc.provider_id }
+              {
+                severity: "warning",
+                providerId: doc.provider_id,
+                dedupKey: `cron:admin:doc-exp:${doc.id}:${doc.expiry_date}`,
+                dedupTtlDays: 60,
+              }
             ).catch(() => {});
           }
         } catch (e) {
+          await releaseNotificationKey(dedupKey, "notification");
           log(`reminderCron[docExpiry]: notify failed for doc ${doc.id}: ${(e as Error).message}`);
         }
       }
@@ -1018,12 +1121,9 @@ async function sendDocumentExpiryReminders(): Promise<number> {
 // Runs weekly (Monday) for providers whose profiles are missing key fields.
 // Fields checked: bio, profile photo, at least one active service.
 
-let lastProfileReminderDate = "";
-
 async function sendProfileCompletionReminders(): Promise<number> {
-  const todayKey = new Date().toISOString().slice(0, 10);
-  if (lastProfileReminderDate === todayKey) return 0;
-  lastProfileReminderDate = todayKey;
+  const weekKey = getIsoWeekKey();
+  const title = "Complete your profile to attract more members";
 
   let sent = 0;
   try {
@@ -1053,16 +1153,30 @@ async function sendProfileCompletionReminders(): Promise<number> {
       if (!row.has_service) missing.push("at least one active service");
       if (!missing.length) continue;
 
+      const dedupKey = `cron:profile-nudge:${weekKey}:${row.provider_id}`;
       try {
+        const already = await hasRecentUserNotification({
+          userId: row.user_id,
+          titleEquals: title,
+          lookbackHours: 144,
+        });
+        if (already) {
+          await claimNotificationKey(dedupKey, 14, "notification");
+          continue;
+        }
+        const claimed = await claimNotificationKey(dedupKey, 14, "notification");
+        if (!claimed) continue;
+
         await storage.createUserNotification({
           userId: row.user_id,
           type: "system",
-          title: "Complete your profile to attract more members",
+          title,
           message: `Hi ${row.first_name}, your profile is missing: ${missing.join(", ")}. A complete profile gets up to 3× more bookings.`,
           isRead: false,
         } as any);
         sent++;
       } catch (e) {
+        await releaseNotificationKey(dedupKey, "notification");
         log(`reminderCron[profileComplete]: failed for provider ${row.provider_id}: ${(e as Error).message}`);
       }
     }
@@ -1075,10 +1189,7 @@ async function sendProfileCompletionReminders(): Promise<number> {
 // ── Module 5: 7-day follow-up reminders ──────────────────────────────────────
 // Patients who had an appointment completed ~7 days ago are sent a gentle
 // "How are you feeling? Consider booking a follow-up" prompt.
-// Uses updated_at as a proxy for completion time. Memo prevents duplicates
-// within the same server process lifetime.
-
-const followupMemo = new Set<string>();
+// Uses persistent DB keys so restarts never resend follow-up prompts.
 
 async function sendFollowUpReminders(): Promise<number> {
   try {
@@ -1101,8 +1212,9 @@ async function sendFollowUpReminders(): Promise<number> {
 
     let sent = 0;
     for (const appt of rows) {
-      const memoKey = `followup:${appt.id}`;
-      if (followupMemo.has(memoKey)) continue;
+      const dedupKey = `cron:followup:${appt.id}`;
+      const claimed = await claimNotificationKey(dedupKey, 60, "notification");
+      if (!claimed) continue;
       try {
         await storage.createUserNotification({
           userId: appt.patient_id,
@@ -1111,7 +1223,6 @@ async function sendFollowUpReminders(): Promise<number> {
           message: `It's been a week since your appointment on ${appt.date}. If you need further care or a check-up, your provider is ready to see you again.`,
           isRead: false,
         } as any);
-        followupMemo.add(memoKey);
         sent++;
 
         trackEvent({
@@ -1121,6 +1232,7 @@ async function sendFollowUpReminders(): Promise<number> {
           metadata: { appointmentId: appt.id, daysSince: 7 },
         }).catch(() => {});
       } catch (e) {
+        await releaseNotificationKey(dedupKey, "notification");
         log(`reminderCron[followup]: failed for appt ${appt.id}: ${(e as Error).message}`);
       }
     }
@@ -1214,6 +1326,7 @@ async function renewExpiredPackages(): Promise<number> {
               packageName: row.package_name,
               formattedAmount: formatSync(priceUSD, _renewCurr, rates),
               expiresAt: newExpiry2.toISOString().slice(0, 10),
+              dedupKey: `cron:pkg-renewed:${row.id}`,
             }).catch(() => {});
           }).catch(() => {});
           renewed++;
@@ -1228,6 +1341,7 @@ async function renewExpiredPackages(): Promise<number> {
           notify.packageRenewalFailed(row.user_id, {
             packageName: row.package_name,
             graceDays: 3,
+            dedupKey: `cron:pkg-renew-failed:${row.id}`,
           }).catch(() => {});
         }
       } catch (e) {
@@ -1265,8 +1379,6 @@ async function expireGiftCards(): Promise<number> {
 // Alerts patients when their active package expires within 7 days so they
 // can renew or book their remaining sessions before losing them.
 
-const packageAlertMemo = new Set<string>();
-
 async function sendPackageRetentionAlerts(): Promise<number> {
   try {
     const now = new Date();
@@ -1289,10 +1401,11 @@ async function sendPackageRetentionAlerts(): Promise<number> {
 
     let sent = 0;
     for (const row of rows) {
-      const memoKey = `pkg-expiry:${row.id}`;
-      if (packageAlertMemo.has(memoKey)) continue;
+      const expiresOn = row.expires_at?.slice(0, 10) ?? "soon";
+      const dedupKey = `cron:pkg-expiry:${row.id}:${expiresOn}`;
+      const claimed = await claimNotificationKey(dedupKey, 30, "notification");
+      if (!claimed) continue;
       try {
-        const expiresOn = row.expires_at?.slice(0, 10) ?? "soon";
         await storage.createUserNotification({
           userId: row.user_id,
           type: "system",
@@ -1300,7 +1413,6 @@ async function sendPackageRetentionAlerts(): Promise<number> {
           message: `Your package expires on ${expiresOn}. Log in to book any remaining sessions or renew before it expires.`,
           isRead: false,
         } as any);
-        packageAlertMemo.add(memoKey);
         sent++;
 
         trackEvent({
@@ -1309,6 +1421,7 @@ async function sendPackageRetentionAlerts(): Promise<number> {
           metadata: { userPackageId: row.id, packageId: row.package_id, expiresAt: expiresOn },
         }).catch(() => {});
       } catch (e) {
+        await releaseNotificationKey(dedupKey, "notification");
         log(`reminderCron[pkgExpiry]: failed for user_package ${row.id}: ${(e as Error).message}`);
       }
     }
@@ -1321,8 +1434,6 @@ async function sendPackageRetentionAlerts(): Promise<number> {
 
 // ── Module 4: Credential / license expiry alerts ─────────────────────────────
 // Providers with license_expiry_date approaching 60 / 30 / 14 days get alerted.
-
-const credExpiryMemo = new Set<string>();
 
 async function sendCredentialExpiryAlerts(): Promise<number> {
   const TIERS = [
@@ -1347,8 +1458,9 @@ async function sendCredentialExpiryAlerts(): Promise<number> {
       );
 
       for (const row of rows) {
-        const memoKey = `cred:${row.id}:${tier.days}d`;
-        if (credExpiryMemo.has(memoKey)) continue;
+        const dedupKey = `cron:cred:${row.id}:${tier.days}d:${targetStr}`;
+        const claimed = await claimNotificationKey(dedupKey, 90, "notification");
+        if (!claimed) continue;
         try {
           await storage.createUserNotification({
             userId: row.user_id,
@@ -1357,9 +1469,9 @@ async function sendCredentialExpiryAlerts(): Promise<number> {
             message: `Your license expires on ${targetStr}. Please renew it and upload the updated document to maintain your verified status and continue accepting bookings.`,
             isRead: false,
           } as any);
-          credExpiryMemo.add(memoKey);
           sent++;
         } catch (e) {
+          await releaseNotificationKey(dedupKey, "notification");
           log(`reminderCron[credExpiry]: failed for provider ${row.id}: ${(e as Error).message}`);
         }
       }
@@ -1401,11 +1513,15 @@ async function expireAndNotifyPackages(): Promise<number> {
     let expired = 0;
     for (const row of rows) {
       try {
-        await pool.query(
-          `UPDATE user_packages SET status = 'expired' WHERE id = $1`,
+        const upd = await pool.query(
+          `UPDATE user_packages SET status = 'expired' WHERE id = $1 AND status = 'active'`,
           [row.id],
         );
-        notify.packageExpired(row.user_id, { packageName: row.package_name })
+        if ((upd.rowCount ?? 0) === 0) continue;
+        notify.packageExpired(row.user_id, {
+          packageName: row.package_name,
+          dedupKey: `cron:pkg-expired:${row.id}`,
+        })
           .catch(e => log(`reminderCron[pkgExpire]: notify failed for ${row.id}: ${(e as Error).message}`));
         expired++;
       } catch (e) {

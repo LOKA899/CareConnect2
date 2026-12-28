@@ -3425,7 +3425,71 @@ async function seedRbacRoles(): Promise<void> {
     await pool.query(`ALTER TABLE providers ADD COLUMN IF NOT EXISTS iban_number TEXT`);
     await pool.query(`ALTER TABLE providers ADD COLUMN IF NOT EXISTS swift_code TEXT`);
     await pool.query(`ALTER TABLE providers ADD COLUMN IF NOT EXISTS account_number TEXT`);
-    console.log('[db] providers banking columns ready');
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS provider_bank_accounts (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        provider_id VARCHAR NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+        bank_name TEXT NOT NULL,
+        account_holder TEXT NOT NULL,
+        payment_rail TEXT NOT NULL DEFAULT 'iban',
+        routing_number TEXT,
+        iban_number TEXT,
+        swift_code TEXT,
+        account_number TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+        country_code TEXT NOT NULL DEFAULT 'HU',
+        submitted_by_user_id VARCHAR REFERENCES users(id),
+        submitted_at TIMESTAMP DEFAULT NOW(),
+        reviewed_by_user_id VARCHAR REFERENCES users(id),
+        reviewed_at TIMESTAMP,
+        review_note TEXT,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_provider_bank_accounts_provider ON provider_bank_accounts(provider_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_provider_bank_accounts_status ON provider_bank_accounts(status)`);
+    await pool.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_bank_accounts_one_active
+      ON provider_bank_accounts(provider_id) WHERE status = 'active'
+    `);
+    await pool.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_bank_accounts_one_pending
+      ON provider_bank_accounts(provider_id) WHERE status = 'pending'
+    `);
+    // Backfill any pre-existing bank details on providers as pending admin verification
+    await pool.query(`
+      INSERT INTO provider_bank_accounts (
+        provider_id, bank_name, account_holder, payment_rail,
+        routing_number, iban_number, swift_code, account_number,
+        status, is_verified, country_code, submitted_by_user_id, submitted_at
+      )
+      SELECT
+        p.id,
+        COALESCE(NULLIF(TRIM(p.bank_name), ''), 'Unknown Bank'),
+        COALESCE(NULLIF(TRIM(p.account_holder), ''), 'Account Holder'),
+        COALESCE(NULLIF(TRIM(p.payment_rail), ''), 'iban'),
+        NULLIF(TRIM(p.routing_number), ''),
+        NULLIF(TRIM(p.iban_number), ''),
+        NULLIF(TRIM(p.swift_code), ''),
+        COALESCE(NULLIF(TRIM(p.account_number), ''), NULLIF(TRIM(p.iban_number), ''), 'Pending'),
+        'pending',
+        FALSE,
+        COALESCE(p.country_code::text, 'HU'),
+        p.user_id,
+        NOW()
+      FROM providers p
+      WHERE (
+        NULLIF(TRIM(COALESCE(p.bank_name, '')), '') IS NOT NULL
+        OR NULLIF(TRIM(COALESCE(p.account_number, '')), '') IS NOT NULL
+        OR NULLIF(TRIM(COALESCE(p.iban_number, '')), '') IS NOT NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM provider_bank_accounts pba WHERE pba.provider_id = p.id
+      )
+    `);
+    console.log('[db] providers banking columns + provider_bank_accounts table ready');
   } catch (err: any) { console.warn('[db] providers banking columns:', err.message); }
 
   // ── sub_services sub_group taxonomy column ────────────────────────────────

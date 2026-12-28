@@ -139,7 +139,6 @@ function InvoiceTemplateEditor() {
 
   const isGlobalAdmin =
     !user?.countryCode ||
-    user?.role === "super_admin" ||
     user?.role === "global_admin" ||
     user?.role === "admin";
 

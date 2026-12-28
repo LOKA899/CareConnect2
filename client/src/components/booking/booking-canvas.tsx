@@ -63,6 +63,7 @@ import { useCurrency, formatInCurrency } from "@/lib/currency";
 import { formatDate } from "@/lib/datetime";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { PlacesAutocomplete, type StructuredAddress } from "@/components/location/PlacesAutocomplete";
+import { GoogleMapEmbed } from "@/components/location/GoogleMapEmbed";
 import { SavedAddressesPicker, formatSavedAddress, type SavedAddress } from "@/components/location/SavedAddressesPicker";
 import { WalletTopUpModal } from "@/components/patient/WalletTopUpModal";
 import { useToast } from "@/hooks/use-toast";
@@ -1083,6 +1084,23 @@ export function BookingCanvas({
               : t("patient_sweep.booking_full_home_address", "Search full address for home visit")}
             data-testid="input-patient-address"
           />
+
+          {typeof values.patientLatitude === "number" &&
+            Number.isFinite(values.patientLatitude) &&
+            typeof values.patientLongitude === "number" &&
+            Number.isFinite(values.patientLongitude) &&
+            !(values.patientLatitude === 0 && values.patientLongitude === 0) && (
+              <GoogleMapEmbed
+                latitude={values.patientLatitude}
+                longitude={values.patientLongitude}
+                address={values.patientAddress}
+                title={t("booking.home_visit_preview", "Home visit location preview")}
+                height={210}
+                zoom={15}
+                showDirections={false}
+                data-testid="booking-home-map-preview"
+              />
+            )}
 
           {/* Inline standard structured address fields for one-off booking addresses */}
           <div className="space-y-2">

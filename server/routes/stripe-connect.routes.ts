@@ -13,7 +13,8 @@
 
 import type { Express, Response } from "express";
 import { pool } from "../db";
-import { authenticateToken, requireAdmin, requireGlobalAdmin, type AuthRequest } from "../middleware/auth";
+import { authenticateToken, requireAdmin, type AuthRequest } from "../middleware/auth";
+import { canAccessCountry, isCountryCode, listingCountryFilter } from "../middleware/country";
 import {
   createConnectedAccount, syncAccountStatus, getDashboardLink,
   getConnectedAccountsOverview,
@@ -26,8 +27,9 @@ export function registerStripeConnectRoutes(app: Express): void {
   // ── POST /api/provider/stripe-connect/onboard ─────────────────────────────
   app.post("/api/provider/stripe-connect/onboard", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (req.user?.role !== "provider") return res.status(403).json({ error: "Provider account required" });
       const userId = req.user!.id;
-      const { rows: provRows } = await pool.query<{ id: string; country_code: string }>(
+      const { rows: provRows } = await pool.query<{ id: string; country_code: string | null }>(
         `SELECT id, country_code FROM providers WHERE user_id = $1 LIMIT 1`, [userId]
       );
       if (!provRows[0]) return res.status(404).json({ error: "Provider profile not found. Complete onboarding first." });
@@ -38,21 +40,22 @@ export function registerStripeConnectRoutes(app: Express): void {
       const result = await createConnectedAccount(
         provRows[0].id,
         req.user!.email,
-        provRows[0].country_code ?? "GB",
+        provRows[0].country_code ?? "",
         returnUrl,
         refreshUrl
       );
 
       res.json({ accountId: result.accountId, onboardingUrl: result.onboardingUrl });
-    } catch (err) {
-      const msg = (err as Error).message;
-      res.status(500).json({ error: msg });
+    } catch (err: any) {
+      const status = typeof err?.statusCode === "number" ? err.statusCode : 500;
+      res.status(status).json({ error: err?.message || "Failed to start Stripe Connect onboarding" });
     }
   });
 
   // ── GET /api/provider/stripe-connect/status ───────────────────────────────
   app.get("/api/provider/stripe-connect/status", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (req.user?.role !== "provider") return res.status(403).json({ error: "Provider account required" });
       const { rows } = await pool.query<{ id: string }>(
         `SELECT id FROM providers WHERE user_id = $1 LIMIT 1`, [req.user!.id]
       );
@@ -65,6 +68,7 @@ export function registerStripeConnectRoutes(app: Express): void {
   // ── GET /api/provider/stripe-connect/dashboard-link ──────────────────────
   app.get("/api/provider/stripe-connect/dashboard-link", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (req.user?.role !== "provider") return res.status(403).json({ error: "Provider account required" });
       const { rows } = await pool.query<{ id: string }>(
         `SELECT id FROM providers WHERE user_id = $1 LIMIT 1`, [req.user!.id]
       );
@@ -75,9 +79,10 @@ export function registerStripeConnectRoutes(app: Express): void {
   });
 
   // ── GET /api/admin/stripe-connect/overview ────────────────────────────────
-  app.get("/api/admin/stripe-connect/overview", authenticateToken, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  app.get("/api/admin/stripe-connect/overview", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const overview = await getConnectedAccountsOverview();
+      const country = listingCountryFilter(req.user, req.query as Record<string, unknown>);
+      const overview = await getConnectedAccountsOverview(country);
       res.json(overview);
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
@@ -86,28 +91,44 @@ export function registerStripeConnectRoutes(app: Express): void {
   app.post("/api/admin/stripe-connect/:providerId/sync", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const { providerId } = req.params;
+      const prov = await pool.query<{ country_code: string | null }>(
+        `SELECT country_code FROM providers WHERE id = $1 LIMIT 1`,
+        [providerId],
+      );
+      if (!prov.rows[0]) return res.status(404).json({ error: "Provider not found" });
+      const targetCountry = isCountryCode(prov.rows[0].country_code) ? prov.rows[0].country_code : null;
+      if (!canAccessCountry(req.user, targetCountry)) {
+        return res.status(403).json({ error: "Cross-country access denied" });
+      }
       const status = await syncAccountStatus(providerId);
       res.json(status);
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
 
   // ── GET /api/admin/stripe-connect/health ──────────────────────────────────
-  app.get("/api/admin/stripe-connect/health", authenticateToken, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  app.get("/api/admin/stripe-connect/health", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      const country = listingCountryFilter(req.user, req.query as Record<string, unknown>);
+      const params: unknown[] = [];
+      const psaWhere = country ? (params.push(country), `WHERE p.country_code = $${params.length}`) : "";
+      const provParams: unknown[] = [];
+      const provWhere = country ? (provParams.push(country), `AND country_code = $${provParams.length}`) : "";
       const { rows } = await pool.query(`
         SELECT
-          COUNT(*) FILTER (WHERE onboarding_complete = true) AS complete,
-          COUNT(*) FILTER (WHERE charges_enabled = true) AS charges_enabled,
-          COUNT(*) FILTER (WHERE payouts_enabled = true) AS payouts_enabled,
-          COUNT(*) FILTER (WHERE requirements_due IS NOT NULL AND requirements_due != '[]'::jsonb) AS needs_attention,
+          COUNT(*) FILTER (WHERE psa.onboarding_complete = true) AS complete,
+          COUNT(*) FILTER (WHERE psa.charges_enabled = true) AS charges_enabled,
+          COUNT(*) FILTER (WHERE psa.payouts_enabled = true) AS payouts_enabled,
+          COUNT(*) FILTER (WHERE psa.requirements_due IS NOT NULL AND psa.requirements_due != '[]'::jsonb) AS needs_attention,
           COUNT(*) AS total
-        FROM provider_stripe_accounts
-      `);
-      const { rows: provTotal } = await pool.query(`SELECT COUNT(*) AS total FROM providers WHERE status = 'active'`);
+        FROM provider_stripe_accounts psa
+        LEFT JOIN providers p ON p.id = psa.provider_id
+        ${psaWhere}
+      `, params);
+      const { rows: provTotal } = await pool.query(`SELECT COUNT(*) AS total FROM providers WHERE status = 'active' ${provWhere}`, provParams);
       res.json({
         ...rows[0],
         totalActiveProviders: parseInt(provTotal[0].total, 10),
-        notOnboarded: parseInt(provTotal[0].total, 10) - parseInt(rows[0].total, 10),
+        notOnboarded: Math.max(0, parseInt(provTotal[0].total, 10) - parseInt(rows[0].total, 10)),
       });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });

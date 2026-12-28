@@ -20,11 +20,18 @@ import {
   notificationPreferences,
   notificationDeliveryLogs,
   pushSubscriptions,
+  userNotifications,
   users,
   type User,
   type NotificationPreferences,
   type PushSubscription as DbPushSubscription,
 } from "@shared/schema";
+import {
+  buildContentBurstKey,
+  claimNotificationKey,
+  claimNotificationKeySeconds,
+  releaseNotificationKey,
+} from "../lib/notification-dedup";
 import { eq } from "drizzle-orm";
 import { storage } from "../storage";
 import { sendEmail } from "./channels/email";
@@ -109,6 +116,16 @@ export interface DispatchOptions {
   /** If true, bypass quiet hours and per-event overrides for emergencies */
   urgent?: boolean;
   channelOverrides?: Partial<ChannelDecision>;
+  /**
+   * Optional persistent deduplication key stored in PostgreSQL `idempotency_keys`.
+   * Guarantees the notification (across all channels) is sent at most once even
+   * across server restarts, retries, or multiple instances.
+   */
+  dedupKey?: string;
+  /** Retention period in days for `dedupKey`. Defaults to 30 days. */
+  dedupTtlDays?: number;
+  /** If true, preserve caller-supplied title/body instead of replacing with event template. */
+  skipEventTemplate?: boolean;
 }
 
 function localizeIsoDateVar(value: unknown, lang: Lang): unknown {
@@ -155,6 +172,7 @@ function patientNotificationVars(data: Record<string, any>, lang: Lang): Record<
 }
 
 function localizePatientDispatch(opts: DispatchOptions, user: User, lang: Lang): DispatchOptions {
+  if (opts.skipEventTemplate) return opts;
   const data = (opts.data ?? {}) as Record<string, any>;
   if (user.role === "provider" && opts.eventKey === "appointment.booked") {
     const vars = {
@@ -457,11 +475,37 @@ async function logDelivery(
   }
 }
 
+const BURST_DEDUP_EXEMPT_EVENTS = new Set<EventKey>([
+  "chat.new_message",
+  "ticket.replied",
+  "bug.comment_added",
+]);
+
 export async function dispatchNotification(opts: DispatchOptions): Promise<void> {
   const { userId, eventKey } = opts;
+
+  // Claim dedup key BEFORE loading prefs or fanning out to any channel so
+  // duplicate calls, retried webhooks, or post-restart cron ticks cannot send
+  // twice across in-app, email, SMS, WhatsApp, or push.
+  let claimedKey: string | null = null;
+  if (opts.dedupKey) {
+    const ok = await claimNotificationKey(opts.dedupKey, opts.dedupTtlDays ?? 30, "notification");
+    if (!ok) return;
+    claimedKey = opts.dedupKey;
+  } else if (!BURST_DEDUP_EXEMPT_EVENTS.has(eventKey)) {
+    const burstKey = buildContentBurstKey(
+      [userId, eventKey, opts.title, opts.body, opts.data?.appointmentId, opts.data?.invoiceId],
+      120,
+    );
+    const ok = await claimNotificationKeySeconds(burstKey, 120, "notification");
+    if (!ok) return;
+    claimedKey = burstKey;
+  }
+
   const user = await db.select().from(users).where(eq(users.id, userId)).limit(1).then(r => r[0]);
   if (!user) {
     console.warn("[notify] user not found:", userId);
+    if (claimedKey) await releaseNotificationKey(claimedKey, "notification");
     return;
   }
   const prefs = await getOrCreatePrefs(userId);
@@ -469,20 +513,23 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
   opts = localizePatientDispatch(opts, user, lang);
   const decision = decideChannels(prefs, eventKey, !!opts.urgent, opts.channelOverrides);
 
-  // 1. In-app
+  let anySucceeded = false;
+
+  // 1. In-app (direct insert — dedup was already claimed above)
   if (decision.inApp) {
     try {
-      await storage.createUserNotification({
+      await db.insert(userNotifications).values({
         userId,
         type: eventKey.split(".")[0] || "system",
         title: opts.title,
         message: opts.body,
-         // Keep the event key with the in-app row so the client can render
-         // the title/body in the user's current language. Existing custom
-         // data remains available to deep-link and template interpolation.
-         data: JSON.stringify({ ...(opts.data ?? {}), _eventKey: eventKey }),
+        // Keep the event key with the in-app row so the client can render
+        // the title/body in the user's current language. Existing custom
+        // data remains available to deep-link and template interpolation.
+        data: JSON.stringify({ ...(opts.data ?? {}), _eventKey: eventKey }),
         isRead: false,
       } as any);
+      anySucceeded = true;
       await logDelivery(userId, eventKey, "in_app", "sent");
       // Push a lightweight signal over the chat WebSocket so connected clients
       // invalidate their unread-count cache immediately (no DB round-trip).
@@ -518,6 +565,7 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
       });
       const subject = opts.email?.subject || opts.title;
       const r = await sendEmail({ to: user.email, subject, html, attachments: opts.email?.attachments });
+      if (r.status === "sent") anySucceeded = true;
       await logDelivery(userId, eventKey, "email", r.status, r.externalId, r.error);
     } catch (e: any) {
       await logDelivery(userId, eventKey, "email", "failed", undefined, e?.message);
@@ -560,6 +608,7 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
           tag: opts.push?.tag || eventKey,
         });
         await logDelivery(userId, eventKey, "push", r.status, undefined, r.error);
+        if (r.status === "sent") anySucceeded = true;
         // 404 / 410 means the browser unregistered this subscription — delete it
         // immediately so future dispatches skip dead endpoints and don't rack up
         // repeated failed delivery attempts.
@@ -574,6 +623,11 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
         }
       }
     }
+  }
+
+  // Release claim if every attempted channel failed so future retries can recover.
+  if (!anySucceeded && claimedKey && (decision.inApp || decision.email || decision.push)) {
+    await releaseNotificationKey(claimedKey, "notification");
   }
 }
 
@@ -616,8 +670,10 @@ export const notify = {
       data: { appointmentId: opts.appointmentId, providerName: opts.providerName, date: opts.date, time: opts.time },
       channelOverrides: opts.sendEmail === false ? { email: false } : undefined,
       push: { url: `/patient/appointments/${opts.appointmentId}` },
+      dedupKey: `notif:appt:${opts.appointmentId}:booked:${userId}`,
+      dedupTtlDays: 30,
     }),
-  appointmentRescheduled: (userId: string, opts: { date: string; time: string; appointmentId: string; lang?: Lang }) =>
+  appointmentRescheduled: (userId: string, opts: { date: string; time: string; appointmentId: string; lang?: Lang; channelOverrides?: Partial<ChannelDecision> }) =>
     dispatchNotification({
       userId,
       eventKey: "appointment.rescheduled",
@@ -633,8 +689,11 @@ export const notify = {
         ],
       },
       data: { appointmentId: opts.appointmentId, date: opts.date, time: opts.time },
+      channelOverrides: opts.channelOverrides,
+      dedupKey: `notif:appt:${opts.appointmentId}:rescheduled:${opts.date}:${opts.time}:${userId}`,
+      dedupTtlDays: 14,
     }),
-  appointmentCancelled: (userId: string, opts: { date: string; time: string; appointmentId: string; lang?: Lang }) =>
+  appointmentCancelled: (userId: string, opts: { date: string; time: string; appointmentId: string; lang?: Lang; channelOverrides?: Partial<ChannelDecision> }) =>
     dispatchNotification({
       userId,
       eventKey: "appointment.cancelled",
@@ -650,6 +709,9 @@ export const notify = {
         ],
       },
       data: { appointmentId: opts.appointmentId, date: opts.date, time: opts.time },
+      channelOverrides: opts.channelOverrides,
+      dedupKey: `notif:appt:${opts.appointmentId}:cancelled:${userId}`,
+      dedupTtlDays: 30,
     }),
   paymentReceived: (userId: string, opts: { amount: string; currency: string; appointmentId: string; lang?: Lang; formattedAmount: string }) => {
     // formattedAmount is required — always pass a pre-formatted, localised amount string.
@@ -668,6 +730,8 @@ export const notify = {
         ],
       },
       data: { appointmentId: opts.appointmentId, formattedAmount: _pmtDisplay },
+      dedupKey: `notif:appt:${opts.appointmentId}:payment_received:${userId}`,
+      dedupTtlDays: 30,
     });
   },
   reviewLeft: (userId: string, opts: { patientName: string; rating: number; reviewId: string; lang?: Lang }) =>
@@ -682,6 +746,8 @@ export const notify = {
       },
       data: { reviewId: opts.reviewId, patientName: opts.patientName, rating: opts.rating },
       push: { url: `/provider-dashboard?tab=reviews` },
+      dedupKey: `notif:review:${opts.reviewId}:left:${userId}`,
+      dedupTtlDays: 30,
     }),
   reviewReplied: (userId: string, opts: { providerName: string; reviewId: string; lang?: Lang }) =>
     dispatchNotification({
@@ -695,6 +761,8 @@ export const notify = {
         intro: `${opts.providerName} replied to your review.`,
       },
       data: { reviewId: opts.reviewId, providerName: opts.providerName },
+      dedupKey: `notif:review:${opts.reviewId}:replied:${userId}`,
+      dedupTtlDays: 30,
     }),
   ticketReplied: (userId: string, opts: { ticketId: string; subject: string; lang?: Lang }) =>
     dispatchNotification({
@@ -734,6 +802,8 @@ export const notify = {
       },
       data: { appointmentId: opts.appointmentId, tier, date: opts.date, time: opts.time },
       urgent: tier !== "24h",
+      dedupKey: `notif:appt:${opts.appointmentId}:reminder:${tier}:${userId}`,
+      dedupTtlDays: 30,
     });
   },
   postVisit: (userId: string, opts: { providerName: string; appointmentId: string; lang?: Lang }) =>
@@ -750,6 +820,8 @@ export const notify = {
       },
       data: { appointmentId: opts.appointmentId, providerName: opts.providerName },
       push: { url: `/patient/appointments/${opts.appointmentId}#review` },
+      dedupKey: `notif:appt:${opts.appointmentId}:postvisit:${userId}`,
+      dedupTtlDays: 30,
     }),
   broadcast: (userId: string, opts: { title: string; message: string; channels?: string[] }) =>
     dispatchNotification({
@@ -770,7 +842,7 @@ export const notify = {
       data: { providerName: opts.providerName, preferredDate: opts.preferredDate },
       push: { url: `/waitlist` },
     }),
-  packageExpired: (userId: string, opts: { packageName: string; lang?: Lang }) =>
+  packageExpired: (userId: string, opts: { packageName: string; lang?: Lang; dedupKey?: string }) =>
     dispatchNotification({
       userId,
       eventKey: "package.expired",
@@ -782,6 +854,8 @@ export const notify = {
       },
       data: { packageName: opts.packageName },
       push: { url: `/packages` },
+      dedupKey: opts.dedupKey,
+      dedupTtlDays: 30,
     }),
 
   appointmentConfirmed: (userId: string, opts: { providerName: string; date: string; time: string; appointmentId: string; lang?: Lang }) =>
@@ -802,6 +876,8 @@ export const notify = {
       },
       data: { appointmentId: opts.appointmentId, providerName: opts.providerName, date: opts.date, time: opts.time },
       push: { url: `/patient/appointments/${opts.appointmentId}` },
+      dedupKey: `notif:appt:${opts.appointmentId}:confirmed:${userId}`,
+      dedupTtlDays: 30,
     }),
 
   waitlistSlotAvailable: (userId: string, opts: { providerName: string; date?: string; lang?: Lang }) =>
@@ -862,7 +938,7 @@ export const notify = {
       urgent: true,
     }),
 
-  paymentRefunded: (userId: string, opts: { formattedAmount: string; appointmentId?: string; method?: string; lang?: Lang }) =>
+  paymentRefunded: (userId: string, opts: { formattedAmount: string; appointmentId?: string; method?: string; lang?: Lang; dedupKey?: string }) =>
     dispatchNotification({
       userId,
       eventKey: "payment.refunded",
@@ -878,15 +954,19 @@ export const notify = {
       },
       data: { appointmentId: opts.appointmentId, formattedAmount: opts.formattedAmount, method: opts.method },
       push: { url: opts.appointmentId ? `/patient/appointments/${opts.appointmentId}` : `/patient/appointments` },
+      dedupKey: opts.dedupKey ?? (opts.appointmentId ? `notif:appt:${opts.appointmentId}:refunded:${userId}` : undefined),
+      dedupTtlDays: 30,
     }),
 
-  walletTopup: (userId: string, opts: { formattedAmount: string; newBalance: string; lang?: Lang }) =>
+  walletTopup: (userId: string, opts: { formattedAmount: string; newBalance: string; lang?: Lang; dedupKey?: string }) =>
     dispatchNotification({
       userId,
       eventKey: "wallet.topup",
       title: "Wallet topped up",
       body: `${opts.formattedAmount} has been added to your wallet. New balance: ${opts.newBalance}.`,
       data: { formattedAmount: opts.formattedAmount, newBalance: opts.newBalance },
+      dedupKey: opts.dedupKey,
+      dedupTtlDays: 90,
     }),
 
   walletRefund: (userId: string, opts: { formattedAmount: string; reason?: string; lang?: Lang }) =>
@@ -933,7 +1013,7 @@ export const notify = {
       push: { url: `/packages` },
     }),
 
-  membershipRenewed: (userId: string, opts: { packageName: string; formattedAmount: string; expiresAt?: string; lang?: Lang }) =>
+  membershipRenewed: (userId: string, opts: { packageName: string; formattedAmount: string; expiresAt?: string; lang?: Lang; dedupKey?: string }) =>
     dispatchNotification({
       userId,
       eventKey: "membership.renewed",
@@ -950,9 +1030,11 @@ export const notify = {
       },
       data: { packageName: opts.packageName, expiresAt: opts.expiresAt },
       push: { url: `/packages` },
+      dedupKey: opts.dedupKey,
+      dedupTtlDays: 30,
     }),
 
-  packageRenewalFailed: (userId: string, opts: { packageName: string; graceDays?: number; lang?: Lang }) => {
+  packageRenewalFailed: (userId: string, opts: { packageName: string; graceDays?: number; lang?: Lang; dedupKey?: string }) => {
     const grace = opts.graceDays ?? 3;
     return dispatchNotification({
       userId,
@@ -966,10 +1048,12 @@ export const notify = {
       },
       data: { packageName: opts.packageName, graceDays: grace },
       push: { url: `/wallet` },
+      dedupKey: opts.dedupKey,
+      dedupTtlDays: 30,
     });
   },
 
-  packagePurchased: (userId: string, opts: { packageName: string; formattedAmount: string; sessionsIncluded?: number; lang?: Lang }) =>
+  packagePurchased: (userId: string, opts: { packageName: string; formattedAmount: string; sessionsIncluded?: number; lang?: Lang; dedupKey?: string }) =>
     dispatchNotification({
       userId,
       eventKey: "package.purchased",
@@ -987,5 +1071,7 @@ export const notify = {
       },
       data: { packageName: opts.packageName, sessionsIncluded: opts.sessionsIncluded },
       push: { url: `/packages` },
+      dedupKey: opts.dedupKey,
+      dedupTtlDays: 90,
     }),
 };

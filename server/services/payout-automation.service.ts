@@ -18,6 +18,7 @@ import { pool } from "../db";
 import { transferToConnectedAccount } from "./stripe-connect.service";
 import { applyPendingCashFeeDeductions, linkCashFeeDeductionsToPayout } from "../lib/provider-settlement";
 import { transitionProviderPayout } from "../lib/provider-payout-lifecycle";
+import { getActiveVerifiedBankAccount } from "../lib/provider-bank-account";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -158,7 +159,7 @@ async function getEligibleProviders(batchScheduleType?: string): Promise<Eligibl
       stripeAccountId: r.stripe_account_id,
       payoutsEnabled: r.payouts_enabled === true,
     }))
-    .filter((p) => p.availableBalance >= p.minimumAmountUsd || p.eligibleEarnings >= p.minimumAmountUsd);
+    .filter((p) => p.availableBalance >= p.minimumAmountUsd && p.eligibleEarnings >= p.minimumAmountUsd);
 }
 
 // ── Batch Payout Execution ────────────────────────────────────────────────────
@@ -175,7 +176,7 @@ export async function runBatchPayout(
   let totalAmountUsd = 0;
 
   for (const provider of eligible) {
-    const payoutAmount = Math.min(provider.availableBalance, provider.eligibleEarnings || provider.availableBalance);
+    const payoutAmount = Math.min(provider.availableBalance, provider.eligibleEarnings);
     if (payoutAmount < provider.minimumAmountUsd) {
       results.push({ providerId: provider.providerId, status: "skipped", amountUsd: 0, reason: `Below minimum ($${provider.minimumAmountUsd})` });
       continue;
@@ -188,21 +189,44 @@ export async function runBatchPayout(
     try {
       await client.query("BEGIN");
 
-      // Lock the wallet
-      await client.query(`SELECT available_balance FROM provider_wallets WHERE provider_id = $1 FOR UPDATE`, [provider.providerId]);
+      // Lock the wallet and re-verify frozen / open request state atomically
+      const lockedWallet = await client.query<{ is_frozen: boolean; available_balance: string; country_code: string | null }>(
+        `SELECT is_frozen, available_balance, country_code FROM provider_wallets WHERE provider_id = $1 FOR UPDATE`,
+        [provider.providerId],
+      );
+      if (!lockedWallet.rows[0] || lockedWallet.rows[0].is_frozen) {
+        await client.query("ROLLBACK");
+        client.release();
+        results.push({ providerId: provider.providerId, status: "skipped", amountUsd: 0, reason: "Wallet is frozen or unavailable" });
+        continue;
+      }
+      const openReq = await client.query(
+        `SELECT id FROM payout_requests WHERE provider_id = $1 AND status IN ('pending','approved','on_hold') LIMIT 1`,
+        [provider.providerId],
+      );
+      if (openReq.rows.length > 0) {
+        await client.query("ROLLBACK");
+        client.release();
+        results.push({ providerId: provider.providerId, status: "skipped", amountUsd: 0, reason: "Existing open payout request" });
+        continue;
+      }
+      if (!(provider.stripeAccountId && provider.payoutsEnabled)) {
+        const verifiedBank = await getActiveVerifiedBankAccount(client, provider.providerId);
+        if (!verifiedBank) {
+          await client.query("ROLLBACK");
+          client.release();
+          results.push({ providerId: provider.providerId, status: "skipped", amountUsd: 0, reason: "Bank account not verified by admin" });
+          continue;
+        }
+      }
+
       const cashFeeApplication = await applyPendingCashFeeDeductions(client, provider.providerId, triggeredBy);
       appliedCashFeeUsd = cashFeeApplication.totalAppliedUsd;
-      const current = await client.query(`
-        SELECT
-          pw.available_balance::numeric AS available_balance,
-          COALESCE((SELECT SUM(amount::numeric) FROM payout_requests
-                    WHERE provider_id = $1 AND status IN ('pending','approved')), 0) AS in_flight
-        FROM provider_wallets pw WHERE pw.provider_id = $1
-      `, [provider.providerId]);
-      const availableAfterFee = Math.max(
-        0,
-        Number(current.rows[0]?.available_balance ?? 0) - Number(current.rows[0]?.in_flight ?? 0),
+      const current = await client.query(
+        `SELECT available_balance::numeric AS available_balance FROM provider_wallets WHERE provider_id = $1`,
+        [provider.providerId],
       );
+      const availableAfterFee = Math.max(0, Number(current.rows[0]?.available_balance ?? 0));
       const requestedAmount = Math.min(payoutAmount, availableAfterFee);
       if (requestedAmount < provider.minimumAmountUsd) {
         await client.query("ROLLBACK");
@@ -243,7 +267,7 @@ export async function runBatchPayout(
       await client.query(
         `INSERT INTO provider_ledger
            (provider_id, entry_type, amount, reference_id, description, balance_after, country_code)
-         SELECT $1, 'payout_held', $2, $3, $4, available_balance, COALESCE(country_code, 'GL')
+         SELECT $1, 'payout_held', $2, $3, $4, available_balance, COALESCE(country_code, 'HU')
          FROM provider_wallets WHERE provider_id = $1`,
         [provider.providerId, -requestedAmount, payoutRequestId, `Batch payout hold — ${batchId}`]
       );
@@ -324,7 +348,7 @@ export async function runBatchPayout(
   // Audit log
   await pool.query(
     `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
-     VALUES ($1, 'create', 'payout_batch', $2, $3, 'GL')`,
+     VALUES ($1, 'create', 'payout_batch', $2, $3, 'HU')`,
     [triggeredBy, batchId, JSON.stringify({ batchId, processedAt, results })]
   ).catch(() => null);
 
@@ -345,15 +369,21 @@ export async function retryFailedPayout(
   adminUserId: string
 ): Promise<{ success: boolean; transferId?: string; error?: string }> {
   const { rows } = await pool.query<{
-    provider_id: string; amount: string; status: string;
+    provider_id: string; amount: string; status: string; country_code: string | null;
   }>(
-    `SELECT provider_id, amount, status FROM payout_requests WHERE id = $1 LIMIT 1`,
+    `SELECT pr.provider_id, pr.amount, pr.status, p.country_code
+     FROM payout_requests pr
+     LEFT JOIN providers p ON p.id = pr.provider_id
+     WHERE pr.id = $1 LIMIT 1`,
     [payoutRequestId]
   );
   if (!rows[0]) return { success: false, error: "Payout request not found" };
   if (rows[0].status !== "rejected") return { success: false, error: `Cannot retry — status is '${rows[0].status}'` };
 
   const amountUsd = parseFloat(rows[0].amount);
+  const countryCode = rows[0].country_code || "HU";
+  let transferSucceeded = false;
+  let completedTransferId: string | undefined;
   try {
     const holdClient = await pool.connect();
     try {
@@ -371,6 +401,8 @@ export async function retryFailedPayout(
     const { transferId } = await transferToConnectedAccount(
       rows[0].provider_id, amountUsd, payoutRequestId, `GoldenLife payout retry — ${payoutRequestId}`
     );
+    transferSucceeded = true;
+    completedTransferId = transferId;
     const paidClient = await pool.connect();
     try {
       await paidClient.query("BEGIN");
@@ -387,14 +419,26 @@ export async function retryFailedPayout(
     }
     await pool.query(
       `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
-       VALUES ($1, 'update', 'payout_request', $2, $3, 'GL')`,
-      [adminUserId, payoutRequestId, JSON.stringify({ event: "payout_retry_succeeded", transferId, amountUsd })]
+       VALUES ($1, 'update', 'payout_request', $2, $3, $4)`,
+      [adminUserId, payoutRequestId, JSON.stringify({ event: "payout_retry_succeeded", transferId, amountUsd }), countryCode]
     );
     return { success: true, transferId };
   } catch (err) {
-    // A retry re-holds funds before attempting Stripe. If the transfer fails,
-    // return that hold through the same lifecycle helper so the wallet cannot
-    // remain stuck in held_balance.
+    // CRITICAL: Never refund the held balance if Stripe already executed the transfer.
+    // Leaving the payout in 'approved' (held) prevents double-payment while admins reconcile.
+    if (transferSucceeded) {
+      console.error("[payout-retry] Stripe transfer succeeded but DB settlement failed — funds left held:", {
+        payoutRequestId,
+        transferId: completedTransferId,
+        error: (err as Error).message,
+      });
+      return {
+        success: false,
+        transferId: completedTransferId,
+        error: `Stripe transfer ${completedTransferId} succeeded, but local settlement failed. Funds remain held for reconciliation.`,
+      };
+    }
+
     const releaseClient = await pool.connect();
     try {
       await releaseClient.query("BEGIN");

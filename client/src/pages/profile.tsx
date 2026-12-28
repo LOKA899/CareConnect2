@@ -7,6 +7,7 @@ import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { useTranslation } from "react-i18next";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { useAuth } from "@/lib/auth";
+import { MfaSecurityCard } from "@/components/security/MfaSecurityCard";
 import { useLocation, Link } from "wouter";
 import { useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -1212,7 +1213,12 @@ export default function Profile() {
             )}
 
 
-            <TabsContent value="security" className="mt-4">
+            <TabsContent value="security" className="mt-4 space-y-6">
+              <MfaSecurityCard
+                isAdmin={Boolean(user && ["admin", "global_admin", "country_admin"].includes((user as any).role))}
+                testId="card-profile-mfa"
+              />
+
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">

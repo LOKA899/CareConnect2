@@ -48,6 +48,7 @@ export function registerWebhookRoutes(app: Express): void {
                 formattedAmount: formatLocal(amountUSD, "USD"),
                 sessionsIncluded: typeof (pkg as any)?.sessionsIncluded === "number"
                   ? (pkg as any).sessionsIncluded : undefined,
+                dedupKey: `notif:pkg-purchase:${up.id}`,
               }).catch(() => {});
             }
           } catch {}

@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
-import { Calendar, Clock, User, MapPin, Video, Building, Star, MessageSquare, RefreshCw, AlertCircle } from "lucide-react";
+import { Calendar, Clock, User, MapPin, Video, Building, Star, MessageSquare, RefreshCw, AlertCircle, Navigation } from "lucide-react";
 import { formatDate } from "@/lib/datetime";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +26,7 @@ import { QK } from "@/lib/query-keys";
 import { RescheduleProposalBanner } from "@/components/appointment/RescheduleProposalBanner";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizePersonName, localizePlace } from "@shared/display-localization";
+import { getAppointmentDirectionsUrl } from "@/lib/directions";
 
 interface Appointment {
   id: string;
@@ -334,6 +335,26 @@ export default function Appointments() {
                       )}
                     </div>
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {(() => {
+                        const directionsUrl = getAppointmentDirectionsUrl(appointment);
+                        if (!directionsUrl || ["cancelled", "rejected", "cancelled_by_patient", "cancelled_by_provider", "no_show", "expired"].includes(appointment.status)) {
+                          return null;
+                        }
+                        return (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1"
+                            asChild
+                            data-testid={`button-directions-${appointment.id}`}
+                          >
+                            <a href={directionsUrl} target="_blank" rel="noopener noreferrer">
+                              <Navigation className="h-3 w-3" />
+                              {t("provider.get_directions", "Get Directions")}
+                            </a>
+                          </Button>
+                        );
+                      })()}
                       {!["cancelled", "rejected", "completed"].includes(appointment.status) && (
                         <Button
                           size="sm"

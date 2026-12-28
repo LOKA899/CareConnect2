@@ -62,17 +62,20 @@ interface Breakdown {
 
 function entryTypeBadge(type: string, t: (key: string, fallback: string) => string) {
   const map: Record<string, { label: string; color: string }> = {
-    booking_income:       { label: t("provider_wallet.income", "Income"), color: "bg-emerald-100 text-emerald-800 border-emerald-200" },
-    provider_wallet_topup:{ label: t("provider_wallet.top_up", "Wallet top-up"), color: "bg-emerald-100 text-emerald-800 border-emerald-200" },
-    platform_fee_deduction: { label: t("provider_wallet.settlement_deduction", "Provider settlement deduction"), color: "bg-slate-100 text-slate-700 border-slate-200" },
-    tax_deduction:        { label: t("provider_wallet.settlement_deduction", "Provider settlement deduction"), color: "bg-slate-100 text-slate-700 border-slate-200" },
-    commission_deduction: { label: t("provider_wallet.commission", "Commission"), color: "bg-slate-100 text-slate-700 border-slate-200" },
+    booking_income:              { label: t("provider_wallet.income", "Income"), color: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+    provider_wallet_topup:       { label: t("provider_wallet.top_up", "Wallet top-up"), color: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+    refund_deduction:            { label: t("provider_wallet.refund_deduction", "Refund deduction"), color: "bg-red-100 text-red-800 border-red-200" },
+    platform_fee_deduction:      { label: t("provider_wallet.settlement_deduction", "Provider settlement deduction"), color: "bg-slate-100 text-slate-700 border-slate-200" },
+    tax_deduction:               { label: t("provider_wallet.settlement_deduction", "Provider settlement deduction"), color: "bg-slate-100 text-slate-700 border-slate-200" },
+    commission_deduction:        { label: t("provider_wallet.commission", "Commission"), color: "bg-slate-100 text-slate-700 border-slate-200" },
+    commission_reversal:         { label: t("provider_wallet.commission_reversal", "Commission reversal"), color: "bg-emerald-100 text-emerald-800 border-emerald-200" },
     cash_platform_fee_deduction: { label: t("provider_wallet.cash_settlement_deduction", "Cash settlement deduction"), color: "bg-amber-100 text-amber-800 border-amber-200" },
-    payout_held:          { label: t("provider_wallet.payout_held", "Payout held"), color: "bg-amber-100 text-amber-800 border-amber-200" },
-    payout_deduction:     { label: t("provider_wallet.payout_sent", "Payout sent"), color: "bg-blue-100 text-blue-800 border-blue-200" },
-    payout_returned:      { label: t("provider_wallet.returned", "Returned"), color: "bg-purple-100 text-purple-800 border-purple-200" },
-    manual_correction:    { label: t("provider_wallet.adjustment", "Adjustment"), color: "bg-orange-100 text-orange-800 border-orange-200" },
-    wallet_adjustment:    { label: t("provider_wallet.adjustment", "Adjustment"), color: "bg-orange-100 text-orange-800 border-orange-200" },
+    cash_platform_fee_reversal:  { label: t("provider_wallet.cash_fee_reversal", "Cash settlement reversal"), color: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+    payout_held:                 { label: t("provider_wallet.payout_held", "Payout held"), color: "bg-amber-100 text-amber-800 border-amber-200" },
+    payout_deduction:            { label: t("provider_wallet.payout_sent", "Payout sent"), color: "bg-blue-100 text-blue-800 border-blue-200" },
+    payout_returned:             { label: t("provider_wallet.returned", "Returned"), color: "bg-purple-100 text-purple-800 border-purple-200" },
+    manual_correction:           { label: t("provider_wallet.adjustment", "Adjustment"), color: "bg-orange-100 text-orange-800 border-orange-200" },
+    wallet_adjustment:           { label: t("provider_wallet.adjustment", "Adjustment"), color: "bg-orange-100 text-orange-800 border-orange-200" },
   };
   const meta = map[type] ?? { label: type, color: "bg-muted text-foreground border-border" };
   return <Badge className={`text-xs ${meta.color} border`}>{meta.label}</Badge>;

@@ -23,10 +23,20 @@ import {
 } from "../../middleware/rbac";
 import {
   isAdminRole,
+  isCountryCode,
   canAccessCountry,
   listingCountryFilter,
   type CountryCode,
 } from "../../middleware/country";
+import {
+  PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES,
+  providerLedgerNetSql,
+} from "../../lib/provider-ledger";
+import {
+  syncProviderBankSnapshot,
+  maskAccountValue,
+  type ProviderBankAccountRow,
+} from "../../lib/provider-bank-account";
 import { getRates, formatSync, formatLocal, convertUSDToLocal, toUSDSync } from "../../services/currency";
 import { countryCurrency } from "../../middleware/country";
 import { getStripe } from "../../stripe";
@@ -1242,6 +1252,9 @@ export function registerAdminFinancialRoutes(app: Express): void {
   app.get("/api/admin/invoice-template", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (req: AuthRequest, res: Response) => {
     try {
       const countryCode = String(req.query.countryCode || req.user!.countryCode || "HU").toUpperCase();
+      if (!isCountryCode(countryCode)) {
+        return res.status(400).json({ message: "Invalid country code" });
+      }
       if (!canAccessCountry(req.user!, countryCode)) {
         return res.status(403).json({ message: "Cross-country template access denied" });
       }
@@ -1256,6 +1269,9 @@ export function registerAdminFinancialRoutes(app: Express): void {
   app.put("/api/admin/invoice-template", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_MANAGE), async (req: AuthRequest, res: Response) => {
     try {
       const targetCountry = String(req.body?.countryCode || req.user!.countryCode || "HU").toUpperCase();
+      if (!isCountryCode(targetCountry)) {
+        return res.status(400).json({ message: "Invalid country code" });
+      }
       if (!canAccessCountry(req.user!, targetCountry)) {
         return res.status(403).json({ message: "Cross-country template modification denied" });
       }
@@ -2189,17 +2205,9 @@ export function registerAdminFinancialRoutes(app: Express): void {
                  AND pl.entry_type = 'booking_income'
             ), 0),
             available_balance = COALESCE((
-               SELECT SUM(pl.amount::numeric)
+               SELECT SUM(${providerLedgerNetSql("pl", 1)})
                FROM provider_ledger pl
                WHERE pl.provider_id = pw.provider_id
-                 AND pl.entry_type IN (
-                   'booking_income', 'refund_deduction', 'payout_held',
-                   'payout_deduction', 'payout_returned', 'manual_correction',
-                   'wallet_adjustment', 'commission_deduction',
-                   'cash_platform_fee_deduction', 'provider_wallet_topup',
-                   'membership_charge',
-                   'package_charge'
-                 )
             ), 0),
             updated_at = NOW()
           WHERE EXISTS (
@@ -2207,7 +2215,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
              WHERE pl.provider_id = pw.provider_id
           )
           RETURNING pw.provider_id
-        `);
+        `, [...PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES]);
         walletsFixed = walletsResult.rowCount ?? 0;
 
         await client.query("COMMIT");
@@ -3424,6 +3432,412 @@ export function registerAdminFinancialRoutes(app: Express): void {
         res.status(500).json({ message: "Failed to load compliance analytics" });
       } finally {
         client.release();
+      }
+    },
+  );
+
+  // ── Provider Bank Account Verification & Management ───────────────────────
+  app.get(
+    "/api/admin/provider-bank-accounts",
+    authenticateToken,
+    requireAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_VIEW),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const country = listingCountryFilter(req.user!, req.query as Record<string, unknown>);
+        const statusParam = String(req.query.status || "all").trim().toLowerCase();
+        const searchRaw = String(req.query.search || "").trim().toLowerCase();
+
+        const params: unknown[] = [];
+        const conditions: string[] = [];
+        if (country) {
+          params.push(country);
+          conditions.push(`COALESCE(p.country_code::text, pba.country_code) = $${params.length}`);
+        }
+        const whereBase = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+        const countsRes = await pool.query<{ status: string; cnt: string }>(
+          `SELECT pba.status, COUNT(*)::text AS cnt
+           FROM provider_bank_accounts pba
+           LEFT JOIN providers p ON p.id = pba.provider_id
+           ${whereBase}
+           GROUP BY pba.status`,
+          params,
+        );
+        const counts = { all: 0, pending: 0, active: 0, inactive: 0, rejected: 0 };
+        for (const row of countsRes.rows) {
+          const n = Number(row.cnt || 0);
+          counts.all += n;
+          if (row.status === "pending") counts.pending = n;
+          else if (row.status === "active") counts.active = n;
+          else if (row.status === "inactive") counts.inactive = n;
+          else if (row.status === "rejected") counts.rejected = n;
+        }
+
+        const listParams = [...params];
+        const listConds = [...conditions];
+        if (["pending", "active", "inactive", "rejected"].includes(statusParam)) {
+          listParams.push(statusParam);
+          listConds.push(`pba.status = $${listParams.length}`);
+        }
+        if (searchRaw) {
+          const words = searchRaw.split(/\s+/).filter(Boolean).slice(0, 6);
+          for (const word of words) {
+            listParams.push(`%${word}%`);
+            const idx = listParams.length;
+            listConds.push(`(
+              LOWER(COALESCE(p.clinic_name, '')) LIKE $${idx}
+              OR LOWER(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) LIKE $${idx}
+              OR LOWER(COALESCE(u.email, '')) LIKE $${idx}
+              OR LOWER(COALESCE(pba.bank_name, '')) LIKE $${idx}
+              OR LOWER(COALESCE(pba.account_holder, '')) LIKE $${idx}
+              OR LOWER(COALESCE(pba.account_number, '')) LIKE $${idx}
+              OR LOWER(COALESCE(pba.iban_number, '')) LIKE $${idx}
+              OR LOWER(COALESCE(pba.swift_code, '')) LIKE $${idx}
+            )`);
+          }
+        }
+        const whereList = listConds.length > 0 ? `WHERE ${listConds.join(" AND ")}` : "";
+
+        const listRes = await pool.query(
+          `SELECT
+             pba.id,
+             pba.provider_id,
+             pba.bank_name,
+             pba.account_holder,
+             pba.payment_rail,
+             pba.routing_number,
+             pba.iban_number,
+             pba.swift_code,
+             pba.account_number,
+             pba.status,
+             pba.is_verified,
+             COALESCE(p.country_code::text, pba.country_code) AS country_code,
+             pba.submitted_at,
+             pba.reviewed_at,
+             pba.review_note,
+             pba.created_at,
+             pba.updated_at,
+             COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), p.clinic_name, 'Unknown') AS provider_name,
+             p.clinic_name,
+             p.status AS provider_status,
+             u.email AS provider_email,
+             CONCAT_WS(' ', rev.first_name, rev.last_name) AS reviewed_by_name
+           FROM provider_bank_accounts pba
+           LEFT JOIN providers p ON p.id = pba.provider_id
+           LEFT JOIN users u ON u.id = p.user_id
+           LEFT JOIN users rev ON rev.id = pba.reviewed_by_user_id
+           ${whereList}
+           ORDER BY
+             CASE pba.status
+               WHEN 'pending' THEN 0
+               WHEN 'active' THEN 1
+               WHEN 'inactive' THEN 2
+               ELSE 3
+             END,
+             pba.updated_at DESC NULLS LAST,
+             pba.created_at DESC NULLS LAST`,
+          listParams,
+        );
+
+        res.json({
+          accounts: listRes.rows,
+          counts,
+        });
+      } catch (err: any) {
+        console.error("[GET /api/admin/provider-bank-accounts]", err);
+        res.status(500).json({ message: "Failed to load provider bank accounts" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/admin/provider-bank-accounts/:id/approve",
+    authenticateToken,
+    requireAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (req: AuthRequest, res: Response) => {
+      const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : null;
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const targetRes = await client.query<ProviderBankAccountRow & { provider_user_id: string | null; provider_country: string | null }>(
+          `SELECT pba.*, p.user_id AS provider_user_id, COALESCE(p.country_code::text, pba.country_code) AS provider_country
+           FROM provider_bank_accounts pba
+           LEFT JOIN providers p ON p.id = pba.provider_id
+           WHERE pba.id = $1
+           FOR UPDATE OF pba`,
+          [req.params.id],
+        );
+        const row = targetRes.rows[0];
+        if (!row) {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.status(404).json({ message: "Bank account record not found" });
+        }
+        const targetCountry = isCountryCode(row.provider_country) ? row.provider_country : null;
+        if (!canAccessCountry(req.user!, targetCountry)) {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.status(403).json({ message: "Cross-country bank account access denied" });
+        }
+        if (row.status === "active") {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.json({ ok: true, status: "active", changed: false });
+        }
+
+        // Deactivate any previously active bank account for this provider
+        await client.query(
+          `UPDATE provider_bank_accounts
+           SET status = 'inactive', updated_at = NOW()
+           WHERE provider_id = $1 AND status = 'active' AND id <> $2`,
+          [row.provider_id, row.id],
+        );
+
+        const updatedRes = await client.query<ProviderBankAccountRow>(
+          `UPDATE provider_bank_accounts
+           SET status = 'active',
+               is_verified = TRUE,
+               reviewed_by_user_id = $2,
+               reviewed_at = NOW(),
+               review_note = COALESCE($3, review_note),
+               updated_at = NOW()
+           WHERE id = $1
+           RETURNING *`,
+          [row.id, req.user!.id, note],
+        );
+        const updated = updatedRes.rows[0];
+        await syncProviderBankSnapshot(client, row.provider_id, updated);
+
+        await client.query(
+          `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
+           VALUES ($1, 'approve', 'provider_bank_account', $2, $3, $4)`,
+          [
+            req.user!.id,
+            row.id,
+            JSON.stringify({
+              providerId: row.provider_id,
+              bankName: updated.bank_name,
+              accountNumberMasked: maskAccountValue(updated.account_number),
+              note,
+            }),
+            targetCountry ?? "HU",
+          ],
+        );
+
+        await client.query("COMMIT");
+        client.release();
+
+        if (row.provider_user_id) {
+          storage.createNotification({
+            userId: row.provider_user_id,
+            type: "bank_account_approved",
+            subject: "Bank account verified & activated",
+            body: `Your bank account ${updated.bank_name} (${maskAccountValue(updated.account_number)}) has been verified and activated. Withdrawals are now enabled.`,
+          }).catch(() => {});
+        }
+
+        return res.json({ ok: true, account: updated, changed: true });
+      } catch (err: any) {
+        await client.query("ROLLBACK").catch(() => {});
+        client.release();
+        console.error("[POST /api/admin/provider-bank-accounts/:id/approve]", err);
+        return res.status(500).json({ message: "Failed to approve bank account" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/admin/provider-bank-accounts/:id/reject",
+    authenticateToken,
+    requireAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (req: AuthRequest, res: Response) => {
+      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const targetRes = await client.query<ProviderBankAccountRow & { provider_user_id: string | null; provider_country: string | null }>(
+          `SELECT pba.*, p.user_id AS provider_user_id, COALESCE(p.country_code::text, pba.country_code) AS provider_country
+           FROM provider_bank_accounts pba
+           LEFT JOIN providers p ON p.id = pba.provider_id
+           WHERE pba.id = $1
+           FOR UPDATE OF pba`,
+          [req.params.id],
+        );
+        const row = targetRes.rows[0];
+        if (!row) {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.status(404).json({ message: "Bank account record not found" });
+        }
+        const targetCountry = isCountryCode(row.provider_country) ? row.provider_country : null;
+        if (!canAccessCountry(req.user!, targetCountry)) {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.status(403).json({ message: "Cross-country bank account access denied" });
+        }
+        if (row.status !== "pending") {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.status(400).json({ message: `Only pending bank accounts can be rejected (current status: ${row.status})` });
+        }
+
+        const updatedRes = await client.query<ProviderBankAccountRow>(
+          `UPDATE provider_bank_accounts
+           SET status = 'rejected',
+               is_verified = FALSE,
+               reviewed_by_user_id = $2,
+               reviewed_at = NOW(),
+               review_note = $3,
+               updated_at = NOW()
+           WHERE id = $1
+           RETURNING *`,
+          [row.id, req.user!.id, reason || "Rejected by admin"],
+        );
+        const updated = updatedRes.rows[0];
+
+        await client.query(
+          `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
+           VALUES ($1, 'reject', 'provider_bank_account', $2, $3, $4)`,
+          [
+            req.user!.id,
+            row.id,
+            JSON.stringify({
+              providerId: row.provider_id,
+              bankName: updated.bank_name,
+              reason: reason || "Rejected by admin",
+            }),
+            targetCountry ?? "HU",
+          ],
+        );
+
+        await client.query("COMMIT");
+        client.release();
+
+        if (row.provider_user_id) {
+          storage.createNotification({
+            userId: row.provider_user_id,
+            type: "bank_account_rejected",
+            subject: "Bank account verification rejected",
+            body: `Your bank account submission (${updated.bank_name} ${maskAccountValue(updated.account_number)}) was rejected.${reason ? ` Reason: ${reason}` : ""} Please submit updated details for review.`,
+          }).catch(() => {});
+        }
+
+        return res.json({ ok: true, account: updated });
+      } catch (err: any) {
+        await client.query("ROLLBACK").catch(() => {});
+        client.release();
+        console.error("[POST /api/admin/provider-bank-accounts/:id/reject]", err);
+        return res.status(500).json({ message: "Failed to reject bank account" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/admin/provider-bank-accounts/:id/status",
+    authenticateToken,
+    requireAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (req: AuthRequest, res: Response) => {
+      const nextStatus = req.body?.status;
+      const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : null;
+      if (nextStatus !== "active" && nextStatus !== "inactive") {
+        return res.status(400).json({ message: "Status must be 'active' or 'inactive'" });
+      }
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const targetRes = await client.query<ProviderBankAccountRow & { provider_user_id: string | null; provider_country: string | null }>(
+          `SELECT pba.*, p.user_id AS provider_user_id, COALESCE(p.country_code::text, pba.country_code) AS provider_country
+           FROM provider_bank_accounts pba
+           LEFT JOIN providers p ON p.id = pba.provider_id
+           WHERE pba.id = $1
+           FOR UPDATE OF pba`,
+          [req.params.id],
+        );
+        const row = targetRes.rows[0];
+        if (!row) {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.status(404).json({ message: "Bank account record not found" });
+        }
+        const targetCountry = isCountryCode(row.provider_country) ? row.provider_country : null;
+        if (!canAccessCountry(req.user!, targetCountry)) {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.status(403).json({ message: "Cross-country bank account access denied" });
+        }
+        if (row.status !== "active" && row.status !== "inactive") {
+          await client.query("ROLLBACK");
+          client.release();
+          return res.status(400).json({ message: "Use approve or reject for pending bank account submissions." });
+        }
+        if (nextStatus === "active") {
+          await client.query(
+            `UPDATE provider_bank_accounts
+             SET status = 'inactive', updated_at = NOW()
+             WHERE provider_id = $1 AND status = 'active' AND id <> $2`,
+            [row.provider_id, row.id],
+          );
+        }
+
+        const updatedRes = await client.query<ProviderBankAccountRow>(
+          `UPDATE provider_bank_accounts
+           SET status = $2,
+               is_verified = CASE WHEN $2 = 'active' THEN TRUE ELSE is_verified END,
+               reviewed_by_user_id = $3,
+               reviewed_at = NOW(),
+               review_note = COALESCE($4, review_note),
+               updated_at = NOW()
+           WHERE id = $1
+           RETURNING *`,
+          [row.id, nextStatus, req.user!.id, note],
+        );
+        const updated = updatedRes.rows[0];
+        if (nextStatus === "active") {
+          await syncProviderBankSnapshot(client, row.provider_id, updated);
+        } else if (row.status === "active") {
+          await syncProviderBankSnapshot(client, row.provider_id, null);
+        }
+
+        await client.query(
+          `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
+           VALUES ($1, 'update', 'provider_bank_account', $2, $3, $4)`,
+          [
+            req.user!.id,
+            row.id,
+            JSON.stringify({
+              providerId: row.provider_id,
+              status: nextStatus,
+              bankName: updated.bank_name,
+              note,
+            }),
+            targetCountry ?? "HU",
+          ],
+        );
+
+        await client.query("COMMIT");
+        client.release();
+
+        if (row.provider_user_id) {
+          storage.createNotification({
+            userId: row.provider_user_id,
+            type: nextStatus === "active" ? "bank_account_approved" : "bank_account_deactivated",
+            subject: nextStatus === "active" ? "Bank account activated" : "Bank account deactivated",
+            body: nextStatus === "active"
+              ? `Your bank account ${updated.bank_name} (${maskAccountValue(updated.account_number)}) is now active for withdrawals.`
+              : `Your bank account ${updated.bank_name} (${maskAccountValue(updated.account_number)}) has been set to inactive. Withdrawals are paused until an active bank account is verified.`,
+          }).catch(() => {});
+        }
+
+        return res.json({ ok: true, account: updated });
+      } catch (err: any) {
+        await client.query("ROLLBACK").catch(() => {});
+        client.release();
+        console.error("[POST /api/admin/provider-bank-accounts/:id/status]", err);
+        return res.status(500).json({ message: "Failed to update bank account status" });
       }
     },
   );

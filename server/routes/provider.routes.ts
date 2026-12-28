@@ -89,6 +89,12 @@ import multer from "multer";
 import { notify } from "../services/notification-dispatcher";
 import { assertNativeCurrency, ServiceCurrencyError } from "../lib/service-currency-guard";
 import { normalizeScheduleModality } from "../lib/visitType";
+import {
+  PROVIDER_BANK_FIELDS,
+  bankAccountInputSchema,
+  normalizeBankInput,
+  maskAccountValue,
+} from "../lib/provider-bank-account";
 
 // ── Slot regeneration helper (Part 1: Instant forward-sync) ──────────────────
 // After a provider saves a schedule template, this runs fire-and-forget to
@@ -2416,6 +2422,51 @@ export function registerProviderRoutes(app: Express): void {
         }
       }
 
+      // ── Bank account change gate ──────────────────────────────────────────
+      // Providers can never directly overwrite bank details through /setup.
+      // Any submitted bank fields are extracted here and either rejected (if
+      // an account already exists / is pending) or routed into a pending
+      // admin-approval request (for first-time setup only).
+      const submittedBankPayload: Record<string, unknown> = {};
+      let hasSubmittedBankField = false;
+      for (const field of PROVIDER_BANK_FIELDS) {
+        if (providerData[field] !== undefined) {
+          submittedBankPayload[field] = providerData[field];
+          if (typeof providerData[field] === "string" && providerData[field].trim() !== "") {
+            hasSubmittedBankField = true;
+          }
+          delete providerData[field];
+        }
+      }
+      let pendingBankSubmission: ReturnType<typeof normalizeBankInput> | null = null;
+      if (hasSubmittedBankField) {
+        if (existingForTypeCheck) {
+          const existingBankRows = await pool.query<{ status: string }>(
+            `SELECT status FROM provider_bank_accounts
+             WHERE provider_id = $1 AND status IN ('active', 'pending')
+             LIMIT 1`,
+            [existingForTypeCheck.id],
+          );
+          if (existingBankRows.rows.length > 0) {
+            return res.status(403).json({
+              message: "Bank account details cannot be changed directly. Submit a bank account change request for admin approval.",
+              code: "BANK_CHANGE_REQUIRES_APPROVAL",
+            });
+          }
+        }
+        const parsedBank = bankAccountInputSchema.safeParse({
+          ...submittedBankPayload,
+          paymentRail: submittedBankPayload.paymentRail || "iban",
+        });
+        if (!parsedBank.success) {
+          return res.status(400).json({
+            message: parsedBank.error.errors[0]?.message || "Invalid bank account details",
+            code: "INVALID_BANK_ACCOUNT",
+          });
+        }
+        pendingBankSubmission = normalizeBankInput(parsedBank.data);
+      }
+
       // Auto-derive providerType slug from providerCategory display name.
       // This keeps provider_type (slug) authoritative and in sync whenever the
       // provider saves their category during onboarding or profile editing.
@@ -2501,6 +2552,45 @@ export function registerProviderRoutes(app: Express): void {
           isActive: true,
           countryCode: req.user!.countryCode || "HU",
         } as any);
+      }
+
+      if (pendingBankSubmission && provider?.id) {
+        const bankInsert = await pool.query<{ id: string }>(
+          `INSERT INTO provider_bank_accounts (
+             provider_id, bank_name, account_holder, payment_rail,
+             routing_number, iban_number, swift_code, account_number,
+             status, is_verified, country_code, submitted_by_user_id, submitted_at
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', FALSE, $9, $10, NOW())
+           ON CONFLICT DO NOTHING
+           RETURNING id`,
+          [
+            provider.id,
+            pendingBankSubmission.bankName,
+            pendingBankSubmission.accountHolder,
+            pendingBankSubmission.paymentRail,
+            pendingBankSubmission.routingNumber,
+            pendingBankSubmission.ibanNumber,
+            pendingBankSubmission.swiftCode,
+            pendingBankSubmission.accountNumber,
+            (provider as any).countryCode || req.user!.countryCode || "HU",
+            userId,
+          ],
+        );
+        if (bankInsert.rows[0]) {
+          fireAdminNotification(
+            "bank_account_pending",
+            "New provider bank account pending verification",
+            `A provider submitted bank account ${pendingBankSubmission.bankName} (${maskAccountValue(pendingBankSubmission.accountNumber)}) for verification.`,
+            {
+              providerId: provider.id,
+              countryCode: (provider as any).countryCode || req.user!.countryCode || "HU",
+              severity: "warning",
+              actionType: "bank_account_pending",
+              metadata: { bankAccountId: bankInsert.rows[0].id, bankName: pendingBankSubmission.bankName },
+            },
+          ).catch(() => {});
+        }
       }
 
       // Only upgrade role on first-time setup to avoid redundant writes on

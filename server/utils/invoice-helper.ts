@@ -267,9 +267,43 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
       || "HU",
   ).toUpperCase();
 
+  // Several booking snapshot columns are added via startup migrations and are not
+  // mapped on Drizzle's appointments schema; read them directly when available.
+  const rawExtras = await pool
+    .query<{
+      appointment_number: string | null;
+      booking_currency: string | null;
+      payment_surcharge_amount: string | null;
+      package_id_used: string | null;
+      package_discount_amount: string | null;
+    }>(
+      `SELECT appointment_number, booking_currency, payment_surcharge_amount, package_id_used, package_discount_amount
+         FROM appointments
+        WHERE id = $1
+        LIMIT 1`,
+      [booking.id],
+    )
+    .then((r) => r.rows[0] ?? null)
+    .catch(() => null);
+
+  const pricingSnapshot = ((booking as any).pricingBreakdown || (booking as any).pricing_breakdown || {}) as Record<string, any>;
+  const resolvedAppointmentNumber =
+    (booking as any).appointmentNumber
+    || (booking as any).appointment_number
+    || rawExtras?.appointment_number
+    || null;
+  const resolvedPackageIdUsed =
+    (booking as any).packageIdUsed
+    || (booking as any).package_id_used
+    || rawExtras?.package_id_used
+    || null;
+
   const invoiceCurrency =
-    (booking as any).bookingCurrency
+    rawExtras?.booking_currency
+    || (booking as any).bookingCurrency
     || (booking as any).booking_currency
+    || pricingSnapshot.bookingCurrency
+    || pricingSnapshot.currency
     || (booking as any).displayCurrency
     || (booking as any).display_currency
     || payment?.displayCurrency
@@ -292,7 +326,6 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
   const serviceDateSnapshot = booking.date ? String(booking.date).slice(0, 10) : null;
   const paymentMethodSnapshot = payment?.paymentMethod ? String(payment.paymentMethod).slice(0, 40) : null;
   const roundInv = (v: number) => roundCurrencyAmount(v, invoiceCurrency);
-  const pricingSnapshot = ((booking as any).pricingBreakdown || (booking as any).pricing_breakdown || {}) as Record<string, any>;
   const _snapshotDisplayAmt = (booking as any).displayAmount || (booking as any).display_amount;
   const _snapshotRate = (booking as any).exchangeRateUsed || (booking as any).exchange_rate_used;
   const _exchangeRate = _snapshotRate ? Number(_snapshotRate) : 1;
@@ -303,13 +336,25 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     : Number(roundInv(Number(booking.totalAmount || pricingSnapshot.patientPayable || pricingSnapshot.total || 0)));
 
   const platformFee = Number(roundInv(Number((booking as any).platformFeeAmount ?? pricingSnapshot.platformFee ?? 0)));
-  const paymentSurcharge = Number(roundInv(Number((booking as any).paymentSurchargeAmount ?? (booking as any).payment_surcharge_amount ?? pricingSnapshot.paymentSurcharge ?? 0)));
+  const paymentSurcharge = Number(roundInv(Number(
+    rawExtras?.payment_surcharge_amount
+      ?? (booking as any).paymentSurchargeAmount
+      ?? (booking as any).payment_surcharge_amount
+      ?? pricingSnapshot.paymentSurcharge
+      ?? 0,
+  )));
   const serviceTaxRate = Number((booking as any).serviceTaxRate ?? 0);
   const serviceTax = Number(roundInv(Number((booking as any).serviceTaxAmount ?? 0)));
   const platformTaxRate = Number((booking as any).platformTaxRate ?? 0);
   const platformTax = Number(roundInv(Number((booking as any).platformTaxAmount ?? 0)));
   const promoDiscount = Number(roundInv(Number((booking as any).promoDiscount ?? 0)));
-  const packageDiscount = Number(roundInv(Number((booking as any).packageDiscountAmount ?? 0)));
+  const packageDiscount = Number(roundInv(Number(
+    rawExtras?.package_discount_amount
+      ?? (booking as any).packageDiscountAmount
+      ?? (booking as any).package_discount_amount
+      ?? pricingSnapshot.membershipDiscount
+      ?? 0,
+  )));
   const rawTotalTax = Number((booking as any).taxAmount ?? (booking as any).tax_amount ?? pricingSnapshot.tax ?? 0);
 
   // Determine the Provider's Service Invoice net/tax/total.
@@ -427,7 +472,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
   const platformFeeSubtotal = Number(roundInv(platformFee));
   const platformFeeTotal = Number(roundInv(platformFeeSubtotal + platformTax));
   if (platformFeeTotal > 0) {
-    const apptRef = String((booking as any).appointmentNumber || booking.id.slice(0, 6)).toUpperCase();
+    const apptRef = String(resolvedAppointmentNumber || booking.id.slice(0, 6)).toUpperCase();
     const platformFeeInvoiceNumber = await allocateNextPlatformInvoiceNumber("platform_fee_invoice");
     const feeItems = [
       {
@@ -483,7 +528,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
       ? Number(roundInv(rawCommissionUSD * _exchangeRate))
       : 0;
     if (commissionDisplay > 0) {
-      const apptRef = String((booking as any).appointmentNumber || booking.id.slice(0, 6)).toUpperCase();
+      const apptRef = String(resolvedAppointmentNumber || booking.id.slice(0, 6)).toUpperCase();
       const commissionInvoiceNumber = await allocateNextPlatformInvoiceNumber("commission_invoice");
       commissionInvoice = await storage.createInvoice(
         {
@@ -535,7 +580,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
         {
           ...serviceInvoice,
           languagePreference: lang,
-          appointmentNumber: (booking as any).appointmentNumber || null,
+          appointmentNumber: resolvedAppointmentNumber,
           appointmentDate: booking.date ?? null,
           serviceDate: serviceDateSnapshot,
           paymentMethod: paymentMethodSnapshot,
@@ -546,7 +591,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
           promoDiscount: String(roundInv(promoDiscount)),
           promoCode: (booking as any).promoCode ?? null,
           packageDiscountAmount: String(roundInv(packageDiscount)),
-          membershipLabel: (booking as any).packageIdUsed ? t("invoice.member_discount", lang) : null,
+          membershipLabel: resolvedPackageIdUsed ? t("invoice.member_discount", lang) : null,
         },
         appointment.patient,
         appointment.provider,
@@ -561,7 +606,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
           {
             ...platformFeeInvoice,
             languagePreference: lang,
-            appointmentNumber: (booking as any).appointmentNumber || null,
+            appointmentNumber: resolvedAppointmentNumber,
             appointmentDate: booking.date ?? null,
             serviceDate: serviceDateSnapshot,
             paymentMethod: paymentMethodSnapshot,
@@ -581,7 +626,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
         lang,
         invoiceNumber: serviceInvoiceNumber,
         platformFeeInvoiceNumber: platformFeeInvoice?.invoiceNumber || null,
-        appointmentNumber: (booking as any).appointmentNumber || null,
+        appointmentNumber: resolvedAppointmentNumber,
         patientFirstName: localizeDisplayName(appointment.patient.firstName, lang),
         providerName: localizeDisplayName(providerSellerName, lang),
         serviceDescription: localizedServiceDescription,

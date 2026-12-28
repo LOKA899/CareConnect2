@@ -33,6 +33,7 @@ import { QK } from "@/lib/query-keys";
 import { subscribeToPush, unsubscribeFromPush, getPushCapability, getCurrentPushSubscription } from "@/lib/push";
 import { normalizePhoneNumber } from "@shared/phone";
 import { MobileOtpVerify } from "@/components/mobile-otp-verify";
+import { MfaSecurityCard } from "@/components/security/MfaSecurityCard";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const LANGUAGE_OPTIONS = ["English", "Hungarian", "Persian", "Arabic", "German", "French", "Spanish", "Turkish", "Russian"];
@@ -2098,6 +2099,11 @@ export function ProviderProfileTab({
             </div>
           </div>
         </SectionErrorBoundary>
+
+        <Separator />
+
+        {/* Two-Factor Authentication (MFA) */}
+        <MfaSecurityCard testId="card-provider-mfa" />
 
         <Separator />
 

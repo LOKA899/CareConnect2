@@ -53,6 +53,7 @@ import { formatDate } from "@/lib/datetime";
 import { useCurrency, formatInCurrency } from "@/lib/currency";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { AppointmentActionDialog, type AppointmentAction } from "@/components/appointment/AppointmentActionDialog";
+import { GoogleMapEmbed } from "@/components/location/GoogleMapEmbed";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 
 /* ── ICS / Google Calendar helpers ────────────────────────────────── */
@@ -177,10 +178,11 @@ export default function BookingConfirmation() {
   const activeLng = (i18n.language || "en").split("-")[0];
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   const { toast } = useToast();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { isAuthenticated, isLoading: authLoading, user } = useAuth();
   const { format: fmtMoney, formatConverted } = useCurrency();
   const [copied, setCopied] = useState(false);
   const [downloadingInvoice, setDownloadingInvoice] = useState(false);
+  const [downloadingPlatformInvoice, setDownloadingPlatformInvoice] = useState(false);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -212,6 +214,22 @@ export default function BookingConfirmation() {
     },
   });
   const appt: any = appointmentData;
+
+  const { data: invoiceBundle } = useQuery<{ documents?: Array<{ invoiceType?: string | null }> } | null>({
+    queryKey: ["/api/invoices/appointment", appointmentId],
+    queryFn: async () => {
+      const res = await fetch(`/api/invoices/appointment/${encodeURIComponent(appointmentId!)}`, {
+        credentials: "include",
+      });
+      if (!res.ok) return null;
+      return res.json();
+    },
+    enabled: !!appointmentId && isAuthenticated && user?.role !== "provider" && appt?.status === "completed",
+    staleTime: 60_000,
+  });
+  const hasPlatformFeeInvoice =
+    user?.role !== "provider" &&
+    Boolean(invoiceBundle?.documents?.some((d) => (d.invoiceType || "service_invoice") === "platform_fee_invoice"));
 
   // The success redirect is a second, verified reconciliation path for
   // delayed/misconfigured webhooks. The server verifies the session with
@@ -348,12 +366,21 @@ export default function BookingConfirmation() {
     return null;
   }, [appt, activeLng]);
 
-  const rawLat = appt?.patientLatitude;
-  const rawLng = appt?.patientLongitude;
+  const rawLat =
+    appt?.visitType === "home"
+      ? appt?.patientLatitude
+      : appt?.visitType === "clinic"
+        ? (appt?.provider as any)?.latitude
+        : null;
+  const rawLng =
+    appt?.visitType === "home"
+      ? appt?.patientLongitude
+      : appt?.visitType === "clinic"
+        ? (appt?.provider as any)?.longitude
+        : null;
   const lat: number | null = rawLat != null && Number.isFinite(Number(rawLat)) ? Number(rawLat) : null;
   const lng: number | null = rawLng != null && Number.isFinite(Number(rawLng)) ? Number(rawLng) : null;
-  const hasMap =
-    appt?.visitType === "home" &&
+  const hasValidCoords =
     lat !== null &&
     lng !== null &&
     lat >= -90 &&
@@ -361,6 +388,15 @@ export default function BookingConfirmation() {
     lng >= -180 &&
     lng <= 180 &&
     !(lat === 0 && lng === 0);
+  const mapAddress: string | null =
+    appt?.visitType === "home"
+      ? (appt?.patientAddress ?? null)
+      : appt?.visitType === "clinic"
+        ? (appt?.provider?.primaryServiceLocation || appt?.provider?.city || null)
+        : null;
+  const hasMap =
+    (appt?.visitType === "home" || appt?.visitType === "clinic") &&
+    (hasValidCoords || Boolean(mapAddress));
 
   const meetingLink: string | null = useMemo(() => {
     if (appt?.visitType !== "online") return null;
@@ -779,34 +815,26 @@ export default function BookingConfirmation() {
                 <DetailRow icon={FileText} label={t("booking_confirmation.notes_label", "Notes")} value={appt.notes} testId="row-notes" />
               )}
 
-              {/* Map preview */}
+              {/* Google Maps preview */}
               {hasMap && (
                 <div className="pt-2">
                   <div className="text-xs uppercase tracking-wide text-muted-foreground mb-2">
-                    {t("booking_confirmation.visit_location", "Visit location")}
+                    {appt.visitType === "clinic"
+                      ? t("booking_confirmation.clinic_location", "Clinic location")
+                      : t("booking_confirmation.visit_location", "Visit location")}
                   </div>
-                  <div
-                    className="rounded-lg overflow-hidden border"
+                  <GoogleMapEmbed
+                    latitude={hasValidCoords ? lat : undefined}
+                    longitude={hasValidCoords ? lng : undefined}
+                    address={mapAddress}
+                    title={
+                      appt.visitType === "clinic"
+                        ? t("booking_confirmation.clinic_location", "Clinic location")
+                        : t("booking_confirmation.visit_location", "Visit location")
+                    }
+                    height={240}
                     data-testid="map-preview"
-                  >
-                    <iframe
-                    title={t("booking_confirmation.visit_location", "Visit location")}
-                      width="100%"
-                      height="240"
-                      frameBorder="0"
-                      scrolling="no"
-                      src={`https://www.openstreetmap.org/export/embed.html?bbox=${lng! - 0.005}%2C${lat! - 0.003}%2C${lng! + 0.005}%2C${lat! + 0.003}&layer=mapnik&marker=${lat}%2C${lng}`}
-                    />
-                  </div>
-                  <a
-                    href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-primary hover:underline mt-1 inline-block"
-                    data-testid="link-open-map"
-                  >
-                    {t("booking_confirmation.open_larger_map", "Open larger map →")}
-                  </a>
+                  />
                 </div>
               )}
             </CardContent>
@@ -965,6 +993,51 @@ export default function BookingConfirmation() {
                 {appt.invoiceGenerated || appt.status === "completed"
                   ? t("booking_confirmation.download_invoice", "Download invoice")
                   : t("booking_confirmation.download_receipt", "Download receipt")}
+              </Button>
+            )}
+            {appt.status === "completed" && hasPlatformFeeInvoice && (
+              <Button
+                variant="outline"
+                disabled={downloadingPlatformInvoice}
+                data-testid="button-download-platform-invoice"
+                onClick={async () => {
+                  setDownloadingPlatformInvoice(true);
+                  try {
+                    const url = `/api/invoices/by-appointment/${encodeURIComponent(appt.id)}/download?type=platform_fee_invoice&lang=${encodeURIComponent(activeLng)}`;
+                    const res = await fetch(url, { credentials: "include" });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      throw new Error(err?.message || "Failed to download platform fee invoice");
+                    }
+                    const blob = await res.blob();
+                    const cd = res.headers.get("content-disposition") || "";
+                    const match = cd.match(/filename=([^;\s]+)/i);
+                    const filename = match ? match[1].replace(/["']/g, "") : `platform-fee-invoice-${appt.id.slice(0, 8)}.pdf`;
+                    const blobUrl = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = blobUrl;
+                    link.download = filename;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    URL.revokeObjectURL(blobUrl);
+                  } catch (e: any) {
+                    toast({
+                      title: t("booking_confirmation.download_failed", "Download failed"),
+                      description: e?.message || t("common.try_again", "Please try again."),
+                      variant: "destructive",
+                    });
+                  } finally {
+                    setDownloadingPlatformInvoice(false);
+                  }
+                }}
+              >
+                {downloadingPlatformInvoice ? (
+                  <Loader2 className="h-4 w-4 me-2 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4 me-2" />
+                )}
+                {t("split_invoice.type_platform_fee", "Platform Fee Invoice")}
               </Button>
             )}
           </CardContent>

@@ -15,7 +15,7 @@
  */
 
 import { pool } from "../db";
-import { providerLedgerTypePlaceholders, PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES } from "../lib/provider-ledger";
+import { providerLedgerNetSql, PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES } from "../lib/provider-ledger";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -53,30 +53,27 @@ export interface FullReconciliationReport {
 // ── Individual Checks ─────────────────────────────────────────────────────────
 
 async function checkWalletLedgerDrift(): Promise<ReconciliationFinding> {
-  const ledgerTypes = providerLedgerTypePlaceholders();
+  const netExpr = providerLedgerNetSql("pl", 1);
   const { rows } = await pool.query(`
     SELECT
       pw.provider_id,
       pw.available_balance::numeric AS wallet_balance,
       COALESCE(
-        (SELECT SUM(pl.amount) FROM provider_ledger pl
-          WHERE pl.provider_id = pw.provider_id
-            AND pl.entry_type IN (${ledgerTypes})),
+        (SELECT SUM(${netExpr}) FROM provider_ledger pl
+          WHERE pl.provider_id = pw.provider_id),
         0
       )::numeric AS ledger_sum,
       ABS(pw.available_balance::numeric - COALESCE(
-        (SELECT SUM(pl.amount) FROM provider_ledger pl
-          WHERE pl.provider_id = pw.provider_id
-            AND pl.entry_type IN (${ledgerTypes})), 0
+        (SELECT SUM(${netExpr}) FROM provider_ledger pl
+          WHERE pl.provider_id = pw.provider_id), 0
       )) AS drift,
       COALESCE(p.clinic_name, u.first_name || ' ' || u.last_name) AS provider_name
     FROM provider_wallets pw
     LEFT JOIN providers p ON p.id = pw.provider_id
     LEFT JOIN users u ON u.id = p.user_id
     WHERE ABS(pw.available_balance::numeric - COALESCE(
-        (SELECT SUM(pl.amount) FROM provider_ledger pl
-          WHERE pl.provider_id = pw.provider_id
-            AND pl.entry_type IN (${ledgerTypes})), 0
+        (SELECT SUM(${netExpr}) FROM provider_ledger pl
+          WHERE pl.provider_id = pw.provider_id), 0
       )) > 0.05
     ORDER BY drift DESC
     LIMIT 20
@@ -163,7 +160,7 @@ async function checkOrphanedPayments(): Promise<ReconciliationFinding> {
       pay.status,
       pay.created_at
     FROM payments pay
-    WHERE pay.status = 'completed'
+    WHERE pay.status IN ('paid', 'completed')
       AND pay.appointment_id IS NOT NULL
       AND NOT EXISTS (
         SELECT 1 FROM provider_earnings pe
@@ -197,7 +194,7 @@ async function checkRevenueSnapshotConsistency(): Promise<ReconciliationFinding>
       pay.amount::numeric AS payment_amount,
       ABS(a.total_amount::numeric - pay.amount::numeric) AS amount_delta
     FROM appointments a
-    JOIN payments pay ON pay.appointment_id = a.id AND pay.status = 'completed'
+    JOIN payments pay ON pay.appointment_id = a.id AND pay.status IN ('paid', 'completed')
     WHERE a.status = 'completed'
       AND a.total_amount IS NOT NULL
       AND ABS(a.total_amount::numeric - pay.amount::numeric) > 0.50
@@ -258,7 +255,7 @@ async function getReconciliationSummary() {
   try {
     const [walletBal, ledgerBal, pendingPayouts, recentPaid, frozen] = await Promise.all([
       client.query(`SELECT COALESCE(SUM(available_balance),0)::numeric AS total FROM provider_wallets`),
-      client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM provider_ledger WHERE entry_type IN (${providerLedgerTypePlaceholders()})`, [...PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES]),
+      client.query(`SELECT COALESCE(SUM(${providerLedgerNetSql("pl", 1)}),0)::numeric AS total FROM provider_ledger pl`, [...PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES]),
       client.query(`SELECT COUNT(*) AS count, COALESCE(SUM(amount),0)::numeric AS total FROM payout_requests WHERE status='pending'`),
       client.query(`SELECT COUNT(*) AS count, COALESCE(SUM(amount),0)::numeric AS total FROM payout_requests WHERE status='paid' AND paid_at > NOW()-INTERVAL '30 days'`),
       client.query(`SELECT COUNT(*) AS count FROM provider_wallets WHERE is_frozen=true`),

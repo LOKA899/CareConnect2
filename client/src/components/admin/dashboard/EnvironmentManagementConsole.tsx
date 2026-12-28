@@ -43,6 +43,8 @@ interface ResetCounts {
   patients: number; providers: number; appointments: number; payments: number;
   wallets: number; notifications: number; reviews: number; documents: number;
   messages: number; medicalRecords: number;
+  clinicalWorkspace: number; bookingRecords: number; providerFinancials: number;
+  securityRecords: number; miscRecords: number;
 }
 
 interface ProfilePreview {
@@ -524,6 +526,11 @@ function FullResetTab() {
     { label: configText(t, "documents", "Documents"), key: "documents" },
     { label: configText(t, "messages", "Messages"), key: "messages" },
     { label: configText(t, "medical_records", "Medical Records"), key: "medicalRecords" },
+    { label: configText(t, "clinical_workspace", "Clinical Workspace"), key: "clinicalWorkspace" },
+    { label: configText(t, "booking_records", "Booking & Service Records"), key: "bookingRecords" },
+    { label: configText(t, "provider_financials", "Provider Financials"), key: "providerFinancials" },
+    { label: configText(t, "security_records", "Security & Session Records"), key: "securityRecords" },
+    { label: configText(t, "misc_records", "System Logs & Other Records"), key: "miscRecords" },
   ];
 
   return (
@@ -541,7 +548,7 @@ function FullResetTab() {
         <CardContent className="space-y-3">
           <div className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30 p-3 text-sm text-amber-800 dark:text-amber-300 flex gap-2">
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
-            <span>{configText(t, "full_reset_warning", "Destructive and irreversible. Use targeted Reset Profiles for selective cleanup. This removes all 40+ operational tables.")}</span>
+            <span>{configText(t, "full_reset_warning", "Destructive and irreversible. Use targeted Reset Profiles for selective cleanup. This removes all non-restricted operational tables while preserving admin accounts, catalog, RBAC, and platform settings.")}</span>
           </div>
           <Button variant="outline" onClick={() => previewMutation.mutate()} disabled={previewMutation.isPending}
             data-testid="button-preview-reset" className="w-full">
@@ -607,23 +614,43 @@ function FullResetTab() {
       )}
 
       {lastResult && (
-        <Card className="border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/20">
+        <Card className={lastResult.errors.length > 0
+          ? "border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/20"
+          : "border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/20"}>
           <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
-              <CheckCircle2 className="h-4 w-4" /> {configText(t, "reset_complete", "Reset Complete")}
+            <CardTitle className={`text-base flex items-center gap-2 ${lastResult.errors.length > 0
+              ? "text-amber-700 dark:text-amber-400"
+              : "text-emerald-700 dark:text-emerald-400"}`}>
+              {lastResult.errors.length > 0 ? <AlertTriangle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+              {lastResult.errors.length > 0
+                ? configText(t, "reset_complete_with_warnings", "Reset Complete ({{count}} warning(s))", { count: lastResult.errors.length })
+                : configText(t, "reset_complete", "Reset Complete")}
             </CardTitle>
             <CardDescription>{configText(t, "completed_in_ms_at", "Completed in {{ms}}ms at {{time}}.", { ms: lastResult.durationMs, time: formatDateTime(lastResult.executedAt) })}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-1.5">
-            {["patients", "providers", "appointments"].map((k) => {
-              const v = lastResult.counts[k as keyof ResetCounts];
+            {["patients", "providers", "appointments", "payments", "wallets", "notifications", "clinicalWorkspace", "bookingRecords", "providerFinancials", "securityRecords", "miscRecords"].map((k) => {
+              const v = lastResult.counts[k as keyof ResetCounts] ?? 0;
+              const entry = countEntries.find((e) => e.key === k);
               return (
                 <div key={k} className="flex items-center justify-between py-1.5 px-3 rounded-md bg-muted/40">
-                  <span className="text-sm text-muted-foreground capitalize">{configText(t, "remaining_entity", "{{entity}} remaining", { entity: configText(t, k === "patients" ? "members" : k, k) })}</span>
-                  <Badge variant={v > 0 ? "destructive" : "secondary"} className="font-mono text-xs">{v}</Badge>
+                  <span className="text-sm text-muted-foreground">{configText(t, "remaining_entity", "{{entity}} remaining", { entity: entry?.label ?? k })}</span>
+                  <Badge variant={v > 0 ? "destructive" : "secondary"} className="font-mono text-xs">{formatCount(v)}</Badge>
                 </div>
               );
             })}
+            {lastResult.errors.length > 0 && (
+              <div className="mt-3 rounded-md border border-amber-300 dark:border-amber-700 bg-background/80 p-3 space-y-1">
+                <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  {configText(t, "skipped_tables_details", "Skipped / Error Details")}
+                </p>
+                <ul className="space-y-1 text-xs font-mono text-amber-900 dark:text-amber-200 max-h-48 overflow-y-auto">
+                  {lastResult.errors.map((err, i) => (
+                    <li key={i} className="break-all">{err}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

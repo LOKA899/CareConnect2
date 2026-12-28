@@ -103,6 +103,7 @@ const NOTIF_TAB_MAP: Record<string, { tab: string; useProvider?: boolean }> = {
   referral_qualified:         { tab: "wallets" },
   payout_requested:           { tab: "payouts" },
   payout_overdue:             { tab: "payouts" },
+  bank_account_pending:       { tab: "bank-accounts", useProvider: true },
   refund_requested:           { tab: "refunds" },
   // Support / Disputes
   support_ticket:             { tab: "support" },
@@ -140,6 +141,7 @@ const NOTIFICATION_TITLE_KEYS: Record<string, string> = {
   kyc_resubmitted: "kyc_resubmitted",
   payout_requested: "payout_requested",
   payout_overdue: "payout_overdue",
+  bank_account_pending: "bank_account_pending",
   refund_requested: "refund_requested",
   referral_qualified: "referral_qualified",
   support_ticket: "support_ticket",

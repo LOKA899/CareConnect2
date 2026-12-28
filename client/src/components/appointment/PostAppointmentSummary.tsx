@@ -13,6 +13,7 @@ interface Props {
   providerName?: string | null;
   hasReview?: boolean;
   invoiceGenerated?: boolean;
+  hasPlatformFeeInvoice?: boolean;
   prescriptionsCount?: number;
   totalAmount?: number | string | null;
   currency?: string;
@@ -27,6 +28,7 @@ export function PostAppointmentSummary({
   providerName,
   hasReview,
   invoiceGenerated,
+  hasPlatformFeeInvoice,
   prescriptionsCount = 0,
   totalAmount,
   currency,
@@ -95,6 +97,14 @@ export function PostAppointmentSummary({
             <a href={`/api/invoices/by-appointment/${appointmentId}/download?lang=${encodeURIComponent(lng)}`} target="_blank" rel="noreferrer">
               <FileText className="h-3.5 w-3.5 mr-1.5" />
               {t("member_summary.download_invoice", "Download invoice")}
+            </a>
+          </Button>
+        )}
+        {invoiceGenerated && hasPlatformFeeInvoice && (
+          <Button size="sm" variant="outline" asChild data-testid="button-post-platform-invoice">
+            <a href={`/api/invoices/by-appointment/${appointmentId}/download?type=platform_fee_invoice&lang=${encodeURIComponent(lng)}`} target="_blank" rel="noreferrer">
+              <FileText className="h-3.5 w-3.5 mr-1.5" />
+              {t("split_invoice.type_platform_fee", "Platform Fee Invoice")}
             </a>
           </Button>
         )}

@@ -947,8 +947,50 @@ export abstract class GroupSessionsMixin {
   }
 
   async createUserNotification(data: InsertUserNotification): Promise<UserNotification> {
-    const [n] = await db.insert(userNotifications).values(data).returning();
-    return n;
+    const { buildContentBurstKey, claimNotificationKeySeconds, releaseNotificationKey } =
+      await import("../lib/notification-dedup");
+    const burstKey = buildContentBurstKey(
+      [data.userId, data.type, data.title, data.message],
+      60,
+    );
+    const claimed = await claimNotificationKeySeconds(burstKey, 60, "notification");
+    if (!claimed) {
+      // Return the existing recent notification row so callers stay type-safe.
+      // Retry briefly in case the winning concurrent call is mid-insert.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const [existing] = await db
+          .select()
+          .from(userNotifications)
+          .where(
+            and(
+              eq(userNotifications.userId, data.userId),
+              eq(userNotifications.title, data.title),
+              eq(userNotifications.message, data.message),
+            ),
+          )
+          .orderBy(desc(userNotifications.createdAt))
+          .limit(1);
+        if (existing) return existing;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 50));
+      }
+      return {
+        id: `dedup-${Date.now()}`,
+        userId: data.userId,
+        title: data.title,
+        message: data.message,
+        isRead: data.isRead ?? false,
+        type: data.type ?? null,
+        data: data.data ?? null,
+        createdAt: new Date(),
+      };
+    }
+    try {
+      const [n] = await db.insert(userNotifications).values(data).returning();
+      return n;
+    } catch (err) {
+      if (claimed) await releaseNotificationKey(burstKey, "notification");
+      throw err;
+    }
   }
 
   async markNotificationRead(id: string, userId: string): Promise<void> {

@@ -318,6 +318,7 @@ export async function handleStripeWebhook(req: Request, res: Response) {
                 notify.walletTopup(providerUserId, {
                   formattedAmount: formatLocal(creditAmount, "USD"),
                   newBalance: formatLocal(Number(walletResult.rows[0]?.available_balance ?? creditAmount), "USD"),
+                  dedupKey: `notif:wallet-topup:${session.id}`,
                 }).catch(() => {});
               }
             } catch (err) {
@@ -361,6 +362,7 @@ export async function handleStripeWebhook(req: Request, res: Response) {
               notify.walletTopup(walletUserId, {
                 formattedAmount: formatLocal(creditAmount, "USD"),
                 newBalance: formatLocal(Number(result.wallet?.balance ?? creditAmount), "USD"),
+                dedupKey: `notif:wallet-topup:${session.id}`,
               }).catch(() => {});
               // Wallet top-ups are tracked separately from appointment payments.
               try {

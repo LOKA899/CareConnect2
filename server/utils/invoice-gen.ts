@@ -841,7 +841,7 @@ export async function generateInvoicePDF(
           : rawSubtotal
       : isReceipt
         ? hasExplicitServiceSubtotal
-          ? explicitServiceSubtotal + pkgDiscount
+          ? Math.max(0, explicitServiceSubtotal + pkgDiscount - Math.max(0, paymentSurcharge))
           : subtotalIncludesFeeAndDiscounts
             ? Math.max(0, rawSubtotal - platformFee - paymentSurcharge + totalDiscount)
             : rawSubtotal
