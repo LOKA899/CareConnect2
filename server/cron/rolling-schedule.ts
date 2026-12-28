@@ -36,7 +36,48 @@ function dateStr(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+let rollingSchedulePauseDepth = 0;
+let activeRollingSchedulePromise: Promise<{ generated: number; skipped: number }> | null = null;
+
+export function setRollingSchedulePaused(paused: boolean): void {
+  rollingSchedulePauseDepth = Math.max(0, rollingSchedulePauseDepth + (paused ? 1 : -1));
+}
+
+export function isRollingSchedulePaused(): boolean {
+  return rollingSchedulePauseDepth > 0;
+}
+
+export async function waitForRollingScheduleIdle(): Promise<void> {
+  if (activeRollingSchedulePromise) {
+    try {
+      await activeRollingSchedulePromise;
+    } catch {
+      // Non-fatal: reset only needs the loop to have exited before deleting slots/providers.
+    }
+  }
+}
+
 export async function runRollingSchedule(): Promise<{ generated: number; skipped: number }> {
+  if (isRollingSchedulePaused()) {
+    log("paused (database reset in progress) — skipping run");
+    return { generated: 0, skipped: 0 };
+  }
+  if (activeRollingSchedulePromise) {
+    return activeRollingSchedulePromise;
+  }
+
+  const runPromise = runRollingScheduleInternal();
+  activeRollingSchedulePromise = runPromise;
+  try {
+    return await runPromise;
+  } finally {
+    if (activeRollingSchedulePromise === runPromise) {
+      activeRollingSchedulePromise = null;
+    }
+  }
+}
+
+async function runRollingScheduleInternal(): Promise<{ generated: number; skipped: number }> {
   let generated = 0;
   let skipped = 0;
 
@@ -77,6 +118,10 @@ export async function runRollingSchedule(): Promise<{ generated: number; skipped
     const horizon = addDays(todayUtc, 90);
 
     for (const [providerId, provTemplates] of byProvider) {
+      if (isRollingSchedulePaused()) {
+        log("paused mid-run (database reset in progress) — aborting remaining providers");
+        break;
+      }
       // TZ Hardening Sprint: determine "today" in the provider's local timezone.
       // If the provider is UTC+5 and the server clock says 23:00 UTC on June 15,
       // it is already June 16 for the provider — we must generate June 16 slots.
@@ -130,6 +175,10 @@ export async function runRollingSchedule(): Promise<{ generated: number; skipped
 
       // Walk each day in the 30-day window
       for (let d = new Date(today); d < horizon; d = addDays(d, 1)) {
+        if (isRollingSchedulePaused()) {
+          log("paused mid-run (database reset in progress) — aborting remaining days");
+          break;
+        }
         const ds = dateStr(d);
         const dow = d.getDay(); // 0=Sun … 6=Sat
 
@@ -189,6 +238,9 @@ export async function runRollingSchedule(): Promise<{ generated: number; skipped
             const key = `${startTime}|${endTime}|${modality ?? "shared"}`;
             if (existingSet.has(key)) continue; // already present — skip
 
+            if (isRollingSchedulePaused()) {
+              break;
+            }
             // Insert with ON CONFLICT DO NOTHING for idempotency
             try {
               await pool.query(
