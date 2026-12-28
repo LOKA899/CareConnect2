@@ -1877,12 +1877,14 @@ async function seedRbacRoles(): Promise<void> {
         footer_text TEXT,
         color_scheme JSONB,
         is_default BOOLEAN NOT NULL DEFAULT true,
-        updated_by VARCHAR REFERENCES users(id),
+        updated_by VARCHAR REFERENCES users(id) ON DELETE SET NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         UNIQUE (country_code, is_default)
       )
     `);
+    // Backfill: add updated_by if the table predates this column.
+    await pool.query(`ALTER TABLE invoice_templates ADD COLUMN IF NOT EXISTS updated_by VARCHAR REFERENCES users(id) ON DELETE SET NULL`);
     console.log("[db] invoice_templates table ready");
   } catch (err: any) {
     console.warn("[db] invoice_templates migration error:", err.message);
@@ -2013,15 +2015,16 @@ async function seedRbacRoles(): Promise<void> {
         start_time   TIMESTAMPTZ  NOT NULL,
         end_time     TIMESTAMPTZ  NOT NULL,
         override_reason TEXT,
-        created_by   VARCHAR      REFERENCES users(id),
+        created_by   VARCHAR      REFERENCES users(id) ON DELETE SET NULL,
         country_code TEXT,
         created_at   TIMESTAMP    DEFAULT NOW()
       )
     `);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_schedule_overrides_provider ON provider_schedule_overrides(provider_id)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_schedule_overrides_time ON provider_schedule_overrides(start_time, end_time)`);
-    // Backfill: add override_reason if the table was created without it
+    // Backfill: add override_reason and created_by if the table was created without them
     await pool.query(`ALTER TABLE provider_schedule_overrides ADD COLUMN IF NOT EXISTS override_reason TEXT`);
+    await pool.query(`ALTER TABLE provider_schedule_overrides ADD COLUMN IF NOT EXISTS created_by VARCHAR REFERENCES users(id) ON DELETE SET NULL`);
     console.log("[db] provider_schedule_overrides table ready");
   } catch (err: any) {
     console.warn("[db] C21.0 schedule overrides migration error:", err.message);

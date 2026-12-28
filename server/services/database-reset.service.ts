@@ -10,6 +10,10 @@
 
 import { pool } from "../db";
 import type { PoolClient } from "pg";
+import {
+  setRollingSchedulePaused,
+  waitForRollingScheduleIdle,
+} from "../cron/rolling-schedule";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -213,6 +217,68 @@ async function safeExec(
 }
 
 const safeDelete = safeExec;
+
+async function safeOptionalNullify(
+  client: PoolClient,
+  sql: string,
+  errors: string[]
+): Promise<number> {
+  // Optional FK nullification on preserved rows is a no-op if the table (42P01)
+  // or legacy audit column (42703) does not exist in an older schema.
+  try {
+    const res = await client.query(sql);
+    return res.rowCount ?? 0;
+  } catch (err: unknown) {
+    const pgCode = (err as { code?: string })?.code;
+    if (pgCode === "42P01" || pgCode === "42703") {
+      return 0;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    const tableMatch = sql.match(/(?:DELETE FROM|UPDATE)\s+(\w+)/i);
+    const tbl = tableMatch ? tableMatch[1] : "?";
+    errors.push(`[SKIP:${tbl}] ${msg.split("\n")[0]}`);
+    return 0;
+  }
+}
+
+async function deleteProvidersWithSlotSweep(
+  client: PoolClient,
+  nonAdminProvidersSql: string,
+  errors: string[],
+  allowRetry = true
+): Promise<number> {
+  const deleteSql = `DELETE FROM providers WHERE id IN (${nonAdminProvidersSql})`;
+  const slotSweepSql = `DELETE FROM time_slots WHERE provider_id IN (${nonAdminProvidersSql})`;
+
+  const maxAttempts = allowRetry ? 3 : 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const res = await client.query(deleteSql);
+      return res.rowCount ?? 0;
+    } catch (err: unknown) {
+      const pgCode = (err as { code?: string })?.code;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (pgCode === "42P01") {
+        return 0;
+      }
+      // If a concurrent request or cron inserted time_slots between the slot
+      // sweep and provider delete (auto-commit mode only), clear those slots
+      // and retry before failing.
+      if (
+        allowRetry &&
+        pgCode === "23503" &&
+        msg.includes("time_slots_provider_id_fkey") &&
+        attempt < maxAttempts - 1
+      ) {
+        await safeDelete(client, slotSweepSql, errors);
+        continue;
+      }
+      errors.push(`[SKIP:providers] ${msg.split("\n")[0]}`);
+      return 0;
+    }
+  }
+  return 0;
+}
 
 async function countRows(
   client: PoolClient,
@@ -468,8 +534,18 @@ export async function executeProfileReset(profileId: string): Promise<{ rowsDele
   const errors: string[] = [];
   let rowsDeleted = 0;
 
-  const client = await pool.connect();
+  const shouldPauseRollingSchedule =
+    profileId === "operational" || profileId === "provider" || profileId === "booking";
+  if (shouldPauseRollingSchedule) {
+    setRollingSchedulePaused(true);
+  }
+
+  let client: PoolClient | null = null;
   try {
+    if (shouldPauseRollingSchedule) {
+      await waitForRollingScheduleIdle();
+    }
+    client = await pool.connect();
     await client.query("BEGIN");
     const adminIds = await getAdminIds(client);
     const ap = adminPlaceholder(adminIds);
@@ -573,7 +649,7 @@ export async function executeProfileReset(profileId: string): Promise<{ rowsDele
         rowsDeleted += await safeDelete(client, `DELETE FROM time_slots WHERE provider_id IN (${s.nonAdminProviders})`, errors);
         rowsDeleted += await safeDelete(client, `DELETE FROM provider_blocks WHERE provider_id IN (${s.nonAdminProviders})`, errors);
         rowsDeleted += await safeDelete(client, `DELETE FROM availability_exceptions WHERE provider_id IN (${s.nonAdminProviders})`, errors);
-        rowsDeleted += await safeDelete(client, `DELETE FROM providers WHERE id IN (${s.nonAdminProviders})`, errors);
+        rowsDeleted += await deleteProvidersWithSlotSweep(client, s.nonAdminProviders, errors, false);
         break;
       }
       case "booking": {
@@ -593,10 +669,15 @@ export async function executeProfileReset(profileId: string): Promise<{ rowsDele
 
     await client.query("COMMIT");
   } catch (err) {
-    await client.query("ROLLBACK");
+    if (client) {
+      await client.query("ROLLBACK").catch(() => null);
+    }
     throw err;
   } finally {
-    client.release();
+    client?.release();
+    if (shouldPauseRollingSchedule) {
+      setRollingSchedulePaused(false);
+    }
   }
 
   return { rowsDeleted, durationMs: Date.now() - startedAt, errors };
@@ -607,9 +688,12 @@ export async function executeProfileReset(profileId: string): Promise<{ rowsDele
 export async function executeReset(): Promise<ResetResult> {
   const startedAt = Date.now();
   const errors: string[] = [];
-  const client = await pool.connect();
+  setRollingSchedulePaused(true);
+  let client: PoolClient | null = null;
 
   try {
+    await waitForRollingScheduleIdle();
+    client = await pool.connect();
     const adminIds = await getAdminIds(client);
     console.log(`[db-reset] Starting full reset — preserving ${adminIds.length} admin account(s):`, adminIds);
     const ap = adminPlaceholder(adminIds);
@@ -721,17 +805,19 @@ export async function executeReset(): Promise<ResetResult> {
     await safeDelete(client, `DELETE FROM practitioners WHERE id IN (${s.nonAdminPractitioners})`, errors);
     // sub_services is platform-defined catalog data — do not delete it.
     await safeDelete(client, `DELETE FROM services WHERE id IN (${s.nonAdminServices})`, errors);
+    // Delete recurring templates before time_slots so nothing regenerates
+    // slots for targeted providers during the sweep.
+    await safeDelete(client, `DELETE FROM provider_schedule_templates WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM time_slots WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM provider_blocks WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM availability_exceptions WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM provider_office_hours WHERE provider_id IN (${s.nonAdminProviders}) OR (provider_user_id IS NOT NULL AND provider_user_id NOT IN (${ap}))`, errors);
-    await safeDelete(client, `DELETE FROM provider_schedule_templates WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM provider_gallery WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM provider_pricing_overrides WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM provider_category_permissions WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM provider_documents WHERE provider_id IN (${s.nonAdminProviders})`, errors);
     await safeDelete(client, `DELETE FROM provider_credentials WHERE provider_id IN (${s.nonAdminProviders})`, errors);
-    await safeDelete(client, `DELETE FROM providers WHERE id IN (${s.nonAdminProviders})`, errors);
+    await deleteProvidersWithSlotSweep(client, s.nonAdminProviders, errors);
 
     // ── 8. User-linked security/auth/audit records (before users deletion) ─
     await safeDelete(client, `DELETE FROM mfa_email_otps WHERE user_id NOT IN (${ap})`, errors);
@@ -750,25 +836,25 @@ export async function executeReset(): Promise<ResetResult> {
     await safeDelete(client, `DELETE FROM provider_office_hours WHERE provider_user_id IS NOT NULL AND provider_user_id NOT IN (${ap})`, errors);
 
     // ── 9. Null out optional non-admin user FKs on preserved rows ──────────
-    await safeExec(client, `UPDATE support_tickets SET assigned_to = NULL WHERE assigned_to IS NOT NULL AND assigned_to NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE bug_reports SET assigned_to = NULL WHERE assigned_to IS NOT NULL AND assigned_to NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE privacy_requests SET processed_by = NULL WHERE processed_by IS NOT NULL AND processed_by NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE service_requests SET reviewed_by = NULL WHERE reviewed_by IS NOT NULL AND reviewed_by NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE payout_requests SET reviewed_by = NULL WHERE reviewed_by IS NOT NULL AND reviewed_by NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE disputes SET resolved_by_user_id = NULL WHERE resolved_by_user_id IS NOT NULL AND resolved_by_user_id NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE provider_earnings SET paid_by_user_id = NULL WHERE paid_by_user_id IS NOT NULL AND paid_by_user_id NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE appointment_events SET actor_user_id = NULL WHERE actor_user_id IS NOT NULL AND actor_user_id NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE wallet_transactions SET created_by_id = NULL WHERE created_by_id IS NOT NULL AND created_by_id NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE provider_ledger SET actor_id = NULL WHERE actor_id IS NOT NULL AND actor_id NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE provider_blocks SET created_by = NULL WHERE created_by IS NOT NULL AND created_by NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE provider_schedule_overrides SET created_by = NULL WHERE created_by IS NOT NULL AND created_by NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE clinical_attachments SET uploaded_by = NULL WHERE uploaded_by IS NOT NULL AND uploaded_by NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE provider_bank_accounts SET submitted_by_user_id = NULL WHERE submitted_by_user_id IS NOT NULL AND submitted_by_user_id NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE provider_bank_accounts SET reviewed_by_user_id = NULL WHERE reviewed_by_user_id IS NOT NULL AND reviewed_by_user_id NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE refund_rules SET updated_by_id = NULL WHERE updated_by_id IS NOT NULL AND updated_by_id NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE invoice_templates SET updated_by = NULL WHERE updated_by IS NOT NULL AND updated_by NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE packages SET created_by = NULL WHERE created_by IS NOT NULL AND created_by NOT IN (${ap})`, errors);
-    await safeExec(client, `UPDATE admin_assignments SET assigned_by = NULL WHERE assigned_by IS NOT NULL AND assigned_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE support_tickets SET assigned_to = NULL WHERE assigned_to IS NOT NULL AND assigned_to NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE bug_reports SET assigned_to = NULL WHERE assigned_to IS NOT NULL AND assigned_to NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE privacy_requests SET processed_by = NULL WHERE processed_by IS NOT NULL AND processed_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE service_requests SET reviewed_by = NULL WHERE reviewed_by IS NOT NULL AND reviewed_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE payout_requests SET reviewed_by = NULL WHERE reviewed_by IS NOT NULL AND reviewed_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE disputes SET resolved_by_user_id = NULL WHERE resolved_by_user_id IS NOT NULL AND resolved_by_user_id NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE provider_earnings SET paid_by_user_id = NULL WHERE paid_by_user_id IS NOT NULL AND paid_by_user_id NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE appointment_events SET actor_user_id = NULL WHERE actor_user_id IS NOT NULL AND actor_user_id NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE wallet_transactions SET created_by_id = NULL WHERE created_by_id IS NOT NULL AND created_by_id NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE provider_ledger SET actor_id = NULL WHERE actor_id IS NOT NULL AND actor_id NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE provider_blocks SET created_by = NULL WHERE created_by IS NOT NULL AND created_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE provider_schedule_overrides SET created_by = NULL WHERE created_by IS NOT NULL AND created_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE clinical_attachments SET uploaded_by = NULL WHERE uploaded_by IS NOT NULL AND uploaded_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE provider_bank_accounts SET submitted_by_user_id = NULL WHERE submitted_by_user_id IS NOT NULL AND submitted_by_user_id NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE provider_bank_accounts SET reviewed_by_user_id = NULL WHERE reviewed_by_user_id IS NOT NULL AND reviewed_by_user_id NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE refund_rules SET updated_by_id = NULL WHERE updated_by_id IS NOT NULL AND updated_by_id NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE invoice_templates SET updated_by = NULL WHERE updated_by IS NOT NULL AND updated_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE packages SET created_by = NULL WHERE created_by IS NOT NULL AND created_by NOT IN (${ap})`, errors);
+    await safeOptionalNullify(client, `UPDATE admin_assignments SET assigned_by = NULL WHERE assigned_by IS NOT NULL AND assigned_by NOT IN (${ap})`, errors);
 
     // ── 10. Non-admin users ────────────────────────────────────────────────
     await safeDelete(client, `DELETE FROM users WHERE id NOT IN (${ap}) AND role::text NOT IN ('admin','global_admin','country_admin')`, errors);
@@ -776,7 +862,8 @@ export async function executeReset(): Promise<ResetResult> {
     console.log(`[db-reset] Done — ${errors.length} table(s) skipped`);
     if (errors.length) console.log("[db-reset] Skips:", errors);
   } finally {
-    client.release();
+    client?.release();
+    setRollingSchedulePaused(false);
   }
 
   const durationMs = Date.now() - startedAt;
