@@ -70,7 +70,9 @@ import {
   CheckCircle,
   PanelLeftClose,
   PanelLeftOpen,
+  Navigation,
 } from "lucide-react";
+import { getAppointmentDirectionsUrl } from "@/lib/directions";
 import type { AppointmentWithDetails, Prescription, MedicalHistory, ProviderWithUser } from "@shared/schema";
 import { ProviderCard } from "@/components/provider-card";
 import { Heart, RefreshCw, Activity, AlertCircle, AlertTriangle, Bug, Users, Pill, Image as GalleryIcon } from "lucide-react";
@@ -235,7 +237,7 @@ export default function PatientDashboard() {
 
   const { data: invoices, isLoading: isLoadingInvoices } = useQuery<any[]>({
     queryKey: QK.myInvoices(),
-    enabled: !!user && activeTab === "invoices",
+    enabled: !!user && (activeTab === "invoices" || activeTab === "completed" || activeTab === "past"),
   });
 
   const { data: savedProviders, isLoading: isLoadingSaved } = useQuery<ProviderWithUser[]>({
@@ -612,6 +614,18 @@ export default function PatientDashboard() {
                       </Link>
                     </Button>
                   )}
+                {(() => {
+                  const directionsUrl = getAppointmentDirectionsUrl(appointment);
+                  if (!directionsUrl) return null;
+                  return (
+                    <Button size="sm" variant="outline" asChild data-testid={`button-directions-${appointment.id}`}>
+                      <a href={directionsUrl} target="_blank" rel="noopener noreferrer">
+                        <Navigation className="h-4 w-4 mr-1" />
+                        {t("provider.get_directions", "Get Directions")}
+                      </a>
+                    </Button>
+                  );
+                })()}
                 <Button size="sm" variant="outline" asChild data-testid={`button-view-details-${appointment.id}`}>
                   <Link href={`/appointments/${appointment.id}`}>
                     {t("dashboard.view_details", "View details")}
@@ -697,21 +711,42 @@ export default function PatientDashboard() {
                   </Link>
                 </Button>
                 {appointment.invoiceGenerated ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    asChild
-                    data-testid={`button-download-invoice-appt-${appointment.id}`}
-                  >
-                    <a
-                      href={`/api/invoices/by-appointment/${appointment.id}/download?lang=${encodeURIComponent(activeLng)}`}
-                      target="_blank"
-                      rel="noreferrer"
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      asChild
+                      data-testid={`button-download-invoice-appt-${appointment.id}`}
                     >
-                      <FileText className="h-4 w-4 mr-1" />
-                      {t("dashboard.download_invoice", "Download invoice")}
-                    </a>
-                  </Button>
+                      <a
+                        href={`/api/invoices/by-appointment/${appointment.id}/download?lang=${encodeURIComponent(activeLng)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <FileText className="h-4 w-4 mr-1" />
+                        {t("dashboard.download_invoice", "Download invoice")}
+                      </a>
+                    </Button>
+                    {invoices?.some(
+                      (inv: any) => inv.appointmentId === appointment.id && inv.invoiceType === "platform_fee_invoice",
+                    ) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        asChild
+                        data-testid={`button-download-platform-invoice-appt-${appointment.id}`}
+                      >
+                        <a
+                          href={`/api/invoices/by-appointment/${appointment.id}/download?type=platform_fee_invoice&lang=${encodeURIComponent(activeLng)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <FileText className="h-4 w-4 mr-1" />
+                          {t("split_invoice.type_platform_fee", "Platform Fee Invoice")}
+                        </a>
+                      </Button>
+                    )}
+                  </>
                 ) : (
                   <Button
                     size="sm"
@@ -1054,6 +1089,18 @@ export default function PatientDashboard() {
                           </Link>
                         </Button>
                       )}
+                    {(() => {
+                      const directionsUrl = getAppointmentDirectionsUrl(nextAppointment);
+                      if (!directionsUrl) return null;
+                      return (
+                        <Button asChild size="sm" variant="outline" data-testid="button-directions-next-appointment">
+                          <a href={directionsUrl} target="_blank" rel="noopener noreferrer">
+                            <Navigation className="h-4 w-4 mr-2" />
+                            {t("provider.get_directions", "Get Directions")}
+                          </a>
+                        </Button>
+                      );
+                    })()}
                     <Button
                       variant="outline"
                       size="sm"

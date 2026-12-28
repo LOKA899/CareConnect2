@@ -18,7 +18,7 @@ import { formatLocal } from "../services/currency";
 import { round2 } from "../lib/math";
 import { roundCurrencyAmount } from "@shared/currency";
 import { localizeInvoiceMedicalTerm, normalizeLang, t } from "../services/i18n";
-import { canAccessCountry, isAdminRole } from "../middleware/country";
+import { canAccessCountry, isAdminRole, isCountryCode } from "../middleware/country";
 
 function generateGiftCardCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -361,7 +361,8 @@ export function registerPaymentRoutes(app: Express): void {
       return { ok: true };
     }
     if (isAdminRole(role)) {
-      if (!canAccessCountry(req.user, target.countryCode)) {
+      const targetCountry = isCountryCode(target.countryCode) ? target.countryCode : null;
+      if (!canAccessCountry(req.user, targetCountry)) {
         return { ok: false, status: 403, message: "Cross-country access denied" };
       }
       return { ok: true };
@@ -445,6 +446,72 @@ export function registerPaymentRoutes(app: Express): void {
       (appointment as any).service,
       lang,
     );
+    const rawExtras = await pool
+      .query<{
+        appointment_number: string | null;
+        booking_currency: string | null;
+        payment_surcharge_amount: string | null;
+        package_id_used: string | null;
+        package_discount_amount: string | null;
+      }>(
+        `SELECT appointment_number, booking_currency, payment_surcharge_amount, package_id_used, package_discount_amount
+           FROM appointments
+          WHERE id = $1
+          LIMIT 1`,
+        [appointment.id],
+      )
+      .then((r) => r.rows[0] ?? null)
+      .catch(() => null);
+    const pricingSnapshot = ((appointment as any).pricingBreakdown || (appointment as any).pricing_breakdown || {}) as Record<string, any>;
+    const resolvedAppointmentNumber =
+      (appointment as any).appointmentNumber
+      ?? (appointment as any).appointment_number
+      ?? rawExtras?.appointment_number
+      ?? null;
+    const resolvedPackageIdUsed =
+      (appointment as any).packageIdUsed
+      ?? (appointment as any).package_id_used
+      ?? rawExtras?.package_id_used
+      ?? null;
+    const resolvedPaymentSurcharge = Number(
+      rawExtras?.payment_surcharge_amount
+        ?? (appointment as any).paymentSurchargeAmount
+        ?? (appointment as any).payment_surcharge_amount
+        ?? pricingSnapshot.paymentSurcharge
+        ?? 0,
+    );
+    const resolvedPackageDiscount = Number(
+      rawExtras?.package_discount_amount
+        ?? (appointment as any).packageDiscountAmount
+        ?? (appointment as any).package_discount_amount
+        ?? pricingSnapshot.membershipDiscount
+        ?? 0,
+    );
+    const _ccFallback = String(
+      (invoice as any).countryCode
+        || (appointment as any).countryCode
+        || (appointment as any).provider?.countryCode
+        || "",
+    ).toUpperCase();
+    const invoiceCurrency =
+      (invoice as any).currency
+      || rawExtras?.booking_currency
+      || (appointment as any).bookingCurrency
+      || (appointment as any).booking_currency
+      || pricingSnapshot.bookingCurrency
+      || pricingSnapshot.currency
+      || (appointment as any).displayCurrency
+      || (appointment as any).display_currency
+      || (appointment as any).provider?.currency
+      || (_ccFallback === "IR" ? "IRR" : _ccFallback === "HU" ? "HUF" : "USD");
+    const rawServiceSub = Number((appointment as any).serviceSubtotal ?? (appointment as any).service_subtotal ?? 0);
+    const receiptCoreLineAmount =
+      resolvedKind === "payment_receipt" && rawServiceSub > 0
+        ? String(roundCurrencyAmount(
+            Math.max(0, rawServiceSub + resolvedPackageDiscount - Math.max(0, resolvedPaymentSurcharge)),
+            invoiceCurrency,
+          ))
+        : ((appointment as any).serviceSubtotal ?? appointment.totalAmount);
     const dbItems = invoice.id && resolvedKind !== "payment_receipt"
       ? await storage.getInvoiceItems(invoice.id)
       : [];
@@ -467,26 +534,12 @@ export function registerPaymentRoutes(app: Express): void {
       : [{
           description: localizedServiceName || t("invoice.healthcare_service", lang),
           quantity: 1,
-          unitPrice: (appointment as any).serviceSubtotal ?? appointment.totalAmount,
-          totalPrice: (appointment as any).serviceSubtotal ?? appointment.totalAmount,
+          unitPrice: receiptCoreLineAmount,
+          totalPrice: receiptCoreLineAmount,
         }];
-    const membershipLabel = (appointment as any).packageIdUsed
+    const membershipLabel = resolvedPackageIdUsed
       ? t("invoice.member_discount", lang)
       : null;
-    const _ccFallback = String(
-      (invoice as any).countryCode
-        || (appointment as any).countryCode
-        || (appointment as any).provider?.countryCode
-        || "",
-    ).toUpperCase();
-    const invoiceCurrency =
-      (invoice as any).currency
-      || (appointment as any).bookingCurrency
-      || (appointment as any).booking_currency
-      || (appointment as any).displayCurrency
-      || (appointment as any).display_currency
-      || (appointment as any).provider?.currency
-      || (_ccFallback === "IR" ? "IRR" : _ccFallback === "HU" ? "HUF" : "USD");
     const _snapshotRate = (appointment as any).exchangeRateUsed || (appointment as any).exchange_rate_used;
     const _exchangeRate = _snapshotRate ? Number(_snapshotRate) : 1;
     const _rawWalletUSD = Number((appointment as any).walletAmountUsed ?? 0);
@@ -500,18 +553,18 @@ export function registerPaymentRoutes(app: Express): void {
       currency: invoiceCurrency,
       languagePreference: lang,
       serviceSubtotal: (appointment as any).serviceSubtotal ?? (appointment as any).service_subtotal ?? null,
-      platformFee: (appointment as any).platformFeeAmount ?? "0.00",
-      paymentSurcharge: (appointment as any).paymentSurchargeAmount ?? (appointment as any).payment_surcharge_amount ?? "0.00",
+      platformFee: (appointment as any).platformFeeAmount ?? pricingSnapshot.platformFee ?? "0.00",
+      paymentSurcharge: String(roundCurrencyAmount(resolvedPaymentSurcharge, invoiceCurrency)),
       serviceTaxRate: (appointment as any).serviceTaxRate ?? "0.00",
       serviceTaxAmount: (appointment as any).serviceTaxAmount ?? "0.00",
       platformTaxRate: (appointment as any).platformTaxRate ?? "0.00",
       platformTaxAmount: (appointment as any).platformTaxAmount ?? "0.00",
       promoDiscount: (appointment as any).promoDiscount ?? "0.00",
       promoCode: (appointment as any).promoCode ?? null,
-      packageDiscountAmount: (appointment as any).packageDiscountAmount ?? "0.00",
+      packageDiscountAmount: String(roundCurrencyAmount(resolvedPackageDiscount, invoiceCurrency)),
       membershipLabel,
       walletAmountUsed: _walletDisplay,
-      appointmentNumber: (appointment as any).appointmentNumber ?? null,
+      appointmentNumber: resolvedAppointmentNumber,
       appointmentDate: appointment.date ?? null,
       serviceDate: (invoice as any).serviceDate ?? (invoice as any).service_date ?? appointment.date ?? null,
       paymentMethod: (invoice as any).paymentMethod ?? (invoice as any).payment_method ?? (appointment as any).paymentMethod ?? null,
@@ -635,11 +688,23 @@ export function registerPaymentRoutes(app: Express): void {
         return res.status(404).json({ message: "No invoice is available for this appointment." });
       }
 
+      const receiptExtras = await pool
+        .query<{ appointment_number: string | null; booking_currency: string | null }>(
+          `SELECT appointment_number, booking_currency FROM appointments WHERE id = $1 LIMIT 1`,
+          [appointment.id],
+        )
+        .then((r) => r.rows[0] ?? null)
+        .catch(() => null);
       const payment = await storage.getPaymentByAppointment(appointment.id).catch(() => undefined);
       const paymentPaid = ["paid", "partially_refunded", "refunded", "disputed"].includes(String(payment?.status));
-      const refNum = String((appointment as any).appointmentNumber || appointment.id.slice(0, 8)).toUpperCase();
+      const refNum = String(
+        (appointment as any).appointmentNumber
+          || receiptExtras?.appointment_number
+          || appointment.id.slice(0, 8),
+      ).toUpperCase();
       const receiptCurrency =
-        (appointment as any).bookingCurrency
+        receiptExtras?.booking_currency
+        || (appointment as any).bookingCurrency
         || (appointment as any).booking_currency
         || (appointment as any).displayCurrency
         || (appointment as any).display_currency

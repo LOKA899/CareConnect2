@@ -57,12 +57,26 @@ export function sanitizeUser<T extends Record<string, any> | null | undefined>(
   return out as T;
 }
 
+const PUBLIC_PROVIDER_BANK_FIELDS = [
+  "bankName",
+  "accountHolder",
+  "paymentRail",
+  "routingNumber",
+  "ibanNumber",
+  "swiftCode",
+  "accountNumber",
+] as const;
+
 export function sanitizeProviderWithUser<T extends { user?: any } | null | undefined>(
   provider: T,
   options: { strip?: "sensitive" | "public" } = { strip: "public" },
 ): T {
   if (!provider) return provider;
-  return { ...provider, user: sanitizeUser(provider.user, options) } as T;
+  const out: any = { ...provider, user: sanitizeUser(provider.user, options) };
+  if (options.strip === "public") {
+    for (const f of PUBLIC_PROVIDER_BANK_FIELDS) delete out[f];
+  }
+  return out as T;
 }
 
 export function sanitizeProviderListItem<T extends { user?: any; gallery?: any } | null | undefined>(
@@ -70,6 +84,7 @@ export function sanitizeProviderListItem<T extends { user?: any; gallery?: any }
 ): T {
   if (!provider) return provider;
   const out: any = { ...provider, user: sanitizeUser(provider.user, { strip: "public" }) };
+  for (const f of PUBLIC_PROVIDER_BANK_FIELDS) delete out[f];
   if (Array.isArray(out.gallery) && out.gallery.length > 6) {
     out.gallery = out.gallery.slice(0, 6);
   }

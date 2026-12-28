@@ -49,7 +49,6 @@ import { LegalCompliancePanel } from "@/components/admin/dashboard/legal-complia
 import { FinancialAlertsPanel } from "@/components/admin/dashboard/financial-alerts-panel";
 
 // ── Extracted panel components ────────────────────────────────────────────────
-import { StripeSettingsPanel } from "@/components/admin/dashboard/platform-settings";
 import { PaymentProvidersPanel } from "@/components/admin/dashboard/payment-providers-panel";
 import { ServicePendingChangesPanel } from "@/components/admin/dashboard/service-pending-changes";
 import { CurrencyRatesPanel } from "@/components/admin/dashboard/currency-rates-panel";
@@ -84,6 +83,9 @@ const AdminWallets = lazy(() =>
 const AdminPayoutsPanel = lazy(() =>
   import("@/components/admin/dashboard/admin-payouts").then(m => ({ default: m.AdminPayoutsPanel }))
 );
+const AdminBankAccountsPanel = lazy(() =>
+  import("@/components/admin/dashboard/admin-bank-accounts").then(m => ({ default: m.AdminBankAccountsPanel }))
+);
 const AdminProviderWalletsPanel = lazy(() =>
   import("@/components/admin/dashboard/admin-provider-wallets").then(m => ({ default: m.AdminProviderWalletsPanel }))
 );
@@ -104,6 +106,9 @@ const CustomReportsBuilder = lazy(() =>
 );
 const BrandingSettingsPanel = lazy(() =>
   import("@/components/admin/dashboard/branding-settings-panel").then(m => ({ default: m.BrandingSettingsPanel }))
+);
+const ExternalServicesPanel = lazy(() =>
+  import("@/components/admin/dashboard/external-services-panel").then(m => ({ default: m.ExternalServicesPanel }))
 );
 
 // ── Suspense fallback ─────────────────────────────────────────────────────────
@@ -201,6 +206,7 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
         { value: "financial-alerts", label: t("admin.financial_alerts", "Financial Alerts"), icon: AlertTriangle, badge: alertCount > 0 ? alertCount : undefined },
         { value: "wallets", label: t("admin.wallets", "Wallets"), icon: WalletIcon },
         { value: "payouts", label: t("admin.nav_payouts", "Payouts"), icon: Banknote },
+        { value: "bank-accounts", label: t("admin.nav_bank_accounts", "Bank Accounts"), icon: Building },
         { value: "provider-wallets", label: t("admin.nav_provider_wallets", "Provider Wallets"), icon: Wallet },
         { value: "invoices", label: t("admin.invoices", "Invoices"), icon: FileText },
         { value: "financial-reports", label: t("admin.nav_provider_financials", "Provider Financials"), icon: BarChart3 },
@@ -664,6 +670,14 @@ export default function AdminDashboard() {
               </PanelErrorBoundary>
             )}
 
+            {activeTab === "bank-accounts" && (
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelSkeleton />}>
+                  <AdminBankAccountsPanel />
+                </Suspense>
+              </PanelErrorBoundary>
+            )}
+
             {activeTab === "cash-fee-settlements" && (
               <PanelErrorBoundary>
                 <Suspense fallback={<PanelSkeleton />}>
@@ -699,49 +713,11 @@ export default function AdminDashboard() {
 
 
             {activeTab === "integrations" && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>{t("admin.external_services", "External Services")}</CardTitle>
-                  <CardDescription>{t("admin.external_services_desc", "Status of third-party services. All credentials are managed via environment secrets — nothing is configurable from this panel.")}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Tabs defaultValue="stripe" className="w-full">
-                    <TabsList className="tabs-colorful tabs-warm grid w-full grid-cols-3">
-                      <TabsTrigger value="stripe">{t("admin.stripe_status", "Stripe Status")}</TabsTrigger>
-                      <TabsTrigger value="google">{t("admin.google_maps", "Google Maps")}</TabsTrigger>
-                      <TabsTrigger value="messaging">{t("admin.messaging_push", "Messaging & Push")}</TabsTrigger>
-                    </TabsList>
-
-                    <TabsContent value="stripe" className="space-y-4 py-4">
-                      <StripeSettingsPanel />
-                    </TabsContent>
-
-                    <TabsContent value="google" className="space-y-4 py-4">
-                      <div className="rounded-md border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/30 p-4 text-sm text-blue-800 dark:text-blue-300 space-y-2">
-                        <p className="font-semibold">{t("admin.configured_via_environment_secrets", "Configured via environment secrets")}</p>
-                        <p>{t("admin.google_maps_secrets_desc", "Google Maps API keys are managed server-side and cannot be changed from the dashboard. Contact your deployment administrator to update the following secrets:")}</p>
-                        <ul className="list-disc list-inside space-y-1 text-blue-700 dark:text-blue-400">
-                           <li><code className="font-mono">GOOGLE_MAPS_API_KEY</code> — {t("admin.server_geocoding_distance", "server-side geocoding & distance calculations")}</li>
-                           <li><code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> — {t("admin.frontend_places_autocomplete", "frontend Places Autocomplete")}</li>
-                        </ul>
-                      </div>
-                    </TabsContent>
-
-                    <TabsContent value="messaging" className="space-y-4 py-4">
-                      <div className="rounded-md border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/30 p-4 text-sm text-blue-800 dark:text-blue-300 space-y-2">
-                        <p className="font-semibold">{t("admin.configured_via_environment_secrets", "Configured via environment secrets")}</p>
-                        <p>{t("admin.messaging_secrets_desc", "Messaging and push notification credentials are managed server-side. Contact your deployment administrator to update the following secrets:")}</p>
-                        <ul className="list-disc list-inside space-y-1 text-blue-700 dark:text-blue-400">
-                           <li><code className="font-mono">RESEND_API_KEY</code> — {t("admin.transactional_email", "transactional email (OTP, booking confirmations, reminders)")}</li>
-                           <li><code className="font-mono">TWILIO_ACCOUNT_SID</code> + <code className="font-mono">TWILIO_AUTH_TOKEN</code> + <code className="font-mono">TWILIO_FROM_NUMBER</code> — {t("admin.sms_notifications", "SMS notifications")}</li>
-                           <li><code className="font-mono">TWILIO_WHATSAPP_FROM</code> — {t("admin.whatsapp_notifications", "WhatsApp Business notifications")}</li>
-                           <li><code className="font-mono">VAPID_PUBLIC_KEY</code> + <code className="font-mono">VAPID_PRIVATE_KEY</code> — {t("admin.web_push_notifications", "Web Push (browser notifications)")}</li>
-                        </ul>
-                      </div>
-                    </TabsContent>
-                  </Tabs>
-                </CardContent>
-              </Card>
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelSkeleton />}>
+                  <ExternalServicesPanel />
+                </Suspense>
+              </PanelErrorBoundary>
             )}
 
             {activeTab === "revenue-billing" && <RevenueBillingCenter />}

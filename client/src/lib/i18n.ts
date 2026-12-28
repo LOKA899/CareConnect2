@@ -1,6 +1,5 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import LanguageDetector from 'i18next-browser-languagedetector';
 
 import enTranslation from '../i18n/locales/en/translation.json';
 import huTranslation from '../i18n/locales/hu/translation.json';
@@ -86,27 +85,59 @@ const RESOURCES = {
   fa: { translation: buildTranslation('fa') },
 };
 
+const LANG_STORAGE_KEY = 'i18nextLng';
+const LANG_SOURCE_KEY = 'i18nextLngSource';
+
 function languageCode(value: string | null | undefined): Lang | null {
-  const code = value?.split("-")[0].toLowerCase();
-  return code && (SUPPORTED as readonly string[]).includes(code) ? (code as Lang) : null;
+  const primary = value?.trim().toLowerCase().replace(/_/g, '-').split('-')[0];
+  if (!primary) return null;
+  if (primary === 'fa' || primary === 'pes' || primary === 'prs') return 'fa';
+  if (primary === 'hu') return 'hu';
+  if (primary === 'en') return 'en';
+  return null;
 }
 
 export function normalizeLanguage(value: string | null | undefined): Lang {
-  return languageCode(value) ?? "en";
+  return languageCode(value) ?? 'en';
+}
+
+export function resolveBrowserLanguage(
+  languages: ReadonlyArray<string | null | undefined>,
+): Lang {
+  const primary = languages.find(
+    (item): item is string => typeof item === 'string' && item.trim().length > 0,
+  );
+  if (!primary) return 'en';
+  const code = languageCode(primary);
+  return code === 'fa' || code === 'hu' ? code : 'en';
+}
+
+export function detectBrowserLanguage(): Lang {
+  if (typeof navigator === 'undefined') return 'en';
+  const browserLanguages = [
+    ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+    navigator.language,
+  ];
+  return resolveBrowserLanguage(browserLanguages);
 }
 
 let languageChangeRequest = 0;
 let languageChangeQueue: Promise<void> = Promise.resolve();
 
-export async function changeAppLanguage(value: string): Promise<Lang> {
+export async function changeAppLanguage(
+  value: string,
+  options?: { persist?: boolean },
+): Promise<Lang> {
   const code = normalizeLanguage(value);
+  const persist = options?.persist !== false;
   const request = ++languageChangeRequest;
 
-  if (typeof window !== "undefined") {
+  if (typeof window !== 'undefined' && persist) {
     try {
-      // Persist before the async auth/profile work runs so hydration cannot
-      // restore an older profile language over an explicit user selection.
-      window.localStorage.setItem("i18nextLng", code);
+      // Persist explicit user selections before async auth/profile work runs so
+      // hydration cannot restore an older profile language over the user's choice.
+      window.localStorage.setItem(LANG_STORAGE_KEY, code);
+      window.localStorage.setItem(LANG_SOURCE_KEY, 'manual');
     } catch {
       // Continue with the in-memory language when storage is unavailable.
     }
@@ -128,52 +159,57 @@ export async function changeAppLanguage(value: string): Promise<Lang> {
 }
 
 export function getPersistedLanguage(): Lang | null {
-  if (typeof window === "undefined") return null;
+  if (typeof window === 'undefined') return null;
   try {
-    const local = languageCode(window.localStorage.getItem("i18nextLng"));
-    if (local) return local;
+    const source = window.localStorage.getItem(LANG_SOURCE_KEY);
+    if (source === 'manual') {
+      return languageCode(window.localStorage.getItem(LANG_STORAGE_KEY));
+    }
+    if (source === 'auto') {
+      return null;
+    }
+
+    // Backwards compatibility: before i18nextLngSource existed, i18next's
+    // detector automatically cached "en" in localStorage/cookies on first load.
+    // Preserve legacy explicit hu/fa values, but ignore unmarked "en" so users
+    // on Persian or Hungarian browsers get auto-detected properly.
+    const legacyLocal = languageCode(window.localStorage.getItem(LANG_STORAGE_KEY));
+    if (legacyLocal === 'hu' || legacyLocal === 'fa') return legacyLocal;
 
     const cookie = document.cookie
-      .split(";")
+      .split(';')
       .map((part) => part.trim())
-      .find((part) => part.startsWith("i18next="));
-    return languageCode(cookie?.split("=")[1]);
+      .find((part) => part.startsWith('i18next='));
+    const legacyCookie = languageCode(cookie?.split('=')[1]);
+    return legacyCookie === 'hu' || legacyCookie === 'fa' ? legacyCookie : null;
   } catch {
     return null;
   }
 }
 
-function detectAutomaticLanguage(): Lang {
-  if (typeof window === "undefined") return "en";
-
-  // Prefer a supported browser language when one is available.
-  const browserLanguages = [
-    ...(Array.isArray(navigator.languages) ? navigator.languages : []),
-    navigator.language,
-  ];
-  for (const language of browserLanguages) {
-    const code = languageCode(language);
-    if (code === "hu" || code === "fa") return code;
-  }
-
-  // If the browser language is unsupported or generic English, use the
-  // timezone as a regional fallback for the locales the app supports.
-  try {
-    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (timezone === "Europe/Budapest") return "hu";
-    if (timezone === "Asia/Tehran" || timezone === "Asia/Iran") return "fa";
-  } catch {
-    // English remains the final fallback.
-  }
-  return "en";
+export function getActiveLanguage(): Lang {
+  return normalizeLanguage(i18n.language || getPersistedLanguage() || detectBrowserLanguage());
 }
+
+function applyDocumentLanguage(lng: string | undefined) {
+  if (typeof document === 'undefined') return;
+  const code = normalizeLanguage(lng);
+  document.dir = code === 'fa' ? 'rtl' : 'ltr';
+  document.documentElement.lang = code;
+  if (document.body) {
+    document.body.style.fontFamily =
+      code === 'fa' ? "'Vazirmatn', 'Inter', sans-serif" : "'Inter', sans-serif";
+  }
+}
+
+const initialLanguage = getPersistedLanguage() ?? detectBrowserLanguage();
 
 i18n
   .use(memberTerminologyPostProcessor)
-  .use(LanguageDetector)
   .use(initReactI18next)
   .init({
     resources: RESOURCES,
+    lng: initialLanguage,
     postProcess: ['memberTerminology'],
     fallbackLng: 'en',
     supportedLngs: SUPPORTED as unknown as string[],
@@ -183,49 +219,12 @@ i18n
     interpolation: {
       escapeValue: false,
     },
-    detection: {
-      order: ['localStorage', 'cookie', 'navigator', 'htmlTag', 'path', 'subdomain'],
-      lookupLocalStorage: 'i18nextLng',
-      caches: ['localStorage', 'cookie'],
-    },
   });
 
-// Apply the detected language after initialization so the custom timezone
-// fallback remains consistent with the browser detector and persisted choice.
-const initial = getPersistedLanguage() ?? detectAutomaticLanguage();
-if (!getPersistedLanguage() && initial !== "en" && typeof window !== "undefined") {
-  try {
-    // Persist the automatic choice so auth hydration cannot replace it with
-    // the profile's default English value before the lazy bundle finishes.
-    window.localStorage.setItem("i18nextLng", initial);
-  } catch {
-    // Continue with the in-memory automatic choice.
-  }
-}
-if (initial !== 'en') {
-  void changeAppLanguage(initial);
-}
-
 i18n.on('languageChanged', (lng) => {
-  if (typeof document !== 'undefined') {
-    document.dir = lng === 'fa' ? 'rtl' : 'ltr';
-    document.documentElement.lang = lng;
-
-    if (lng === 'fa') {
-      document.body.style.fontFamily = "'Vazirmatn', 'Inter', sans-serif";
-    } else {
-      document.body.style.fontFamily = "'Inter', sans-serif";
-    }
-  }
+  applyDocumentLanguage(lng);
 });
 
-if (typeof document !== 'undefined') {
-  const current = i18n.language || 'en';
-  document.dir = current === 'fa' ? 'rtl' : 'ltr';
-  document.documentElement.lang = current;
-  if (current === 'fa') {
-    document.body.style.fontFamily = "'Vazirmatn', 'Inter', sans-serif";
-  }
-}
+applyDocumentLanguage(i18n.language || initialLanguage);
 
 export default i18n;

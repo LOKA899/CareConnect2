@@ -25,6 +25,604 @@ import {
 import { getJobStates, countFailingJobs } from "../../lib/cronState";
 import { getMetricsSummary } from "../../lib/requestMetrics";
 
+interface EnvVarSpec {
+  key: string;
+  altKeys?: string[];
+  label: string;
+  description: string;
+  category:
+    | "core"
+    | "google_oauth"
+    | "google_maps"
+    | "payments"
+    | "messaging_push"
+    | "storage"
+    | "video_turn"
+    | "ai"
+    | "tuning";
+  requirement: "required" | "recommended" | "optional" | "conditional";
+  scope: "server" | "client";
+  groupNote?: string;
+}
+
+const PLACEHOLDER_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE|CHANGEME|DUMMY|_DUMMY|TODO|<.*>)/i;
+
+function evaluateEnvValue(raw: string | undefined): {
+  isSet: boolean;
+  isPlaceholder: boolean;
+} {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return { isSet: false, isPlaceholder: false };
+  if (PLACEHOLDER_RE.test(trimmed)) return { isSet: false, isPlaceholder: true };
+  return { isSet: true, isPlaceholder: false };
+}
+
+const ENV_VAR_SPECS: EnvVarSpec[] = [
+  // ── Core, Database & Auth ─────────────────────────────────────────────────
+  {
+    key: "SUPABASE_DATABASE_URL",
+    altKeys: ["DATABASE_URL"],
+    label: "PostgreSQL Database URL",
+    description: "Primary Supabase / PostgreSQL connection string used for all app records.",
+    category: "core",
+    requirement: "required",
+    scope: "server",
+    groupNote: "Falls back to DATABASE_URL if SUPABASE_DATABASE_URL is not set.",
+  },
+  {
+    key: "SESSION_SECRET",
+    label: "Session & Auth Signing Secret",
+    description: "Random 32+ character secret used to sign session tokens and cookies.",
+    category: "core",
+    requirement: "required",
+    scope: "server",
+    groupNote: "Must be at least 32 characters in production.",
+  },
+  {
+    key: "JWT_SECRET",
+    label: "JWT Secret (Optional Override)",
+    description: "Optional separate JWT signing key. Defaults to SESSION_SECRET if unset.",
+    category: "core",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "APP_URL",
+    altKeys: ["PLATFORM_URL"],
+    label: "Public App URL",
+    description: "Base HTTPS origin (e.g. https://goldenlife.health) for OAuth callbacks, email links, and invoices.",
+    category: "core",
+    requirement: "recommended",
+    scope: "server",
+    groupNote: "Google OAuth appends /api/auth/google/callback automatically. Falls back to PLATFORM_URL.",
+  },
+  {
+    key: "NODE_ENV",
+    label: "Runtime Mode",
+    description: "Set to production on HidenCloud to enforce strict security checks and static asset serving.",
+    category: "core",
+    requirement: "required",
+    scope: "server",
+  },
+  {
+    key: "PORT",
+    altKeys: ["DEFAULT_APP_PORT"],
+    label: "Server Port",
+    description: "Port the Express server listens on (defaults to 3000).",
+    category: "core",
+    requirement: "optional",
+    scope: "server",
+  },
+
+  // ── Google OAuth ──────────────────────────────────────────────────────────
+  {
+    key: "GOOGLE_CLIENT_ID",
+    label: "Google OAuth Client ID",
+    description: "Enables Sign in with Google for members, providers, and admins.",
+    category: "google_oauth",
+    requirement: "recommended",
+    scope: "server",
+  },
+  {
+    key: "GOOGLE_CLIENT_SECRET",
+    label: "Google OAuth Client Secret",
+    description: "Paired server secret for Google OAuth code exchange.",
+    category: "google_oauth",
+    requirement: "recommended",
+    scope: "server",
+  },
+
+  // ── Google Maps Platform ──────────────────────────────────────────────────
+  {
+    key: "GOOGLE_MAPS_API_KEY",
+    label: "Google Maps Server API Key",
+    description: "Used server-side for Geocoding API & Places API (New) lookups and geofence coordinates.",
+    category: "google_maps",
+    requirement: "recommended",
+    scope: "server",
+  },
+  {
+    key: "VITE_GOOGLE_MAPS_API_KEY",
+    label: "Google Maps Browser API Key",
+    description: "Used by frontend Maps JavaScript API, Places Autocomplete, and Maps Embed API.",
+    category: "google_maps",
+    requirement: "recommended",
+    scope: "client",
+    groupNote: "Baked in at Vite build time — rebuild after updating on HidenCloud.",
+  },
+
+  // ── Payments (Stripe) ─────────────────────────────────────────────────────
+  {
+    key: "STRIPE_SECRET_KEY",
+    label: "Stripe Secret Key",
+    description: "Server-side Stripe API key for card checkouts, wallet top-ups, and refunds.",
+    category: "payments",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "STRIPE_WEBHOOK_SECRET",
+    label: "Stripe Webhook Signing Secret",
+    description: "Verifies authenticity of incoming Stripe webhook events.",
+    category: "payments",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "VITE_STRIPE_PUBLISHABLE_KEY",
+    label: "Stripe Publishable Key",
+    description: "Client-side Stripe key used when rendering card payment forms.",
+    category: "payments",
+    requirement: "conditional",
+    scope: "client",
+    groupNote: "Baked in at Vite build time — rebuild after updating.",
+  },
+
+  // ── Messaging, Email & Push ───────────────────────────────────────────────
+  {
+    key: "RESEND_API_KEY",
+    label: "Resend API Key",
+    description: "Sends transactional emails (OTPs, booking confirmations, reminders, invoice links).",
+    category: "messaging_push",
+    requirement: "recommended",
+    scope: "server",
+  },
+  {
+    key: "GOLDENLIFE_FROM_EMAIL",
+    label: "Sender Email Address",
+    description: "Verified 'From' email address used for outbound Resend emails.",
+    category: "messaging_push",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "TWILIO_ACCOUNT_SID",
+    label: "Twilio Account SID",
+    description: "Account identifier for outbound SMS and WhatsApp notifications.",
+    category: "messaging_push",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "TWILIO_AUTH_TOKEN",
+    label: "Twilio Auth Token",
+    description: "Server secret for authenticating Twilio SMS/WhatsApp API requests.",
+    category: "messaging_push",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "TWILIO_FROM_NUMBER",
+    label: "Twilio SMS Number",
+    description: "Outbound phone number used to send SMS notifications and OTPs.",
+    category: "messaging_push",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "TWILIO_WHATSAPP_FROM",
+    label: "Twilio WhatsApp Sender",
+    description: "WhatsApp Business sender address (e.g. whatsapp:+14155238886).",
+    category: "messaging_push",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "VAPID_PUBLIC_KEY",
+    label: "Web Push VAPID Public Key",
+    description: "Public key used by browsers to subscribe to push notifications.",
+    category: "messaging_push",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "VAPID_PRIVATE_KEY",
+    label: "Web Push VAPID Private Key",
+    description: "Private key used by the server to sign outbound Web Push payloads.",
+    category: "messaging_push",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "VAPID_SUBJECT",
+    label: "Web Push VAPID Subject",
+    description: "Contact mailto: URI for Web Push (defaults to mailto:admin@goldenlife.health).",
+    category: "messaging_push",
+    requirement: "optional",
+    scope: "server",
+  },
+
+  // ── Media Storage (Cloudinary) ────────────────────────────────────────────
+  {
+    key: "CLOUDINARY_CLOUD_NAME",
+    label: "Cloudinary Cloud Name",
+    description: "Cloud namespace for storing provider photos, documents, and attachments.",
+    category: "storage",
+    requirement: "recommended",
+    scope: "server",
+  },
+  {
+    key: "CLOUDINARY_API_KEY",
+    label: "Cloudinary API Key",
+    description: "API key for signed server-side media uploads.",
+    category: "storage",
+    requirement: "recommended",
+    scope: "server",
+  },
+  {
+    key: "CLOUDINARY_API_SECRET",
+    label: "Cloudinary API Secret",
+    description: "Secret key for authenticating Cloudinary uploads and deletions.",
+    category: "storage",
+    requirement: "recommended",
+    scope: "server",
+  },
+
+  // ── Telehealth Video & TURN Relay ─────────────────────────────────────────
+  {
+    key: "VIDEO_PROVIDER",
+    label: "Default Video Engine",
+    description: "Selects telehealth backend: webrtc (default), daily, or jitsi.",
+    category: "video_turn",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "CLOUDFLARE_TURN_KEY_ID",
+    label: "Cloudflare TURN Key ID",
+    description: "Option A (recommended) for WebRTC relay over port 443 TLS.",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "CLOUDFLARE_TURN_API_TOKEN",
+    label: "Cloudflare TURN API Token",
+    description: "Token paired with CLOUDFLARE_TURN_KEY_ID to mint short-lived ICE credentials.",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "METERED_APP_NAME",
+    label: "Metered.ca App Name",
+    description: "Option B TURN relay provider app subdomain.",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "METERED_API_KEY",
+    label: "Metered.ca API Key",
+    description: "API key for Metered.ca temporary TURN credentials.",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "TURN_URL",
+    label: "Custom TURN Server URL",
+    description: "Option C static TURN URL (e.g. self-hosted coturn).",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "TURN_USERNAME",
+    label: "Custom TURN Username",
+    description: "Username for static custom TURN server.",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "TURN_CREDENTIAL",
+    label: "Custom TURN Credential",
+    description: "Password/credential for static custom TURN server.",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "TURN_TTL_SECONDS",
+    label: "TURN Credential TTL (sec)",
+    description: "Lifetime of issued WebRTC TURN credentials (default 3600).",
+    category: "video_turn",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "TURN_FORCE_RELAY",
+    label: "Force TURN Relay Mode",
+    description: "When true, routes all WebRTC video through TURN (for restricted networks).",
+    category: "video_turn",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "DAILY_API_KEY",
+    label: "Daily.co API Key",
+    description: "Used only when VIDEO_PROVIDER=daily for hosted Daily video rooms.",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "DAILY_DOMAIN",
+    label: "Daily.co Domain",
+    description: "Subdomain for Daily.co video rooms.",
+    category: "video_turn",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "JITSI_DOMAIN",
+    label: "Jitsi Domain",
+    description: "Optional custom Jitsi Meet domain when VIDEO_PROVIDER=jitsi.",
+    category: "video_turn",
+    requirement: "optional",
+    scope: "server",
+  },
+
+  // ── AI Assistant & Automation ─────────────────────────────────────────────
+  {
+    key: "AI_PROVIDER",
+    label: "AI Provider Selection",
+    description: "auto (default), groq, openrouter, mistral, custom, or gemini.",
+    category: "ai",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "GROQ_API_KEY",
+    label: "Groq API Key",
+    description: "Fast OpenAI-compatible AI backend (Priority 1 in auto mode).",
+    category: "ai",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "GROQ_MODEL",
+    label: "Groq Model Name",
+    description: "Optional model override for Groq (default openai/gpt-oss-20b).",
+    category: "ai",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "OPENROUTER_API_KEY",
+    label: "OpenRouter API Key",
+    description: "OpenAI-compatible fallback AI gateway supporting free-tier models.",
+    category: "ai",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "OPENROUTER_MODEL",
+    label: "OpenRouter Model Name",
+    description: "Optional model override for OpenRouter.",
+    category: "ai",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "MISTRAL_API_KEY",
+    label: "Mistral API Key",
+    description: "Optional Mistral API key for AI assistant tool-calling.",
+    category: "ai",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "MISTRAL_MODEL",
+    label: "Mistral Model Name",
+    description: "Optional model override for Mistral (default mistral-small-latest).",
+    category: "ai",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "AI_API_KEY",
+    label: "Custom AI API Key",
+    description: "API key for any custom OpenAI-compatible endpoint.",
+    category: "ai",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "AI_BASE_URL",
+    label: "Custom AI Base URL",
+    description: "HTTPS base URL for custom OpenAI-compatible endpoint.",
+    category: "ai",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "AI_MODEL",
+    label: "Custom AI Model Name",
+    description: "Model ID used with AI_BASE_URL.",
+    category: "ai",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "GEMINI_API_KEY",
+    label: "Google Gemini API Key",
+    description: "Direct server-side Gemini API key for AI agent features.",
+    category: "ai",
+    requirement: "conditional",
+    scope: "server",
+  },
+  {
+    key: "GEMINI_AGENT_MODEL",
+    label: "Gemini Agent Model",
+    description: "Optional Gemini model override.",
+    category: "ai",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "OPENAI_API_KEY",
+    altKeys: ["AI_INTEGRATIONS_OPENAI_API_KEY"],
+    label: "OpenAI API Key",
+    description: "Used by optional OpenAI chat/image integrations.",
+    category: "ai",
+    requirement: "optional",
+    scope: "server",
+    groupNote: "Also accepts AI_INTEGRATIONS_OPENAI_API_KEY.",
+  },
+  {
+    key: "AI_INTEGRATIONS_OPENAI_BASE_URL",
+    label: "OpenAI Base URL Override",
+    description: "Optional proxy/base URL for OpenAI integration routes.",
+    category: "ai",
+    requirement: "optional",
+    scope: "server",
+  },
+
+  // ── Operational & Business Tuning ─────────────────────────────────────────
+  {
+    key: "MAX_ACTIVE_HOLDS_PER_USER",
+    label: "Max Active Booking Holds / User",
+    description: "Limits concurrent pending booking slot holds per member.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "PENDING_APPT_EXPIRY_HOURS",
+    label: "Pending Appointment Expiry (hrs)",
+    description: "Hours before unpaid/unapproved pending bookings auto-expire.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "PENDING_VERIFICATION_EXPIRY_DAYS",
+    label: "Pending Verification Expiry (days)",
+    description: "Days before unverified signup accounts expire.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "INVOICE_REMINDER_COOLDOWN_DAYS",
+    label: "Invoice Reminder Cooldown (days)",
+    description: "Minimum days between automated overdue invoice reminders.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "INVOICE_REMINDER_MAX_PER_INVOICE",
+    label: "Max Reminders / Invoice",
+    description: "Maximum number of automated reminder emails per invoice.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "WAITLIST_NOTIFY_FANOUT",
+    label: "Waitlist Notify Fanout",
+    description: "How many waitlisted members are notified when a slot opens.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "WAITLIST_OFFER_EXPIRY_HOURS",
+    label: "Waitlist Offer Expiry (hrs)",
+    description: "Hours a waitlisted member has to claim an offered slot.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "REFERRAL_REFERRER_REWARD",
+    label: "Referral Reward (Referrer)",
+    description: "Default reward credited to the referring member.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "REFERRAL_REFERRED_REWARD",
+    label: "Referral Reward (Referred)",
+    description: "Default reward credited to the newly referred member.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "REFERRAL_REWARD_CURRENCY",
+    label: "Referral Reward Currency",
+    description: "Currency code for referral reward amounts.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "RETAIN_AUDIT_LOGS_DAYS",
+    label: "Retain Audit Logs (days)",
+    description: "Retention period for automated audit log cleanup.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "RETAIN_IDEMPOTENCY_DAYS",
+    label: "Retain Idempotency Keys (days)",
+    description: "Retention period for API idempotency records.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "RETAIN_NOTIFICATIONS_DAYS",
+    label: "Retain Notifications (days)",
+    description: "Retention period for archived user notifications.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "RETAIN_SYSTEM_EVENTS_DAYS",
+    label: "Retain System Events (days)",
+    description: "Retention period for operational system event logs.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+  {
+    key: "FORCE_MIGRATIONS",
+    label: "Force DB Migrations",
+    description: "When set to true, forces schema migrations to rerun even if fingerprint matches.",
+    category: "tuning",
+    requirement: "optional",
+    scope: "server",
+  },
+];
+
 export function registerAdminHealthRoutes(app: Express): void {
 
   // ── GET /api/admin/health/database ──────────────────────────────────────────
@@ -313,6 +911,82 @@ export function registerAdminHealthRoutes(app: Express): void {
         res.status(500).json({ message: "Failed to load financial health" });
       } finally {
         client.release();
+      }
+    },
+  );
+
+  // ── GET /api/admin/integrations/env-status ──────────────────────────────────
+  // SAFE READ-ONLY CHECKLIST: returns boolean presence/status metadata only.
+  // Never returns secret values, prefixes, suffixes, hashes, or character counts.
+  app.get(
+    "/api/admin/integrations/env-status",
+    authenticateToken,
+    requireAdmin,
+    async (_req: AuthRequest, res: Response) => {
+      try {
+        const items = ENV_VAR_SPECS.map((spec) => {
+          const primary = evaluateEnvValue(process.env[spec.key]);
+          let matchedAltKey: string | null = null;
+          let altIsSet = false;
+          let anyPlaceholder = primary.isPlaceholder;
+
+          if (!primary.isSet && spec.altKeys?.length) {
+            for (const alt of spec.altKeys) {
+              const check = evaluateEnvValue(process.env[alt]);
+              if (check.isSet) {
+                altIsSet = true;
+                matchedAltKey = alt;
+                break;
+              }
+              if (check.isPlaceholder) anyPlaceholder = true;
+            }
+          }
+
+          const isSet = primary.isSet || altIsSet;
+          const isWeak =
+            spec.key === "SESSION_SECRET" &&
+            isSet &&
+            ((process.env.SESSION_SECRET || "").trim().length < 32 ||
+              (process.env.SESSION_SECRET || "").trim() === "careconnect-jwt-secret-key");
+
+          return {
+            key: spec.key,
+            altKeys: spec.altKeys ?? [],
+            matchedKey: primary.isSet ? spec.key : matchedAltKey,
+            label: spec.label,
+            description: spec.description,
+            category: spec.category,
+            requirement: spec.requirement,
+            scope: spec.scope,
+            groupNote: spec.groupNote ?? null,
+            isSet,
+            isPlaceholder: !isSet && anyPlaceholder,
+            isWeak,
+            source: primary.isSet ? "env" : altIsSet ? "fallback" : "none",
+          };
+        });
+
+        const requiredItems = items.filter((i) => i.requirement === "required");
+        const recommendedItems = items.filter((i) => i.requirement === "recommended");
+
+        res.setHeader("Cache-Control", "no-store");
+        res.json({
+          checkedAt: new Date().toISOString(),
+          runtimeEnv: process.env.NODE_ENV === "production" ? "production" : "development",
+          summary: {
+            total: items.length,
+            setCount: items.filter((i) => i.isSet).length,
+            missingCount: items.filter((i) => !i.isSet).length,
+            requiredTotal: requiredItems.length,
+            requiredSet: requiredItems.filter((i) => i.isSet && !i.isWeak).length,
+            recommendedTotal: recommendedItems.length,
+            recommendedSet: recommendedItems.filter((i) => i.isSet).length,
+          },
+          items,
+        });
+      } catch (err: any) {
+        console.error("[integrations/env-status]", err);
+        res.status(500).json({ message: "Failed to check environment status" });
       }
     },
   );

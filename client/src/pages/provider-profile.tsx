@@ -23,6 +23,7 @@ import { useCurrency, convertBetweenCurrencies } from "@/lib/currency";
 import type { SupportedCurrency } from "@/lib/currency";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizeClinicName, localizePersonName, localizePlace, localizeTitle } from "@shared/display-localization";
+import { GoogleMapEmbed } from "@/components/location/GoogleMapEmbed";
 
 interface GalleryImage {
   id: string;
@@ -538,9 +539,9 @@ export default function ProviderProfile() {
                       </Card>
                     )}
 
-                    {(provider.primaryServiceLocation || (provider as any).maxTravelDistanceKm) && (
+                    {(provider.primaryServiceLocation || (provider as any).maxTravelDistanceKm || ((provider as any).latitude != null && (provider as any).longitude != null)) && (
                       <Card>
-                        <CardContent className="p-4">
+                        <CardContent className="p-4 space-y-3">
                           <div className="flex items-start gap-3">
                             <MapPin className="h-5 w-5 text-primary mt-0.5" />
                             <div className="space-y-1.5">
@@ -558,6 +559,17 @@ export default function ProviderProfile() {
                               )}
                             </div>
                           </div>
+                          {(provider.primaryServiceLocation || ((provider as any).latitude != null && (provider as any).longitude != null)) && (
+                            <GoogleMapEmbed
+                              latitude={(provider as any).latitude}
+                              longitude={(provider as any).longitude}
+                              address={provider.primaryServiceLocation}
+                              title={t("profile.service_area", "Service Area")}
+                              height={220}
+                              zoom={13}
+                              data-testid="provider-profile-map"
+                            />
+                          )}
                         </CardContent>
                       </Card>
                     )}

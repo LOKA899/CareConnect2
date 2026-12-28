@@ -5,7 +5,8 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { ErrorModalProvider } from "@/components/error-modal";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { APIProvider } from "@vis.gl/react-google-maps";
 import { Loader2 } from "lucide-react";
 import { GlobalErrorBoundary } from "@/components/global-error-boundary";
 import { ALL_ADMIN_ROLES } from "@shared/authorization";
@@ -133,7 +134,7 @@ const AIChatBox = lazy(() =>
   import("@/components/ai-chat-box").then((m) => ({ default: m.AIChatBox })),
 );
 
-import "@/lib/i18n";
+import i18n, { normalizeLanguage } from "@/lib/i18n";
 
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
@@ -152,6 +153,65 @@ function ToastBridge() {
     registerToast(toast as Parameters<typeof registerToast>[0]);
   }, [toast]);
   return null;
+}
+
+const GOOGLE_MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || "";
+const GOOGLE_MAPS_LIBRARIES: ("places" | "marker")[] = ["places", "marker"];
+
+function GoogleMapsQuotaBanner() {
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuota = () => setQuotaExceeded(true);
+    window.addEventListener("gmp-quota-exceeded", onQuota);
+    return () => window.removeEventListener("gmp-quota-exceeded", onQuota);
+  }, []);
+
+  if (!quotaExceeded) return null;
+
+  return (
+    <div
+      className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm"
+      role="alert"
+      data-testid="gmp-quota-banner"
+    >
+      <span>
+        Google Maps Platform quota reached. If you are the app owner, visit{" "}
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline font-semibold text-amber-950 hover:text-amber-800"
+        >
+          maps developer site
+        </a>{" "}
+        for instructions to update your account.
+      </span>
+    </div>
+  );
+}
+
+const INITIAL_GOOGLE_MAPS_LANGUAGE = normalizeLanguage(i18n.language);
+const INITIAL_GOOGLE_MAPS_REGION = INITIAL_GOOGLE_MAPS_LANGUAGE === "hu" ? "HU" : undefined;
+
+function GoogleMapsRoot({ children }: { children: React.ReactNode }) {
+  if (!GOOGLE_MAPS_API_KEY) return <>{children}</>;
+
+  // Google Maps JavaScript API can only be bootstrapped once per page load.
+  // Keep loader params stable for the session so runtime language changes or
+  // auth preference hydration do not trigger a mismatched-parameters warning.
+  // PlacesAutocomplete still passes the live `language` per request.
+  return (
+    <APIProvider
+      apiKey={GOOGLE_MAPS_API_KEY}
+      libraries={GOOGLE_MAPS_LIBRARIES}
+      language={INITIAL_GOOGLE_MAPS_LANGUAGE}
+      region={INITIAL_GOOGLE_MAPS_REGION}
+      solutionChannel="gmp_mcp_codeassist_v1_aistudio"
+    >
+      {children}
+    </APIProvider>
+  );
 }
 
 function PageFallback() {
@@ -306,22 +366,25 @@ function App() {
         <TooltipProvider>
           <AuthProvider>
             <ErrorModalProvider>
-              <div className="w-full max-w-full overflow-x-clip">
-                <SiteBrandingHeadSync />
-                <ScrollToTopOnRouteChange />
-                <ToastBridge />
-                <ScrollProgress />
-                <Toaster />
-                <GlobalErrorBoundary>
-                  <Router />
-                </GlobalErrorBoundary>
-                <Suspense fallback={null}>
-                  <ChatBox />
-                  <AIChatBox />
-                </Suspense>
-                <ScrollToTop />
-                <CookieConsentBanner />
-              </div>
+              <GoogleMapsRoot>
+                <div className="w-full max-w-full overflow-x-clip">
+                  <GoogleMapsQuotaBanner />
+                  <SiteBrandingHeadSync />
+                  <ScrollToTopOnRouteChange />
+                  <ToastBridge />
+                  <ScrollProgress />
+                  <Toaster />
+                  <GlobalErrorBoundary>
+                    <Router />
+                  </GlobalErrorBoundary>
+                  <Suspense fallback={null}>
+                    <ChatBox />
+                    <AIChatBox />
+                  </Suspense>
+                  <ScrollToTop />
+                  <CookieConsentBanner />
+                </div>
+              </GoogleMapsRoot>
             </ErrorModalProvider>
           </AuthProvider>
         </TooltipProvider>

@@ -2327,6 +2327,46 @@ export const insertPayoutRequestSchema = createInsertSchema(payoutRequests).omit
 export type PayoutRequest = typeof payoutRequests.$inferSelect;
 export type InsertPayoutRequest = z.infer<typeof insertPayoutRequestSchema>;
 
+// ── Provider Bank Accounts ───────────────────────────────────────────────────
+// Tracks every bank account submitted by a provider with full admin approval
+// lifecycle. Providers cannot directly overwrite an active/verified bank account
+// or withdraw until an account is approved and marked active by an admin.
+export const providerBankAccounts = pgTable("provider_bank_accounts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  providerId: varchar("provider_id").notNull().references(() => providers.id, { onDelete: "cascade" }),
+  bankName: text("bank_name").notNull(),
+  accountHolder: text("account_holder").notNull(),
+  paymentRail: text("payment_rail").notNull().default("iban"), // ach | sepa | iban | swift | other
+  routingNumber: text("routing_number"),
+  ibanNumber: text("iban_number"),
+  swiftCode: text("swift_code"),
+  accountNumber: text("account_number").notNull(),
+  status: text("status").notNull().default("pending"), // pending | active | inactive | rejected
+  isVerified: boolean("is_verified").notNull().default(false),
+  countryCode: text("country_code").notNull().default("HU"),
+  submittedByUserId: varchar("submitted_by_user_id").references(() => users.id),
+  submittedAt: timestamp("submitted_at").defaultNow(),
+  reviewedByUserId: varchar("reviewed_by_user_id").references(() => users.id),
+  reviewedAt: timestamp("reviewed_at"),
+  reviewNote: text("review_note"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertProviderBankAccountSchema = createInsertSchema(providerBankAccounts).omit({
+  id: true,
+  status: true,
+  isVerified: true,
+  submittedAt: true,
+  reviewedByUserId: true,
+  reviewedAt: true,
+  reviewNote: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type ProviderBankAccount = typeof providerBankAccounts.$inferSelect;
+export type InsertProviderBankAccount = z.infer<typeof insertProviderBankAccountSchema>;
+
 // ── Provider Wallets ───────────────────────────────────────────────────────────
 // One wallet per provider. Maintains a real-time balance snapshot updated
 // atomically on every earning, payout, and adjustment event.

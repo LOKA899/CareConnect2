@@ -348,10 +348,10 @@ export function BrandingSettingsPanel() {
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <Globe className="h-4 w-4 text-primary" />
-              {t("admin.favicon_title", "Browser Favicon")}
+              {t("admin.favicon_title", "Browser Favicon & App Icon")}
             </CardTitle>
             <CardDescription>
-              {t("admin.favicon_desc", "Shown in browser tabs, bookmarks, and home-screen shortcuts.")}
+              {t("admin.favicon_desc", "Shown in browser tabs, bookmarks, and installed desktop/mobile app icons.")}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex-1 flex flex-col gap-4">
@@ -387,12 +387,18 @@ export function BrandingSettingsPanel() {
               accept="image/png,image/jpeg,image/webp,image/x-icon,image/vnd.microsoft.icon,.ico"
               maxBytes={512 * 1024}
               allowedTypes={["image/png", "image/jpeg", "image/webp", "image/x-icon", "image/vnd.microsoft.icon"]}
-              label={t("admin.branding_favicon_label", { defaultValue: "Favicon" })}
-              helpText={t("admin.branding_favicon_help", { defaultValue: "Square PNG, ICO, JPEG, or WebP (32×32 to 512×512 recommended). Max 512 KB." })}
+              label={t("admin.branding_favicon_label", { defaultValue: "Favicon & App Icon" })}
+              helpText={t("admin.branding_favicon_help", { defaultValue: "Square PNG, ICO, JPEG, or WebP (512×512 recommended). Automatically resized to 48, 180, 192, and 512px for desktop and mobile apps. Max 512 KB." })}
               urlPlaceholder="https://example.com/favicon.png"
               onChange={(next) => setForm((f) => ({ ...f, faviconUrl: next }))}
               onError={handleUploadError}
             />
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              {t(
+                "admin.branding_app_icon_note",
+                "Note: Devices cache installed app icons. After updating, remove and re-add the app shortcut on your phone or desktop to see the new icon.",
+              )}
+            </p>
           </CardContent>
         </Card>
 

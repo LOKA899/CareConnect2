@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { storage } from "../storage";
 import { loadInvoiceTemplate, saveInvoiceTemplate } from "./invoice-template";
 
@@ -13,6 +14,12 @@ export interface SiteBranding {
 
 export interface SiteBrandingPublic {
   faviconUrl: string;
+  icon48Url: string;
+  icon180Url: string;
+  icon192Url: string;
+  icon512Url: string;
+  manifestUrl: string;
+  hasCustomFavicon: boolean;
   logoUrl: string | null;
   authLogoUrl: string | null;
   useSiteLogoForAuth: boolean;
@@ -51,6 +58,8 @@ const INVOICE_LOGO_MIMES = new Set(["image/png", "image/jpeg"]);
 // Simple in-memory cache so public asset endpoints respond fast and keep working
 // cleanly if the database is temporarily unavailable (e.g., offline dev preview).
 let memoryCache: SiteBranding | null = null;
+const iconPngCache = new Map<string, Buffer>();
+const ALLOWED_ICON_SIZES = new Set([48, 96, 180, 192, 512]);
 
 function isPrivateOrLoopbackHostname(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
@@ -257,6 +266,12 @@ export function toPublicSiteBranding(branding: SiteBranding): SiteBrandingPublic
   const effectiveInvLogo = getEffectiveInvoiceLogo(branding);
   return {
     faviconUrl: `/api/branding/favicon${version}`,
+    icon48Url: `/api/branding/icon/48.png${version}`,
+    icon180Url: `/api/branding/icon/180.png${version}`,
+    icon192Url: `/api/branding/icon/192.png${version}`,
+    icon512Url: `/api/branding/icon/512.png${version}`,
+    manifestUrl: `/site.webmanifest${version}`,
+    hasCustomFavicon: Boolean(branding.faviconUrl),
     logoUrl: branding.logoUrl ? `/api/branding/logo${version}` : null,
     authLogoUrl: effectiveAuthLogo ? `/api/branding/auth-logo${version}` : null,
     useSiteLogoForAuth: branding.useSiteLogoForAuth,
@@ -264,6 +279,134 @@ export function toPublicSiteBranding(branding: SiteBranding): SiteBrandingPublic
     useSiteLogoForInvoices: branding.useSiteLogoForInvoices,
     updatedAt: branding.updatedAt,
   };
+}
+
+/**
+ * Extracts an embedded PNG image from an ICO container when present, so admins
+ * who uploaded a modern PNG-backed .ico still get crisp resized app icons.
+ */
+function extractEmbeddedPngFromIco(buf: Buffer): Buffer | null {
+  if (buf.length < 22) return null;
+  if (buf[0] !== 0x00 || buf[1] !== 0x00 || buf[2] !== 0x01 || buf[3] !== 0x00) return null;
+  const count = buf.readUInt16LE(4);
+  let best: Buffer | null = null;
+  let bestSize = 0;
+  for (let i = 0; i < count; i++) {
+    const entryOffset = 6 + i * 16;
+    if (entryOffset + 16 > buf.length) break;
+    const size = buf.readUInt32LE(entryOffset + 8);
+    const dataOffset = buf.readUInt32LE(entryOffset + 12);
+    if (dataOffset + size > buf.length || size < 8) continue;
+    const slice = buf.subarray(dataOffset, dataOffset + size);
+    const isPng =
+      slice[0] === 0x89 && slice[1] === 0x50 && slice[2] === 0x4e && slice[3] === 0x47;
+    if (isPng && size > bestSize) {
+      bestSize = size;
+      best = slice;
+    }
+  }
+  return best;
+}
+
+export function canGenerateRasterIcons(branding: SiteBranding): boolean {
+  if (!branding.faviconUrl) return true; // default SVG is rasterizable
+  if (!branding.faviconUrl.startsWith("data:")) return false; // external https URL
+  const parsed = parseDataUrlToBuffer(branding.faviconUrl);
+  if (!parsed) return false;
+  if (
+    parsed.mime === "image/png" ||
+    parsed.mime === "image/jpeg" ||
+    parsed.mime === "image/webp"
+  ) {
+    return true;
+  }
+  if (parsed.mime === "image/x-icon" || parsed.mime === "image/vnd.microsoft.icon") {
+    return Boolean(extractEmbeddedPngFromIco(parsed.buffer));
+  }
+  return false;
+}
+
+/**
+ * Generates an exact square PNG icon at the requested size from the admin's
+ * uploaded favicon (or built-in default SVG if unset).
+ * When `maskable` is true, fits the artwork inside a safe zone on an opaque white
+ * canvas so Android adaptive icons and iOS home-screen icons never crop or turn black.
+ */
+export async function renderBrandingIconPng(
+  branding: SiteBranding,
+  size: number,
+  options?: { maskable?: boolean },
+): Promise<Buffer | null> {
+  if (!ALLOWED_ICON_SIZES.has(size)) return null;
+  const maskable = Boolean(options?.maskable);
+  const cacheKey = `${branding.updatedAt || "default"}:${size}:${maskable ? "m" : "a"}`;
+  const cached = iconPngCache.get(cacheKey);
+  if (cached) return cached;
+
+  let sourceBuffer: Buffer | null = null;
+  if (!branding.faviconUrl) {
+    sourceBuffer = Buffer.from(DEFAULT_FAVICON_SVG, "utf8");
+  } else if (branding.faviconUrl.startsWith("data:")) {
+    const parsed = parseDataUrlToBuffer(branding.faviconUrl);
+    if (!parsed) return null;
+    if (
+      parsed.mime === "image/png" ||
+      parsed.mime === "image/jpeg" ||
+      parsed.mime === "image/webp"
+    ) {
+      sourceBuffer = parsed.buffer;
+    } else if (parsed.mime === "image/x-icon" || parsed.mime === "image/vnd.microsoft.icon") {
+      sourceBuffer = extractEmbeddedPngFromIco(parsed.buffer);
+    }
+  } else {
+    // External https:// URL — avoid outbound fetch/SSRF from icon route
+    return null;
+  }
+
+  if (!sourceBuffer) return null;
+
+  try {
+    let pngBuffer: Buffer;
+    if (maskable) {
+      const innerSize = Math.round(size * 0.78);
+      const resized = await sharp(sourceBuffer)
+        .resize(innerSize, innerSize, {
+          fit: "contain",
+          background: { r: 255, g: 255, b: 255, alpha: 0 },
+        })
+        .png()
+        .toBuffer();
+
+      pngBuffer = await sharp({
+        create: {
+          width: size,
+          height: size,
+          channels: 4,
+          background: { r: 255, g: 255, b: 255, alpha: 1 },
+        },
+      })
+        .composite([{ input: resized, gravity: "center" }])
+        .png({ compressionLevel: 9 })
+        .toBuffer();
+    } else {
+      pngBuffer = await sharp(sourceBuffer)
+        .resize(size, size, {
+          fit: "contain",
+          background: { r: 0, g: 0, b: 0, alpha: 0 },
+        })
+        .png({ compressionLevel: 9 })
+        .toBuffer();
+    }
+
+    if (iconPngCache.size > 40) {
+      iconPngCache.clear();
+    }
+    iconPngCache.set(cacheKey, pngBuffer);
+    return pngBuffer;
+  } catch (err) {
+    console.warn(`[site-branding] failed to render ${size}px icon:`, err);
+    return null;
+  }
 }
 
 async function upsertSetting(key: string, value: string): Promise<void> {
@@ -311,6 +454,7 @@ export async function saveSiteBranding(
   };
 
   memoryCache = { ...next };
+  iconPngCache.clear();
 
   // Persist to platform_settings when database is reachable
   try {

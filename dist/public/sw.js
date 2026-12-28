@@ -24,8 +24,8 @@ self.addEventListener("push", (event) => {
   const title = data.title || "GoldenLife";
   const options = {
     body: data.body || "",
-    icon: data.icon || "/api/branding/favicon",
-    badge: data.badge || "/api/branding/favicon",
+    icon: data.icon || "/api/branding/icon/192.png",
+    badge: data.badge || "/api/branding/icon/192.png",
     tag: data.tag || undefined,
     data: { url: toSafeUrl(data.url) },
   };

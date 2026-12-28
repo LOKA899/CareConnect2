@@ -144,10 +144,17 @@ export async function createConnectedAccount(
   let accountId = rows[0]?.stripe_account_id;
 
   if (!accountId) {
+    const normalizedCountry = (countryCode || "").trim().toUpperCase();
+    const STRIPE_CONNECT_COUNTRIES = new Set(["HU", "GB", "DE", "FR", "AT", "NL", "ES", "IT", "PL", "RO", "SE", "US"]);
+    if (!STRIPE_CONNECT_COUNTRIES.has(normalizedCountry)) {
+      const unsupportedErr = new Error(`Stripe Connect payouts are not available for country '${normalizedCountry || "unknown"}'. Please use bank transfer payouts.`);
+      (unsupportedErr as any).statusCode = 400;
+      throw unsupportedErr;
+    }
     const account = await stripe.accounts.create({
       type: "express",
       email,
-      country: countryCode === "HU" ? "HU" : "GB",
+      country: normalizedCountry,
       capabilities: {
         card_payments: { requested: true },
         transfers: { requested: true },
@@ -283,8 +290,8 @@ export async function transferToConnectedAccount(
   return { transferId: transfer.id };
 }
 
-/** Admin: get overview of all connected accounts. */
-export async function getConnectedAccountsOverview(): Promise<{
+/** Admin: get overview of all connected accounts (optionally filtered by country). */
+export async function getConnectedAccountsOverview(countryFilter?: string | null): Promise<{
   total: number;
   onboardingComplete: number;
   chargesEnabled: number;
@@ -302,6 +309,8 @@ export async function getConnectedAccountsOverview(): Promise<{
     createdAt: string;
   }>;
 }> {
+  const params: unknown[] = [];
+  const whereClause = countryFilter ? (params.push(countryFilter), `WHERE p.country_code = $${params.length}`) : "";
   const { rows } = await pool.query(`
     SELECT
       psa.provider_id,
@@ -316,8 +325,9 @@ export async function getConnectedAccountsOverview(): Promise<{
     FROM provider_stripe_accounts psa
     LEFT JOIN providers p ON p.id = psa.provider_id
     LEFT JOIN users u ON u.id = p.user_id
+    ${whereClause}
     ORDER BY psa.created_at DESC
-  `);
+  `, params);
 
   const accounts = rows.map((r) => ({
     providerId: r.provider_id,

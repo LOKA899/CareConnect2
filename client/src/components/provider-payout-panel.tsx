@@ -17,6 +17,15 @@ import { Banknote, ArrowDownToLine, Clock, CheckCircle2, XCircle, AlertCircle, W
 import { useCurrency } from "@/lib/currency";
 import { useTranslation } from "react-i18next";
 
+interface VerifiedBankSummary {
+  id: string;
+  bankName: string;
+  accountHolder: string;
+  paymentRail: string;
+  accountNumberMasked: string;
+  ibanMasked: string | null;
+}
+
 interface PayoutSummary {
   availableBalance: number;
   grossAvailableBalance: number;
@@ -28,6 +37,14 @@ interface PayoutSummary {
   lifetimePaidOut: number;
   lifetimePaidEarnings: number;
   currency: string;
+  bankVerification?: {
+    hasActiveBankAccount: boolean;
+    isVerified: boolean;
+    status: "verified" | "pending" | "rejected" | "inactive" | "missing";
+    activeAccount: VerifiedBankSummary | null;
+    pendingAccount: VerifiedBankSummary | null;
+    latestRejected: (VerifiedBankSummary & { reviewNote?: string | null }) | null;
+  };
 }
 
 interface PayoutRequest {
@@ -48,11 +65,13 @@ interface PayoutRequest {
 
 function statusBadge(status: string, t: any) {
   switch (status) {
-    case "pending":  return <Badge className="bg-amber-100 text-amber-800 border-amber-200">{t("provider_dashboard.pending_review", "Pending review")}</Badge>;
-    case "approved": return <Badge className="bg-blue-100 text-blue-800 border-blue-200">{t("provider_dashboard.approved", "Approved")}</Badge>;
-    case "paid":     return <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200">{t("provider_dashboard.paid", "Paid")}</Badge>;
-    case "rejected": return <Badge className="bg-red-100 text-red-800 border-red-200">{t("provider_dashboard.rejected", "Rejected")}</Badge>;
-    default:         return <Badge variant="outline">{status}</Badge>;
+    case "pending":   return <Badge className="bg-amber-100 text-amber-800 border-amber-200">{t("provider_dashboard.pending_review", "Pending review")}</Badge>;
+    case "on_hold":   return <Badge className="bg-orange-100 text-orange-800 border-orange-200">{t("provider_dashboard.on_hold", "On hold")}</Badge>;
+    case "approved":  return <Badge className="bg-blue-100 text-blue-800 border-blue-200">{t("provider_dashboard.approved", "Approved")}</Badge>;
+    case "paid":      return <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200">{t("provider_dashboard.paid", "Paid")}</Badge>;
+    case "rejected":  return <Badge className="bg-red-100 text-red-800 border-red-200">{t("provider_dashboard.rejected", "Rejected")}</Badge>;
+    case "cancelled": return <Badge className="bg-slate-100 text-slate-700 border-slate-200">{t("common.cancelled", "Cancelled")}</Badge>;
+    default:          return <Badge variant="outline">{status}</Badge>;
   }
 }
 
@@ -63,9 +82,10 @@ function payoutMethodLabel(method: string, t: any) {
 }
 
 function statusIcon(status: string) {
-  if (status === "paid")     return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
-  if (status === "approved") return <CheckCircle2 className="h-4 w-4 text-blue-500" />;
-  if (status === "rejected") return <XCircle className="h-4 w-4 text-red-500" />;
+  if (status === "paid")      return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
+  if (status === "approved")  return <CheckCircle2 className="h-4 w-4 text-blue-500" />;
+  if (status === "on_hold")   return <AlertCircle className="h-4 w-4 text-orange-500" />;
+  if (status === "rejected" || status === "cancelled") return <XCircle className="h-4 w-4 text-red-500" />;
   return <Clock className="h-4 w-4 text-amber-500" />;
 }
 
@@ -127,15 +147,26 @@ export function ProviderPayoutPanel() {
     onError: (e: any) => toast({ title: t("provider_dashboard.failed_to_cancel", "Failed to cancel"), description: e.message, variant: "destructive" }),
   });
 
-  const hasOpenRequest = requests?.some(r => r.status === "pending" || r.status === "approved");
+  const hasOpenRequest = requests?.some(r => r.status === "pending" || r.status === "approved" || r.status === "on_hold");
   const available = summary?.availableBalance ?? 0;
+  const bankVerified = summary?.bankVerification?.isVerified === true;
+  const bankStatus = summary?.bankVerification?.status ?? "missing";
+  const activeBank = summary?.bankVerification?.activeAccount ?? null;
 
   function handleSubmit() {
+    if (!bankVerified) {
+      toast({
+        title: t("provider_dashboard.bank_verification_required", "Bank verification required"),
+        description: t("provider_dashboard.bank_verification_required_desc", "An admin must verify and activate your bank account before you can withdraw."),
+        variant: "destructive",
+      });
+      return;
+    }
     const n = parseFloat(amount);
     if (isNaN(n) || n <= 0) { toast({ title: t("provider_dashboard.enter_valid_amount", "Enter a valid amount"), variant: "destructive" }); return; }
     const availableLocal = convert(available);
     if (n > availableLocal + 0.5) { toast({ title: t("provider_dashboard.amount_exceeds_balance", "Amount exceeds available balance"), variant: "destructive" }); return; }
-    createMutation.mutate({ amount: n, method, bankName, accountHolder, accountNumberMasked, notes });
+    createMutation.mutate({ amount: n, currency: code, method, bankName, accountHolder, accountNumberMasked, notes });
   }
 
   return (
@@ -214,7 +245,7 @@ export function ProviderPayoutPanel() {
             </div>
             <Button
               onClick={() => setDialogOpen(true)}
-              disabled={available <= 0 || hasOpenRequest || summaryLoading}
+              disabled={available <= 0 || hasOpenRequest || !bankVerified || summaryLoading}
               className="bg-emerald-600 hover:bg-emerald-700 text-white"
               data-testid="button-request-payout"
             >
@@ -222,13 +253,25 @@ export function ProviderPayoutPanel() {
                {t("provider_dashboard.request_withdrawal", "Request Withdrawal")}
             </Button>
           </div>
+          {!summaryLoading && !bankVerified && (
+            <div className="mt-3 flex items-center gap-2 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 dark:bg-amber-950/20 dark:border-amber-900/50 dark:text-amber-300" data-testid="banner-bank-unverified">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              {bankStatus === "pending"
+                ? t("provider_dashboard.withdraw_blocked_pending", "Your bank account is pending admin verification. Withdrawals will be unlocked once approved.")
+                : bankStatus === "rejected"
+                  ? t("provider_dashboard.withdraw_blocked_rejected", "Your bank account submission was rejected. Please submit valid bank details above for admin verification.")
+                  : bankStatus === "inactive"
+                    ? t("provider_dashboard.withdraw_blocked_inactive", "Your bank account is currently inactive. Contact support or submit a new account above for admin verification.")
+                    : t("provider_dashboard.withdraw_blocked_missing", "Add your bank account details above and wait for admin verification before requesting a withdrawal.")}
+            </div>
+          )}
           {hasOpenRequest && (
             <div className="mt-3 flex items-center gap-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
               <AlertCircle className="h-4 w-4 shrink-0" />
                {t("provider_dashboard.open_payout_request", "You already have an open payout request being processed.")}
             </div>
           )}
-          {available <= 0 && !hasOpenRequest && (
+          {available <= 0 && !hasOpenRequest && bankVerified && (
             <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground bg-muted/50 border border-border rounded-lg px-3 py-2">
               <AlertCircle className="h-4 w-4 shrink-0" />
                {t("provider_dashboard.no_available_balance", "No available balance to withdraw yet.")}
@@ -337,21 +380,18 @@ export function ProviderPayoutPanel() {
                 </SelectContent>
               </Select>
             </div>
-            {method === "bank_transfer" && (
-              <>
-                <div className="space-y-1.5">
-                   <Label htmlFor="payout-bank">{t("provider_dashboard.bank_name", "Bank Name")}</Label>
-                  <Input id="payout-bank" value={bankName} onChange={(e) => setBankName(e.target.value)} placeholder={t("provider_dashboard.payout_bank_placeholder", "e.g. OTP Bank")} data-testid="input-payout-bank" />
-                </div>
-                <div className="space-y-1.5">
-                   <Label htmlFor="payout-holder">{t("provider_dashboard.account_holder_name", "Account Holder Name")}</Label>
-                  <Input id="payout-holder" value={accountHolder} onChange={(e) => setAccountHolder(e.target.value)} placeholder={t("provider_dashboard.payout_holder_placeholder", "Full name on account")} data-testid="input-payout-holder" />
-                </div>
-                <div className="space-y-1.5">
-                   <Label htmlFor="payout-acct">{t("provider_dashboard.account_number_last4", "Account Number (last 4 digits)")}</Label>
-                  <Input id="payout-acct" value={accountNumberMasked} onChange={(e) => setAccountNumberMasked(e.target.value)} placeholder={t("provider_dashboard.payout_account_placeholder", "e.g. ****1234")} maxLength={10} data-testid="input-payout-account" />
-                </div>
-              </>
+            {method === "bank_transfer" && activeBank && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/20 p-3 space-y-1 text-xs">
+                <p className="font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {t("provider_dashboard.verified_destination_account", "Verified payout account")}
+                </p>
+                <p className="text-foreground font-medium">{activeBank.bankName} · {activeBank.accountHolder}</p>
+                <p className="text-muted-foreground">
+                  {activeBank.accountNumberMasked}
+                  {activeBank.ibanMasked ? ` · IBAN ${activeBank.ibanMasked}` : ""}
+                </p>
+              </div>
             )}
             <div className="space-y-1.5">
                <Label htmlFor="payout-notes">{t("provider_dashboard.notes_optional", "Notes (optional)")}</Label>

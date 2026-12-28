@@ -43,3 +43,32 @@ export function providerLedgerTypePlaceholders(startIndex = 1): string {
     .map((_, index) => `$${startIndex + index}`)
     .join(", ");
 }
+
+/**
+ * SQL CASE expression that computes a ledger row's net effect on
+ * `provider_wallets.available_balance`.
+ *
+ * A `payout_deduction` written by `transitionProviderPayout(..., "paid")`
+ * finalizes funds that were ALREADY subtracted from `available_balance` by
+ * `payout_held` (same provider_id + reference_id), so counting both would
+ * double-deduct every paid payout request. Standalone `payout_deduction` rows
+ * (e.g. `markEarningPaid` with no `payout_held`) still count normally.
+ */
+export function providerLedgerNetSql(alias = "pl", startIndex = 1): string {
+  const placeholders = providerLedgerTypePlaceholders(startIndex);
+  return `CASE
+    WHEN ${alias}.entry_type IN (${placeholders})
+     AND NOT (
+       ${alias}.entry_type = 'payout_deduction'
+       AND ${alias}.reference_id IS NOT NULL
+       AND EXISTS (
+         SELECT 1 FROM provider_ledger pl_held
+         WHERE pl_held.provider_id = ${alias}.provider_id
+           AND pl_held.reference_id = ${alias}.reference_id
+           AND pl_held.entry_type = 'payout_held'
+       )
+     )
+    THEN ${alias}.amount
+    ELSE 0
+  END`;
+}

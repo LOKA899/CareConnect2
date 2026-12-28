@@ -16,6 +16,7 @@ import type { Express, Response } from "express";
 import { z } from "zod";
 import { pool } from "../../db";
 import { authenticateToken, requireAdmin, requireGlobalAdmin, type AuthRequest } from "../../middleware/auth";
+import { canAccessCountry, isCountryCode, listingCountryFilter } from "../../middleware/country";
 import {
   getPayoutSchedule, setPayoutSchedule, runBatchPayout,
   retryFailedPayout, getPayoutHealthSummary,
@@ -33,6 +34,7 @@ export function registerPayoutAutomationRoutes(app: Express): void {
   // ── GET /api/provider/payouts/schedule ──────────────────────────────────────
   app.get("/api/provider/payouts/schedule", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (req.user?.role !== "provider") return res.status(403).json({ error: "Provider account required" });
       const { rows } = await pool.query<{ id: string }>(
         `SELECT id FROM providers WHERE user_id = $1 LIMIT 1`, [req.user!.id]
       );
@@ -45,6 +47,7 @@ export function registerPayoutAutomationRoutes(app: Express): void {
   // ── POST /api/provider/payouts/schedule ─────────────────────────────────────
   app.post("/api/provider/payouts/schedule", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (req.user?.role !== "provider") return res.status(403).json({ error: "Provider account required" });
       const { rows } = await pool.query<{ id: string }>(
         `SELECT id FROM providers WHERE user_id = $1 LIMIT 1`, [req.user!.id]
       );
@@ -78,8 +81,11 @@ export function registerPayoutAutomationRoutes(app: Express): void {
   });
 
   // ── GET /api/admin/payouts/automation/eligible ───────────────────────────────
-  app.get("/api/admin/payouts/automation/eligible", authenticateToken, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  app.get("/api/admin/payouts/automation/eligible", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      const country = listingCountryFilter(req.user, req.query as Record<string, unknown>);
+      const params: unknown[] = [];
+      const countryClause = country ? (params.push(country), `AND p.country_code = $${params.length}`) : "";
       const { rows } = await pool.query(`
         SELECT
           ps.provider_id,
@@ -89,6 +95,7 @@ export function registerPayoutAutomationRoutes(app: Express): void {
           ps.next_payout_at,
           ps.last_payout_at,
           pw.available_balance,
+          p.country_code,
           COALESCE(p.clinic_name, u.first_name || ' ' || u.last_name) AS provider_name,
           COALESCE(psa.payouts_enabled, false) AS stripe_payouts_enabled,
           psa.stripe_account_id
@@ -101,8 +108,9 @@ export function registerPayoutAutomationRoutes(app: Express): void {
           AND pw.is_frozen = false
           AND pw.available_balance >= ps.minimum_amount_usd
           AND (ps.next_payout_at IS NULL OR ps.next_payout_at <= NOW())
+          ${countryClause}
         ORDER BY pw.available_balance DESC
-      `);
+      `, params);
       res.json({ count: rows.length, providers: rows });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
@@ -110,8 +118,20 @@ export function registerPayoutAutomationRoutes(app: Express): void {
   // ── POST /api/admin/payouts/:id/retry ────────────────────────────────────────
   app.post("/api/admin/payouts/:id/retry", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      const target = await pool.query<{ country_code: string | null }>(
+        `SELECT p.country_code
+         FROM payout_requests pr
+         LEFT JOIN providers p ON p.id = pr.provider_id
+         WHERE pr.id = $1 LIMIT 1`,
+        [req.params.id],
+      );
+      if (!target.rows[0]) return res.status(404).json({ error: "Payout request not found" });
+      const targetCountry = isCountryCode(target.rows[0].country_code) ? target.rows[0].country_code : null;
+      if (!canAccessCountry(req.user, targetCountry)) {
+        return res.status(403).json({ error: "Cross-country payout access denied" });
+      }
       const result = await retryFailedPayout(req.params.id, req.user!.id);
-      if (!result.success) return res.status(400).json({ error: result.error });
+      if (!result.success) return res.status(400).json({ error: result.error, transferId: result.transferId });
       res.json({ success: true, transferId: result.transferId });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });

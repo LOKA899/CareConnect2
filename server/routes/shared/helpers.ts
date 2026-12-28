@@ -312,6 +312,8 @@ export async function fireAdminNotification(
     severity?: "info" | "warning" | "critical";
     actionType?: string;
     metadata?: Record<string, unknown>;
+    dedupKey?: string;
+    dedupTtlDays?: number;
   } = {}
 ): Promise<void> {
   try {
@@ -323,6 +325,20 @@ export async function fireAdminNotification(
     const safeSeverity =
       opts.severity === "critical" || opts.severity === "warning" ? opts.severity : "info";
     const safeAction = String(opts.actionType ?? safeType).trim().slice(0, 80);
+
+    const { buildContentBurstKey, claimNotificationKey, claimNotificationKeySeconds, releaseNotificationKey } =
+      await import("../../lib/notification-dedup");
+    const dedupKey = opts.dedupKey
+      ? opts.dedupKey
+      : buildContentBurstKey(
+          [safeType, opts.providerId ?? "", safeCountry ?? "", safeTitle, safeMessage],
+          120,
+        );
+    const claimed = opts.dedupKey
+      ? await claimNotificationKey(dedupKey, opts.dedupTtlDays ?? 30, "admin_notification")
+      : await claimNotificationKeySeconds(dedupKey, 120, "admin_notification");
+    if (!claimed) return;
+
     let safeMeta: string | null = null;
     if (opts.metadata) {
       try {
@@ -331,22 +347,27 @@ export async function fireAdminNotification(
         safeMeta = null;
       }
     }
-    await pool.query(
-      `INSERT INTO admin_notifications
-         (type, severity, title, message, provider_id, provider_name, country_code, action_type, metadata)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [
-        safeType,
-        safeSeverity,
-        safeTitle,
-        safeMessage,
-        opts.providerId ?? null,
-        safeProviderName,
-        safeCountry,
-        safeAction,
-        safeMeta,
-      ]
-    );
+    try {
+      await pool.query(
+        `INSERT INTO admin_notifications
+           (type, severity, title, message, provider_id, provider_name, country_code, action_type, metadata)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          safeType,
+          safeSeverity,
+          safeTitle,
+          safeMessage,
+          opts.providerId ?? null,
+          safeProviderName,
+          safeCountry,
+          safeAction,
+          safeMeta,
+        ]
+      );
+    } catch (insertErr) {
+      await releaseNotificationKey(dedupKey, "admin_notification");
+      throw insertErr;
+    }
   } catch (err: any) {
     console.warn("[admin-notif]", err.message);
   }

@@ -87,6 +87,13 @@ import { notify } from "../services/notification-dispatcher";
 import { applyPendingCashFeeDeductions, linkCashFeeDeductionsToPayout } from "../lib/provider-settlement";
 import { transitionProviderPayout } from "../lib/provider-payout-lifecycle";
 import { creditProviderWalletTopup } from "../services/provider-wallet-topup.service";
+import {
+  bankAccountInputSchema,
+  normalizeBankInput,
+  maskAccountValue,
+  getActiveVerifiedBankAccount,
+  getProviderBankAccountState,
+} from "../lib/provider-bank-account";
 
 export function registerProviderWalletPayoutsRoutes(app: Express): void {
   app.get("/api/provider/earnings", authenticateToken, async (req: AuthRequest, res: Response) => {
@@ -371,7 +378,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
           COALESCE(pw.available_balance, 0) AS wallet_balance,
           COALESCE((
             SELECT SUM(pr.amount) FROM payout_requests pr
-            WHERE pr.provider_id = $1 AND pr.status IN ('pending','approved')
+            WHERE pr.provider_id = $1 AND pr.status IN ('pending','approved','on_hold')
           ), 0) AS in_flight_amount,
           COALESCE((
             SELECT SUM(pr.amount) FROM payout_requests pr
@@ -413,9 +420,10 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
       const walletBalance = Number(row.wallet_balance || 0);
       const inFlight      = Number(row.in_flight_amount || 0);
        const pendingSettlementDeduction = Number(row.pending_settlement_deduction || 0);
-       const availableBalance = Math.max(0, walletBalance - inFlight - pendingSettlementDeduction);
-       const outstandingWalletDebt = Math.max(0, -walletBalance);
+      const availableBalance = Math.max(0, walletBalance - pendingSettlementDeduction);
+      const outstandingWalletDebt = Math.max(0, -walletBalance);
       const localCurrency = countryCurrency(provider.countryCode as CountryCode | undefined);
+      const bankState = await getProviderBankAccountState(pool, provider.id);
       res.json({
         availableBalance,
          grossAvailableBalance: walletBalance,
@@ -427,10 +435,156 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
         lifetimePaidOut: Number(row.lifetime_paid_out   || 0),
         lifetimePaidEarnings: Number(row.total_paid_earnings || 0),
         currency: localCurrency,
+        bankVerification: {
+          hasActiveBankAccount: Boolean(bankState.activeAccount),
+          isVerified: bankState.canWithdraw,
+          status: bankState.verificationStatus,
+          activeAccount: bankState.activeAccount,
+          pendingAccount: bankState.pendingAccount,
+          latestRejected: bankState.latestRejected,
+        },
       });
     } catch (e: any) {
       console.error("[GET /api/provider/payout-summary]", e);
       res.status(500).json({ message: "Failed to load payout summary" });
+    }
+  });
+
+  // ── Provider Bank Accounts (approval-gated) ───────────────────────────────
+  app.get("/api/provider/bank-accounts", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      if (req.user?.role !== "provider") return res.status(403).json({ message: "Provider account required" });
+      const provider = await storage.getProviderByUserId(req.user.id);
+      if (!provider) return res.status(404).json({ message: "Provider not found" });
+      const state = await getProviderBankAccountState(pool, provider.id);
+      res.json(state);
+    } catch (e: any) {
+      console.error("[GET /api/provider/bank-accounts]", e);
+      res.status(500).json({ message: "Failed to load bank accounts" });
+    }
+  });
+
+  app.post("/api/provider/bank-accounts", authenticateToken, async (req: AuthRequest, res: Response) => {
+    if (req.user?.role !== "provider") return res.status(403).json({ message: "Provider account required" });
+    const provider = await storage.getProviderByUserId(req.user.id);
+    if (!provider) return res.status(404).json({ message: "Provider not found" });
+
+    const parsed = bankAccountInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        message: parsed.error.errors[0]?.message || "Invalid bank account details",
+      });
+    }
+    const clean = normalizeBankInput(parsed.data);
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`SELECT id FROM providers WHERE id = $1 FOR UPDATE`, [provider.id]);
+
+      const pendingCheck = await client.query<{ id: string }>(
+        `SELECT id FROM provider_bank_accounts WHERE provider_id = $1 AND status = 'pending' LIMIT 1`,
+        [provider.id],
+      );
+      if (pendingCheck.rows.length > 0) {
+        await client.query("ROLLBACK");
+        client.release();
+        return res.status(400).json({
+          message: "You already have a bank account awaiting admin approval. Please wait for it to be reviewed.",
+          code: "BANK_ACCOUNT_PENDING",
+        });
+      }
+
+      const activeCheck = await client.query<{ id: string }>(
+        `SELECT id FROM provider_bank_accounts WHERE provider_id = $1 AND status = 'active' LIMIT 1`,
+        [provider.id],
+      );
+      const isChangeRequest = activeCheck.rows.length > 0;
+      const countryCode = provider.countryCode || req.user.countryCode || "HU";
+
+      const insertRes = await client.query(
+        `INSERT INTO provider_bank_accounts (
+           provider_id, bank_name, account_holder, payment_rail,
+           routing_number, iban_number, swift_code, account_number,
+           status, is_verified, country_code, submitted_by_user_id, submitted_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', FALSE, $9, $10, NOW())
+         RETURNING id, bank_name, account_holder, payment_rail, routing_number,
+                   iban_number, swift_code, account_number, status, is_verified,
+                   country_code, submitted_at, created_at`,
+        [
+          provider.id,
+          clean.bankName,
+          clean.accountHolder,
+          clean.paymentRail,
+          clean.routingNumber,
+          clean.ibanNumber,
+          clean.swiftCode,
+          clean.accountNumber,
+          countryCode,
+          req.user.id,
+        ],
+      );
+      const created = insertRes.rows[0];
+
+      await client.query(
+        `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
+         VALUES ($1, 'create', 'provider_bank_account', $2, $3, $4)`,
+        [
+          req.user.id,
+          created.id,
+          JSON.stringify({
+            providerId: provider.id,
+            isChangeRequest,
+            bankName: clean.bankName,
+            accountNumberMasked: maskAccountValue(clean.accountNumber),
+            paymentRail: clean.paymentRail,
+          }),
+          countryCode,
+        ],
+      );
+
+      await client.query("COMMIT");
+      client.release();
+
+      // Best-effort admin notification
+      storage.getUser(req.user.id).then((u) => {
+        const provName = u ? `${u.firstName} ${u.lastName}`.trim() : null;
+        fireAdminNotification(
+          "bank_account_pending",
+          isChangeRequest
+            ? "Bank account change pending approval"
+            : "New bank account pending verification",
+          `${provName || "A provider"} submitted ${clean.bankName} (${maskAccountValue(clean.accountNumber)}) for admin verification.`,
+          {
+            providerId: provider.id,
+            providerName: provName,
+            countryCode,
+            severity: "warning",
+            actionType: "bank_account_pending",
+            metadata: {
+              bankAccountId: created.id,
+              isChangeRequest,
+              bankName: clean.bankName,
+              accountNumberMasked: maskAccountValue(clean.accountNumber),
+            },
+          },
+        );
+      }).catch(() => {});
+
+      const state = await getProviderBankAccountState(pool, provider.id);
+      return res.status(201).json({
+        message: isChangeRequest
+          ? "Bank account change request submitted for admin approval. Your existing active account remains unchanged until approved."
+          : "Bank account submitted for admin verification. Withdrawals will be enabled once approved.",
+        accountId: created.id,
+        ...state,
+      });
+    } catch (e: any) {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+      console.error("[POST /api/provider/bank-accounts]", e);
+      return res.status(500).json({ message: "Failed to submit bank account details" });
     }
   });
 
@@ -441,8 +595,9 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
     const provider = await storage.getProviderByUserId(req.user!.id);
     if (!provider) return res.status(404).json({ message: "Provider not found" });
 
-    const { amount, method, bankName, accountHolder, accountNumberMasked, notes } = req.body;
-    if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
+    const { amount, currency: requestedCurrency, method, bankName, accountHolder, accountNumberMasked, notes } = req.body;
+    const rawAmount = Number(amount);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
       return res.status(400).json({ message: "A positive amount is required" });
     }
 
@@ -450,8 +605,21 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
     // not a DB write, so it is safe to call outside the serialised block.
     const _prRates = await getRates();
     const _prLocalCurrency = countryCurrency(provider.countryCode as CountryCode | undefined);
-    const _prLocalAmount = roundBookingAmount(Number(amount), _prLocalCurrency);
-    const _prAmtUSD = round2(toUSDSync(_prLocalAmount, _prLocalCurrency, _prRates));
+    const _prInputCurrency = typeof requestedCurrency === "string" && requestedCurrency.trim()
+      ? requestedCurrency.trim().toUpperCase()
+      : _prLocalCurrency;
+    if (_prInputCurrency !== "USD" && _prInputCurrency !== _prLocalCurrency) {
+      return res.status(400).json({ message: `Unsupported payout currency. Use ${_prLocalCurrency} or USD.` });
+    }
+    const _prLocalAmount = _prInputCurrency === "USD"
+      ? roundBookingAmount(fromUSDSync(rawAmount, _prLocalCurrency, _prRates), _prLocalCurrency)
+      : roundBookingAmount(rawAmount, _prLocalCurrency);
+    const _prAmtUSD = _prInputCurrency === "USD"
+      ? round2(rawAmount)
+      : round2(toUSDSync(_prLocalAmount, _prLocalCurrency, _prRates));
+    if (!Number.isFinite(_prAmtUSD) || _prAmtUSD <= 0) {
+      return res.status(400).json({ message: "Requested amount is too small after currency conversion." });
+    }
     const _prRate = _prRates[_prLocalCurrency] ?? 1;
 
     const client = await pool.connect();
@@ -477,9 +645,20 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
         return res.status(403).json({ message: "Withdrawals are restricted while your wallet is under review." });
       }
 
+       // Gate: provider MUST have an active, admin-verified bank account before withdrawing.
+       const verifiedBank = await getActiveVerifiedBankAccount(client, provider.id);
+       if (!verifiedBank) {
+         await client.query("ROLLBACK");
+         client.release();
+         return res.status(403).json({
+           message: "Your bank account details must be verified and approved by an admin before you can request a withdrawal.",
+           code: "BANK_ACCOUNT_NOT_VERIFIED",
+         });
+       }
+
        // Do not charge a fee if a duplicate open request will be rejected.
        const openReq = await client.query(`
-         SELECT id FROM payout_requests WHERE provider_id = $1 AND status IN ('pending','approved') LIMIT 1
+         SELECT id FROM payout_requests WHERE provider_id = $1 AND status IN ('pending','approved','on_hold') LIMIT 1
        `, [provider.id]);
        if (openReq.rows.length > 0) {
          await client.query("ROLLBACK");
@@ -490,17 +669,29 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
        const grossAvailableBeforeFee = Number(walletRow?.available_balance || 0);
        const cashFeeApplication = await applyPendingCashFeeDeductions(client, provider.id, req.user!.id);
        const summaryRes = await client.query(`
-         SELECT COALESCE((SELECT SUM(pr.amount::numeric) FROM payout_requests pr
-                          WHERE pr.provider_id = $1 AND pr.status IN ('pending','approved')), 0) AS in_flight,
-                COALESCE((SELECT available_balance FROM provider_wallets WHERE provider_id = $1), 0) AS available_after_fee
+         SELECT COALESCE(available_balance, 0) AS available_after_fee
+         FROM provider_wallets
+         WHERE provider_id = $1
        `, [provider.id]);
-       const inFlight = Number(summaryRes.rows[0]?.in_flight || 0);
-       const available = Math.max(0, Number(summaryRes.rows[0]?.available_after_fee || 0) - inFlight);
+       const available = Math.max(0, Number(summaryRes.rows[0]?.available_after_fee || 0));
       if (_prAmtUSD > available + 0.001) {
         await client.query("ROLLBACK");
         client.release();
         return res.status(400).json({ message: `Requested amount exceeds available balance (${formatSync(available, _prLocalCurrency, _prRates)})` });
       }
+      const _prHoldUSD = round2(Math.min(_prAmtUSD, available));
+      if (_prHoldUSD <= 0) {
+        await client.query("ROLLBACK");
+        client.release();
+        return res.status(400).json({ message: "Requested amount is too small after rounding." });
+      }
+
+      // Snapshot the admin-verified bank account from DB (never trust client-submitted bank fields)
+      const payoutBankName = method === "manual" ? (bankName || verifiedBank.bank_name) : verifiedBank.bank_name;
+      const payoutAccountHolder = method === "manual" ? (accountHolder || verifiedBank.account_holder) : verifiedBank.account_holder;
+      const payoutAccountMasked = method === "manual"
+        ? (accountNumberMasked || maskAccountValue(verifiedBank.account_number))
+        : maskAccountValue(verifiedBank.account_number);
 
       // ── Insert payout request ──────────────────────────────────────────────
       const result = await client.query(`
@@ -514,22 +705,22 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
         RETURNING *
       `, [
         provider.id,
-        _prAmtUSD.toFixed(2),
+        _prHoldUSD.toFixed(2),
         method || "bank_transfer",
-        bankName || null,
-        accountHolder || null,
-        accountNumberMasked || null,
+        payoutBankName || null,
+        payoutAccountHolder || null,
+        payoutAccountMasked || null,
         notes || null,
         "USD",
         _prLocalCurrency,
          _prLocalAmount.toFixed(currencyFractionDigits(_prLocalCurrency)),
         _prRate.toFixed(6),
-         (_prAmtUSD + cashFeeApplication.totalAppliedUsd).toFixed(2),
+         (_prHoldUSD + cashFeeApplication.totalAppliedUsd).toFixed(2),
          cashFeeApplication.taxPassThroughUsd.toFixed(2),
          cashFeeApplication.totalAppliedUsd.toFixed(2),
           cashFeeApplication.platformTaxUsd.toFixed(2),
           cashFeeApplication.commissionUsd.toFixed(2),
-         _prAmtUSD.toFixed(2),
+         _prHoldUSD.toFixed(2),
       ]);
 
       const newRequest = result.rows[0];
@@ -538,13 +729,12 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
 
       // ── Wallet: move requested amount from available → held (inside lock) ──
       await client.query(`
-        INSERT INTO provider_wallets (provider_id, available_balance, held_balance, country_code)
-         VALUES ($1, -$2::numeric, $2::numeric, $3)
-        ON CONFLICT (provider_id) DO UPDATE SET
-           available_balance = GREATEST(0, provider_wallets.available_balance - $2::numeric),
-           held_balance = provider_wallets.held_balance + $2::numeric,
-          updated_at = NOW()
-      `, [provider.id, _prAmtUSD, provider.countryCode || "HU"]);
+        UPDATE provider_wallets
+        SET available_balance = available_balance - $2::numeric,
+            held_balance = held_balance + $2::numeric,
+            updated_at = NOW()
+        WHERE provider_id = $1
+      `, [provider.id, _prHoldUSD]);
 
       const walletAfter = await client.query(
         `SELECT available_balance FROM provider_wallets WHERE provider_id = $1`,
@@ -557,8 +747,8 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
           (provider_id, amount, entry_type, reference_id, description, actor_id, balance_after, country_code)
         VALUES ($1, $2, 'payout_held', $3, $4, $5, $6, $7)
       `, [
-        provider.id, -_prAmtUSD, newRequest.id,
-        `Payout request created — ${_prAmtUSD.toFixed(2)} USD held`,
+        provider.id, -_prHoldUSD, newRequest.id,
+        `Payout request created — ${_prHoldUSD.toFixed(2)} USD held`,
         req.user!.id, balAfter, provider.countryCode || "HU",
       ]);
 
@@ -568,7 +758,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
       // ── Notify admins (best-effort, outside transaction) ──────────────────
       storage.getUser(req.user!.id).then((u) => {
         const provName = u ? `${u.firstName} ${u.lastName}`.trim() : null;
-        const formattedAmount = formatSync(_prAmtUSD, _prLocalCurrency, _prRates);
+        const formattedAmount = formatSync(_prHoldUSD, _prLocalCurrency, _prRates);
         fireAdminNotification(
           "payout_requested",
           "New payout request",
@@ -581,7 +771,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
             actionType: "payout_requested",
             metadata: {
               payoutRequestId: newRequest.id,
-              amountUsd: Number(_prAmtUSD.toFixed(2)),
+              amountUsd: Number(_prHoldUSD.toFixed(2)),
               currency: _prLocalCurrency,
               method: method || "bank_transfer",
             },
@@ -595,7 +785,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
          ...newRequest,
          grossAvailableBeforeFee: grossAvailableBeforeFee.toFixed(2),
          cashPlatformFeeDeduction: cashFeeApplication.totalAppliedUsd.toFixed(2),
-         finalSettlementAmount: _prAmtUSD.toFixed(2),
+         finalSettlementAmount: _prHoldUSD.toFixed(2),
        });
     } catch (e: any) {
       await client.query("ROLLBACK").catch(() => {});
@@ -746,6 +936,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
         notify.walletTopup(req.user.id, {
           formattedAmount: formatSync(amountFromStripe, "USD", await getRates()),
           newBalance: formatSync(result.balanceAfter, "USD", await getRates()),
+          dedupKey: `notif:wallet-topup:${session.id}`,
         }).catch(() => {});
       }
 

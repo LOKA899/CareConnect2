@@ -270,6 +270,7 @@ export function registerPatientRoutes(app: Express): void {
             packageName: pkg.name,
             formattedAmount: formatLocal(priceWithTax, _pkgPriceCurrency),
             sessionsIncluded: typeof (pkg as any).sessionsIncluded === "number" ? (pkg as any).sessionsIncluded : undefined,
+            dedupKey: `notif:pkg-purchase:${up.id}`,
           }).catch(() => {});
           return res.status(201).json({ userPackage: activated, paymentRequired: false });
         }

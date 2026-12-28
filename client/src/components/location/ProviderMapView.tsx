@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Map as GoogleMap,
+  AdvancedMarker,
+  Pin,
+  InfoWindow,
+  useAdvancedMarkerRef,
+  useMap,
+} from "@vis.gl/react-google-maps";
 import type { ProviderWithUser } from "@shared/schema";
 import { Star, MapPin, Navigation2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -12,51 +20,59 @@ interface Props {
   isLoading?: boolean;
 }
 
-const LEAFLET_CSS_ID = "leaflet-css-cdn";
-
-function escapeHtml(value: unknown): string {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+interface LatLngLiteral {
+  lat: number;
+  lng: number;
 }
 
-// Fallback city coordinates for common Hungarian / Iranian cities
-const CITY_COORDS: Record<string, [number, number]> = {
-  budapest: [47.4979, 19.0402],
-  debrecen: [47.5316, 21.6273],
-  miskolc: [48.1035, 20.7784],
-  pécs: [46.0727, 18.2329],
-  pecs: [46.0727, 18.2329],
-  győr: [47.6875, 17.6504],
-  gyor: [47.6875, 17.6504],
-  nyíregyháza: [47.9554, 21.7166],
-  nyiregyhaza: [47.9554, 21.7166],
-  kecskemét: [46.9066, 19.6918],
-  kecskemet: [46.9066, 19.6918],
-  székesfehérvár: [47.1865, 18.4122],
-  szekesfehervar: [47.1865, 18.4122],
-  tehran: [35.6892, 51.389],
-  تهران: [35.6892, 51.389],
-  isfahan: [32.6539, 51.6660],
-  اصفهان: [32.6539, 51.6660],
-  mashhad: [36.2605, 59.6168],
-  مشهد: [36.2605, 59.6168],
-  shiraz: [29.5918, 52.5837],
-  شیراز: [29.5918, 52.5837],
-  tabriz: [38.0962, 46.2738],
-  تبریز: [38.0962, 46.2738],
+const MAPS_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || "";
+const DEFAULT_CENTER: LatLngLiteral = { lat: 47.4979, lng: 19.0402 };
+const SOLUTION_ATTRIBUTION_IDS = ["gmp_mcp_codeassist_v1_aistudio"];
+
+const TYPE_COLORS: Record<string, string> = {
+  physician: "#2563eb",
+  mental_health: "#7c3aed",
+  nutrition: "#65a30d",
+  rehabilitation: "#059669",
+  dental: "#0891b2",
+  alternative_medicine: "#0d9488",
+  nursing: "#e11d48",
 };
 
-function getCityCoords(city?: string | null): [number, number] | null {
+// Fallback city coordinates for common Hungarian / Iranian cities when a provider lacks exact pin coords
+const CITY_COORDS: Record<string, LatLngLiteral> = {
+  budapest: { lat: 47.4979, lng: 19.0402 },
+  debrecen: { lat: 47.5316, lng: 21.6273 },
+  miskolc: { lat: 48.1035, lng: 20.7784 },
+  pécs: { lat: 46.0727, lng: 18.2329 },
+  pecs: { lat: 46.0727, lng: 18.2329 },
+  győr: { lat: 47.6875, lng: 17.6504 },
+  gyor: { lat: 47.6875, lng: 17.6504 },
+  nyíregyháza: { lat: 47.9554, lng: 21.7166 },
+  nyiregyhaza: { lat: 47.9554, lng: 21.7166 },
+  kecskemét: { lat: 46.9066, lng: 19.6918 },
+  kecskemet: { lat: 46.9066, lng: 19.6918 },
+  székesfehérvár: { lat: 47.1865, lng: 18.4122 },
+  szekesfehervar: { lat: 47.1865, lng: 18.4122 },
+  tehran: { lat: 35.6892, lng: 51.389 },
+  تهران: { lat: 35.6892, lng: 51.389 },
+  isfahan: { lat: 32.6539, lng: 51.666 },
+  اصفهان: { lat: 32.6539, lng: 51.666 },
+  mashhad: { lat: 36.2605, lng: 59.6168 },
+  مشهد: { lat: 36.2605, lng: 59.6168 },
+  shiraz: { lat: 29.5918, lng: 52.5837 },
+  شیراز: { lat: 29.5918, lng: 52.5837 },
+  tabriz: { lat: 38.0962, lng: 46.2738 },
+  تبریز: { lat: 38.0962, lng: 46.2738 },
+};
+
+function getCityCoords(city?: string | null): LatLngLiteral | null {
   if (!city) return null;
   const key = city.toLowerCase().trim();
   return CITY_COORDS[key] ?? null;
 }
 
-function getProviderCoords(p: ProviderWithUser): [number, number] | null {
+function getProviderCoords(p: ProviderWithUser): LatLngLiteral | null {
   const rawLat = (p as any).latitude;
   const rawLng = (p as any).longitude;
   if (rawLat !== null && rawLat !== undefined && rawLng !== null && rawLng !== undefined) {
@@ -71,149 +87,124 @@ function getProviderCoords(p: ProviderWithUser): [number, number] | null {
       lng <= 180 &&
       !(lat === 0 && lng === 0)
     ) {
-      return [lat, lng];
+      return { lat, lng };
     }
   }
   const userCity = (p.user as any)?.city ?? (p as any).city;
   return getCityCoords(userCity);
 }
 
-function ensureLeafletCss() {
-  if (document.getElementById(LEAFLET_CSS_ID)) return;
-  const link = document.createElement("link");
-  link.id = LEAFLET_CSS_ID;
-  link.rel = "stylesheet";
-  link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
-  document.head.appendChild(link);
+interface ProviderMarkerProps {
+  provider: ProviderWithUser;
+  position: LatLngLiteral;
+  isSelected: boolean;
+  onSelect: (p: ProviderWithUser) => void;
+  onClose: () => void;
+  formatAmount: (amount: number) => string;
+  dir: "ltr" | "rtl";
+}
+
+function ProviderMarker({
+  provider,
+  position,
+  isSelected,
+  onSelect,
+  onClose,
+  formatAmount,
+  dir,
+}: ProviderMarkerProps) {
+  const { t } = useTranslation();
+  const [markerRef, marker] = useAdvancedMarkerRef();
+
+  const providerType = String((provider as any).providerType ?? (provider as any).provider_type ?? "physician");
+  const color = TYPE_COLORS[providerType] ?? "#2563eb";
+  const rawName = `${provider.user?.firstName ?? ""} ${provider.user?.lastName ?? ""}`.trim();
+  const name = rawName || t("common.provider", "Provider");
+  const city = (provider.user as any)?.city ?? (provider as any).city ?? "";
+  const typeLabel = providerType.replace(/_/g, " ") || t("common.provider", "Provider");
+  const rating = Number((provider as any).rating ?? 0).toFixed(1);
+  const fee = (provider as any).consultationFee ?? (provider as any).consultation_fee;
+
+  return (
+    <>
+      <AdvancedMarker
+        ref={markerRef}
+        position={position}
+        title={name}
+        onClick={() => onSelect(provider)}
+      >
+        <Pin background={color} borderColor="#ffffff" glyphColor="#ffffff" />
+      </AdvancedMarker>
+      {isSelected && marker && (
+        <InfoWindow anchor={marker} onCloseClick={onClose} maxWidth={240}>
+          <div dir={dir} className="min-w-[180px] text-foreground space-y-1.5 p-0.5">
+            <div className="font-semibold text-sm leading-tight">{name}</div>
+            <div className="text-xs text-muted-foreground capitalize">
+              {typeLabel}
+              {city ? ` • ${city}` : ""}
+            </div>
+            <div className="text-xs text-amber-500 font-medium">★ {rating}</div>
+            {fee ? (
+              <div className="text-xs font-medium">
+                {t("providers.map_from_fee", "From {{amount}}", { amount: formatAmount(Number(fee)) })}
+              </div>
+            ) : null}
+            <Link
+              href={`/provider/${encodeURIComponent(String(provider.id))}`}
+              className="block mt-2 bg-primary text-primary-foreground text-center py-1.5 px-2.5 rounded-md text-xs font-semibold hover:opacity-90"
+            >
+              {t("common.view_profile", "View Profile")}
+            </Link>
+          </div>
+        </InfoWindow>
+      )}
+    </>
+  );
+}
+
+function FitBoundsHelper({ points }: { points: LatLngLiteral[] }) {
+  const map = useMap();
+
+  const boundsKey = useMemo(
+    () => points.map((pt) => `${pt.lat.toFixed(4)},${pt.lng.toFixed(4)}`).join("|"),
+    [points],
+  );
+
+  useEffect(() => {
+    if (!map || points.length === 0) return;
+
+    if (points.length === 1) {
+      map.panTo(points[0]);
+      map.setZoom(12);
+      return;
+    }
+
+    const bounds = new window.google.maps.LatLngBounds();
+    points.forEach((pt) => bounds.extend(pt));
+    map.fitBounds(bounds, 48);
+  }, [map, boundsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return null;
 }
 
 export function ProviderMapView({ providers, isLoading }: Props) {
-  const mapRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<any>(null);
-  const markersRef = useRef<any[]>([]);
   const { t, i18n } = useTranslation();
   const { format: formatAmount } = useCurrency();
   const [selectedProvider, setSelectedProvider] = useState<ProviderWithUser | null>(null);
-  const [mapReady, setMapReady] = useState(false);
 
-  useEffect(() => {
-    if (!mapRef.current || mapInstanceRef.current) return;
-    let cancelled = false;
+  const providersWithCoords = useMemo(
+    () =>
+      providers
+        .map((provider) => {
+          const coords = getProviderCoords(provider);
+          return coords ? { provider, coords } : null;
+        })
+        .filter((entry): entry is { provider: ProviderWithUser; coords: LatLngLiteral } => entry !== null),
+    [providers],
+  );
 
-    ensureLeafletCss();
-
-    import("leaflet").then((L) => {
-      if (cancelled || !mapRef.current || mapInstanceRef.current) return;
-
-      const map = L.map(mapRef.current, { zoomControl: true, scrollWheelZoom: false }).setView(
-        [47.4979, 19.0402],
-        7,
-      );
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        maxZoom: 18,
-      }).addTo(map);
-
-      mapInstanceRef.current = map;
-      setMapReady(true);
-    });
-
-    return () => {
-      cancelled = true;
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-      setMapReady(false);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!mapReady || !mapInstanceRef.current) return;
-    let cancelled = false;
-
-    import("leaflet").then((L) => {
-      if (cancelled) return;
-      const map = mapInstanceRef.current;
-      if (!map) return;
-
-      markersRef.current.forEach((m) => m.remove());
-      markersRef.current = [];
-
-      const pinIcon = (color: string) =>
-        L.divIcon({
-          className: "",
-          html: `<div style="width:32px;height:32px;background:${color};border:2px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 6px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;">
-                   <span style="transform:rotate(45deg);font-size:14px;color:white;font-weight:700;display:block;margin:auto;padding-top:2px;">✚</span>
-                 </div>`,
-          iconSize: [32, 32],
-          iconAnchor: [16, 32],
-          popupAnchor: [0, -34],
-        });
-
-      const typeColors: Record<string, string> = {
-        physician:            "#2563eb",
-        mental_health:        "#7c3aed",
-        nutrition:            "#65a30d",
-        rehabilitation:       "#059669",
-        dental:               "#0891b2",
-        alternative_medicine: "#0d9488",
-        nursing:              "#e11d48",
-      };
-
-      const bounds: [number, number][] = [];
-      const dir = i18n.dir();
-      const viewProfileLabel = escapeHtml(t("common.view_profile", "View Profile"));
-      const defaultProviderLabel = escapeHtml(t("common.provider", "Provider"));
-
-      for (const p of providers) {
-        const coords = getProviderCoords(p);
-        if (!coords) continue;
-
-        const providerType = String((p as any).providerType ?? (p as any).provider_type ?? "physician");
-        const color = typeColors[providerType] ?? "#2563eb";
-        const rawName = `${p.user?.firstName ?? ""} ${p.user?.lastName ?? ""}`.trim();
-        const name = escapeHtml(rawName || t("common.provider", "Provider"));
-        const city = escapeHtml((p.user as any)?.city ?? (p as any).city ?? "");
-        const typeLabel = escapeHtml(providerType.replace(/_/g, " ")) || defaultProviderLabel;
-        const rating = Number((p as any).rating ?? 0).toFixed(1);
-        const fee = (p as any).consultationFee ?? (p as any).consultation_fee;
-        const feeLabel = fee
-          ? escapeHtml(t("providers.map_from_fee", "From {{amount}}", { amount: formatAmount(Number(fee)) }))
-          : "";
-        const profileHref = `/provider/${encodeURIComponent(String(p.id))}`;
-
-        const marker = L.marker(coords, { icon: pinIcon(color) })
-          .bindPopup(
-            `<div dir="${dir}" style="min-width:180px;font-family:sans-serif;">
-               <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${name}</div>
-               <div style="font-size:12px;color:#555;margin-bottom:4px;text-transform:capitalize;">${typeLabel}${city ? ` • ${city}` : ""}</div>
-               <div style="font-size:12px;color:#f59e0b;margin-bottom:6px;">★ ${escapeHtml(rating)}</div>
-               ${feeLabel ? `<div style="font-size:12px;margin-bottom:8px;">${feeLabel}</div>` : ""}
-               <a href="${profileHref}" style="display:block;background:#2563eb;color:white;text-align:center;padding:6px 10px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:600;">${viewProfileLabel}</a>
-             </div>`,
-            { maxWidth: 240 },
-          )
-          .addTo(map);
-
-        marker.on("click", () => setSelectedProvider(p));
-        markersRef.current.push(marker);
-        bounds.push(coords);
-      }
-
-      if (bounds.length === 1) {
-        map.setView(bounds[0], 12);
-      } else if (bounds.length > 1) {
-        map.fitBounds(bounds as any, { padding: [40, 40], maxZoom: 13 });
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [mapReady, providers, formatAmount, i18n, t]);
-
-  const providersWithCoords = providers.filter((p) => getProviderCoords(p) !== null);
+  const allPoints = useMemo(() => providersWithCoords.map((e) => e.coords), [providersWithCoords]);
+  const dir = i18n.dir() === "rtl" ? "rtl" : "ltr";
 
   if (isLoading) {
     return (
@@ -234,16 +225,19 @@ export function ProviderMapView({ providers, isLoading }: Props) {
         </span>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
           {[
-            { label: t("common.physicians", "Physicians"), color: "#2563eb" },
-            { label: t("common.mental_health_pros", "Mental Health"), color: "#7c3aed" },
-            { label: t("common.nutrition_pros", "Nutrition"), color: "#65a30d" },
-            { label: t("common.rehabilitation_pros", "Rehab"), color: "#059669" },
-            { label: t("common.dental_pros", "Dental"), color: "#0891b2" },
-            { label: t("common.alternative_medicine_pros", "Holistic"), color: "#0d9488" },
-            { label: t("common.nursing_pros", "Nursing"), color: "#e11d48" },
+            { label: t("common.physicians", "Physicians"), color: TYPE_COLORS.physician },
+            { label: t("common.mental_health_pros", "Mental Health"), color: TYPE_COLORS.mental_health },
+            { label: t("common.nutrition_pros", "Nutrition"), color: TYPE_COLORS.nutrition },
+            { label: t("common.rehabilitation_pros", "Rehab"), color: TYPE_COLORS.rehabilitation },
+            { label: t("common.dental_pros", "Dental"), color: TYPE_COLORS.dental },
+            { label: t("common.alternative_medicine_pros", "Holistic"), color: TYPE_COLORS.alternative_medicine },
+            { label: t("common.nursing_pros", "Nursing"), color: TYPE_COLORS.nursing },
           ].map((item) => (
             <span key={item.label} className="flex items-center gap-1">
-              <span className="inline-block w-3 h-3 rounded-full border border-white shadow-sm" style={{ background: item.color }} />
+              <span
+                className="inline-block w-3 h-3 rounded-full border border-white shadow-sm"
+                style={{ background: item.color }}
+              />
               {item.label}
             </span>
           ))}
@@ -251,11 +245,42 @@ export function ProviderMapView({ providers, isLoading }: Props) {
       </div>
 
       <div
-        ref={mapRef}
         className="rounded-xl border bg-muted overflow-hidden"
-        style={{ height: 460 }}
+        style={{ height: 460, minHeight: 320 }}
         data-testid="provider-map"
-      />
+      >
+        {MAPS_KEY ? (
+          <GoogleMap
+            mapId="DEMO_MAP_ID"
+            internalUsageAttributionIds={SOLUTION_ATTRIBUTION_IDS}
+            defaultCenter={allPoints[0] ?? DEFAULT_CENTER}
+            defaultZoom={allPoints.length === 1 ? 12 : 7}
+            gestureHandling="cooperative"
+            mapTypeControl={false}
+            streetViewControl={false}
+            style={{ width: "100%", height: "100%" }}
+          >
+            <FitBoundsHelper points={allPoints} />
+            {providersWithCoords.map(({ provider, coords }) => (
+              <ProviderMarker
+                key={String(provider.id)}
+                provider={provider}
+                position={coords}
+                isSelected={selectedProvider?.id === provider.id}
+                onSelect={setSelectedProvider}
+                onClose={() => setSelectedProvider(null)}
+                formatAmount={formatAmount}
+                dir={dir}
+              />
+            ))}
+          </GoogleMap>
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground p-6 text-center">
+            <MapPin className="h-8 w-8 opacity-60" />
+            <p>{t("providers.map_unavailable", "Interactive map is currently unavailable.")}</p>
+          </div>
+        )}
+      </div>
 
       {selectedProvider && (
         <div className="rounded-lg border bg-card p-4 flex items-start justify-between gap-4">

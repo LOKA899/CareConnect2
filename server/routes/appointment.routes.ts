@@ -1985,6 +1985,8 @@ export function registerAppointmentRoutes(app: Express): void {
           dispatchNotification({
             userId: providerWithUser.userId,
             eventKey: "appointment.booked",
+            dedupKey: `notif:appt:${appointment.id}:booked:${providerWithUser.userId}`,
+            dedupTtlDays: 30,
             title: "New booking received",
             body: `${user.firstName} ${user.lastName} booked ${date} at ${startTime}.`,
             email: {
@@ -2489,7 +2491,14 @@ export function registerAppointmentRoutes(app: Express): void {
           in_progress: `Your appointment${apptRef} is now in progress.`,
         };
 
-        if (statusMessages[status]) {
+        // "confirmed" is dispatched below via notify.appointmentConfirmed (which
+        // creates the single in-app row plus email/SMS/push).
+        // "in_progress" already sends the session sign-off code notification above
+        // containing the in-progress status — skip creating a second duplicate row.
+        const alreadySentInApp =
+          status === "confirmed" || (status === "in_progress" && Boolean(generatedSignOffCode));
+
+        if (!alreadySentInApp && statusMessages[status]) {
           await storage.createUserNotification({
             userId: patientId,
             type: "appointment",
@@ -2497,17 +2506,17 @@ export function registerAppointmentRoutes(app: Express): void {
             message: statusMessages[status],
              data: JSON.stringify({
                _eventKey: `appointment.${status}`,
+               appointmentId: appointment.id,
                appointmentRef: appointment.appointmentNumber ?? null,
-                date: appointment.date,
-                time: appointment.startTime,
+               date: appointment.date,
+               time: appointment.startTime,
                ...(invoiceResult?.invoiceNumber ? { invoiceNumber: invoiceResult.invoiceNumber } : {}),
              }),
             isRead: false,
           });
         }
 
-        // Multi-channel dispatch for "confirmed" status — in-app is already sent above;
-        // this adds email/SMS/push so patients know their booking is confirmed.
+        // Single multi-channel dispatch for "confirmed" status (in-app + email/SMS/push).
         if (status === "confirmed") {
           try {
             const providerWithUser = await storage.getProviderWithUser(appointment.providerId);
@@ -3230,10 +3239,15 @@ export function registerAppointmentRoutes(app: Express): void {
           }
         }
 
-        // Multi-channel dispatch (existing helper supports cancel only)
+        // Multi-channel dispatch
         if (action === "cancel") {
+          // Detailed cancel+refund email was already sent to the patient above when `patient` exists;
+          // suppress duplicate email channel in notify.appointmentCancelled.
           notify.appointmentCancelled(updated.patientId, {
-            date: existing.date, time: existing.startTime, appointmentId: updated.id,
+            date: existing.date,
+            time: existing.startTime,
+            appointmentId: updated.id,
+            channelOverrides: patient ? { email: false } : undefined,
           }).catch(err => console.error("[notify] cancel patient", err));
           if (providerWithUser?.userId) {
             notify.appointmentCancelled(providerWithUser.userId, {

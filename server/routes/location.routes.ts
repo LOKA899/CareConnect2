@@ -7,11 +7,11 @@
  * DELETE /api/locations/saved-addresses/:id      — delete saved address
  * POST   /api/locations/saved-addresses/:id/set-default  — set as default
  *
- * POST   /api/locations/geocode                  — server-side geocode (Google or free OSM)
- * GET    /api/locations/autocomplete             — free address autocomplete (OSM Photon)
+ * POST   /api/locations/geocode                  — server-side geocode (Google Geocoding API)
+ * GET    /api/locations/autocomplete             — address autocomplete (Google Places API New)
  * GET    /api/locations/distance                 — compute patient↔provider distance
  * GET    /api/locations/check-coverage           — home visit eligibility check
- * GET    /api/locations/maps-status              — whether Google Maps / free OSM is configured
+ * GET    /api/locations/maps-status              — whether Google Maps Platform is configured
  */
 
 import type { Express, Response } from "express";
@@ -24,6 +24,7 @@ import {
   checkHomeVisitCoverage,
   geocodeAddress,
   geocodeAddressCached,
+  GoogleQuotaExceededError,
   isMapsConfigured,
   isValidCoordinates,
   normalizeAddress,
@@ -33,7 +34,7 @@ import {
   type StructuredAddress,
 } from "../services/location.service";
 
-// Simple bounded in-memory cache + per-user throttle for public OSM autocomplete
+// Simple bounded in-memory cache + per-user throttle for address autocomplete
 const AUTOCOMPLETE_CACHE_TTL_MS = 5 * 60 * 1000;
 const AUTOCOMPLETE_CACHE_MAX = 300;
 const autocompleteCache = new Map<string, { expiresAt: number; results: StructuredAddress[] }>();
@@ -54,14 +55,14 @@ function rowToCamel(row: Record<string, unknown>): Record<string, unknown> {
 export function registerLocationRoutes(app: Express): void {
 
   // ── GET /api/locations/maps-status ─────────────────────────────────────────
-  // Reports whether Google Maps API is configured and which free fallback is active.
+  // Reports whether Google Maps Platform API key is configured.
   app.get("/api/locations/maps-status", authenticateToken, (_req, res) => {
     const googleConfigured = isMapsConfigured();
     res.json({
       configured: googleConfigured,
       googleConfigured,
-      provider: googleConfigured ? "google" : "osm",
-      geocodingAvailable: true,
+      provider: "google",
+      geocodingAvailable: googleConfigured,
     });
   });
 
@@ -365,7 +366,7 @@ export function registerLocationRoutes(app: Express): void {
   );
 
   // ── GET /api/locations/autocomplete ────────────────────────────────────────
-  // Free address autocomplete backed by OpenStreetMap Photon (no API key needed).
+  // Address autocomplete backed by Google Places API (New).
   app.get(
     "/api/locations/autocomplete",
     authenticateToken,
@@ -383,7 +384,7 @@ export function registerLocationRoutes(app: Express): void {
           return res.json({ results: cached.results });
         }
 
-        // Light per-user throttle so public Photon endpoint stays well-behaved
+        // Light per-user throttle to protect API quota
         const userId = req.user!.id;
         const now = Date.now();
         const last = autocompleteLastReq.get(userId) ?? 0;
@@ -405,6 +406,13 @@ export function registerLocationRoutes(app: Express): void {
 
         res.json({ results });
       } catch (err: any) {
+        if (err instanceof GoogleQuotaExceededError) {
+          return res.status(429).json({
+            status: "RESOURCE_EXHAUSTED",
+            message: "Address search quota reached. Please try again later.",
+            results: [],
+          });
+        }
         console.error("autocomplete error:", err);
         res.json({ results: [] });
       }
@@ -412,7 +420,7 @@ export function registerLocationRoutes(app: Express): void {
   );
 
   // ── POST /api/locations/geocode ─────────────────────────────────────────────
-  // Server-side geocoding — uses Google if GOOGLE_MAPS_API_KEY is set, else free OSM.
+  // Server-side geocoding via Google Geocoding API.
   app.post(
     "/api/locations/geocode",
     authenticateToken,
@@ -433,6 +441,12 @@ export function registerLocationRoutes(app: Express): void {
         }
         res.json(result);
       } catch (err: any) {
+        if (err instanceof GoogleQuotaExceededError) {
+          return res.status(429).json({
+            status: "RESOURCE_EXHAUSTED",
+            message: "Geocoding quota reached. Please try again later.",
+          });
+        }
         console.error("geocode error:", err);
         res.status(500).json({ message: "Geocoding failed" });
       }

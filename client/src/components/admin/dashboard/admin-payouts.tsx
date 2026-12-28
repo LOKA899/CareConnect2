@@ -102,13 +102,17 @@ export function AdminPayoutsPanel() {
 
   function statusBadge(s: string) {
     if (s === "pending")
-      return <Badge className="bg-amber-100 text-amber-800">{t("admin.payouts.pending")}</Badge>;
+      return <Badge className="bg-amber-100 text-amber-800">{t("admin.payouts.pending", "Pending")}</Badge>;
+    if (s === "on_hold")
+      return <Badge className="bg-orange-100 text-orange-800">{t("admin.payouts.on_hold", "On hold")}</Badge>;
     if (s === "approved")
-      return <Badge className="bg-blue-100 text-blue-800">{t("admin.payouts.approved")}</Badge>;
+      return <Badge className="bg-blue-100 text-blue-800">{t("admin.payouts.approved", "Approved")}</Badge>;
     if (s === "paid")
-      return <Badge className="bg-emerald-100 text-emerald-800">{t("admin.payouts.paid")}</Badge>;
+      return <Badge className="bg-emerald-100 text-emerald-800">{t("admin.payouts.paid", "Paid")}</Badge>;
     if (s === "rejected")
-      return <Badge className="bg-red-100 text-red-800">{t("admin.payouts.rejected")}</Badge>;
+      return <Badge className="bg-red-100 text-red-800">{t("admin.payouts.rejected", "Rejected")}</Badge>;
+    if (s === "cancelled")
+      return <Badge className="bg-slate-100 text-slate-700">{t("admin.payouts.cancelled", "Cancelled")}</Badge>;
     return <Badge variant="outline">{s}</Badge>;
   }
 
@@ -139,7 +143,7 @@ export function AdminPayoutsPanel() {
               </CardDescription>
             </div>
             <div className="flex gap-1.5 flex-wrap">
-              {(["pending", "approved", "paid", "rejected"] as const).map(
+              {(["pending", "on_hold", "approved", "paid", "rejected", "cancelled"] as const).map(
                 (s) => (
                   <Button
                     key={s}
@@ -149,7 +153,7 @@ export function AdminPayoutsPanel() {
                     className="capitalize text-xs h-7 px-2"
                     data-testid={`button-payout-filter-${s}`}
                   >
-                    {t(`admin.payouts.${s}`)}
+                    {t(`admin.payouts.${s}`, s.replace("_", " "))}
                   </Button>
                 ),
               )}

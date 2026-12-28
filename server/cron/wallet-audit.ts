@@ -29,23 +29,12 @@
  */
 
 import { pool } from "../db";
+import {
+  PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES,
+  providerLedgerNetSql,
+} from "../lib/provider-ledger";
 
 const DRIFT_THRESHOLD_USD = 0.05;
-
-const BALANCE_AFFECTING_TYPES = [
-  "booking_income",
-  "provider_wallet_topup",
-  "refund_deduction",
-  "payout_held",
-  "payout_deduction",
-  "payout_returned",
-  "manual_correction",
-  "wallet_adjustment",
-  "commission_deduction",
-  "cash_platform_fee_deduction",
-  "membership_charge",
-  "package_charge",
-];
 
 export interface WalletAuditResult {
   checked: number;
@@ -56,7 +45,7 @@ export interface WalletAuditResult {
 export async function runWalletAudit(): Promise<WalletAuditResult> {
   const result: WalletAuditResult = { checked: 0, flagged: 0, cleared: 0 };
 
-  const typePlaceholders = BALANCE_AFFECTING_TYPES.map((_, i) => `$${i + 1}`).join(", ");
+  const ledgerNetExpr = providerLedgerNetSql("pl");
 
   const driftQ = await pool.query<{
     provider_id: string;
@@ -69,18 +58,14 @@ export async function runWalletAudit(): Promise<WalletAuditResult> {
     `SELECT
        pw.provider_id,
        pw.available_balance                                  AS wallet_balance,
-       COALESCE(SUM(pl.amount) FILTER (
-         WHERE pl.entry_type IN (${typePlaceholders})
-       ), 0)                                                 AS ledger_sum,
-       ABS(pw.available_balance - COALESCE(SUM(pl.amount) FILTER (
-         WHERE pl.entry_type IN (${typePlaceholders})
-       ), 0))                                                AS drift_abs,
+       COALESCE(SUM(${ledgerNetExpr}), 0)                    AS ledger_sum,
+       ABS(pw.available_balance - COALESCE(SUM(${ledgerNetExpr}), 0)) AS drift_abs,
        pw.is_frozen,
        pw.frozen_reason
      FROM provider_wallets pw
      LEFT JOIN provider_ledger pl ON pl.provider_id = pw.provider_id
      GROUP BY pw.provider_id, pw.available_balance, pw.is_frozen, pw.frozen_reason`,
-    BALANCE_AFFECTING_TYPES,
+    [...PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES],
   );
 
   result.checked = driftQ.rows.length;

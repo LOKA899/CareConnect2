@@ -21,6 +21,7 @@ import { changeAppLanguage } from "@/lib/i18n";
 import { subscribeToPush, unsubscribeFromPush, getPushCapability, getCurrentPushSubscription } from "@/lib/push";
 import { Bell, Lock, Shield, Eye, EyeOff, Smartphone, MessageSquare, Mail, Monitor, Globe, Banknote, Clock, User as UserIcon } from "lucide-react";
 import { QK } from "@/lib/query-keys";
+import { MfaSecurityCard } from "@/components/security/MfaSecurityCard";
 
 const COMMON_TIMEZONES = [
   "Pacific/Honolulu", "America/Anchorage", "America/Los_Angeles", "America/Denver",
@@ -513,6 +514,11 @@ export default function Settings() {
               </CardContent>
             </Card>
           )}
+
+          <MfaSecurityCard
+            isAdmin={Boolean(user && ["admin", "global_admin", "country_admin"].includes((user as any).role))}
+            testId="card-settings-mfa"
+          />
 
           <Card>
             <CardHeader>

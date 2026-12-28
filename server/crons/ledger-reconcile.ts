@@ -18,7 +18,7 @@ import { logScheduler } from "../lib/logger";
 import { scheduler } from "../lib/scheduler";
 import {
   PROVIDER_LEDGER_BALANCE_AFFECTING_TYPES,
-  providerLedgerTypePlaceholders,
+  providerLedgerNetSql,
 } from "../lib/provider-ledger";
 
 const RECONCILE_INTERVAL_MS = 60 * 60 * 1000; // hourly
@@ -67,11 +67,7 @@ async function writeResult(opts: {
 // `provider_ledger.amount` is signed already. Informational tax/platform-fee
 // rows are deliberately excluded because booking_income already includes the
 // provider's gross payout.
-const BALANCE_AFFECTING_PLACEHOLDERS = providerLedgerTypePlaceholders();
-const LEDGER_NET_EXPR = `
-  CASE WHEN pl.entry_type IN (${BALANCE_AFFECTING_PLACEHOLDERS})
-       THEN pl.amount
-       ELSE 0 END`;
+const LEDGER_NET_EXPR = providerLedgerNetSql("pl");
 
 async function checkProviderWalletDrift(): Promise<void> {
   const { rows } = await pool.query<{
@@ -130,7 +126,7 @@ async function checkMissingProviderEarnings(): Promise<void> {
     SELECT p.id, p.appointment_id, p.amount::text, p.patient_id
       FROM payments p
       JOIN appointments a ON a.id = p.appointment_id
-     WHERE p.status = 'completed'
+     WHERE p.status IN ('paid', 'completed')
        AND p.appointment_id IS NOT NULL
        AND a.total_amount::numeric > 0
        AND a.status = 'completed'

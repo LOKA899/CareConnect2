@@ -10,6 +10,7 @@
  *   npx web-push generate-vapid-keys
  */
 import webpush from "web-push";
+import { loadSiteBranding, toPublicSiteBranding } from "../../utils/site-branding";
 import type { PushSubscription } from "@shared/schema";
 
 function cleanVapidKey(raw: string | undefined): string {
@@ -113,12 +114,20 @@ export async function sendPush(sub: PushSubscription, payload: PushPayload): Pro
     },
   };
 
+  let dynamicIcon = "/api/branding/icon/192.png";
+  try {
+    const branding = await loadSiteBranding();
+    dynamicIcon = toPublicSiteBranding(branding).icon192Url;
+  } catch {
+    // keep default dynamic icon endpoint
+  }
+
   const body = JSON.stringify({
     title: payload.title,
     body: payload.body,
     url: payload.url ?? "/",
-    icon: payload.icon ?? "/icon-192.png",
-    badge: "/icon-192.png",
+    icon: payload.icon ?? dynamicIcon,
+    badge: dynamicIcon,
     tag: payload.tag ?? "goldenlife",
   });
 

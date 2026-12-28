@@ -1,7 +1,13 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import type { User } from "@shared/schema";
 import { apiRequest, queryClient } from "./queryClient";
-import { changeAppLanguage, getPersistedLanguage } from "./i18n";
+import {
+  changeAppLanguage,
+  detectBrowserLanguage,
+  getActiveLanguage,
+  getPersistedLanguage,
+  normalizeLanguage,
+} from "./i18n";
 import { setUserTimezone } from "./datetime";
 import { localizeErrorMessage } from "@shared/error-localization";
 
@@ -10,13 +16,16 @@ function applyUserPreferences(user: Pick<User, "languagePreference" | "preferred
     setUserTimezone(null);
     return;
   }
-  // The language switcher persists the site-wide choice in i18next's
-  // localStorage cache. Prefer that explicit browser choice on refresh; use
-  // the profile value only when no local choice exists.
-  const preferredLanguage = getPersistedLanguage() || user.languagePreference?.split("-")[0].toLowerCase();
-  if (preferredLanguage && ["en", "hu", "fa"].includes(preferredLanguage)) {
-    void changeAppLanguage(preferredLanguage);
-  }
+  // Prefer an explicit manual browser choice; otherwise use a non-default
+  // saved profile language (hu/fa), or fall back to browser auto-detection.
+  // Do not persist hydration as a manual override so browser-language changes
+  // continue to apply for users who never explicitly switched languages.
+  const manualLanguage = getPersistedLanguage();
+  const profileLanguage = user.languagePreference ? normalizeLanguage(user.languagePreference) : null;
+  const preferredLanguage =
+    manualLanguage ??
+    (profileLanguage === "hu" || profileLanguage === "fa" ? profileLanguage : detectBrowserLanguage());
+  void changeAppLanguage(preferredLanguage, { persist: false });
   if (typeof window !== "undefined") {
     try {
       if (user.preferredCurrency) {
@@ -109,7 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     | void
   > => {
-    const activeLang = getPersistedLanguage() || "en";
+    const activeLang = getActiveLanguage();
     const response = await fetch("/api/auth/login", {
       method: "POST",
       headers: {
@@ -150,7 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const register = async (data: RegisterData) => {
-    const activeLang = getPersistedLanguage() || "en";
+    const activeLang = getActiveLanguage();
     const response = await apiRequest("POST", "/api/auth/register", data);
     const result = await response.json();
     if (!response.ok) {
@@ -162,7 +171,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const verifyEmail = async (userId: string, otp: string) => {
-    const activeLang = getPersistedLanguage() || "en";
+    const activeLang = getActiveLanguage();
     const response = await apiRequest("POST", "/api/auth/verify-email", { userId, otp });
     const data = await response.json();
     if (!response.ok) {
@@ -171,7 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const resendOtp = async (userId: string) => {
-    const activeLang = getPersistedLanguage() || "en";
+    const activeLang = getActiveLanguage();
     const response = await apiRequest("POST", "/api/auth/resend-email-otp", { userId });
     const data = await response.json();
     if (!response.ok) {
