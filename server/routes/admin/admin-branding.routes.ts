@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authenticateToken, requireAdmin, type AuthRequest } from "../../middleware/auth";
 import {
   DEFAULT_FAVICON_SVG,
+  type FooterCertificate,
   canGenerateRasterIcons,
   getEffectiveAuthLogo,
   getEffectiveInvoiceLogo,
@@ -13,6 +14,7 @@ import {
   saveSiteBranding,
   toPublicSiteBranding,
   validateBrandingAsset,
+  validateFooterCertificates,
 } from "../../utils/site-branding";
 
 function sendBrandingAsset(
@@ -102,6 +104,21 @@ export function registerAdminBrandingRoutes(app: Express): void {
     try {
       const branding = await loadSiteBranding();
       sendBrandingAsset(res, getEffectiveInvoiceLogo(branding), { kind: "not-found" });
+    } catch {
+      res.status(404).end();
+    }
+  });
+
+  app.get("/api/branding/footer-certificate/:id", async (req, res: Response) => {
+    try {
+      const branding = await loadSiteBranding();
+      const targetId = String(req.params.id || "");
+      const cert = (branding.footerCertificates || []).find((c) => c.id === targetId);
+      if (!cert || !cert.isActive || !cert.imageUrl) {
+        res.status(404).end();
+        return;
+      }
+      sendBrandingAsset(res, cert.imageUrl, { kind: "not-found" });
     } catch {
       res.status(404).end();
     }
@@ -281,6 +298,7 @@ export function registerAdminBrandingRoutes(app: Express): void {
           useSiteLogoForAuth: z.boolean().optional(),
           invoiceLogoUrl: z.string().nullable().optional(),
           useSiteLogoForInvoices: z.boolean().optional(),
+          footerCertificates: z.array(z.any()).optional(),
         });
         const parsed = schema.safeParse(req.body);
         if (!parsed.success) {
@@ -296,6 +314,7 @@ export function registerAdminBrandingRoutes(app: Express): void {
           useSiteLogoForAuth?: boolean;
           invoiceLogoUrl?: string;
           useSiteLogoForInvoices?: boolean;
+          footerCertificates?: FooterCertificate[];
         } = {};
 
         if (parsed.data.faviconUrl !== undefined) {
@@ -328,6 +347,12 @@ export function registerAdminBrandingRoutes(app: Express): void {
 
         if (parsed.data.useSiteLogoForInvoices !== undefined) {
           patch.useSiteLogoForInvoices = parsed.data.useSiteLogoForInvoices;
+        }
+
+        if (parsed.data.footerCertificates !== undefined) {
+          const check = validateFooterCertificates(parsed.data.footerCertificates);
+          if (!check.ok) return res.status(400).json({ message: check.message });
+          patch.footerCertificates = check.value;
         }
 
         const saved = await saveSiteBranding(patch);

@@ -8,6 +8,13 @@ export function Footer() {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const { data: branding } = useSiteBranding();
+  const activeCountry: "HU" | "IR" =
+    (user as any)?.countryCode?.toUpperCase() === "IR" || i18n.language?.startsWith("fa")
+      ? "IR"
+      : "HU";
+  const visibleCertificates = (branding?.footerCertificates ?? []).filter(
+    (c) => c.countryCode === "ALL" || c.countryCode === activeCountry,
+  );
 
   return (
     <footer className="mt-16 md:mt-24 border-t bg-card">
@@ -262,7 +269,55 @@ export function Footer() {
           </div>
         </div>
 
-        <div className="mt-12 pt-8 border-t text-center text-sm text-muted-foreground">
+        {visibleCertificates.length > 0 && (
+          <div
+            className="mt-10 pt-8 border-t flex flex-wrap items-center justify-center gap-3"
+            data-testid="footer-certificates"
+          >
+            {visibleCertificates.map((cert) => {
+              const safeLink =
+                cert.linkUrl && /^https:\/\//i.test(cert.linkUrl.trim())
+                  ? cert.linkUrl.trim()
+                  : null;
+              const badgeContent = (
+                <img
+                  src={cert.imageUrl}
+                  alt={cert.label || t("footer.certificate_alt", "Verification certificate")}
+                  className="max-h-full max-w-full object-contain"
+                  loading="lazy"
+                />
+              );
+              const badgeClass =
+                "h-16 min-w-[64px] max-w-[120px] rounded-xl bg-white p-2 border border-border/60 shadow-sm flex items-center justify-center transition-shadow hover:shadow-md";
+
+              return safeLink ? (
+                <a
+                  key={cert.id}
+                  href={safeLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={cert.label || undefined}
+                  aria-label={cert.label || t("footer.certificate_alt", "Verification certificate")}
+                  className={badgeClass}
+                  data-testid={`footer-certificate-${cert.id}`}
+                >
+                  {badgeContent}
+                </a>
+              ) : (
+                <div
+                  key={cert.id}
+                  title={cert.label || undefined}
+                  className={badgeClass}
+                  data-testid={`footer-certificate-${cert.id}`}
+                >
+                  {badgeContent}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className={visibleCertificates.length > 0 ? "mt-8 pt-6 border-t text-center text-sm text-muted-foreground" : "mt-12 pt-8 border-t text-center text-sm text-muted-foreground"}>
           <p>&copy; {new Date().getFullYear()} Golden Life. {t("footer.all_rights_reserved")}</p>
         </div>
       </div>

@@ -1,6 +1,17 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+export type FooterCertificateCountry = "ALL" | "HU" | "IR";
+
+export interface FooterCertificatePublic {
+  id: string;
+  label: string;
+  imageUrl: string;
+  linkUrl: string | null;
+  countryCode: FooterCertificateCountry;
+  sortOrder: number;
+}
+
 export interface PublicSiteBranding {
   faviconUrl: string;
   icon48Url?: string;
@@ -14,6 +25,7 @@ export interface PublicSiteBranding {
   useSiteLogoForAuth: boolean;
   invoiceLogoUrl: string | null;
   useSiteLogoForInvoices: boolean;
+  footerCertificates?: FooterCertificatePublic[];
   updatedAt: string;
 }
 

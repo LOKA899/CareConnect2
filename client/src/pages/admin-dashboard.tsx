@@ -110,6 +110,9 @@ const BrandingSettingsPanel = lazy(() =>
 const ExternalServicesPanel = lazy(() =>
   import("@/components/admin/dashboard/external-services-panel").then(m => ({ default: m.ExternalServicesPanel }))
 );
+const MessagingRulesPanel = lazy(() =>
+  import("@/components/admin/dashboard/messaging-rules-panel").then(m => ({ default: m.MessagingRulesPanel }))
+);
 
 // ── Suspense fallback ─────────────────────────────────────────────────────────
 function PanelSkeleton() {
@@ -240,6 +243,7 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
       icon: Settings,
       items: [
         { value: "branding", label: t("admin.site_branding", "Site Branding"), icon: Palette },
+        { value: "messaging-rules", label: t("admin.messaging_rules", "SMS & WhatsApp"), icon: MessageSquare },
         { value: "legal-compliance", label: t("admin.legal_compliance", "Legal & Compliance"), icon: BookOpen },
         { value: "circuit-breaker", label: t("admin.circuit_breaker", "Circuit Breaker"), icon: Zap },
         { value: "admin-access", label: t("admin.admin_access", "Admin Access"), icon: Shield },
@@ -732,6 +736,14 @@ export default function AdminDashboard() {
               <PanelErrorBoundary>
                 <Suspense fallback={<PanelSkeleton />}>
                   <BrandingSettingsPanel />
+                </Suspense>
+              </PanelErrorBoundary>
+            )}
+
+            {activeTab === "messaging-rules" && (
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelSkeleton />}>
+                  <MessagingRulesPanel />
                 </Suspense>
               </PanelErrorBoundary>
             )}

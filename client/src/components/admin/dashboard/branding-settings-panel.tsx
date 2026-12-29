@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
+  ArrowDown,
+  ArrowUp,
+  Award,
+  ExternalLink,
   FileText,
   Globe,
   HeartPulse,
@@ -9,6 +13,7 @@ import {
   Loader2,
   LogIn,
   Palette,
+  Plus,
   RotateCcw,
   Save,
   Stethoscope,
@@ -20,9 +25,27 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { BRANDING_QUERY_KEY } from "@/hooks/use-site-branding";
+import { BRANDING_QUERY_KEY, type FooterCertificateCountry } from "@/hooks/use-site-branding";
+
+interface FooterCertificateItem {
+  id: string;
+  label: string;
+  imageUrl: string;
+  linkUrl: string;
+  countryCode: FooterCertificateCountry;
+  isActive: boolean;
+  sortOrder: number;
+}
 
 interface AdminBrandingResponse {
   faviconUrl: string;
@@ -33,6 +56,7 @@ interface AdminBrandingResponse {
   invoiceLogoUrl: string;
   useSiteLogoForInvoices: boolean;
   effectiveInvoiceLogoUrl: string;
+  footerCertificates?: FooterCertificateItem[];
   updatedAt: string;
 }
 
@@ -43,6 +67,7 @@ interface BrandingFormState {
   useSiteLogoForAuth: boolean;
   invoiceLogoUrl: string;
   useSiteLogoForInvoices: boolean;
+  footerCertificates: FooterCertificateItem[];
 }
 
 const EMPTY_FORM: BrandingFormState = {
@@ -52,7 +77,25 @@ const EMPTY_FORM: BrandingFormState = {
   useSiteLogoForAuth: true,
   invoiceLogoUrl: "",
   useSiteLogoForInvoices: true,
+  footerCertificates: [],
 };
+
+const MAX_FOOTER_CERTS = 20;
+
+function normalizeCertList(raw: FooterCertificateItem[] | undefined): FooterCertificateItem[] {
+  if (!Array.isArray(raw)) return [];
+  return [...raw]
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+    .map((item, idx) => ({
+      id: item.id || `cert-${Date.now()}-${idx}`,
+      label: item.label || "",
+      imageUrl: item.imageUrl || "",
+      linkUrl: item.linkUrl || "",
+      countryCode: (item.countryCode === "HU" || item.countryCode === "IR" ? item.countryCode : "ALL") as FooterCertificateCountry,
+      isActive: item.isActive !== false,
+      sortOrder: idx,
+    }));
+}
 
 function readImageAsDataUrl(
   file: File,
@@ -203,6 +246,7 @@ export function BrandingSettingsPanel() {
 
   const [form, setForm] = useState<BrandingFormState>(EMPTY_FORM);
   const [savedSnapshot, setSavedSnapshot] = useState<string>("");
+  const [certPreviewCountry, setCertPreviewCountry] = useState<FooterCertificateCountry>("ALL");
 
   useEffect(() => {
     if (!data) return;
@@ -213,6 +257,7 @@ export function BrandingSettingsPanel() {
       useSiteLogoForAuth: data.useSiteLogoForAuth !== false,
       invoiceLogoUrl: data.invoiceLogoUrl || "",
       useSiteLogoForInvoices: Boolean(data.useSiteLogoForInvoices),
+      footerCertificates: normalizeCertList(data.footerCertificates),
     };
     setForm(next);
     setSavedSnapshot(JSON.stringify(next));
@@ -222,7 +267,14 @@ export function BrandingSettingsPanel() {
 
   const saveMut = useMutation({
     mutationFn: async (payload: BrandingFormState) => {
-      const res = await apiRequest("PUT", "/api/admin/branding", payload);
+      const normalizedPayload: BrandingFormState = {
+        ...payload,
+        footerCertificates: payload.footerCertificates.map((c, idx) => ({
+          ...c,
+          sortOrder: idx,
+        })),
+      };
+      const res = await apiRequest("PUT", "/api/admin/branding", normalizedPayload);
       return res.json() as Promise<AdminBrandingResponse>;
     },
     onSuccess: (saved) => {
@@ -233,6 +285,7 @@ export function BrandingSettingsPanel() {
         useSiteLogoForAuth: saved.useSiteLogoForAuth !== false,
         invoiceLogoUrl: saved.invoiceLogoUrl || "",
         useSiteLogoForInvoices: Boolean(saved.useSiteLogoForInvoices),
+        footerCertificates: normalizeCertList(saved.footerCertificates),
       };
       setForm(next);
       setSavedSnapshot(JSON.stringify(next));
@@ -243,7 +296,7 @@ export function BrandingSettingsPanel() {
         title: t("admin.branding_saved", "Branding saved"),
         description: t(
           "admin.branding_saved_desc",
-          "Favicon, site logo, login logo, and invoice logo have been updated across the site.",
+          "Favicon, site logo, login logo, invoice logo, and footer certificates have been updated across the site.",
         ),
       });
     },
@@ -290,6 +343,72 @@ export function BrandingSettingsPanel() {
   const safeLogoPreview = safePreviewUrl(form.logoUrl);
 
   const siteLogoIsWebp = form.logoUrl.startsWith("data:image/webp");
+
+  const addCertificate = () => {
+    if (form.footerCertificates.length >= MAX_FOOTER_CERTS) {
+      toast({
+        title: t("admin.branding_cert_limit", "Limit reached"),
+        description: t("admin.branding_cert_limit_desc", {
+          count: MAX_FOOTER_CERTS,
+          defaultValue: "You can add up to {{count}} footer certificates.",
+        }),
+        variant: "destructive",
+      });
+      return;
+    }
+    const id = `cert-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    setForm((f) => ({
+      ...f,
+      footerCertificates: [
+        ...f.footerCertificates,
+        {
+          id,
+          label: "",
+          imageUrl: "",
+          linkUrl: "",
+          countryCode: "ALL",
+          isActive: true,
+          sortOrder: f.footerCertificates.length,
+        },
+      ],
+    }));
+  };
+
+  const updateCertificate = (id: string, patch: Partial<FooterCertificateItem>) => {
+    setForm((f) => ({
+      ...f,
+      footerCertificates: f.footerCertificates.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    }));
+  };
+
+  const removeCertificate = (id: string) => {
+    setForm((f) => ({
+      ...f,
+      footerCertificates: f.footerCertificates
+        .filter((c) => c.id !== id)
+        .map((c, idx) => ({ ...c, sortOrder: idx })),
+    }));
+  };
+
+  const moveCertificate = (index: number, direction: -1 | 1) => {
+    setForm((f) => {
+      const target = index + direction;
+      if (target < 0 || target >= f.footerCertificates.length) return f;
+      const copy = [...f.footerCertificates];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return {
+        ...f,
+        footerCertificates: copy.map((c, idx) => ({ ...c, sortOrder: idx })),
+      };
+    });
+  };
+
+  const previewCertificates = form.footerCertificates.filter((c) => {
+    if (!c.isActive || !safePreviewUrl(c.imageUrl)) return false;
+    if (certPreviewCountry === "ALL") return true;
+    return c.countryCode === "ALL" || c.countryCode === certPreviewCountry;
+  });
 
   return (
     <div className="space-y-6">
@@ -626,6 +745,278 @@ export function BrandingSettingsPanel() {
           </CardContent>
         </Card>
       </div>
+
+      {/* 5. Footer Certificates & Trust Logos */}
+      <Card data-testid="card-branding-footer-certificates">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Award className="h-4 w-4 text-primary" />
+                {t("admin.footer_certs_title", "Footer Certificates & Trust Logos")}
+              </CardTitle>
+              <CardDescription className="mt-1">
+                {t(
+                  "admin.footer_certs_desc",
+                  "Upload official trust seals, accreditations, or partner logos shown in the site footer. Assign each logo to all countries or only Hungary (HU) / Iran (IR).",
+                )}
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={addCertificate}
+              disabled={form.footerCertificates.length >= MAX_FOOTER_CERTS}
+              data-testid="button-add-footer-cert"
+            >
+              <Plus className="h-4 w-4 me-1.5" />
+              {t("admin.footer_certs_add", "Add certificate")}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {/* Live Footer Preview */}
+          <div className="rounded-lg border overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/50 px-3 py-2 border-b">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {t("admin.footer_certs_preview", "Live footer preview")}
+              </span>
+              <div className="flex items-center gap-1">
+                {(["ALL", "HU", "IR"] as FooterCertificateCountry[]).map((cc) => (
+                  <Button
+                    key={cc}
+                    type="button"
+                    size="sm"
+                    variant={certPreviewCountry === cc ? "default" : "ghost"}
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => setCertPreviewCountry(cc)}
+                    data-testid={`button-cert-preview-${cc.toLowerCase()}`}
+                  >
+                    {cc === "ALL"
+                      ? t("admin.footer_certs_country_all_short", "All")
+                      : cc === "HU"
+                        ? t("admin.footer_certs_country_hu", "Hungary (HU)")
+                        : t("admin.footer_certs_country_ir", "Iran (IR)")}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className="bg-slate-900 dark:bg-slate-950 px-4 py-5 flex flex-wrap items-center justify-center gap-3 min-h-[96px]">
+              {previewCertificates.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  {t(
+                    "admin.footer_certs_preview_empty",
+                    "No active certificates configured for this view.",
+                  )}
+                </p>
+              ) : (
+                previewCertificates.map((cert) => (
+                  <div
+                    key={cert.id}
+                    className="h-16 min-w-[64px] max-w-[120px] rounded-xl bg-white p-2 shadow-sm flex items-center justify-center"
+                    title={cert.label || undefined}
+                  >
+                    <img
+                      src={safePreviewUrl(cert.imageUrl)}
+                      alt={cert.label || t("admin.footer_cert_alt", "Certificate logo")}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* List of editable certificates */}
+          {form.footerCertificates.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-6 text-center space-y-2">
+              <Award className="h-7 w-7 mx-auto text-muted-foreground/60" />
+              <p className="text-sm font-medium">
+                {t("admin.footer_certs_empty", "No footer certificates yet")}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "admin.footer_certs_empty_desc",
+                  "Add trust seals like eNamad, Chamber logos, or ISO certifications to display them in the footer.",
+                )}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {form.footerCertificates.map((cert, idx) => {
+                const preview = safePreviewUrl(cert.imageUrl);
+                return (
+                  <div
+                    key={cert.id}
+                    className="rounded-lg border p-4 space-y-4 bg-card"
+                    data-testid={`card-footer-cert-${idx}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" className="text-[11px]">
+                          #{idx + 1}
+                        </Badge>
+                        <span className="text-sm font-medium">
+                          {cert.label.trim() || t("admin.footer_certs_untitled", "Untitled certificate")}
+                        </span>
+                        <Badge variant="secondary" className="text-[10px]">
+                          {cert.countryCode === "ALL"
+                            ? t("admin.footer_certs_country_all", "All countries")
+                            : cert.countryCode === "HU"
+                              ? t("admin.footer_certs_country_hu", "Hungary (HU)")
+                              : t("admin.footer_certs_country_ir", "Iran (IR)")}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2 me-2">
+                          <Label htmlFor={`cert-active-${cert.id}`} className="text-xs text-muted-foreground cursor-pointer">
+                            {cert.isActive ? t("common.active", "Active") : t("common.hidden", "Hidden")}
+                          </Label>
+                          <Switch
+                            id={`cert-active-${cert.id}`}
+                            checked={cert.isActive}
+                            onCheckedChange={(checked) => updateCertificate(cert.id, { isActive: checked })}
+                            data-testid={`switch-cert-active-${idx}`}
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          disabled={idx === 0}
+                          onClick={() => moveCertificate(idx, -1)}
+                          aria-label={t("common.move_up", "Move up")}
+                          data-testid={`button-cert-up-${idx}`}
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          disabled={idx === form.footerCertificates.length - 1}
+                          onClick={() => moveCertificate(idx, 1)}
+                          aria-label={t("common.move_down", "Move down")}
+                          data-testid={`button-cert-down-${idx}`}
+                        >
+                          <ArrowDown className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-destructive hover:text-destructive"
+                          onClick={() => removeCertificate(cert.id)}
+                          aria-label={t("common.remove", "Remove")}
+                          data-testid={`button-cert-delete-${idx}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-[120px_1fr] gap-4 items-start">
+                      <div className="h-24 w-full lg:w-[120px] rounded-xl border border-dashed bg-white flex items-center justify-center p-2 overflow-hidden">
+                        {preview ? (
+                          <img
+                            src={preview}
+                            alt={cert.label || t("admin.footer_cert_alt", "Certificate logo")}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-[11px] text-slate-400 text-center px-1">
+                            {t("admin.branding_no_logo", "No logo")}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <div className="space-y-1">
+                            <Label htmlFor={`cert-label-${cert.id}`} className="text-xs">
+                              {t("admin.footer_certs_label", "Label / alt text")}
+                            </Label>
+                            <Input
+                              id={`cert-label-${cert.id}`}
+                              value={cert.label}
+                              onChange={(e) => updateCertificate(cert.id, { label: e.target.value })}
+                              placeholder={t("admin.footer_certs_label_placeholder", "e.g. eNamad, ISO 27001")}
+                              className="h-8 text-xs"
+                              data-testid={`input-cert-label-${idx}`}
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <Label className="text-xs">
+                              {t("admin.footer_certs_country", "Show in country")}
+                            </Label>
+                            <Select
+                              value={cert.countryCode}
+                              onValueChange={(v) =>
+                                updateCertificate(cert.id, { countryCode: v as FooterCertificateCountry })
+                              }
+                            >
+                              <SelectTrigger className="h-8 text-xs" data-testid={`select-cert-country-${idx}`}>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="ALL">
+                                  {t("admin.footer_certs_country_all_full", "All countries (HU & IR)")}
+                                </SelectItem>
+                                <SelectItem value="HU">
+                                  {t("admin.footer_certs_country_hu", "Hungary (HU)")}
+                                </SelectItem>
+                                <SelectItem value="IR">
+                                  {t("admin.footer_certs_country_ir", "Iran (IR)")}
+                                </SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1">
+                            <Label htmlFor={`cert-link-${cert.id}`} className="text-xs flex items-center gap-1">
+                              <ExternalLink className="h-3 w-3" />
+                              {t("admin.footer_certs_link", "Verification link (optional)")}
+                            </Label>
+                            <Input
+                              id={`cert-link-${cert.id}`}
+                              type="url"
+                              value={cert.linkUrl}
+                              onChange={(e) => updateCertificate(cert.id, { linkUrl: e.target.value })}
+                              placeholder="https://verify.example.com/..."
+                              className="h-8 text-xs"
+                              data-testid={`input-cert-link-${idx}`}
+                            />
+                          </div>
+                        </div>
+
+                        <AssetUploadControls
+                          idPrefix={`footer-cert-${idx}`}
+                          value={cert.imageUrl}
+                          accept="image/png,image/jpeg,image/webp"
+                          maxBytes={1024 * 1024}
+                          allowedTypes={["image/png", "image/jpeg", "image/webp"]}
+                          label={cert.label || `Certificate #${idx + 1}`}
+                          helpText={t(
+                            "admin.footer_certs_upload_help",
+                            "PNG, JPEG, or WebP. Max 1 MB. Shown on a white badge card in the footer.",
+                          )}
+                          urlPlaceholder="https://example.com/certificate-badge.png"
+                          onChange={(next) => updateCertificate(cert.id, { imageUrl: next })}
+                          onError={handleUploadError}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

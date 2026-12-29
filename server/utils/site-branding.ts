@@ -2,6 +2,27 @@ import sharp from "sharp";
 import { storage } from "../storage";
 import { loadInvoiceTemplate, saveInvoiceTemplate } from "./invoice-template";
 
+export type FooterCertificateCountry = "ALL" | "HU" | "IR";
+
+export interface FooterCertificate {
+  id: string;
+  label: string;
+  imageUrl: string;
+  linkUrl: string;
+  countryCode: FooterCertificateCountry;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface FooterCertificatePublic {
+  id: string;
+  label: string;
+  imageUrl: string;
+  linkUrl: string | null;
+  countryCode: FooterCertificateCountry;
+  sortOrder: number;
+}
+
 export interface SiteBranding {
   faviconUrl: string;
   logoUrl: string;
@@ -9,6 +30,7 @@ export interface SiteBranding {
   useSiteLogoForAuth: boolean;
   invoiceLogoUrl: string;
   useSiteLogoForInvoices: boolean;
+  footerCertificates: FooterCertificate[];
   updatedAt: string;
 }
 
@@ -25,6 +47,7 @@ export interface SiteBrandingPublic {
   useSiteLogoForAuth: boolean;
   invoiceLogoUrl: string | null;
   useSiteLogoForInvoices: boolean;
+  footerCertificates: FooterCertificatePublic[];
   updatedAt: string;
 }
 
@@ -35,6 +58,7 @@ export const DEFAULT_SITE_BRANDING: SiteBranding = {
   useSiteLogoForAuth: true,
   invoiceLogoUrl: "",
   useSiteLogoForInvoices: true,
+  footerCertificates: [],
   updatedAt: "",
 };
 
@@ -211,6 +235,111 @@ export function validateBrandingAsset(
   return { ok: true, value };
 }
 
+const MAX_FOOTER_CERTIFICATES = 20;
+const ALLOWED_CERT_COUNTRIES = new Set<FooterCertificateCountry>(["ALL", "HU", "IR"]);
+
+function sanitizeCertId(raw: unknown, fallbackIndex: number): string {
+  const cleaned = String(raw ?? "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "")
+    .slice(0, 64);
+  return cleaned || `cert-${Date.now()}-${fallbackIndex}`;
+}
+
+function parseStoredFooterCertificates(raw: string): FooterCertificate[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item === "object" && typeof item.imageUrl === "string" && item.imageUrl.trim())
+      .slice(0, MAX_FOOTER_CERTIFICATES)
+      .map((item, idx) => {
+        const cc = String(item.countryCode ?? "ALL").trim().toUpperCase() as FooterCertificateCountry;
+        return {
+          id: sanitizeCertId(item.id, idx),
+          label: String(item.label ?? "").trim().slice(0, 120),
+          imageUrl: String(item.imageUrl ?? "").trim(),
+          linkUrl: String(item.linkUrl ?? "").trim(),
+          countryCode: ALLOWED_CERT_COUNTRIES.has(cc) ? cc : "ALL",
+          isActive: item.isActive !== false,
+          sortOrder: Number.isFinite(Number(item.sortOrder)) ? Number(item.sortOrder) : idx,
+        };
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  } catch {
+    return [];
+  }
+}
+
+export function validateFooterCertificates(
+  rawInput: unknown,
+): { ok: true; value: FooterCertificate[] } | { ok: false; message: string } {
+  if (!Array.isArray(rawInput)) {
+    return { ok: false, message: "Footer certificates must be a list." };
+  }
+  if (rawInput.length > MAX_FOOTER_CERTIFICATES) {
+    return { ok: false, message: `You can add up to ${MAX_FOOTER_CERTIFICATES} footer certificates.` };
+  }
+
+  const seenIds = new Set<string>();
+  const out: FooterCertificate[] = [];
+
+  for (let i = 0; i < rawInput.length; i++) {
+    const item = rawInput[i] as Record<string, unknown>;
+    if (!item || typeof item !== "object") {
+      return { ok: false, message: `Certificate #${i + 1} is invalid.` };
+    }
+
+    const label = String(item.label ?? "").trim().slice(0, 120);
+    const displayName = label || `Certificate #${i + 1}`;
+
+    const imgCheck = validateBrandingAsset(item.imageUrl, "logo");
+    if (!imgCheck.ok) {
+      return { ok: false, message: `${displayName}: ${imgCheck.message}` };
+    }
+    if (!imgCheck.value) {
+      return { ok: false, message: `${displayName} needs an image uploaded or a valid https:// URL.` };
+    }
+
+    const rawLink = String(item.linkUrl ?? "").trim();
+    let linkUrl = "";
+    if (rawLink) {
+      if (rawLink.length > 2048 || !isValidHttpsImageUrl(rawLink)) {
+        return { ok: false, message: `${displayName}: verification link must be a valid public https:// URL.` };
+      }
+      linkUrl = rawLink;
+    }
+
+    const rawCountry = String(item.countryCode ?? "ALL").trim().toUpperCase() as FooterCertificateCountry;
+    if (!ALLOWED_CERT_COUNTRIES.has(rawCountry)) {
+      return { ok: false, message: `${displayName}: country must be ALL, HU, or IR.` };
+    }
+
+    let id = sanitizeCertId(item.id, i);
+    while (seenIds.has(id)) {
+      id = `${id.slice(0, 56)}-${i}`;
+    }
+    seenIds.add(id);
+
+    out.push({
+      id,
+      label,
+      imageUrl: imgCheck.value,
+      linkUrl,
+      countryCode: rawCountry,
+      isActive: item.isActive !== false,
+      sortOrder: Number.isFinite(Number(item.sortOrder)) ? Number(item.sortOrder) : i,
+    });
+  }
+
+  out.sort((a, b) => a.sortOrder - b.sortOrder);
+  return {
+    ok: true,
+    value: out.map((item, idx) => ({ ...item, sortOrder: idx })),
+  };
+}
+
 export async function loadSiteBranding(): Promise<SiteBranding> {
   if (memoryCache) return { ...memoryCache };
   try {
@@ -226,6 +355,7 @@ export async function loadSiteBranding(): Promise<SiteBranding> {
       else if (field === "useSiteLogoForAuth") out.useSiteLogoForAuth = val !== "false";
       else if (field === "invoiceLogoUrl") out.invoiceLogoUrl = val;
       else if (field === "useSiteLogoForInvoices") out.useSiteLogoForInvoices = val !== "false";
+      else if (field === "footerCertificates") out.footerCertificates = parseStoredFooterCertificates(val);
       else if (field === "updatedAt") out.updatedAt = val;
     }
 
@@ -277,6 +407,17 @@ export function toPublicSiteBranding(branding: SiteBranding): SiteBrandingPublic
     useSiteLogoForAuth: branding.useSiteLogoForAuth,
     invoiceLogoUrl: effectiveInvLogo ? `/api/branding/invoice-logo${version}` : null,
     useSiteLogoForInvoices: branding.useSiteLogoForInvoices,
+    footerCertificates: (branding.footerCertificates || [])
+      .filter((c) => c.isActive && c.imageUrl)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((c) => ({
+        id: c.id,
+        label: c.label,
+        imageUrl: `/api/branding/footer-certificate/${encodeURIComponent(c.id)}${version}`,
+        linkUrl: c.linkUrl || null,
+        countryCode: c.countryCode,
+        sortOrder: c.sortOrder,
+      })),
     updatedAt: branding.updatedAt,
   };
 }
@@ -432,6 +573,7 @@ export async function saveSiteBranding(
       | "useSiteLogoForAuth"
       | "invoiceLogoUrl"
       | "useSiteLogoForInvoices"
+      | "footerCertificates"
     >
   >,
 ): Promise<SiteBranding> {
@@ -450,6 +592,10 @@ export async function saveSiteBranding(
       patch.useSiteLogoForInvoices !== undefined
         ? patch.useSiteLogoForInvoices
         : current.useSiteLogoForInvoices,
+    footerCertificates:
+      patch.footerCertificates !== undefined
+        ? patch.footerCertificates
+        : current.footerCertificates,
     updatedAt: new Date().toISOString(),
   };
 
@@ -465,6 +611,7 @@ export async function saveSiteBranding(
       upsertSetting(`${KEY_PREFIX}useSiteLogoForAuth`, next.useSiteLogoForAuth ? "true" : "false"),
       upsertSetting(`${KEY_PREFIX}invoiceLogoUrl`, next.invoiceLogoUrl),
       upsertSetting(`${KEY_PREFIX}useSiteLogoForInvoices`, next.useSiteLogoForInvoices ? "true" : "false"),
+      upsertSetting(`${KEY_PREFIX}footerCertificates`, JSON.stringify(next.footerCertificates)),
       upsertSetting(`${KEY_PREFIX}updatedAt`, next.updatedAt),
     ]);
   } catch (err) {
