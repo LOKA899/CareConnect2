@@ -35,6 +35,7 @@ import i18n from "@/lib/i18n";
 import { formatDate, formatDateTime } from "@/lib/datetime";
 import { Switch } from "@/components/ui/switch";
 import { localizePersonName } from "@shared/display-localization";
+import { localizeCatalogCategory } from "@/lib/catalog-localization";
 
 function formatAdminDate(value: string | Date, mode: "monthYear" | "date" | "dateTime") {
   if (mode === "dateTime") {
@@ -508,11 +509,22 @@ function ProviderDirectory({
       { value: "alternative_medicine", label: d("alternative_medicine", "Alternative & Holistic") },
       { value: "nursing", label: d("nursing", "Maternal, Nursing & Allied") },
     ];
+    const activeBySlug = new Map(
+      catalogCategories
+        .filter((c) => c && !c.deletedAt && c.isActive !== false && c.slug)
+        .map((c) => [c.slug, c]),
+    );
+    const resolvedBuiltIn = builtIn.map((b) => {
+      const live = activeBySlug.get(b.value);
+      return live
+        ? { value: b.value, label: localizeCatalogCategory(t, live.slug, live.name || b.label) }
+        : b;
+    });
     const seen = new Set(builtIn.map((b) => b.value));
     const extras = catalogCategories
       .filter((c) => c && !c.deletedAt && c.isActive !== false && c.slug && !seen.has(c.slug))
-      .map((c) => ({ value: c.slug, label: d(c.slug, c.name || c.slug) }));
-    return [...builtIn, ...extras];
+      .map((c) => ({ value: c.slug, label: localizeCatalogCategory(t, c.slug, c.name || c.slug) }));
+    return [...resolvedBuiltIn, ...extras];
   }, [catalogCategories, t]);
 
   const filtered = useMemo(() => {

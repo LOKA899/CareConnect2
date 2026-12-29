@@ -286,6 +286,7 @@ export function registerCatalogRoutes(app: Express): void {
     if (!isAdminRole(req.user?.role)) return res.status(403).json({ message: "Admin access required" });
     const restored = await storage.restoreSubService(req.params.id);
     if (!restored) return res.status(404).json({ message: "Not found" });
+    subServicesCache.clear();
     res.json(restored);
   });
 

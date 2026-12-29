@@ -87,7 +87,8 @@ import {
 import { checkConflict, getBufferSettings, BLOCKING_STATUSES } from "../conflictEngine";
 import multer from "multer";
 import { notify } from "../services/notification-dispatcher";
-import { assertNativeCurrency, ServiceCurrencyError } from "../lib/service-currency-guard";
+import { assertNativeCurrency, nativeCurrencyForCountry, ServiceCurrencyError } from "../lib/service-currency-guard";
+import { CURRENCY_CONFIGS } from "@shared/currency";
 import { normalizeScheduleModality } from "../lib/visitType";
 import {
   PROVIDER_BANK_FIELDS,
@@ -906,10 +907,24 @@ export function registerProviderRoutes(app: Express): void {
         "displayTitle",
       ] as const;
 
+      const CATEGORY_LOCKED_STATES = ["approved", "active", "suspended", "deactivated"];
       const providerUpdate: Record<string, unknown> = {};
       for (const field of PROVIDER_FIELDS) {
         if (req.body[field] !== undefined) {
-          if (field === "taxId") {
+          if (field === "displayTitle") {
+            const nextDisplayTitle = req.body.displayTitle == null ? null : String(req.body.displayTitle).trim() || null;
+            const currentDisplayTitle = (provider as any).displayTitle == null ? null : String((provider as any).displayTitle).trim() || null;
+            if (
+              CATEGORY_LOCKED_STATES.includes((provider as any).status ?? "") &&
+              nextDisplayTitle !== currentDisplayTitle
+            ) {
+              return res.status(400).json({
+                message: "Your display title cannot be changed directly after approval. Use 'Request Category Change' in your profile — an admin will review your request.",
+                code: "DISPLAY_TITLE_CHANGE_REQUIRES_APPROVAL",
+              });
+            }
+            providerUpdate.displayTitle = nextDisplayTitle;
+          } else if (field === "taxId") {
             const raw = req.body.taxId == null ? "" : String(req.body.taxId).trim().slice(0, 64);
             providerUpdate.taxId = raw || null;
           } else if (field === "invoicePrefix") {
@@ -2539,17 +2554,20 @@ export function registerProviderRoutes(app: Express): void {
         providerData.providerType === undefined &&
         !APPROVED_STATES.includes((existingForTypeCheck as any)?.status ?? "")
       ) {
-        const derivedSlug = CATEGORY_NAME_TO_SLUG[providerData.providerCategory as string];
-        if (derivedSlug) {
-          providerData.providerType = derivedSlug;
-        } else if (typeof providerData.providerCategory === "string" && providerData.providerCategory.trim()) {
-          const allCats = await storage.getAllCategories(false).catch(() => []);
-          const targetName = providerData.providerCategory.trim().toLowerCase();
+        const rawCat = typeof providerData.providerCategory === "string" ? providerData.providerCategory.trim() : "";
+        if (rawCat) {
+          const allCats = await storage.getAllCategories(true).catch(() => []);
+          const targetName = rawCat.toLowerCase();
           const matchedCat = allCats.find(
             (c: any) => !c.deletedAt && (c.name?.trim().toLowerCase() === targetName || c.slug?.trim().toLowerCase() === targetName),
           );
           if (matchedCat?.slug) {
             providerData.providerType = matchedCat.slug;
+          } else {
+            const derivedSlug = CATEGORY_NAME_TO_SLUG[rawCat];
+            if (derivedSlug) {
+              providerData.providerType = derivedSlug;
+            }
           }
         }
       }
@@ -3121,8 +3139,20 @@ export function registerProviderRoutes(app: Express): void {
       if (req.user?.role !== "provider") return res.status(403).json({ message: "Provider access required" });
       const provider = await storage.getProviderByUserId(req.user.id);
       if (!provider) return res.status(404).json({ message: "Provider profile not found" });
-      const { category, serviceName, subServiceName, description, suggestedPrice, durationMinutes, locationMode } = req.body || {};
+      const { category, serviceName, subServiceName, description, suggestedPrice, currency, durationMinutes, locationMode } = req.body || {};
       if (!category || !serviceName) return res.status(400).json({ message: "category and serviceName are required" });
+      const provCountry = (provider as any).countryCode ?? "HU";
+      const rawCurrency = String(currency ?? "").trim().toUpperCase();
+      if (rawCurrency && !(rawCurrency in CURRENCY_CONFIGS)) {
+        return res.status(400).json({ message: `Unsupported currency: ${rawCurrency}` });
+      }
+      const reqCurrency = rawCurrency ? rawCurrency : nativeCurrencyForCountry(provCountry);
+      const parsedSuggestedPrice = suggestedPrice !== undefined && suggestedPrice !== null && String(suggestedPrice).trim() !== ""
+        ? Number(suggestedPrice)
+        : null;
+      if (parsedSuggestedPrice !== null && (!Number.isFinite(parsedSuggestedPrice) || parsedSuggestedPrice < 0)) {
+        return res.status(400).json({ message: "Invalid suggested price" });
+      }
       // Prevent duplicate pending requests for the same service from the same provider
       const dupReq = await pool.query(
         `SELECT id FROM service_requests WHERE provider_id = $1 AND LOWER(service_name) = LOWER($2) AND status = 'pending_review' LIMIT 1`,
@@ -3134,8 +3164,8 @@ export function registerProviderRoutes(app: Express): void {
       const r = await pool.query(
         `INSERT INTO service_requests
            (provider_id, category, service_name, sub_service_name, description, suggested_price,
-            location_mode, status, country_code, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'pending_review',$8,NOW(),NOW())
+            currency, location_mode, status, country_code, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending_review',$9,NOW(),NOW())
          RETURNING *`,
         [
           provider.id,
@@ -3143,21 +3173,23 @@ export function registerProviderRoutes(app: Express): void {
           String(serviceName).slice(0, 200),
           subServiceName ? String(subServiceName).slice(0, 200) : null,
           description ? String(description).slice(0, 2000) : null,
-          suggestedPrice ? Number(suggestedPrice) : null,
+          parsedSuggestedPrice,
+          reqCurrency,
           locationMode ?? "both",
-          (provider as any).countryCode ?? "HU",
+          provCountry,
         ]
       );
+      const priceNote = parsedSuggestedPrice !== null ? ` (suggested price: ${parsedSuggestedPrice} ${reqCurrency})` : "";
       fireAdminNotification(
         "service_request",
         `New service request: ${serviceName}`,
-        `Provider requested a new service "${serviceName}" (${category}) — pending review.`,
+        `Provider requested a new service "${serviceName}" (${category})${priceNote} — pending review.`,
         {
           providerId: provider.id,
           countryCode: (provider as any).countryCode ?? null,
           severity: "info",
           actionType: "service_request",
-          metadata: { requestId: r.rows[0].id },
+          metadata: { requestId: r.rows[0].id, currency: reqCurrency, suggestedPrice: parsedSuggestedPrice },
         }
       );
       res.status(201).json(r.rows[0]);

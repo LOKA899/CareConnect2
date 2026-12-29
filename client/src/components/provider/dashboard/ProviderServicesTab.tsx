@@ -1,5 +1,5 @@
 import { formatDate } from "@/lib/datetime";
-import { useState } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { reportStatusLabel } from "@/lib/report-localization";
@@ -27,13 +27,38 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Tag, Plus, Trash2, RotateCcw, Edit, Pencil, Clock, Users, Home, Building2,
-  Video, DollarSign, CheckCircle, FileText, Loader2,
+  Video, DollarSign, CheckCircle, FileText, Loader2, AlertTriangle, Check,
 } from "lucide-react";
 
 interface ProviderServicesTabProps {
   providerData: any;
   providerWithServices: any;
   setActiveTab: (tab: string) => void;
+}
+
+const EDIT_LOCATION_MODE_LABELS: Record<string, string> = {
+  both: "Clinic & Home Visit",
+  clinic_only: "Clinic Visit Only",
+  home_only: "Home Visit Only",
+  online_only: "Online Consultation Only",
+  clinic_online: "Clinic & Online",
+  home_online: "Home & Online",
+  all: "All modes (Clinic, Home & Online)",
+};
+
+type EditGuardrailResult = "ok" | "below_suggested" | "above_suggested" | "below_min" | "above_max";
+
+function checkEditGuardrail(priceUSD: number, s: any): EditGuardrailResult {
+  if (!s || !priceUSD || priceUSD <= 0) return "ok";
+  const min = s.minPrice != null && s.minPrice !== "" ? Number(s.minPrice) : null;
+  const max = s.maxPrice != null && s.maxPrice !== "" ? Number(s.maxPrice) : null;
+  const sMin = s.suggestedMinPrice != null && s.suggestedMinPrice !== "" ? Number(s.suggestedMinPrice) : null;
+  const sMax = s.suggestedMaxPrice != null && s.suggestedMaxPrice !== "" ? Number(s.suggestedMaxPrice) : null;
+  if (min !== null && priceUSD < min) return "below_min";
+  if (max !== null && priceUSD > max) return "above_max";
+  if (sMin !== null && priceUSD < sMin) return "below_suggested";
+  if (sMax !== null && priceUSD > sMax) return "above_suggested";
+  return "ok";
 }
 
 function RequestServiceEditDialog({
@@ -47,42 +72,140 @@ function RequestServiceEditDialog({
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const { code } = useCurrency();
-  const editCurrency: SupportedCurrency = (code as SupportedCurrency) || "USD";
-  const editIsWholeNumber = ["HUF", "IRR", "JPY", "KRW"].includes(editCurrency);
-  const editStep = editIsWholeNumber ? "1" : "0.01";
-  const editSymbol = getCurrencySymbol(editCurrency);
+  const { code, format: fmtPlatformPrice } = useCurrency();
 
-  // P-FINAL Rule 1: service prices are stored in provider's native currency (editCurrency).
-  // No USD conversion needed — values displayed and saved as-is.
-  const toDisplay = (v: string | number): string => {
-    const n = Number(v) || 0;
-    return String(roundCurrencyAmount(n, editCurrency));
+  const nativeCurrency: SupportedCurrency = ((service?.currency || code || "USD") as SupportedCurrency);
+  const [priceCurrency, setPriceCurrency] = useState<SupportedCurrency>(nativeCurrency);
+  const [subServiceId, setSubServiceId] = useState("");
+  const [duration, setDuration] = useState("30");
+  const [description, setDescription] = useState("");
+  const [price, setPrice] = useState("");
+  const [locationMode, setLocationMode] = useState("both");
+  const [homeVisitFee, setHomeVisitFee] = useState("");
+  const [clinicFee, setClinicFee] = useState("");
+  const [telemedicineFee, setTelemedicineFee] = useState("");
+  const [bufferBefore, setBufferBefore] = useState("0");
+  const [bufferAfter, setBufferAfter] = useState("0");
+  const [reason, setReason] = useState("");
+
+  const prevCurrencyRef = useRef<SupportedCurrency>(nativeCurrency);
+
+  // Sync form state whenever a different service is opened for editing.
+  useEffect(() => {
+    if (!service) return;
+    const initCurrency = ((service.currency || code || "USD") as SupportedCurrency);
+    const fmtInit = (v: string | number | null | undefined, blankIfZero = false): string => {
+      const n = Number(v ?? 0);
+      if (blankIfZero && (!Number.isFinite(n) || n <= 0)) return "";
+      if (!Number.isFinite(n)) return "";
+      return String(roundCurrencyAmount(n, initCurrency));
+    };
+    setPriceCurrency(initCurrency);
+    prevCurrencyRef.current = initCurrency;
+    setSubServiceId(service.subServiceId ?? "");
+    setDuration(String(service.duration ?? 30));
+    setDescription(service.description ?? "");
+    setPrice(fmtInit(service.price ?? 0, false));
+    setLocationMode(service.locationMode ?? "both");
+    setHomeVisitFee(fmtInit(service.homeVisitFee, true));
+    setClinicFee(fmtInit(service.clinicFee, true));
+    setTelemedicineFee(fmtInit(service.telemedicineFee, true));
+    setBufferBefore(String(service.bufferBefore ?? 0));
+    setBufferAfter(String(service.bufferAfter ?? 0));
+    setReason("");
+  }, [service?.id, code]);
+
+  // Reconvert displayed values when provider switches the input currency selector.
+  useEffect(() => {
+    const prev = prevCurrencyRef.current;
+    if (prev === priceCurrency) return;
+    const reconv = (val: string) => {
+      const n = Number(val);
+      if (!val || !Number.isFinite(n) || n === 0) return val;
+      const c = convertBetweenCurrencies(n, prev, priceCurrency);
+      return String(roundCurrencyAmount(c, priceCurrency));
+    };
+    setPrice(v => (v ? reconv(v) : v));
+    setHomeVisitFee(v => (v ? reconv(v) : v));
+    setClinicFee(v => (v ? reconv(v) : v));
+    setTelemedicineFee(v => (v ? reconv(v) : v));
+    prevCurrencyRef.current = priceCurrency;
+  }, [priceCurrency]);
+
+  const isWholeNumber = ["HUF", "IRR", "JPY", "KRW"].includes(priceCurrency);
+  const inputStep = isWholeNumber ? "1" : "0.01";
+  const inputPlaceholder = isWholeNumber ? "0" : "0.00";
+  const inputSymbol = getCurrencySymbol(priceCurrency);
+
+  const fmtInput = (val: string | number) => formatInCurrency(Number(val) || 0, priceCurrency);
+  const fmtUsdInNative = (usdVal: number) => {
+    if (!Number.isFinite(usdVal) || usdVal === 0) return formatInCurrency(0, priceCurrency);
+    if (priceCurrency === "USD") return formatInCurrency(usdVal, "USD");
+    return formatInCurrency(convertBetweenCurrencies(usdVal, "USD", priceCurrency), priceCurrency);
+  };
+  const toUSDForGuardrail = (val: string) => {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return n;
+    if (priceCurrency === "USD") return n;
+    return convertBetweenCurrencies(n, priceCurrency, "USD");
+  };
+  const toServiceCurrency = (val: string): string => {
+    const n = Number(val);
+    if (!val || !Number.isFinite(n)) return "0";
+    if (priceCurrency === nativeCurrency) return String(roundCurrencyAmount(n, nativeCurrency));
+    return String(roundCurrencyAmount(convertBetweenCurrencies(n, priceCurrency, nativeCurrency), nativeCurrency));
   };
 
-  const [draft, setDraft] = useState<any>(() => service ? {
-    subServiceId: service.subServiceId ?? "",
-    duration: service.duration ?? 30,
-    description: service.description ?? "",
-    price: toDisplay(service.price ?? 0),
-    homeVisitFee: toDisplay(service.homeVisitFee ?? 0),
-    clinicFee: toDisplay(service.clinicFee ?? 0),
-    telemedicineFee: toDisplay(service.telemedicineFee ?? 0),
-  } : {});
-  const [reason, setReason] = useState("");
+  const selectedSubService = useMemo(
+    () => (subServices || []).find((s: any) => s.id === (subServiceId || service?.subServiceId)) ?? service?.subService ?? null,
+    [subServices, subServiceId, service],
+  );
+
+  const priceUSD = useMemo(() => {
+    if (!price || !Number(price)) return 0;
+    return toUSDForGuardrail(price);
+  }, [price, priceCurrency]);
+
+  const guardrailStatus: EditGuardrailResult = useMemo(() => {
+    if (!selectedSubService || !priceUSD) return "ok";
+    return checkEditGuardrail(priceUSD, selectedSubService);
+  }, [selectedSubService, priceUSD]);
+
+  const isHardBlocked = guardrailStatus === "below_min" || guardrailStatus === "above_max";
+
+  const durationPresets = useMemo(() => {
+    const base = [15, 20, 30, 45, 60, 75, 90, 120];
+    const current = Number(duration);
+    if (Number.isFinite(current) && current > 0 && !base.includes(current)) {
+      return [...base, current].sort((a, b) => a - b);
+    }
+    return base;
+  }, [duration]);
+
+  const bufferOptions = (val: string) => {
+    const base = [0, 5, 10, 15, 20, 30, 45, 60];
+    const current = Number(val);
+    if (Number.isFinite(current) && current >= 0 && !base.includes(current)) {
+      return [...base, current].sort((a, b) => a - b);
+    }
+    return base;
+  };
 
   const submit = useMutation({
     mutationFn: async () => {
-      const payload: any = {
-        subServiceId: draft.subServiceId || null,
+      const payload: Record<string, any> = {
+        subServiceId: subServiceId || null,
         name: service.name,
-        description: draft.description || null,
-        duration: Number(draft.duration) || 0,
-        price: String(draft.price ?? "0"),
-        homeVisitFee: String(draft.homeVisitFee ?? "0"),
-        clinicFee: String(draft.clinicFee ?? "0"),
-        telemedicineFee: String(draft.telemedicineFee ?? "0"),
-        reason: reason || null,
+        description: description.trim() || null,
+        duration: Number(duration) || 30,
+        price: toServiceCurrency(price),
+        locationMode,
+        homeVisitFee: homeVisitFee && Number(homeVisitFee) > 0 ? toServiceCurrency(homeVisitFee) : "0",
+        clinicFee: clinicFee && Number(clinicFee) > 0 ? toServiceCurrency(clinicFee) : "0",
+        telemedicineFee: telemedicineFee && Number(telemedicineFee) > 0 ? toServiceCurrency(telemedicineFee) : "0",
+        bufferBefore: Math.min(240, Math.max(0, Number(bufferBefore) || 0)),
+        bufferAfter: Math.min(240, Math.max(0, Number(bufferAfter) || 0)),
+        reason: reason.trim() || null,
       };
       const res = await apiRequest("POST", `/api/provider/services/${service.id}/submit-changes`, payload);
       return res.json();
@@ -100,89 +223,468 @@ function RequestServiceEditDialog({
 
   if (!service) return null;
 
+  const formatDurationLabel = (mins: number) => {
+    if (mins === 60) return t("provider_forms.dur_1h", { defaultValue: "1 hour" });
+    if (mins === 75) return t("provider_forms.dur_1h_15", { defaultValue: "1 hour 15 min" });
+    if (mins === 90) return t("provider_forms.dur_1h_30", { defaultValue: "1 hour 30 min" });
+    if (mins === 120) return t("provider_forms.dur_2h", { defaultValue: "2 hours" });
+    return t("common.minutes_short", { count: mins, defaultValue: "{{count}} min" });
+  };
+
   return (
     <Dialog open={!!service} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto" data-testid="dialog-request-service-edit">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden" data-testid="dialog-request-service-edit">
+        <DialogHeader className="px-6 py-4 border-b shrink-0">
           <DialogTitle>{t("provider_dashboard.request_edit", "Request edit")} · {service.name}</DialogTitle>
           <DialogDescription>
             {t("provider_dashboard.request_edit_desc", "Edits to admin-managed services need approval. The service will be unavailable for booking until approved.")}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
-          <div>
-            <Label>{t("provider_dashboard.category", "Category")}</Label>
+
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
+          {/* Service summary & guardrails */}
+          <div className="rounded-xl border bg-muted/30 p-4 space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                <Tag className="h-4 w-4 text-primary" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-semibold text-sm">{service.name}</p>
+                {(selectedSubService?.description || service.description) && (
+                  <p className="text-xs text-muted-foreground mt-0.5">{selectedSubService?.description || service.description}</p>
+                )}
+                {selectedSubService?.category && (
+                  <Badge variant="secondary" className="text-[10px] px-1.5 h-4 mt-1.5">
+                    {t(`categories.${selectedSubService.category}`, { defaultValue: String(selectedSubService.category).replace(/_/g, " ") })}
+                  </Badge>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3 pt-2 border-t border-border/50">
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("provider_forms.duration", "Duration")}</p>
+                <p className="text-sm font-semibold">{t("common.minutes_short", { count: selectedSubService?.durationMinutes || service.duration || 30, defaultValue: "{{count}} min" })}</p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("provider_forms.catalogue_price", "Catalogue Price")}</p>
+                <p className="text-sm font-semibold">
+                  {Number(selectedSubService?.basePrice || 0) > 0 ? fmtPlatformPrice(Number(selectedSubService.basePrice)) : "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("provider_forms.tax_rules", "Tax rules")}</p>
+                <p className="text-sm font-semibold">
+                  {t("provider_forms.configured_in_billing", { defaultValue: "Configured in Revenue & Billing" })}
+                </p>
+              </div>
+            </div>
+            {(selectedSubService?.minPrice || selectedSubService?.maxPrice || selectedSubService?.suggestedMinPrice || selectedSubService?.suggestedMaxPrice) && (
+              <div className="pt-2 border-t border-border/50">
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1.5">{t("provider_forms.price_guardrails", "Price Guardrails")}</p>
+                <div className="flex flex-wrap gap-3 text-xs">
+                  {selectedSubService?.minPrice && (
+                    <span className="text-muted-foreground">{t("provider_forms.hard_min", "Hard min:")} <strong className="text-foreground">{fmtUsdInNative(Number(selectedSubService.minPrice))}</strong></span>
+                  )}
+                  {selectedSubService?.maxPrice && (
+                    <span className="text-muted-foreground">{t("provider_forms.hard_max", "Hard max:")} <strong className="text-foreground">{fmtUsdInNative(Number(selectedSubService.maxPrice))}</strong></span>
+                  )}
+                  {selectedSubService?.suggestedMinPrice && (
+                    <span className="text-muted-foreground">{t("provider_forms.suggested_min", "Suggested min:")} <strong className="text-foreground">{fmtUsdInNative(Number(selectedSubService.suggestedMinPrice))}</strong></span>
+                  )}
+                  {selectedSubService?.suggestedMaxPrice && (
+                    <span className="text-muted-foreground">{t("provider_forms.suggested_max", "Suggested max:")} <strong className="text-foreground">{fmtUsdInNative(Number(selectedSubService.suggestedMaxPrice))}</strong></span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Category (Sub-Service) */}
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">{t("provider_dashboard.category", "Category")}</Label>
             <Select
-              value={draft.subServiceId || ""}
-              onValueChange={(v) => setDraft((prev: any) => ({ ...prev, subServiceId: v }))}
+              value={subServiceId || ""}
+              onValueChange={(v) => setSubServiceId(v)}
             >
-              <SelectTrigger data-testid="select-edit-sub-service">
+              <SelectTrigger className="rounded-xl" data-testid="select-edit-sub-service">
                 <SelectValue placeholder={t("provider_dashboard.select_category", "Select category")} />
               </SelectTrigger>
               <SelectContent>
                 {(subServices || []).map((s: any) => (
-                  <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                  <SelectItem key={s.id} value={s.id}>{localizeMedicalTerm(s.name, t)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
-          <div>
-            <Label>{t("provider_dashboard.service_name", "Service name")}</Label>
+
+          {/* Locked service name */}
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">{t("provider_dashboard.service_name", "Service name")}</Label>
             <Input
               value={service.name || ""}
               disabled
-              className="bg-muted text-muted-foreground cursor-not-allowed"
+              className="rounded-xl bg-muted text-muted-foreground cursor-not-allowed"
               data-testid="input-edit-name"
             />
-            <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.service_name_locked", "Service name cannot be changed via edit request.")}</p>
+            <p className="text-xs text-muted-foreground">{t("provider_dashboard.service_name_locked", "Service name cannot be changed via edit request.")}</p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label>{t("provider_dashboard.duration", "Duration (min)")}</Label>
-              <Input type="number" min={1} value={draft.duration ?? 0}
-                onChange={(e) => setDraft((prev: any) => ({ ...prev, duration: e.target.value }))}
-                data-testid="input-edit-duration" />
+
+          {/* Currency selector */}
+          <div className="rounded-xl border bg-muted/30 p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium">{t("provider_forms.price_currency", "Price Currency")}</p>
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                {t("provider_forms.price_currency_desc", { defaultValue: "Switch currency to preview or enter prices — saved in your service currency." })}
+              </p>
             </div>
-            <div>
-              <Label>{t("provider_dashboard.base_price", "Base price")} ({editSymbol})</Label>
-              <Input type="number" step={editStep} min={0} value={draft.price ?? "0"}
-                onChange={(e) => setDraft((prev: any) => ({ ...prev, price: e.target.value }))}
-                data-testid="input-edit-price" />
+            <Select value={priceCurrency} onValueChange={v => setPriceCurrency(v as SupportedCurrency)}>
+              <SelectTrigger className="w-28 h-8 text-xs rounded-lg shrink-0" data-testid="select-edit-price-currency">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="USD">$ USD</SelectItem>
+                <SelectItem value="HUF">Ft HUF</SelectItem>
+                <SelectItem value="IRR">﷼ IRR</SelectItem>
+                <SelectItem value="GBP">£ GBP</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Duration */}
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">
+              {t("provider_forms.appointment_duration", { defaultValue: "Appointment Duration" })} <span className="text-destructive">*</span>
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t("provider_forms.appointment_duration_desc", { defaultValue: "How long each session lasts." })}
+            </p>
+            <Select value={duration} onValueChange={setDuration}>
+              <SelectTrigger className="rounded-xl" data-testid="input-edit-duration">
+                <SelectValue placeholder={t("provider_forms.select_duration", { defaultValue: "Select duration" })} />
+              </SelectTrigger>
+              <SelectContent>
+                {durationPresets.map((mins) => (
+                  <SelectItem key={mins} value={String(mins)}>{formatDurationLabel(mins)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Base price */}
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">
+              {t("provider_forms.your_base_price", { defaultValue: "Your Base Price" })} <span className="text-destructive">*</span>
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t("provider_forms.your_base_price_desc", { defaultValue: "The base fee you charge for this service (before visit-type fees)." })}
+            </p>
+            <div className="relative">
+              <span className="absolute start-3 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
+              <Input
+                type="number"
+                step={inputStep}
+                min="0"
+                placeholder={inputPlaceholder}
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+                className="pl-9 rounded-xl"
+                data-testid="input-edit-price"
+              />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div><Label>{t("provider_dashboard.fee_home", "Home")} ({editSymbol})</Label>
-              <Input type="number" step={editStep} min={0} value={draft.homeVisitFee ?? "0"}
-                onChange={(e) => setDraft((prev: any) => ({ ...prev, homeVisitFee: e.target.value }))}
-                data-testid="input-edit-home-fee" /></div>
-            <div><Label>{t("provider_dashboard.fee_clinic", "Clinic")} ({editSymbol})</Label>
-              <Input type="number" step={editStep} min={0} value={draft.clinicFee ?? "0"}
-                onChange={(e) => setDraft((prev: any) => ({ ...prev, clinicFee: e.target.value }))}
-                data-testid="input-edit-clinic-fee" /></div>
-            <div><Label>{t("provider_dashboard.fee_online", "Online")} ({editSymbol})</Label>
-              <Input type="number" step={editStep} min={0} value={draft.telemedicineFee ?? "0"}
-                onChange={(e) => setDraft((prev: any) => ({ ...prev, telemedicineFee: e.target.value }))}
-                data-testid="input-edit-telemedicine-fee" /></div>
+
+          {/* Price guardrail warning/error banner */}
+          {price && Number(price) > 0 && guardrailStatus !== "ok" && (
+            guardrailStatus === "below_min" ? (
+              <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                <AlertTriangle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-destructive">{t("provider_forms.price_below_min", "Price below minimum")}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {t("provider_forms.price_below_min_desc", { min: fmtUsdInNative(Number(selectedSubService?.minPrice)), defaultValue: "The minimum allowed price for this service is {{min}} (platform minimum). Please increase your price." })}
+                  </p>
+                </div>
+              </div>
+            ) : guardrailStatus === "above_max" ? (
+              <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                <AlertTriangle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-destructive">{t("provider_forms.price_above_max", "Price above maximum")}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {t("provider_forms.price_above_max_desc", { max: fmtUsdInNative(Number(selectedSubService?.maxPrice)), defaultValue: "The maximum allowed price for this service is {{max}} (platform maximum). Please reduce your price." })}
+                  </p>
+                </div>
+              </div>
+            ) : guardrailStatus === "below_suggested" ? (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-400/40 bg-amber-50 dark:bg-amber-950/20 p-3 text-sm">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-amber-800 dark:text-amber-300">{t("provider_forms.below_suggested", "Below suggested range")}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {t("provider_forms.below_suggested_desc", { min: fmtUsdInNative(Number(selectedSubService?.suggestedMinPrice)), defaultValue: "Suggested minimum is {{min}}. You can proceed, but this may require admin review." })}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-400/40 bg-amber-50 dark:bg-amber-950/20 p-3 text-sm">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-amber-800 dark:text-amber-300">{t("provider_forms.above_suggested", "Above suggested range")}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {t("provider_forms.above_suggested_desc", { max: fmtUsdInNative(Number(selectedSubService?.suggestedMaxPrice)), defaultValue: "Suggested maximum is {{max}}. You can proceed, but this may require admin review." })}
+                  </p>
+                </div>
+              </div>
+            )
+          )}
+
+          {/* Service delivery mode */}
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">
+              {t("provider_forms.delivery_mode", "Service Delivery Mode")} <span className="text-destructive">*</span>
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t("provider_forms.delivery_mode_booking_desc", "How members can book this service.")}
+            </p>
+            <Select value={locationMode} onValueChange={setLocationMode}>
+              <SelectTrigger className="rounded-xl" data-testid="select-edit-location-mode">
+                <SelectValue placeholder={t("provider_forms.select_mode", "Select mode")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="both">
+                  <div className="flex items-center gap-2"><Building2 className="h-4 w-4" />{t("provider_forms.clinic_home_visit", "Clinic & Home Visit")} ({t("provider_forms.both", "both")})</div>
+                </SelectItem>
+                <SelectItem value="clinic_only">
+                  <div className="flex items-center gap-2"><Building2 className="h-4 w-4" />{t("provider_forms.clinic_visit_only", "Clinic Visit Only")}</div>
+                </SelectItem>
+                <SelectItem value="home_only">
+                  <div className="flex items-center gap-2"><Home className="h-4 w-4" />{t("provider_forms.home_visit_only", "Home Visit Only")}</div>
+                </SelectItem>
+                <SelectItem value="online_only">
+                  <div className="flex items-center gap-2"><Video className="h-4 w-4" />{t("provider_forms.online_consultation_only", "Online Consultation Only")}</div>
+                </SelectItem>
+                <SelectItem value="clinic_online">
+                  <div className="flex items-center gap-2"><Building2 className="h-4 w-4" />{t("provider_forms.clinic_online", "Clinic & Online")}</div>
+                </SelectItem>
+                <SelectItem value="home_online">
+                  <div className="flex items-center gap-2"><Home className="h-4 w-4" />{t("provider_forms.home_online", "Home & Online")}</div>
+                </SelectItem>
+                <SelectItem value="all">
+                  <div className="flex items-center gap-2"><Check className="h-4 w-4" />{t("provider_forms.all_modes_long", "All modes (Clinic, Home & Online)")}</div>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-          <div>
-            <Label>{t("provider_dashboard.reason_change", "Reason for change (optional)")}</Label>
+
+          {/* Visit-type fees */}
+          <div className="space-y-3">
+            <div>
+              <Label className="text-sm font-medium">{t("provider_forms.visit_type_fees_optional", "Visit Type Fees (Optional)")}</Label>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {t("provider_forms.visit_fees_extra_desc", { defaultValue: "Set additional fees per visit mode. Leave blank if you don't charge extra. Online/telemedicine will only be available if you set a telemedicine fee." })}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-3">
+              {["home_only", "home_online", "both", "all"].includes(locationMode) && (
+                <div className="space-y-1">
+                  <Label className="text-xs flex items-center gap-1.5 text-muted-foreground">
+                    <Home className="h-3.5 w-3.5" /> {t("provider_forms.home_fee", { defaultValue: "Home Visit Fee" })}
+                  </Label>
+                  <div className="relative">
+                    <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
+                    <Input
+                      type="number"
+                      step={inputStep}
+                      min="0"
+                      placeholder={inputPlaceholder}
+                      value={homeVisitFee}
+                      onChange={(e) => setHomeVisitFee(e.target.value)}
+                      className="ps-8 rounded-xl text-sm h-9"
+                      data-testid="input-edit-home-fee"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {["clinic_only", "clinic_online", "both", "all"].includes(locationMode) && (
+                <div className="space-y-1">
+                  <Label className="text-xs flex items-center gap-1.5 text-muted-foreground">
+                    <Building2 className="h-3.5 w-3.5" /> {t("provider_forms.clinic_fee", { defaultValue: "Clinic Fee" })}
+                  </Label>
+                  <div className="relative">
+                    <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
+                    <Input
+                      type="number"
+                      step={inputStep}
+                      min="0"
+                      placeholder={inputPlaceholder}
+                      value={clinicFee}
+                      onChange={(e) => setClinicFee(e.target.value)}
+                      className="ps-8 rounded-xl text-sm h-9"
+                      data-testid="input-edit-clinic-fee"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <Label className="text-xs flex items-center gap-1.5 text-muted-foreground">
+                  <Video className="h-3.5 w-3.5" /> {t("provider_forms.online_telemedicine_fee", { defaultValue: "Online / Telemedicine Fee" })}
+                  <span className="text-[10px] text-primary">{t("provider_forms.set_to_enable_online", { defaultValue: "(set to enable online booking)" })}</span>
+                </Label>
+                <div className="relative">
+                  <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
+                  <Input
+                    type="number"
+                    step={inputStep}
+                    min="0"
+                    placeholder={inputPlaceholder}
+                    value={telemedicineFee}
+                    onChange={(e) => setTelemedicineFee(e.target.value)}
+                    className="ps-8 rounded-xl text-sm h-9"
+                    data-testid="input-edit-telemedicine-fee"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Buffer time */}
+          <div className="space-y-3 rounded-xl border bg-muted/30 p-3">
+            <div>
+              <p className="text-sm font-medium flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-muted-foreground" /> {t("provider_forms.buffer_time", { defaultValue: "Buffer Time" })}
+                <span className="text-xs font-normal text-muted-foreground ms-1">({t("common.optional", { defaultValue: "optional" })})</span>
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {t("provider_forms.buffer_time_desc", { defaultValue: "Extra time blocked before/after the appointment — not billed to the patient." })}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-medium">{t("provider_forms.before_min", "Before (min)")}</Label>
+                <p className="text-[11px] text-muted-foreground">{t("provider_forms.before_desc", "e.g. travel time, setup")}</p>
+                <Select value={bufferBefore} onValueChange={setBufferBefore}>
+                  <SelectTrigger className="rounded-lg h-9 text-sm" data-testid="select-edit-buffer-before">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bufferOptions(bufferBefore).map(n => (
+                      <SelectItem key={n} value={String(n)}>{n === 0 ? "None" : `${n} min`}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-medium">{t("provider_forms.after_min", "After (min)")}</Label>
+                <p className="text-[11px] text-muted-foreground">{t("provider_forms.after_desc", "e.g. notes, travel")}</p>
+                <Select value={bufferAfter} onValueChange={setBufferAfter}>
+                  <SelectTrigger className="rounded-lg h-9 text-sm" data-testid="select-edit-buffer-after">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bufferOptions(bufferAfter).map(n => (
+                      <SelectItem key={n} value={String(n)}>{n === 0 ? "None" : `${n} min`}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {(Number(bufferBefore) > 0 || Number(bufferAfter) > 0) && (
+              <div className="flex items-center gap-1.5 flex-wrap text-xs bg-background rounded-md border px-3 py-2">
+                {Number(bufferBefore) > 0 && (
+                  <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 font-medium">
+                    {t("provider_forms.buffer_min", { count: Number(bufferBefore), defaultValue: "Buffer {{count}} min" })}
+                  </span>
+                )}
+                {Number(bufferBefore) > 0 && <span className="text-muted-foreground">+</span>}
+                <span className="rounded bg-primary/10 text-primary px-1.5 py-0.5 font-medium">
+                  {t("provider_forms.duration_min", { count: Number(duration), defaultValue: "Duration {{count}} min" })}
+                </span>
+                {Number(bufferAfter) > 0 && <span className="text-muted-foreground">+</span>}
+                {Number(bufferAfter) > 0 && (
+                  <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 font-medium">
+                    {t("provider_forms.buffer_min", { count: Number(bufferAfter), defaultValue: "Buffer {{count}} min" })}
+                  </span>
+                )}
+                <span className="text-muted-foreground">=</span>
+                <span className="font-semibold">{t("provider_forms.total_slot_min", { count: Number(bufferBefore) + Number(duration) + Number(bufferAfter), defaultValue: "{{count}} min slot" })}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Description */}
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">{t("provider_forms.description_optional", "Description (optional)")}</Label>
+            <Textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={t("provider_forms.description_placeholder", "Brief description of the service…")}
+              rows={2}
+              className="rounded-xl text-sm resize-none"
+              data-testid="textarea-edit-description"
+            />
+          </div>
+
+          {/* Price summary */}
+          {price && Number(price) > 0 && (
+            <div className="rounded-xl border bg-primary/5 p-3 space-y-1.5">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{t("provider_forms.price_summary", "Price summary")}</p>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">{t("provider_forms.base_price", "Base price")}</span>
+                <span className="font-medium">{fmtInput(price)}</span>
+              </div>
+              {["home_only", "home_online", "both", "all"].includes(locationMode) && homeVisitFee && Number(homeVisitFee) > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground flex items-center gap-1"><Home className="h-3 w-3" />{t("provider_forms.home_fee", "Home visit fee")}</span>
+                  <span className="font-medium">+{fmtInput(homeVisitFee)}</span>
+                </div>
+              )}
+              {["clinic_only", "clinic_online", "both", "all"].includes(locationMode) && clinicFee && Number(clinicFee) > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground flex items-center gap-1"><Building2 className="h-3 w-3" />{t("provider_forms.clinic_fee", "Clinic fee")}</span>
+                  <span className="font-medium">+{fmtInput(clinicFee)}</span>
+                </div>
+              )}
+              {telemedicineFee && Number(telemedicineFee) > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground flex items-center gap-1"><Video className="h-3 w-3" />{t("provider_forms.online_fee", "Online fee")}</span>
+                  <span className="font-medium">+{fmtInput(telemedicineFee)}</span>
+                </div>
+              )}
+              <p className="text-[10px] text-muted-foreground pt-1 border-t border-border/40">
+                {t("provider_forms.delivery_mode_summary", { defaultValue: "Delivery mode:" })} <strong>{t(`provider_forms.loc_${locationMode}`, { defaultValue: EDIT_LOCATION_MODE_LABELS[locationMode] || locationMode })}</strong>
+                {locationMode !== "online_only" && telemedicineFee && Number(telemedicineFee) > 0 ? ` + ${t("provider_forms.online_available", { defaultValue: "Online available" })}` : ""}
+              </p>
+            </div>
+          )}
+
+          {/* Reason for change */}
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium">{t("provider_dashboard.reason_change", "Reason for change (optional)")}</Label>
             <Textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder={t("provider_dashboard.reason_change_placeholder", "Why are you requesting this change?")}
+              rows={2}
+              className="rounded-xl text-sm resize-none"
               data-testid="textarea-edit-reason"
             />
           </div>
         </div>
-        <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={onClose}>{t("provider_dashboard.cancel", "Cancel")}</Button>
+
+        <DialogFooter className="px-6 py-4 border-t shrink-0 flex gap-2">
+          <Button variant="outline" onClick={onClose} disabled={submit.isPending}>{t("provider_dashboard.cancel", "Cancel")}</Button>
           <Button
-            disabled={submit.isPending}
+            className="flex-1"
+            disabled={!price || submit.isPending || isHardBlocked}
             onClick={() => submit.mutate()}
             data-testid="button-submit-edit-request"
           >
             {submit.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-            {t("provider_dashboard.submit_request", "Submit request")}
+            {isHardBlocked
+              ? t("provider_forms.fix_price_continue", { defaultValue: "Fix price to continue" })
+              : t("provider_dashboard.submit_request", "Submit request")}
           </Button>
         </DialogFooter>
       </DialogContent>
