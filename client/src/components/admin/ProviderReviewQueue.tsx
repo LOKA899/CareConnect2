@@ -10,17 +10,25 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AvatarSM } from "@/components/ui/provider-image";
 import {
   CheckCircle2, XCircle, AlertTriangle, Clock, FileText,
   ChevronRight, RefreshCw, ShieldCheck, Users, Eye,
-  ExternalLink, ClipboardCheck,
+  ExternalLink, ClipboardCheck, Download,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { reportDocumentTypeLabel, reportStatusLabel } from "@/lib/report-localization";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizePersonName } from "@shared/display-localization";
+import {
+  MANDATORY_PROVIDER_DOC_TYPES,
+  getDaysUntilDate,
+  getLatestDocsByType,
+  normalizeProviderDocStatus,
+  toDateInputValue,
+} from "@/lib/provider-document-status";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface KycDoc {
@@ -29,6 +37,7 @@ interface KycDoc {
   documentUrl: string | null;
   fileName: string | null;
   verificationStatus: string;
+  expiryDate?: string | null;
   adminNote: string | null;
   createdAt: string;
 }
@@ -144,14 +153,16 @@ function LicenseDocPreview({ url }: { url: string | null }) {
                   src={url}
                   alt={t("admin_tools.review.license_document", "License Document")}
                   loading="lazy"
-                  className="w-full rounded-xl border border-border object-contain max-h-48"
+                  className="w-full rounded-xl border border-border object-contain max-h-64 bg-background"
                   data-testid="img-license-document"
                 />
               ) : (
-                <div className="w-full h-36 rounded-xl border-2 border-dashed border-border bg-background flex flex-col items-center justify-center gap-2">
-                  <FileText className="h-8 w-8 text-muted-foreground/40" />
-                   <p className="text-xs text-muted-foreground">{t("admin_tools.review.pdf_document", "PDF / Document file")}</p>
-                </div>
+                <iframe
+                  src={url}
+                  title={t("admin_tools.review.license_document", "License Document")}
+                  className="w-full h-64 rounded-xl border border-border bg-background"
+                  data-testid="iframe-license-document"
+                />
               )
             ) : (
               <button
@@ -164,11 +175,18 @@ function LicenseDocPreview({ url }: { url: string | null }) {
                  <p className="text-xs text-muted-foreground">{t("admin_tools.review.click_preview", "Click to preview document")}</p>
               </button>
             )}
-            <Button variant="outline" size="sm" className="w-full rounded-xl gap-2" asChild data-testid="button-open-license-doc">
-              <a href={url} target="_blank" rel="noopener noreferrer">
-                 <ExternalLink className="h-3.5 w-3.5" /> {t("admin_tools.review.open_document", "Open Full Document")}
-              </a>
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" className="flex-1 rounded-xl gap-2" asChild data-testid="button-open-license-doc">
+                <a href={url} target="_blank" rel="noopener noreferrer">
+                   <ExternalLink className="h-3.5 w-3.5" /> {t("admin_tools.review.open_document", "Open Full Document")}
+                </a>
+              </Button>
+              <Button variant="outline" size="sm" className="rounded-xl gap-1.5" asChild>
+                <a href={url} download rel="noopener noreferrer" title={t("common.download", "Download")}>
+                  <Download className="h-3.5 w-3.5" />
+                </a>
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center h-36 text-center">
@@ -194,7 +212,10 @@ function DocRow({ doc, providerId, onDone }: DocRowProps) {
   const [note, setNote] = useState(doc.adminNote ?? "");
   const [showNote, setShowNote] = useState(false);
   const [noteMode, setNoteMode] = useState<"reject" | "reupload">("reject");
+  const [previewOpen, setPreviewOpen] = useState(false);
   const s = sStatus(doc.verificationStatus);
+  const docLabel = reportDocumentTypeLabel(t, doc.documentType, DOC_LABELS[doc.documentType] ?? "");
+  const isImg = !!doc.documentUrl && /\.(jpg|jpeg|png|webp|gif|svg)(\?|$)/i.test(doc.fileName || doc.documentUrl);
 
   const { mutate: update, isPending } = useMutation({
     mutationFn: ({ status, adminNote }: { status: string; adminNote?: string }) =>
@@ -204,59 +225,152 @@ function DocRow({ doc, providerId, onDone }: DocRowProps) {
         adminNote: adminNote ?? undefined,
       }),
     onSuccess: () => {
-       toast({ title: t("admin_tools.review.document_updated", "Document updated") });
+      toast({ title: t("admin_tools.review.document_updated", "Document updated — provider notified") });
+      setPreviewOpen(false);
+      setShowNote(false);
       queryClient.invalidateQueries({ queryKey: ["/api/admin/verification-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/document-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/providers"] });
       onDone();
     },
-     onError: (err: Error) => toast({ title: t("common.error", "Error"), description: err.message, variant: "destructive" }),
+    onError: (err: Error) => toast({ title: t("common.error", "Error"), description: err.message, variant: "destructive" }),
   });
 
-  const isLocked = doc.verificationStatus === "approved";
+  const normalizedStatus = normalizeProviderDocStatus(doc.verificationStatus);
+  const daysLeft = getDaysUntilDate(doc.expiryDate);
+  const isExpired = normalizedStatus === "expired" || (normalizedStatus === "approved" && daysLeft !== null && daysLeft < 0);
+  const isApproved = normalizedStatus === "approved" && !isExpired;
+  const displayCfg = isExpired ? sStatus("expired") : s;
+  const displayStatusKey = isExpired ? "expired" : (LEGACY_DOC_STATUS_MAP[doc.verificationStatus] ?? doc.verificationStatus);
 
   return (
     <div
       className={cn(
         "rounded-lg border p-3 space-y-2",
-        doc.verificationStatus === "rejected" || doc.verificationStatus === "reupload_required"
+        isExpired || normalizedStatus === "rejected" || normalizedStatus === "reupload_required"
           ? "border-red-200 bg-red-50/30"
           : "border-border bg-card",
       )}
       data-testid={`doc-row-${doc.id}`}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <p className="text-sm font-medium">{reportDocumentTypeLabel(t, doc.documentType, DOC_LABELS[doc.documentType] ?? "")}</p>
+          <p className="text-sm font-medium">{docLabel}</p>
           {doc.fileName && (
             <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
               <FileText className="h-3 w-3" />{doc.fileName}
             </p>
           )}
+          {doc.expiryDate && (
+            <p className={cn("text-xs mt-0.5", isExpired ? "text-red-600 font-medium" : daysLeft !== null && daysLeft <= 30 ? "text-amber-600 font-medium" : "text-muted-foreground")}>
+              {isExpired
+                ? `${t("admin_tools.review.expired_on", "Expired")}: ${formatDate(toDateInputValue(doc.expiryDate) || doc.expiryDate)}`
+                : `${t("admin_tools.review.expires_on", "Expires")}: ${formatDate(toDateInputValue(doc.expiryDate) || doc.expiryDate)}${daysLeft !== null && daysLeft <= 30 ? ` (${daysLeft}d)` : ""}`}
+            </p>
+          )}
+          {!doc.documentUrl && (
+            <p className="text-xs text-amber-600 mt-0.5">{t("admin_tools.review.no_url", "No file URL attached")}</p>
+          )}
         </div>
         <div className="flex items-center gap-2">
-          <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium", s.cls)}>
-             <s.Icon className="h-3 w-3" />{t(`admin_tools.review.status.${LEGACY_DOC_STATUS_MAP[doc.verificationStatus] ?? doc.verificationStatus}`, s.label)}
+          <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium", displayCfg.cls)}>
+            <displayCfg.Icon className="h-3 w-3" />{t(`admin_tools.review.status.${displayStatusKey}`, displayCfg.label)}
           </span>
           {doc.documentUrl && (
-            <a
-              href={doc.documentUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-              data-testid={`link-view-doc-${doc.id}`}
-            >
-               <Eye className="h-3.5 w-3.5" /> {t("common.view", "View")}
-            </a>
+            <>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(true)}
+                className="inline-flex items-center gap-1 text-xs text-primary hover:underline font-medium"
+                data-testid={`link-view-doc-${doc.id}`}
+              >
+                <Eye className="h-3.5 w-3.5" /> {t("common.view", "View")}
+              </button>
+              <a
+                href={doc.documentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                title={t("common.open_new_tab", "Open in new tab")}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </>
           )}
         </div>
       </div>
 
       {doc.adminNote && (
-         <p className="text-xs text-muted-foreground italic">{t("admin_tools.review.note", "Note")}: {doc.adminNote}</p>
+        <p className="text-xs text-muted-foreground italic">{t("admin_tools.review.note", "Note")}: {doc.adminNote}</p>
       )}
 
-      {!isLocked && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
+      {doc.documentUrl && (
+        <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+          <DialogContent className="max-w-3xl">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <FileText className="h-4 w-4 text-muted-foreground" />
+                {docLabel}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="border rounded-lg overflow-hidden bg-muted/40 flex items-center justify-center" style={{ maxHeight: "56vh", minHeight: "220px" }}>
+                {isImg ? (
+                  <img src={doc.documentUrl} alt={docLabel} className="max-w-full max-h-[56vh] object-contain" />
+                ) : (
+                  <iframe src={doc.documentUrl} title={docLabel} className="w-full" style={{ height: "56vh" }} />
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={doc.documentUrl} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink className="h-3.5 w-3.5 mr-1.5" /> {t("common.open_new_tab", "Open in new tab")}
+                    </a>
+                  </Button>
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={doc.documentUrl} download={doc.fileName || "document"} rel="noopener noreferrer">
+                      <Download className="h-3.5 w-3.5 mr-1.5" /> {t("common.download", "Download")}
+                    </a>
+                  </Button>
+                </div>
+                <div className="flex gap-2">
+                  {!isApproved && (
+                    <Button
+                      size="sm"
+                      className="bg-green-600 hover:bg-green-700 text-white"
+                      disabled={isPending}
+                      onClick={() => update({ status: "approved", adminNote: note || undefined })}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> {t("common.approve", "Approve")}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-red-700 border-red-300 hover:bg-red-50"
+                    onClick={() => { setPreviewOpen(false); setNoteMode("reject"); setShowNote(true); }}
+                  >
+                    <XCircle className="h-3.5 w-3.5 mr-1" /> {isApproved ? t("admin_tools.review.revoke", "Revoke") : t("common.reject", "Reject")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-orange-700 border-orange-300 hover:bg-orange-50"
+                    onClick={() => { setPreviewOpen(false); setNoteMode("reupload"); setShowNote(true); }}
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 mr-1" /> {t("admin_tools.review.request_reupload", "Request re-upload")}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {!isApproved && (
             <Button
               size="sm"
               variant="outline"
@@ -267,27 +381,28 @@ function DocRow({ doc, providerId, onDone }: DocRowProps) {
             >
                <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> {t("common.approve", "Approve")}
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 text-xs text-red-700 border-red-300 hover:bg-red-50"
-              disabled={isPending}
-              onClick={() => { setNoteMode("reject"); setShowNote(true); }}
-              data-testid={`button-reject-doc-${doc.id}`}
-            >
-               <XCircle className="h-3.5 w-3.5 mr-1" /> {t("common.reject", "Reject")}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 text-xs text-orange-700 border-orange-300 hover:bg-orange-50"
-              disabled={isPending}
-              onClick={() => { setNoteMode("reupload"); setShowNote(true); }}
-              data-testid={`button-reupload-doc-${doc.id}`}
-            >
-               <AlertTriangle className="h-3.5 w-3.5 mr-1" /> {t("admin_tools.review.request_reupload", "Request re-upload")}
-            </Button>
-          </div>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs text-red-700 border-red-300 hover:bg-red-50"
+            disabled={isPending}
+            onClick={() => { setNoteMode("reject"); setShowNote(true); }}
+            data-testid={`button-reject-doc-${doc.id}`}
+          >
+             <XCircle className="h-3.5 w-3.5 mr-1" /> {isApproved ? t("admin_tools.review.revoke", "Revoke") : t("common.reject", "Reject")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs text-orange-700 border-orange-300 hover:bg-orange-50"
+            disabled={isPending}
+            onClick={() => { setNoteMode("reupload"); setShowNote(true); }}
+            data-testid={`button-reupload-doc-${doc.id}`}
+          >
+             <AlertTriangle className="h-3.5 w-3.5 mr-1" /> {t("admin_tools.review.request_reupload", "Request re-upload")}
+          </Button>
+        </div>
 
           {showNote && (
             <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-3">
@@ -345,8 +460,7 @@ function DocRow({ doc, providerId, onDone }: DocRowProps) {
               </div>
             </div>
           )}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -407,7 +521,24 @@ function DetailPanel({ entry, onClose }: DetailPanelProps) {
   });
 
   const docs = entry.documents ?? [];
-  const allDocsApproved = docs.length > 0 && docs.every((d) => d.verificationStatus === "approved");
+  const latestDocs = getLatestDocsByType(docs);
+  const latestByType = new Map(latestDocs.map((d) => [d.documentType, d]));
+  const isDocExpired = (d?: KycDoc): boolean => {
+    if (!d) return false;
+    const ns = normalizeProviderDocStatus(d.verificationStatus);
+    if (ns === "expired") return true;
+    const days = getDaysUntilDate(d.expiryDate);
+    return ns === "approved" && days !== null && days < 0;
+  };
+  const mandatoryApprovedCount = MANDATORY_PROVIDER_DOC_TYPES.filter((type) => {
+    const d = latestByType.get(type);
+    return !!d && normalizeProviderDocStatus(d.verificationStatus) === "approved" && !isDocExpired(d);
+  }).length;
+  const hasFlaggedOrExpiredDoc = latestDocs.some((d) => {
+    const ns = normalizeProviderDocStatus(d.verificationStatus);
+    return ns === "rejected" || ns === "reupload_required" || isDocExpired(d);
+  });
+  const allDocsApproved = mandatoryApprovedCount === MANDATORY_PROVIDER_DOC_TYPES.length && !hasFlaggedOrExpiredDoc;
   const ps = PROVIDER_STATUS_BADGE[entry.status] ?? "bg-gray-100 text-gray-600 border-gray-200";
 
   // Profile checklist items
@@ -608,10 +739,12 @@ function DetailPanel({ entry, onClose }: DetailPanelProps) {
               ? <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0" />
               : <Clock className="h-3.5 w-3.5 flex-shrink-0" />}
              {t("admin_tools.review.kyc_documents", "KYC documents")}: {allDocsApproved
-               ? t("admin_tools.review.all_approved", "All approved")
+               ? t("admin_tools.review.all_mandatory_approved", "All 4 mandatory approved")
               : docs.length === 0
                  ? t("admin_tools.review.no_documents_uploaded", "No documents uploaded")
-                 : t("admin_tools.review.approved_count", "{{approved}} / {{total}} approved", { approved: docs.filter(d => d.verificationStatus === "approved").length, total: docs.length })}
+                 : hasFlaggedOrExpiredDoc
+                   ? t("admin_tools.review.flagged_or_expired_present", "{{approved}} / {{total}} mandatory approved (flagged or expired doc present)", { approved: mandatoryApprovedCount, total: MANDATORY_PROVIDER_DOC_TYPES.length })
+                   : t("admin_tools.review.mandatory_approved_count", "{{approved}} / {{total}} mandatory approved", { approved: mandatoryApprovedCount, total: MANDATORY_PROVIDER_DOC_TYPES.length })}
           </div>
         </div>
 

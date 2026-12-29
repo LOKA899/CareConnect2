@@ -65,6 +65,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { PlacesAutocomplete, type StructuredAddress } from "@/components/location/PlacesAutocomplete";
 import { GoogleMapEmbed } from "@/components/location/GoogleMapEmbed";
 import { SavedAddressesPicker, formatSavedAddress, type SavedAddress } from "@/components/location/SavedAddressesPicker";
+import { StandardAddressFields } from "@/components/location/StandardAddressFields";
 import { WalletTopUpModal } from "@/components/patient/WalletTopUpModal";
 import { useToast } from "@/hooks/use-toast";
 import { QK } from "@/lib/query-keys";
@@ -1117,111 +1118,54 @@ export function BookingCanvas({
 
             {showManualFields && (
               <div className="rounded-lg border border-border bg-muted/30 dark:bg-muted/10 p-3 space-y-2.5">
-                <div className="space-y-1">
-                  <Label className="text-xs">{t("saved_addresses.street_line1", "Street address")} *</Label>
-                  <Input
-                    value={manualAddr.addressLine1}
-                    onChange={(e) => {
-                      const next = { ...manualAddr, addressLine1: e.target.value };
-                      setManualAddr(next);
-                      setSelectedSavedAddressId(null);
-                      const assembled = formatSavedAddress(next);
-                      setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
+                <StandardAddressFields
+                  idPrefix="booking-inline-addr"
+                  value={{
+                    ...manualAddr,
+                    latitude: values.patientLatitude,
+                    longitude: values.patientLongitude,
+                  }}
+                  onChange={(next) => {
+                    const geoChanged =
+                      next.addressLine1 !== manualAddr.addressLine1 ||
+                      next.city !== manualAddr.city ||
+                      next.state !== manualAddr.state ||
+                      next.postalCode !== manualAddr.postalCode ||
+                      next.country !== manualAddr.country;
+                    setManualAddr({
+                      addressLine1: next.addressLine1,
+                      addressLine2: next.addressLine2,
+                      city: next.city,
+                      state: next.state,
+                      postalCode: next.postalCode,
+                      country: next.country,
+                    });
+                    setSelectedSavedAddressId(null);
+                    const assembled = formatSavedAddress(next);
+                    if (geoChanged) {
+                      setValues(v => ({
+                        ...v,
+                        patientAddress: assembled,
+                        patientLatitude: undefined,
+                        patientLongitude: undefined,
+                      }));
                       onLocationChange?.({});
-                    }}
-                    placeholder={t("saved_addresses.street_line1_placeholder", "e.g. Semmelweis utca 10")}
-                    className="h-9 text-sm"
-                    data-testid="input-inline-address-line1"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{t("saved_addresses.street_line2", "Apartment, suite, floor, or unit")}</Label>
-                  <Input
-                    value={manualAddr.addressLine2}
-                    onChange={(e) => {
-                      const next = { ...manualAddr, addressLine2: e.target.value };
-                      setManualAddr(next);
-                      setSelectedSavedAddressId(null);
-                      const assembled = formatSavedAddress(next);
+                    } else {
                       setValues(v => ({ ...v, patientAddress: assembled }));
-                    }}
-                    placeholder={t("saved_addresses.street_line2_placeholder", "Apt, floor, door code (optional)")}
-                    className="h-9 text-sm"
-                    data-testid="input-inline-address-line2"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <Label className="text-xs">{t("saved_addresses.city", "City")} *</Label>
-                    <Input
-                      value={manualAddr.city}
-                      onChange={(e) => {
-                        const next = { ...manualAddr, city: e.target.value };
-                        setManualAddr(next);
-                        setSelectedSavedAddressId(null);
-                        const assembled = formatSavedAddress(next);
-                        setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
-                        onLocationChange?.({});
-                      }}
-                      placeholder={t("saved_addresses.city_placeholder", "e.g. Budapest")}
-                      className="h-9 text-sm"
-                      data-testid="input-inline-address-city"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">{t("saved_addresses.state", "State / Province / County")}</Label>
-                    <Input
-                      value={manualAddr.state}
-                      onChange={(e) => {
-                        const next = { ...manualAddr, state: e.target.value };
-                        setManualAddr(next);
-                        setSelectedSavedAddressId(null);
-                        const assembled = formatSavedAddress(next);
-                        setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
-                        onLocationChange?.({});
-                      }}
-                      placeholder={t("saved_addresses.state_placeholder", "Optional")}
-                      className="h-9 text-sm"
-                      data-testid="input-inline-address-state"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <Label className="text-xs">{t("saved_addresses.postal_code", "Postal / ZIP code")}</Label>
-                    <Input
-                      value={manualAddr.postalCode}
-                      onChange={(e) => {
-                        const next = { ...manualAddr, postalCode: e.target.value };
-                        setManualAddr(next);
-                        setSelectedSavedAddressId(null);
-                        const assembled = formatSavedAddress(next);
-                        setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
-                        onLocationChange?.({});
-                      }}
-                      placeholder={t("saved_addresses.postal_code_placeholder", "e.g. 1051")}
-                      className="h-9 text-sm"
-                      data-testid="input-inline-address-postal"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">{t("saved_addresses.country", "Country")} *</Label>
-                    <Input
-                      value={manualAddr.country}
-                      onChange={(e) => {
-                        const next = { ...manualAddr, country: e.target.value };
-                        setManualAddr(next);
-                        setSelectedSavedAddressId(null);
-                        const assembled = formatSavedAddress(next);
-                        setValues(v => ({ ...v, patientAddress: assembled, patientLatitude: undefined, patientLongitude: undefined }));
-                        onLocationChange?.({});
-                      }}
-                      placeholder={t("saved_addresses.country_placeholder", "e.g. Hungary")}
-                      className="h-9 text-sm"
-                      data-testid="input-inline-address-country"
-                    />
-                  </div>
-                </div>
+                    }
+                  }}
+                  showSearch={false}
+                  compact
+                  requiredFields={{ addressLine1: true, city: true, country: true }}
+                  testIds={{
+                    addressLine1: "input-inline-address-line1",
+                    addressLine2: "input-inline-address-line2",
+                    city: "input-inline-address-city",
+                    state: "input-inline-address-state",
+                    postalCode: "input-inline-address-postal",
+                    country: "input-inline-address-country",
+                  }}
+                />
                 <Button
                   type="button"
                   variant="outline"

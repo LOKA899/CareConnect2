@@ -159,7 +159,7 @@ export function AdminNotificationCenter({
   onOpenDocQueue,
   onNavigate,
 }: {
-  onSelectProvider?: (id: string) => void;
+  onSelectProvider?: (id: string, tab?: string) => void;
   onOpenDocQueue?: () => void;
   onNavigate?: (tab: string) => void;
 }) {
@@ -225,14 +225,21 @@ export function AdminNotificationCenter({
     if (!n.is_read) markOneMutation.mutate(n.id);
     setOpen(false);
 
+    const key = n.type || n.action_type || "";
+    const isDocNotif =
+      key.startsWith("document_") ||
+      key.startsWith("credential_") ||
+      key.startsWith("kyc_") ||
+      key === "provider_registered" ||
+      key === "provider_signup";
+
     const mapping = NOTIF_TAB_MAP[n.type] ?? NOTIF_TAB_MAP[n.action_type ?? ""];
-    if (mapping && onNavigate) {
+    if (mapping && mapping.useProvider && n.provider_id && onSelectProvider) {
+      onSelectProvider(n.provider_id, isDocNotif ? "kycdocs" : undefined);
+    } else if (mapping && onNavigate) {
       onNavigate(mapping.tab);
-      if (mapping.useProvider && n.provider_id && onSelectProvider) {
-        onSelectProvider(n.provider_id);
-      }
     } else if (n.provider_id && onSelectProvider) {
-      onSelectProvider(n.provider_id);
+      onSelectProvider(n.provider_id, isDocNotif ? "kycdocs" : undefined);
     }
   };
 

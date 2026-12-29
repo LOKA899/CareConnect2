@@ -261,19 +261,58 @@ export function registerProviderMediaRoutes(app: Express): void {
       const { documentType, expiryDate, expiryRequired, documentCriticality, reminderDaysBefore } = req.body;
       if (!documentType) return res.status(400).json({ message: "documentType is required" });
 
-      // Orphan cleanup: if the provider has an existing document of this type
-      // with a stored Cloudinary asset, delete it before writing the new file.
-      // This prevents accumulation of orphaned files in the storage bucket.
-      storage.getProviderDocuments(provider.id)
-        .then((existingDocs) => {
-          const oldDoc = existingDocs.find(
-            (d) => d.documentType === documentType && d.cloudinaryPublicId,
-          );
-          if (oldDoc?.cloudinaryPublicId) {
-            deleteCloudinaryFile(oldDoc.cloudinaryPublicId).catch(() => {});
+      const isExpiryRequired = expiryRequired === "true" || expiryRequired === true;
+      let normalizedExpiryDate: string | null = null;
+      if (typeof expiryDate === "string" && expiryDate.trim() !== "") {
+        const raw = expiryDate.trim();
+        const isValidYmd = (y: number, m: number, d: number): string | null => {
+          if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+          const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+          if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) return null;
+          return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        };
+        const ymdMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/);
+        if (ymdMatch) {
+          normalizedExpiryDate = isValidYmd(Number(ymdMatch[1]), Number(ymdMatch[2]), Number(ymdMatch[3]));
+        } else {
+          const flexMatch = raw.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+          if (flexMatch) {
+            normalizedExpiryDate = isValidYmd(Number(flexMatch[1]), Number(flexMatch[2]), Number(flexMatch[3]));
+          } else {
+            const parsed = new Date(raw);
+            if (!isNaN(parsed.getTime())) {
+              const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw);
+              normalizedExpiryDate = hasExplicitTz
+                ? isValidYmd(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, parsed.getUTCDate())
+                : isValidYmd(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
+            }
           }
-        })
-        .catch(() => {});
+        }
+        if (!normalizedExpiryDate) {
+          return res.status(400).json({ message: "Invalid expiry date format. Please use YYYY-MM-DD." });
+        }
+      }
+      if (isExpiryRequired && !normalizedExpiryDate) {
+        return res.status(400).json({ message: "Expiry date is required for this document." });
+      }
+
+      const todayYmd = new Date().toISOString().slice(0, 10);
+      if (normalizedExpiryDate && normalizedExpiryDate < todayYmd) {
+        return res.status(400).json({ message: "Expiry date cannot be in the past. Please upload a valid, unexpired document." });
+      }
+
+      const existingDocs = await storage.getProviderDocuments(provider.id).catch(() => []);
+      const replacedDocs = existingDocs.filter((d) => d.documentType === documentType);
+      const isDocFlagged = (d: any): boolean => {
+        const s = String(d?.verificationStatus ?? "").trim().toLowerCase();
+        if (["rejected", "reupload_required", "reupload_requested", "needs_reupload", "expired"].includes(s)) return true;
+        if (s === "approved" && d?.expiryDate) {
+          const m = String(d.expiryDate).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+          if (m && m[1] < todayYmd) return true;
+        }
+        return false;
+      };
+      const replacedFlaggedDoc = replacedDocs.some((d) => isDocFlagged(d));
 
       const uploaded = await uploadDocumentFile(req.file.buffer, req.file.mimetype);
       const doc = await storage.createProviderDocument({
@@ -283,8 +322,8 @@ export function registerProviderMediaRoutes(app: Express): void {
         cloudinaryPublicId: uploaded.publicId,
         fileName: (req.file as any).originalname || null,
         verificationStatus: "pending",
-        expiryDate: expiryDate || null,
-        expiryRequired: expiryRequired === "true" || expiryRequired === true,
+        expiryDate: normalizedExpiryDate,
+        expiryRequired: isExpiryRequired,
         documentCriticality: documentCriticality || "optional",
         reminderDaysBefore: reminderDaysBefore ? Number(reminderDaysBefore) : 30,
         expiredAt: null,
@@ -292,44 +331,88 @@ export function registerProviderMediaRoutes(app: Express): void {
         verifiedAt: null,
       });
 
-      // Auto-promotion: if provider is in action_required state (docs were rejected),
-      // re-uploading a document advances them back to submitted (fire-and-forget)
-      pool.query(`SELECT status FROM providers WHERE id = $1`, [provider.id])
-        .then(async (r) => {
-          if (r.rows[0]?.status === "action_required") {
+      // Soft-delete previous active rows of this same documentType so stale
+      // reupload_required / rejected rows do not remain alongside the fresh upload,
+      // and clean up replaced Cloudinary assets in the background.
+      if (replacedDocs.length > 0) {
+        const replacedIds = replacedDocs.map((d) => d.id);
+        await pool.query(
+          `UPDATE provider_documents SET deleted_at = NOW() WHERE id::text = ANY($1::text[]) AND provider_id = $2`,
+          [replacedIds, provider.id],
+        ).catch(() => {});
+        for (const oldDoc of replacedDocs) {
+          if (oldDoc.cloudinaryPublicId) {
+            deleteCloudinaryFile(oldDoc.cloudinaryPublicId).catch(() => {});
+          }
+        }
+      }
+
+      // Synchronously auto-promote action_required -> submitted when a flagged doc
+      // was replaced, no other active docs remain flagged, and all 4 mandatory docs exist.
+      // Awaiting prevents the client's immediate cache invalidation from reading stale status.
+      let nextProviderStatus: string | undefined = (provider as any).status;
+      if (replacedFlaggedDoc && (provider as any).status === "action_required") {
+        try {
+          const latestDocs = await storage.getProviderDocuments(provider.id);
+          const latestByType = new Map<string, any>();
+          for (const d of latestDocs) {
+            if (!latestByType.has(d.documentType)) latestByType.set(d.documentType, d);
+          }
+          const hasRemainingFlagged = Array.from(latestByType.values()).some((d) => isDocFlagged(d));
+          const requiredTypes = ["medical_license", "degree", "id_card", "address_proof"];
+          const hasAllMandatory = requiredTypes.every((t) => latestByType.has(t));
+          if (!hasRemainingFlagged && hasAllMandatory) {
             await pool.query(
-              `UPDATE providers SET status = 'submitted', updated_at = NOW() WHERE id = $1`,
+              `UPDATE providers
+                  SET status = 'submitted',
+                      rejection_reason = NULL,
+                      last_resubmitted_at = NOW(),
+                      profile_updated_after_submission = FALSE,
+                      updated_at = NOW()
+                WHERE id = $1`,
               [provider.id],
             );
+            nextProviderStatus = "submitted";
+            providerListCache.clear();
+            providerSearchCache.clear();
+            invalidateAuthCache(req.user!.id);
           }
-        })
-        .catch(() => {});
+        } catch {
+          // Non-fatal: provider can still click Resubmit explicitly
+        }
+      }
 
       // Fire admin notification (fire-and-forget — never blocks response)
       storage.getUser(req.user!.id).then((u) => {
         const name = u ? `${u.firstName} ${u.lastName}`.trim() : null;
         const crit = documentCriticality || "optional";
         fireAdminNotification(
-          "document_uploaded",
-          `Document uploaded: ${documentType.replace(/_/g, " ")}`,
+          nextProviderStatus === "submitted" && (provider as any).status === "action_required"
+            ? "kyc_resubmitted"
+            : "document_uploaded",
+          nextProviderStatus === "submitted" && (provider as any).status === "action_required"
+            ? "Provider resubmitted flagged documents"
+            : `Document uploaded: ${documentType.replace(/_/g, " ")}`,
           `${name || "A provider"} uploaded a ${documentType.replace(/_/g, " ")} document`,
           {
             providerId:   provider.id,
             providerName: name,
             countryCode:  (provider as any).countryCode ?? null,
             severity:     crit === "critical" ? "critical" : crit === "high" ? "warning" : "info",
-            actionType:   "document_uploaded",
-            metadata:     { documentType, docId: doc.id, criticality: crit },
+            actionType:   nextProviderStatus === "submitted" && (provider as any).status === "action_required"
+              ? "kyc_resubmitted"
+              : "document_uploaded",
+            metadata:     { documentType, docId: doc.id, criticality: crit, autoResubmitted: nextProviderStatus === "submitted" },
           }
         );
         // Write to audit log for provider timeline
         pool.query(
           `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
            VALUES ($1, 'create', 'provider_document', $2, $3, $4)`,
-          [req.user!.id, doc.id, JSON.stringify({ documentType, fileName: (req.file as any).originalname }), (provider as any).countryCode ?? null]
+          [req.user!.id, doc.id, JSON.stringify({ documentType, fileName: (req.file as any).originalname, replacedFlaggedDoc }), (provider as any).countryCode ?? null]
         ).catch(() => {});
       }).catch(() => {});
-      res.status(201).json(doc);
+      res.status(201).json({ ...doc, providerStatus: nextProviderStatus });
     } catch (err: any) {
       res.status(500).json({ message: err?.message || "Upload failed" });
     }

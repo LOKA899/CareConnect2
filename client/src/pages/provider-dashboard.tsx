@@ -40,6 +40,11 @@ import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useCurrency, formatInCurrency } from "@/lib/currency";
 import {
+  getFlaggedProviderDocs,
+  getProviderDocLabel,
+  getProviderDocActionStatusLabel,
+} from "@/lib/provider-document-status";
+import {
   Calendar as CalendarIcon,
   Clock,
   DollarSign,
@@ -136,10 +141,12 @@ const PROFILE_SECTIONS: { section: ProfileSection; labelKey: string; labelFallba
 
 function ProfileCompletenessCard({
   provider,
+  flaggedDocs = [],
   onProfileClick,
 }: {
   provider: any;
-  onProfileClick?: (section?: ProfileSubSection) => void;
+  flaggedDocs?: any[];
+  onProfileClick?: (section?: ProfileSubSection, docType?: string) => void;
 }) {
   const { t } = useTranslation();
   const [dismissed, setDismissed] = useState(() => {
@@ -148,19 +155,29 @@ function ProfileCompletenessCard({
 
   if (!provider) return null;
 
-  const allChecks = PROFILE_SECTIONS.flatMap((s) => s.checks(provider));
-  const totalFields = allChecks.length;
+  const hasFlagged = flaggedDocs.length > 0;
+  const isActionRequired = hasFlagged || provider?.status === "action_required" || provider?.status === "rejected";
+
+  const allChecks = [
+    ...PROFILE_SECTIONS.flatMap((s) => s.checks(provider)),
+    ...flaggedDocs.map((doc: any) => ({ label: getProviderDocLabel(doc.documentType, t), done: false })),
+    ...(isActionRequired && !hasFlagged
+      ? [{ label: t("provider_dashboard.requested_profile_updates", "Requested profile updates"), done: false }]
+      : []),
+  ];
+  const totalFields = Math.max(1, allChecks.length);
   const filledFields = allChecks.filter((c) => c.done).length;
   const pct = Math.round((filledFields / totalFields) * 100);
 
-  if (pct === 100 || dismissed) return null;
+  if (pct === 100 && !isActionRequired) return null;
+  if (dismissed && !isActionRequired) return null;
 
   const incompleteSections = PROFILE_SECTIONS.filter((s) => s.checks(provider).some((c) => !c.done));
 
-  const getColor = () => pct >= 80 ? "text-emerald-600 dark:text-emerald-400" : pct >= 50 ? "text-amber-600 dark:text-amber-400" : "text-rose-600 dark:text-rose-400";
+  const getColor = () => isActionRequired ? "text-rose-600 dark:text-rose-400" : pct >= 80 ? "text-emerald-600 dark:text-emerald-400" : pct >= 50 ? "text-amber-600 dark:text-amber-400" : "text-rose-600 dark:text-rose-400";
 
   return (
-    <div className="mb-6 rounded-2xl border border-border bg-gradient-to-br from-background to-muted/30 shadow-sm overflow-hidden" data-testid="card-profile-completeness">
+    <div className={`mb-6 rounded-2xl border shadow-sm overflow-hidden ${isActionRequired ? "border-rose-200 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20" : "border-border bg-gradient-to-br from-background to-muted/30"}`} data-testid="card-profile-completeness">
       <div className="p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -173,41 +190,106 @@ function ProfileCompletenessCard({
               <span className={`absolute inset-0 flex items-center justify-center text-xs font-bold ${getColor()}`}>{pct}%</span>
             </div>
             <div>
-               <p className="font-semibold text-sm">{t("provider_dashboard.profile_completeness", "Profile completeness")}</p>
+              <p className="font-semibold text-sm">
+                {isActionRequired
+                  ? t("provider_dashboard.action_required_resubmit", "Action Required — Resubmission Needed")
+                  : t("provider_dashboard.profile_completeness", "Profile completeness")}
+              </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                 {pct < 50 ? t("provider_dashboard.profile_needs_info", "Your profile needs more info before members can find and book you.")
-                   : pct < 80 ? t("provider_dashboard.profile_almost", "Almost there — a few more fields and you'll be discoverable.")
-                   : t("provider_dashboard.profile_looking_good", "Looking good! Just a few optional items remaining.")}
+                {hasFlagged
+                  ? t("provider_dashboard.flagged_docs_summary", "{{count}} document(s) require re-upload before review can continue.", { count: flaggedDocs.length })
+                  : isActionRequired
+                    ? t("provider_dashboard.action_required_desc", "Our team has requested changes to your profile. Update the flagged items, then resubmit.")
+                    : pct < 50 ? t("provider_dashboard.profile_needs_info", "Your profile needs more info before members can find and book you.")
+                      : pct < 80 ? t("provider_dashboard.profile_almost", "Almost there — a few more fields and you'll be discoverable.")
+                        : t("provider_dashboard.profile_looking_good", "Looking good! Just a few optional items remaining.")}
               </p>
             </div>
           </div>
-          <button
-            className="text-xs text-muted-foreground hover:text-foreground transition-colors shrink-0"
-            onClick={() => { localStorage.setItem("profile_completeness_dismissed", "1"); setDismissed(true); }}
-            data-testid="button-dismiss-profile-completeness"
-          >
-             {t("provider_dashboard.dismiss", "Dismiss")}
-          </button>
+          {!isActionRequired && (
+            <button
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors shrink-0"
+              onClick={() => { localStorage.setItem("profile_completeness_dismissed", "1"); setDismissed(true); }}
+              data-testid="button-dismiss-profile-completeness"
+            >
+               {t("provider_dashboard.dismiss", "Dismiss")}
+            </button>
+          )}
         </div>
         <div className="mt-4">
           <Progress value={pct} className="h-1.5" />
         </div>
-        <div className="flex flex-wrap gap-2 mt-4">
-          {incompleteSections.map((section) => {
-            const missing = section.checks(provider).filter((c) => !c.done);
-            return (
-              <button key={section.section}
-                onClick={() => onProfileClick?.(section.section as ProfileSubSection)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:border-primary/50 hover:bg-primary/5 transition-all text-sm text-muted-foreground hover:text-foreground group"
-                data-testid={`button-complete-section-${section.section}`}>
-                <span>{section.icon}</span>
-                  <span className="font-medium">{t(section.labelKey, section.labelFallback)}</span>
-                <Badge variant="secondary" className="text-[10px] h-4 px-1.5">{missing.length}</Badge>
-                <ChevronRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity rtl:rotate-180" />
-              </button>
-            );
-          })}
-        </div>
+        {isActionRequired && (
+          <div className="mt-4 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25 p-3 space-y-2">
+            {provider?.rejectionReason && (
+              <p className="text-xs text-rose-800 dark:text-rose-300">
+                <span className="font-semibold">{t("provider_dashboard.admin_feedback", "Admin feedback:")}</span> {provider.rejectionReason}
+              </p>
+            )}
+            {hasFlagged ? (
+              <>
+                <p className="text-xs font-semibold text-rose-800 dark:text-rose-300">
+                  {t("provider_dashboard.docs_to_resubmit", "Items to re-upload / resubmit:")}
+                </p>
+                <ul className="space-y-1.5">
+                  {flaggedDocs.map((doc: any) => (
+                    <li key={doc.documentType} className="text-xs text-rose-700 dark:text-rose-300 flex items-start justify-between gap-2 rounded-lg bg-background/80 border border-rose-200/70 dark:border-rose-800/70 px-2.5 py-1.5">
+                      <div className="min-w-0 flex-1">
+                        <span className="font-medium">{getProviderDocLabel(doc.documentType, t)}</span>
+                        <span className="ml-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
+                          {getProviderDocActionStatusLabel(doc.verificationStatus, t, doc.expiryDate)}
+                        </span>
+                        {doc.adminNote && (
+                          <span className="block mt-0.5 text-rose-600 dark:text-rose-400 italic">"{doc.adminNote}"</span>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px] shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                        onClick={() => onProfileClick?.("verification", doc.documentType)}
+                      >
+                        {t("provider_dashboard.reupload", "Re-upload")} →
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs text-rose-700 dark:text-rose-400">
+                  {t("provider_dashboard.review_documents_and_resubmit", "Please review your profile details and documents, update any flagged items, and resubmit.")}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                  onClick={() => onProfileClick?.("verification")}
+                >
+                  {t("provider_dashboard.check_documents", "Check Documents")} →
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        {incompleteSections.length > 0 && (
+          <div className="flex flex-wrap gap-2 mt-4">
+            {incompleteSections.map((section) => {
+              const missing = section.checks(provider).filter((c) => !c.done);
+              return (
+                <button key={section.section}
+                  onClick={() => onProfileClick?.(section.section as ProfileSubSection)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:border-primary/50 hover:bg-primary/5 transition-all text-sm text-muted-foreground hover:text-foreground group"
+                  data-testid={`button-complete-section-${section.section}`}>
+                  <span>{section.icon}</span>
+                    <span className="font-medium">{t(section.labelKey, section.labelFallback)}</span>
+                  <Badge variant="secondary" className="text-[10px] h-4 px-1.5">{missing.length}</Badge>
+                  <ChevronRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity rtl:rotate-180" />
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -348,7 +430,18 @@ export default function ProviderDashboard() {
   });
   const [highlightApptId, setHighlightApptId] = useState<string | null>(null);
   const [profileOpenSection, setProfileOpenSection] = useState<ProfileSection | undefined>(undefined);
-  const [profileSection, setProfileSection] = useState<ProfileSubSection>("overview");
+  const [profileSection, setProfileSection] = useState<ProfileSubSection>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sec = params.get("section");
+    if (sec === "personal" || sec === "professional" || sec === "workplace" || sec === "services" || sec === "verification" || sec === "settings" || sec === "overview") {
+      return sec;
+    }
+    return "overview";
+  });
+  const [focusDocType, setFocusDocType] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("doc") || null;
+  });
   const { collapsed: sidebarCollapsed, toggle: toggleSidebar } = useDashboardSidebar("provider");
   const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [reportBugOpen, setReportBugOpen] = useState(false);
@@ -358,9 +451,17 @@ export default function ProviderDashboard() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tab = params.get("tab");
+    const section = params.get("section");
+    const docParam = params.get("doc");
     const topupStatus = params.get("topup");
     if (tab) {
       setActiveTab(tab);
+    }
+    if (section === "personal" || section === "professional" || section === "workplace" || section === "services" || section === "verification" || section === "settings" || section === "overview") {
+      setProfileSection(section);
+    }
+    if (docParam) {
+      setFocusDocType(docParam);
     }
     if (topupStatus === "success") {
       const sessionId = params.get("session_id");
@@ -456,9 +557,8 @@ export default function ProviderDashboard() {
     staleTime: 30_000,
     enabled: !!providerData,
   });
-  const rejectedDocCount = providerDocs.filter((d: any) =>
-    d.verificationStatus === "rejected" || d.verificationStatus === "reupload_requested"
-  ).length;
+  const flaggedProviderDocs = useMemo(() => getFlaggedProviderDocs(providerDocs), [providerDocs]);
+  const rejectedDocCount = flaggedProviderDocs.length;
 
   // ── Mutations ──────────────────────────────────────────────────────────────
   const replyMutation = useMutation({
@@ -762,11 +862,25 @@ export default function ProviderDashboard() {
                 {(isDraft || isActionRequired) && (
                   <button
                     className="w-full mt-1 text-[11px] font-semibold py-1.5 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 transition-colors text-center disabled:opacity-50"
-                    onClick={() => setConsentDialogOpen(true)}
+                    onClick={() => {
+                      if (rejectedDocCount > 0) {
+                        setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null);
+                        setProfileSection("verification");
+                        setActiveTab("profile");
+                        return;
+                      }
+                      setConsentDialogOpen(true);
+                    }}
                     disabled={submitReviewMutation.isPending}
                     data-testid="button-sidebar-submit-review"
                   >
-                     {submitReviewMutation.isPending ? t("provider_dashboard.submitting", "Submitting…") : isActionRequired ? `${t("provider_dashboard.resubmit_review", "Resubmit for Review")} →` : `${t("provider_dashboard.submit_review", "Submit for Review")} →`}
+                     {submitReviewMutation.isPending
+                       ? t("provider_dashboard.submitting", "Submitting…")
+                       : rejectedDocCount > 0
+                         ? `${t("provider_dashboard.reupload_flagged_btn", "Re-upload Flagged Docs")} →`
+                         : isActionRequired
+                           ? `${t("provider_dashboard.resubmit_review", "Resubmit for Review")} →`
+                           : `${t("provider_dashboard.submit_review", "Submit for Review")} →`}
                   </button>
                 )}
               </div>
@@ -892,14 +1006,26 @@ export default function ProviderDashboard() {
                   <Button
                     size="sm"
                     className="gap-2 bg-white text-primary hover:bg-white/90 font-semibold border-0 shadow-sm"
-                    onClick={() => setConsentDialogOpen(true)}
+                    onClick={() => {
+                      if (flaggedProviderDocs.length > 0) {
+                        setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null);
+                        setProfileSection("verification");
+                        setActiveTab("profile");
+                        return;
+                      }
+                      setConsentDialogOpen(true);
+                    }}
                     disabled={submitReviewMutation.isPending}
                     data-testid="button-hero-submit-review"
                   >
                     {submitReviewMutation.isPending
                       ? <Loader2 className="h-4 w-4 animate-spin" />
                       : <SendHorizonal className="h-4 w-4" />}
-                    {t("provider_dashboard.submit_review", "Submit for Review")}
+                    {flaggedProviderDocs.length > 0
+                      ? t("provider_dashboard.reupload_flagged_btn", "Re-upload Flagged Docs")
+                      : providerStatus === "action_required"
+                        ? t("provider_dashboard.resubmit_review", "Resubmit for Review")
+                        : t("provider_dashboard.submit_review", "Submit for Review")}
                   </Button>
                 )}
               </div>
@@ -983,9 +1109,45 @@ export default function ProviderDashboard() {
                     : "text-amber-700 dark:text-amber-400"
                 }`}>
                    {providerStatus === "action_required"
-                     ? t("provider_dashboard.action_required_desc", "Our team has requested changes to your profile. Update the flagged items, then resubmit to continue the verification process.")
+                     ? t("provider_dashboard.action_required_desc", "Our team has requested changes to your profile. Update the flagged items below, then resubmit to continue the verification process.")
                      : t("provider_dashboard.ready_submit_desc", "Complete your profile details and upload your documents in My Profile, then click Submit for Review. Verification typically takes 1–3 business days.")}
                 </p>
+                {providerStatus === "action_required" && (providerData as any)?.rejectionReason && (
+                  <p className="text-xs mt-2 text-rose-800 dark:text-rose-300 font-medium">
+                    {t("provider_dashboard.admin_feedback", "Admin feedback:")} <span className="italic font-normal">"{(providerData as any).rejectionReason}"</span>
+                  </p>
+                )}
+                {flaggedProviderDocs.length > 0 && (
+                  <ul className="mt-2.5 space-y-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-background/70 p-3">
+                    {flaggedProviderDocs.map((doc: any) => (
+                      <li key={doc.documentType} className="text-xs text-rose-800 dark:text-rose-300 flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold">• {getProviderDocLabel(doc.documentType, t)}</span>
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
+                              {getProviderDocActionStatusLabel(doc.verificationStatus, t, doc.expiryDate)}
+                            </span>
+                          </div>
+                          {doc.adminNote && (
+                            <p className="pl-3 mt-0.5 text-rose-700 dark:text-rose-400 italic">"{doc.adminNote}"</p>
+                          )}
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-6 px-2 text-[11px] shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                          onClick={() => {
+                            setFocusDocType(doc.documentType);
+                            setProfileSection("verification");
+                            setActiveTab("profile");
+                          }}
+                        >
+                          {t("provider_dashboard.reupload", "Re-upload")} →
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <div className="flex flex-wrap gap-2 mt-3">
                   <Button
                     size="sm"
@@ -993,7 +1155,7 @@ export default function ProviderDashboard() {
                       ? "bg-rose-600 hover:bg-rose-700 text-white gap-1.5"
                       : "bg-amber-600 hover:bg-amber-700 text-white gap-1.5"}
                     onClick={() => setConsentDialogOpen(true)}
-                    disabled={submitReviewMutation.isPending}
+                    disabled={submitReviewMutation.isPending || flaggedProviderDocs.length > 0}
                     data-testid="button-banner-submit-review"
                   >
                     {submitReviewMutation.isPending
@@ -1022,9 +1184,36 @@ export default function ProviderDashboard() {
                     "{(providerData as any).rejectionReason}"
                   </p>
                 )}
+                {flaggedProviderDocs.length > 0 && (
+                  <ul className="mt-2 space-y-1.5">
+                    {flaggedProviderDocs.map((doc: any) => (
+                      <li key={doc.documentType} className="text-xs text-rose-700 dark:text-rose-300 flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <span className="font-semibold">• {getProviderDocLabel(doc.documentType, t)}</span>
+                          <span className="ml-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
+                            {getProviderDocActionStatusLabel(doc.verificationStatus, t, doc.expiryDate)}
+                          </span>
+                          {doc.adminNote && <span className="block pl-3 italic">"{doc.adminNote}"</span>}
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-6 px-2 text-[11px] shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                          onClick={() => {
+                            setFocusDocType(doc.documentType);
+                            setProfileSection("verification");
+                            setActiveTab("profile");
+                          }}
+                        >
+                          {t("provider_dashboard.reupload", "Re-upload")} →
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <p className="text-rose-600 dark:text-rose-500 text-xs mt-2">{t("provider_dashboard.profile_review_desc", "Please update your profile based on the feedback above, then resubmit for review.")}</p>
               </div>
-              <Button size="sm" variant="outline" className="border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-400 shrink-0" onClick={() => setActiveTab("profile")}>
+              <Button size="sm" variant="outline" className="border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-400 shrink-0" onClick={() => { setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null); setProfileSection("verification"); setActiveTab("profile"); }}>
                 {t("provider_dashboard.update_resubmit", "Update & Resubmit")}
               </Button>
             </div>
@@ -1037,7 +1226,9 @@ export default function ProviderDashboard() {
           {/* ── Profile completeness widget ──────────────────────── */}
           <ProfileCompletenessCard
             provider={providerData}
-            onProfileClick={(section) => {
+            flaggedDocs={flaggedProviderDocs}
+            onProfileClick={(section, docType) => {
+              if (docType) setFocusDocType(docType);
               if (section) setProfileSection(section);
               setActiveTab("profile");
             }}
@@ -1760,6 +1951,8 @@ export default function ProviderDashboard() {
                 isUnderReview={(providerData as any)?.status === "pending_approval"}
                 activeSection={profileSection}
                 onSectionChange={setProfileSection}
+                focusDocType={focusDocType}
+                onFocusDocHandled={() => setFocusDocType(null)}
               />
             </TabsContent>
 

@@ -2191,16 +2191,22 @@ export function registerProviderRoutes(app: Express): void {
         });
       }
 
-      // ── KYC gate: all 4 mandatory documents must be uploaded before review ──
+      // ── KYC gate: all 4 mandatory documents must be uploaded and no active doc flagged ──
       const kycDocs = await storage.getProviderDocuments(provider.id);
-      const uploadedTypes = kycDocs.map((d) => d.documentType);
+      // getProviderDocuments returns rows ordered by created_at DESC; keep newest per type
+      const latestByType = new Map<string, typeof kycDocs[number]>();
+      for (const d of kycDocs) {
+        if (!latestByType.has(d.documentType)) {
+          latestByType.set(d.documentType, d);
+        }
+      }
       const requiredKyc = [
         { type: "medical_license", label: "Medical / Professional Practising Licence" },
         { type: "degree",          label: "Primary Medical Degree / Professional Qualification" },
         { type: "id_card",         label: "Government-Issued Photo Identification" },
         { type: "address_proof",   label: "Proof of Residential Address" },
       ];
-      const missingKyc = requiredKyc.filter((d) => !uploadedTypes.includes(d.type));
+      const missingKyc = requiredKyc.filter((d) => !latestByType.has(d.type));
       if (missingKyc.length > 0) {
         return res.status(400).json({
           message: "Required KYC documents missing — please upload them before submitting for review.",
@@ -2209,6 +2215,34 @@ export function registerProviderRoutes(app: Express): void {
             message: `${d.label} must be uploaded`,
           })),
           missingDocuments: missingKyc.map((d) => d.type),
+        });
+      }
+      const docLabels = new Map<string, string>(requiredKyc.map((d) => [d.type, d.label]));
+      const todayYmd = new Date().toISOString().slice(0, 10);
+      const flaggedDocs = Array.from(latestByType.values()).filter((d) => {
+        const s = String(d.verificationStatus ?? "").toLowerCase();
+        if (["rejected", "reupload_required", "reupload_requested", "needs_reupload", "expired"].includes(s)) {
+          return true;
+        }
+        if (s === "approved" && d.expiryDate) {
+          const m = String(d.expiryDate).match(/^(\d{4}-\d{2}-\d{2})/);
+          if (m && m[1] < todayYmd) return true;
+        }
+        return false;
+      });
+      if (flaggedDocs.length > 0) {
+        const flaggedNames = flaggedDocs.map((d) => docLabels.get(d.documentType) ?? d.documentType.replace(/_/g, " "));
+        return res.status(400).json({
+          message: `Please re-upload the flagged document(s) before resubmitting: ${flaggedNames.join(", ")}.`,
+          errors: flaggedDocs.map((d) => ({
+            field: `kyc.${d.documentType}`,
+            message: `${docLabels.get(d.documentType) ?? d.documentType.replace(/_/g, " ")} requires re-upload${d.adminNote ? `: ${d.adminNote}` : ""}`,
+          })),
+          flaggedDocuments: flaggedDocs.map((d) => ({
+            documentType: d.documentType,
+            status: d.verificationStatus,
+            adminNote: d.adminNote ?? null,
+          })),
         });
       }
 
@@ -2253,22 +2287,51 @@ export function registerProviderRoutes(app: Express): void {
       // Save any body fields that arrived alongside the submission, then flip status.
       // licenseExpiryDate arrives as a string from the form — coerce to Date so
       // Drizzle's PgTimestamp.mapToDriverValue can call .toISOString() on it.
-      const { ...bodyData } = req.body;
-      if (bodyData.licenseExpiryDate instanceof Date) {
-        if (isNaN(bodyData.licenseExpiryDate.getTime())) {
-          delete bodyData.licenseExpiryDate;
+      const parseUtcNoonDate = (raw: unknown): Date | null | "invalid" => {
+        if (raw === null || raw === "") return null;
+        if (raw instanceof Date) {
+          if (isNaN(raw.getTime())) return "invalid";
+          return new Date(Date.UTC(raw.getUTCFullYear(), raw.getUTCMonth(), raw.getUTCDate(), 12, 0, 0));
         }
-      } else if (typeof bodyData.licenseExpiryDate === "string" && bodyData.licenseExpiryDate.trim() !== "") {
-        const parsed = new Date(bodyData.licenseExpiryDate);
-        if (!isNaN(parsed.getTime())) {
-          bodyData.licenseExpiryDate = parsed;
-        } else {
-          delete bodyData.licenseExpiryDate;
+        if (typeof raw !== "string") return "invalid";
+        const trimmed = raw.trim();
+        if (trimmed === "") return null;
+        const makeValid = (y: number, m: number, d: number): Date | "invalid" => {
+          if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return "invalid";
+          const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+          if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) return "invalid";
+          return dt;
+        };
+        const ymdMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/);
+        if (ymdMatch) return makeValid(Number(ymdMatch[1]), Number(ymdMatch[2]), Number(ymdMatch[3]));
+        const flexMatch = trimmed.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+        if (flexMatch) return makeValid(Number(flexMatch[1]), Number(flexMatch[2]), Number(flexMatch[3]));
+        const parsed = new Date(trimmed);
+        if (isNaN(parsed.getTime())) return "invalid";
+        const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+        return hasExplicitTz
+          ? makeValid(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, parsed.getUTCDate())
+          : makeValid(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
+      };
+
+      const {
+        createdAt: _createdAt,
+        updatedAt: _updatedAt,
+        submittedAt: _submittedAt,
+        lastResubmittedAt: _lastResubmittedAt,
+        approvedAt: _approvedAt,
+        verifiedAt: _verifiedAt,
+        expiredAt: _expiredAt,
+        ...bodyData
+      } = req.body ?? {};
+      if (bodyData.licenseExpiryDate !== undefined) {
+        const parsedExpiry = parseUtcNoonDate(bodyData.licenseExpiryDate);
+        if (parsedExpiry === "invalid") {
+          return res.status(400).json({ message: "Invalid license expiry date format. Please use YYYY-MM-DD." });
         }
-      } else {
-        delete bodyData.licenseExpiryDate;
+        bodyData.licenseExpiryDate = parsedExpiry;
       }
-      const isResubmission = ["submitted", "pending_approval", "action_required"].includes(provider.status ?? "");
+      const isResubmission = ["submitted", "pending_approval", "under_review", "action_required", "rejected"].includes(provider.status ?? "");
       await storage.updateProvider(provider.id, {
         ...bodyData,
         status: "submitted",
@@ -2493,24 +2556,49 @@ export function registerProviderRoutes(app: Express): void {
       }
 
       // The licenseExpiryDate column is a Drizzle pg `timestamp`, which expects
-      // a JS Date instance — Drizzle calls .toISOString() on it. Coerce strings
-      // (from the form) into Date objects, and drop empty / invalid values.
-      if (providerData.licenseExpiryDate instanceof Date) {
-        if (isNaN(providerData.licenseExpiryDate.getTime())) {
-          delete providerData.licenseExpiryDate;
-        }
-      } else if (
-        typeof providerData.licenseExpiryDate === "string" &&
-        providerData.licenseExpiryDate.trim() !== ""
-      ) {
-        const parsed = new Date(providerData.licenseExpiryDate);
-        if (!isNaN(parsed.getTime())) {
-          providerData.licenseExpiryDate = parsed;
+      // a JS Date instance (or null to clear). Parse date-only strings at UTC noon
+      // so timezone offsets never shift the calendar day backward.
+      if (providerData.licenseExpiryDate !== undefined) {
+        const rawExpiry = providerData.licenseExpiryDate;
+        if (rawExpiry === null || (typeof rawExpiry === "string" && rawExpiry.trim() === "")) {
+          providerData.licenseExpiryDate = null;
         } else {
-          delete providerData.licenseExpiryDate;
+          const makeValidUtcNoon = (y: number, m: number, d: number): Date | null => {
+            if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+            const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+            if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) return null;
+            return dt;
+          };
+          let parsedExpiry: Date | null = null;
+          if (rawExpiry instanceof Date) {
+            if (!isNaN(rawExpiry.getTime())) {
+              parsedExpiry = makeValidUtcNoon(rawExpiry.getUTCFullYear(), rawExpiry.getUTCMonth() + 1, rawExpiry.getUTCDate());
+            }
+          } else if (typeof rawExpiry === "string") {
+            const trimmed = rawExpiry.trim();
+            const ymdMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/);
+            if (ymdMatch) {
+              parsedExpiry = makeValidUtcNoon(Number(ymdMatch[1]), Number(ymdMatch[2]), Number(ymdMatch[3]));
+            } else {
+              const flexMatch = trimmed.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+              if (flexMatch) {
+                parsedExpiry = makeValidUtcNoon(Number(flexMatch[1]), Number(flexMatch[2]), Number(flexMatch[3]));
+              } else {
+                const parsed = new Date(trimmed);
+                if (!isNaN(parsed.getTime())) {
+                  const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+                  parsedExpiry = hasExplicitTz
+                    ? makeValidUtcNoon(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, parsed.getUTCDate())
+                    : makeValidUtcNoon(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
+                }
+              }
+            }
+          }
+          if (!parsedExpiry) {
+            return res.status(400).json({ message: "Invalid license expiry date format. Please use YYYY-MM-DD." });
+          }
+          providerData.licenseExpiryDate = parsedExpiry;
         }
-      } else {
-        delete providerData.licenseExpiryDate;
       }
 
       const existingProvider = await storage.getProviderByUserId(userId);
@@ -2529,6 +2617,49 @@ export function registerProviderRoutes(app: Express): void {
       }
       // Track that provider edited while under review — admin will see the flag
       const wasUnderReview = existingProvider && ["submitted", "pending_approval", "under_review", "action_required"].includes(currentStatus);
+
+      const clinicFieldsTouched =
+        providerData.clinicAddressLine1 !== undefined ||
+        providerData.primaryServiceLocation !== undefined ||
+        providerData.city !== undefined ||
+        providerData.state !== undefined ||
+        providerData.clinicPostalCode !== undefined ||
+        providerData.country !== undefined;
+      const missingClinicCoords =
+        providerData.latitude == null ||
+        providerData.longitude == null ||
+        String(providerData.latitude).trim() === "" ||
+        String(providerData.longitude).trim() === "";
+      if (clinicFieldsTouched && missingClinicCoords) {
+        const clinicQuery = [
+          providerData.clinicAddressLine1 || providerData.primaryServiceLocation,
+          providerData.city,
+          providerData.state,
+          providerData.clinicPostalCode,
+          providerData.country,
+        ]
+          .map((v) => (typeof v === "string" ? v.trim() : ""))
+          .filter(Boolean)
+          .join(", ");
+        if (clinicQuery.length >= 4) {
+          try {
+            const { geocodeAddressCached } = await import("../services/location.service");
+            const geo = await geocodeAddressCached(clinicQuery);
+            if (geo) {
+              providerData.latitude = String(geo.latitude);
+              providerData.longitude = String(geo.longitude);
+              if (!providerData.clinicPlaceId && geo.placeId) {
+                providerData.clinicPlaceId = geo.placeId;
+              }
+              if (!providerData.clinicFormattedAddress && geo.formattedAddress) {
+                providerData.clinicFormattedAddress = geo.formattedAddress;
+              }
+            }
+          } catch {
+            // Non-fatal: save clinic address text even if geocoding is unavailable.
+          }
+        }
+      }
 
       let provider;
       if (existingProvider) {

@@ -24,7 +24,7 @@ import { useAuth } from "@/lib/auth";
 import { useLocation } from "wouter";
 import { Link } from "wouter";
 import { QK } from "@/lib/query-keys";
-import { PlacesAutocomplete, type StructuredAddress } from "@/components/location/PlacesAutocomplete";
+import { StandardAddressFields, formatStandardAddress } from "@/components/location/StandardAddressFields";
 import {
   Users, Plus, Pencil, Trash2, Loader2, Phone, Mail, Calendar, Heart,
   AlertCircle, User, ChevronRight, MapPin, Home,
@@ -174,27 +174,21 @@ export default function FamilyMembersPage() {
     setForm({ ...EMPTY_FORM });
   }
 
-  function handleAddressChange(rawText: string, structured?: StructuredAddress) {
-    setForm(f => ({
-      ...f,
-      addressLine1: structured?.addressLine1 ?? rawText,
-      addressLine2: structured?.addressLine2 ?? f.addressLine2,
-      city: structured?.city ?? f.city,
-      state: structured?.state ?? f.state,
-      postalCode: structured?.postalCode ?? f.postalCode,
-      country: structured?.country ?? f.country,
-      latitude: structured?.latitude ?? null,
-      longitude: structured?.longitude ?? null,
-      formattedAddress: structured?.formattedAddress ?? rawText,
-      placeId: structured?.placeId ?? "",
-    }));
-  }
-
   function handleSubmit() {
     if (!form.firstName.trim() || !form.lastName.trim()) {
       toast({ title: t("patient_sweep.family_name_required", "First and last name are required"), variant: "destructive" });
       return;
     }
+    const assembledFormatted =
+      form.formattedAddress?.trim() ||
+      formatStandardAddress({
+        addressLine1: form.addressLine1,
+        addressLine2: form.addressLine2,
+        city: form.city,
+        state: form.state,
+        postalCode: form.postalCode,
+        country: form.country,
+      });
     const payload = {
       ...form,
       dateOfBirth: form.dateOfBirth || undefined,
@@ -213,7 +207,7 @@ export default function FamilyMembersPage() {
       country: form.country || undefined,
       latitude: form.latitude ?? undefined,
       longitude: form.longitude ?? undefined,
-      formattedAddress: form.formattedAddress || undefined,
+      formattedAddress: assembledFormatted || undefined,
       placeId: form.placeId || undefined,
     };
     if (editing) {
@@ -490,55 +484,48 @@ export default function FamilyMembersPage() {
               </div>
 
               {!form.useParentAddress && (
-                <div className="space-y-3 pl-0">
-                  <div className="space-y-1.5">
-              <Label htmlFor="fm-address">{t("patient_ui.family_members.street_address", "Street address")}</Label>
-                    <PlacesAutocomplete
-                      value={form.formattedAddress || form.addressLine1}
-                      onChange={handleAddressChange}
-                      placeholder={t("location.search_address", "Search address")}
-                      data-testid="input-fm-address"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="fm-address2">{t("public_pages.address_line_2")}</Label>
-                    <Input
-                      id="fm-address2"
-                      value={form.addressLine2}
-                      onChange={e => setForm(f => ({ ...f, addressLine2: e.target.value }))}
-                      placeholder={t("public_pages.address_line_2_placeholder")}
-                      data-testid="input-fm-address2"
-                    />
-                  </div>
-
-                  {(form.city || form.postalCode) && (
-                    <div className="grid grid-cols-2 gap-3">
-                      {form.city && (
-                        <div className="space-y-1.5">
-                          <Label htmlFor="fm-city">{t("profile_page.city", "City")}</Label>
-                          <Input
-                            id="fm-city"
-                            value={form.city}
-                            onChange={e => setForm(f => ({ ...f, city: e.target.value }))}
-                            data-testid="input-fm-city"
-                          />
-                        </div>
-                      )}
-                      {form.postalCode && (
-                        <div className="space-y-1.5">
-                          <Label htmlFor="fm-postal">{t("profile_page.zip_code", "Zip Code")}</Label>
-                          <Input
-                            id="fm-postal"
-                            value={form.postalCode}
-                            onChange={e => setForm(f => ({ ...f, postalCode: e.target.value }))}
-                            data-testid="input-fm-postal"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+                <StandardAddressFields
+                  key={`fm-addr-${editing?.id ?? "new"}-${dialogOpen ? "open" : "closed"}`}
+                  idPrefix="fm-addr"
+                  value={{
+                    addressLine1: form.addressLine1,
+                    addressLine2: form.addressLine2,
+                    city: form.city,
+                    state: form.state,
+                    postalCode: form.postalCode,
+                    country: form.country,
+                    latitude: form.latitude,
+                    longitude: form.longitude,
+                    placeId: form.placeId || undefined,
+                    formattedAddress: form.formattedAddress || undefined,
+                  }}
+                  onChange={(next) =>
+                    setForm((f) => ({
+                      ...f,
+                      addressLine1: next.addressLine1,
+                      addressLine2: next.addressLine2,
+                      city: next.city,
+                      state: next.state,
+                      postalCode: next.postalCode,
+                      country: next.country,
+                      latitude: next.latitude ?? null,
+                      longitude: next.longitude ?? null,
+                      formattedAddress: next.formattedAddress ?? "",
+                      placeId: next.placeId ?? "",
+                    }))
+                  }
+                  showSearch
+                  showCoordsStatus
+                  testIds={{
+                    search: "input-fm-address-search",
+                    addressLine1: "input-fm-address",
+                    addressLine2: "input-fm-address2",
+                    city: "input-fm-city",
+                    state: "input-fm-state",
+                    postalCode: "input-fm-postal",
+                    country: "input-fm-country",
+                  }}
+                />
               )}
             </div>
 

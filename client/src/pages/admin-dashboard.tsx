@@ -278,10 +278,12 @@ export default function AdminDashboard() {
   const { collapsed: sidebarCollapsed, toggle: toggleSidebar } = useDashboardSidebar("admin");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [jumpToProviderId, setJumpToProviderId] = useState<string | null>(null);
+  const [jumpToProviderTab, setJumpToProviderTab] = useState<string | null>(null);
   const isGlobalAdmin = user?.role === "global_admin";
 
-  const openProvider = (id: string) => {
+  const openProvider = (id: string, tab?: string) => {
     setJumpToProviderId(id);
+    setJumpToProviderTab(tab || "overview");
     setActiveTab("providers");
   };
 
@@ -362,7 +364,7 @@ export default function AdminDashboard() {
               </Button>
             )}
             <AdminNotificationCenter
-              onSelectProvider={(id) => openProvider(id)}
+              onSelectProvider={(id, tab) => openProvider(id, tab)}
               onOpenDocQueue={() => setActiveTab("verification-queue")}
               onNavigate={setActiveTab}
             />
@@ -539,15 +541,15 @@ export default function AdminDashboard() {
             )}
 
             {activeTab === "providers" && (
-              <ProviderOperationsConsole jumpToProviderId={jumpToProviderId} />
+              <ProviderOperationsConsole jumpToProviderId={jumpToProviderId} jumpToTab={jumpToProviderTab} />
             )}
 
             {activeTab === "doc-expiry" && (
-              <DocumentExpiryMonitor onSelectProvider={(id) => openProvider(id)} />
+              <DocumentExpiryMonitor onSelectProvider={(id) => openProvider(id, "kycdocs")} />
             )}
 
             {activeTab === "verification-queue" && (
-              <ProviderReviewPanel onSelectProvider={(id) => openProvider(id)} />
+              <ProviderReviewPanel onSelectProvider={(id) => openProvider(id, "kycdocs")} />
             )}
 
             {activeTab === "review-moderation" && (

@@ -653,6 +653,32 @@ export async function runStartupMigrations() {
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'local'`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_users_last_login_at ON users(last_login_at) WHERE last_login_at IS NOT NULL`);
     await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL`);
+    try {
+      const dupCheck = await pool.query<{ dup_groups: string }>(
+        `SELECT COUNT(*)::text AS dup_groups FROM (
+           SELECT LOWER(TRIM(email)) AS norm_email
+           FROM users
+           WHERE is_deleted = false AND email IS NOT NULL
+           GROUP BY LOWER(TRIM(email))
+           HAVING COUNT(*) > 1
+         ) d`,
+      );
+      const dupGroups = parseInt(dupCheck.rows[0]?.dup_groups ?? "0", 10);
+      if (dupGroups === 0) {
+        await pool.query(
+          `UPDATE users SET email = LOWER(TRIM(email)) WHERE is_deleted = false AND email <> LOWER(TRIM(email))`,
+        );
+        await pool.query(
+          `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower_unique ON users (LOWER(TRIM(email))) WHERE is_deleted = false`,
+        );
+      } else {
+        console.warn(
+          `[db] Skipping idx_users_email_lower_unique: ${dupGroups} legacy case-insensitive duplicate email group(s) exist. New duplicates are still blocked at the application layer.`,
+        );
+      }
+    } catch (emailIdxErr: any) {
+      console.warn("[db] idx_users_email_lower_unique migration warning:", emailIdxErr?.message || emailIdxErr);
+    }
 
     // ── Seed default roles & permissions ──────────────────────────────────────
     {
@@ -2452,6 +2478,8 @@ async function seedRbacRoles(): Promise<void> {
 
   // ── Phase D: Location Intelligence — users location enrichment ─────────────
   try {
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS address_line2 TEXT`);
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS country TEXT`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS place_id TEXT`);
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS formatted_address TEXT`);
     console.log("[db] users location columns ready");

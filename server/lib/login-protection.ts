@@ -42,10 +42,11 @@ export async function recordLoginAttempt(
   pool: Pool,
 ): Promise<void> {
   try {
+    const emailNorm = String(email ?? "").trim().toLowerCase();
     await pool.query(
       `INSERT INTO login_attempts (email, ip_address, success, created_at)
        VALUES ($1, $2, $3, NOW())`,
-      [email.toLowerCase(), ip, success],
+      [emailNorm, ip, success],
     );
 
     // Log security event for failed attempts
@@ -54,8 +55,8 @@ export async function recordLoginAttempt(
         `INSERT INTO system_events (event_type, severity, source, message, metadata)
          VALUES ('auth_failure', 'warning', 'login', $1, $2)`,
         [
-          `Failed login attempt for ${email}`,
-          JSON.stringify({ email, ip, timestamp: new Date().toISOString() }),
+          `Failed login attempt for ${emailNorm}`,
+          JSON.stringify({ email: emailNorm, ip, timestamp: new Date().toISOString() }),
         ],
       ).catch(() => {});
     }
@@ -74,7 +75,7 @@ export async function checkLoginLockout(
   pool: Pool,
 ): Promise<LockoutStatus> {
   try {
-    const emailNorm = email.toLowerCase();
+    const emailNorm = String(email ?? "").trim().toLowerCase();
 
     // Hard lock: 15+ failures in last hour (by email only — IP-agnostic)
     const { rows: hard } = await pool.query<{ cnt: string; earliest: Date }>(
@@ -144,7 +145,7 @@ export async function clearLoginAttempts(email: string, pool: Pool): Promise<voi
   try {
     await pool.query(
       `DELETE FROM login_attempts WHERE email = $1`,
-      [email.toLowerCase()],
+      [String(email ?? "").trim().toLowerCase()],
     );
   } catch {
     // Non-fatal
@@ -161,7 +162,7 @@ export async function getFailedAttemptCount(email: string, pool: Pool): Promise<
       `SELECT COUNT(*) AS cnt FROM login_attempts
        WHERE email = $1 AND success = false
          AND created_at > NOW() - INTERVAL '15 minutes'`,
-      [email.toLowerCase()],
+      [String(email ?? "").trim().toLowerCase()],
     );
     return parseInt(rows[0]?.cnt ?? "0", 10);
   } catch {

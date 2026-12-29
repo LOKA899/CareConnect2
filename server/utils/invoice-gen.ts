@@ -240,7 +240,7 @@ function buildProviderDisplayName(provider: any, invoice: any, lang: Lang): stri
 }
 
 function buildPlatformAddress(tpl: InvoiceTemplate, lang: Lang): string {
-  return [tpl.addressLine1, tpl.addressLine2, tpl.city, tpl.country]
+  return [tpl.addressLine1, tpl.addressLine2, tpl.city, tpl.state, tpl.postalCode, tpl.country]
     .filter(Boolean)
     .map((b) => localizePlace(String(b), lang))
     .join(", ");

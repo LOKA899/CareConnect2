@@ -32,8 +32,10 @@ import {
   PERMISSIONS,
 } from "../../middleware/rbac";
 import {
+  MANDATORY_DOC_TYPES,
   normalizeDocStatus,
   recomputeProviderVerificationState,
+  notifyProviderVerificationEvent,
 } from "../../lib/verification";
 import {
   isAdminRole,
@@ -111,17 +113,19 @@ export function registerAdminProvidersRoutes(app: Express): void {
       if (["approved", "rejected", "reupload_required"].includes(canonicalStatus)) {
         const prov = await storage.getProvider((doc as any).providerId).catch(() => null);
         if (prov) {
-          const msgMap: Record<string, string> = {
-            approved:          `Your ${(doc as any).documentType?.replace(/_/g, " ") ?? "document"} has been approved.`,
-            rejected:          `Your ${(doc as any).documentType?.replace(/_/g, " ") ?? "document"} was rejected.${adminNote ? ` Reason: ${adminNote}` : ""}`,
-            reupload_required: `Please re-upload your ${(doc as any).documentType?.replace(/_/g, " ") ?? "document"}.${adminNote ? ` Note: ${adminNote}` : ""}`,
-          };
-          storage.createUserNotification({
-            userId:  prov.userId,
-            title:   canonicalStatus === "approved" ? "Document Approved ✓" : canonicalStatus === "rejected" ? "Document Rejected" : "Re-upload Required",
-            message: msgMap[canonicalStatus] ?? `Document status updated to ${canonicalStatus}`,
-            type:    "document_status",
-            data:    JSON.stringify({ docId: (doc as any).id, documentType: (doc as any).documentType, status: canonicalStatus }),
+          const eventName =
+            canonicalStatus === "approved"
+              ? "document_approved"
+              : canonicalStatus === "rejected"
+                ? "document_rejected"
+                : "document_reupload_required";
+          notifyProviderVerificationEvent({
+            providerId: prov.id,
+            userId: prov.userId,
+            event: eventName,
+            documentId: (doc as any).id,
+            documentType: (doc as any).documentType ?? null,
+            reason: adminNote ?? null,
           }).catch(() => {});
         }
         const docLabel = ((doc as any).documentType ?? "document").replace(/_/g, " ");
@@ -167,6 +171,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
         });
       }
 
+      providerListCache.clear();
       res.json(doc);
     } catch (err) {
       res.status(500).json({ message: "Failed to update document status" });
@@ -194,17 +199,34 @@ export function registerAdminProvidersRoutes(app: Express): void {
       `;
 
       const [pendingR, expiringR, rejectedR, reuploadR, missingR] = await Promise.all([
-        pool.query(`${base} WHERE pd.verification_status IN ('pending', 'under_review') ${cWhere} ORDER BY pd.created_at ASC LIMIT 100`, params),
-        pool.query(`${base} WHERE pd.verification_status = 'expiring_soon' ${cWhere} ORDER BY pd.expiry_date ASC LIMIT 100`, params),
-        pool.query(`${base} WHERE pd.verification_status = 'rejected' ${cWhere} ORDER BY pd.created_at DESC LIMIT 100`, params),
-        pool.query(`${base} WHERE pd.verification_status = 'reupload_required' ${cWhere} ORDER BY pd.created_at DESC LIMIT 100`, params),
+        pool.query(`${base} WHERE pd.deleted_at IS NULL AND pd.verification_status IN ('pending', 'under_review') ${cWhere} ORDER BY pd.created_at ASC LIMIT 100`, params),
+        pool.query(
+          `${base}
+            WHERE pd.deleted_at IS NULL
+              AND (
+                pd.verification_status = 'expiring_soon'
+                OR (
+                  pd.verification_status = 'approved'
+                  AND pd.expiry_date IS NOT NULL
+                  AND TRIM(pd.expiry_date) ~ '^\\d{4}-\\d{2}-\\d{2}'
+                  AND SUBSTRING(TRIM(pd.expiry_date) FROM 1 FOR 10)::date <= CURRENT_DATE + INTERVAL '30 days'
+                )
+              )
+              ${cWhere}
+            ORDER BY NULLIF(SUBSTRING(TRIM(pd.expiry_date) FROM 1 FOR 10), '')::date ASC NULLS LAST
+            LIMIT 100`,
+          params,
+        ),
+        pool.query(`${base} WHERE pd.deleted_at IS NULL AND pd.verification_status = 'rejected' ${cWhere} ORDER BY pd.created_at DESC LIMIT 100`, params),
+        pool.query(`${base} WHERE pd.deleted_at IS NULL AND pd.verification_status = 'reupload_required' ${cWhere} ORDER BY pd.created_at DESC LIMIT 100`, params),
         pool.query(`
           WITH
           mandatory(doc_type) AS (VALUES ('medical_license'), ('degree'), ('id_card'), ('address_proof')),
           have AS (
             SELECT DISTINCT pd2.provider_id, pd2.document_type
             FROM provider_documents pd2
-            WHERE pd2.verification_status NOT IN ('rejected','expired','missing')
+            WHERE pd2.deleted_at IS NULL
+              AND pd2.verification_status NOT IN ('rejected','expired','reupload_required','missing')
           )
           SELECT p.id AS provider_id, p.id AS id,
                  u.first_name, u.last_name, u.email, u.avatar_url,
@@ -295,17 +317,20 @@ export function registerAdminProvidersRoutes(app: Express): void {
       let updated = 0;
       for (const docId of documentIds) {
         try {
-          const doc = await storage.updateProviderDocumentStatus(docId, "reupload_required", adminNote ?? "Document expiring — please re-upload an up-to-date version.", req.user?.id);
+          const reuploadNote = adminNote ?? "Document expiring — please re-upload an up-to-date version.";
+          const doc = await storage.updateProviderDocumentStatus(docId, "reupload_required", reuploadNote, req.user?.id);
           if (doc) {
             const prov = await storage.getProvider((doc as any).providerId).catch(() => null);
             if (prov) {
-              storage.createUserNotification({
-                userId:  prov.userId,
-                title:   "Re-upload Required",
-                message: `Your ${((doc as any).documentType ?? "document").replace(/_/g, " ")} is expiring or has expired. Please upload a current version.`,
-                type:    "document_status",
-                data:    JSON.stringify({ documentId: docId, documentType: (doc as any).documentType }),
+              notifyProviderVerificationEvent({
+                providerId: prov.id,
+                userId: prov.userId,
+                event: "document_reupload_required",
+                documentId: docId,
+                documentType: (doc as any).documentType ?? null,
+                reason: reuploadNote,
               }).catch(() => {});
+              recomputeProviderVerificationState(prov.id, req.user!.id, (prov as any).countryCode ?? null).catch(() => {});
             }
             updated++;
           }
@@ -318,6 +343,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
         [req.user!.id, JSON.stringify({ count: updated, documentIds }), req.user!.countryCode ?? null],
       ).catch(() => {});
 
+      if (updated > 0) providerListCache.clear();
       res.json({ message: `Flagged ${updated} document(s) for re-upload`, updated });
     } catch (err: any) {
       console.error("[admin/document-expiry/bulk-reupload]", err);
@@ -434,9 +460,18 @@ export function registerAdminProvidersRoutes(app: Express): void {
         } else countryCode = rawCountry;
       }
 
+      const normalizedEmail = String(email ?? "").trim().toLowerCase();
+      if (!normalizedEmail) {
+        return res.status(400).json({ message: "Email is required" });
+      }
+      const existingUser = await storage.getUserByEmail(normalizedEmail);
+      if (existingUser) {
+        return res.status(400).json({ message: "Email already registered" });
+      }
+
       const hashedPassword = await bcrypt.hash(password, 10);
       const user = await storage.createUser({
-        email, password: hashedPassword, firstName, lastName,
+        email: normalizedEmail, password: hashedPassword, firstName, lastName,
         phone: phone || "", role: "provider", isEmailVerified: true, countryCode,
       } as any);
 
@@ -448,6 +483,9 @@ export function registerAdminProvidersRoutes(app: Express): void {
 
       res.status(201).json(provider);
     } catch (error: any) {
+      if (error?.code === "23505") {
+        return res.status(400).json({ message: "Email already registered" });
+      }
       console.error("Admin provider creation error:", error);
       res.status(500).json({ message: error.message || "Failed to create provider" });
     }
@@ -745,6 +783,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
             `SELECT id FROM provider_documents
               WHERE provider_id = $1 AND document_type = 'medical_license'
                 AND document_url IS NOT NULL
+                AND deleted_at IS NULL
               LIMIT 1`,
             [id],
           );
@@ -754,12 +793,23 @@ export function registerAdminProvidersRoutes(app: Express): void {
           }
           await storage.updateProvider(id, { status: "approved", isVerified: true });
           providerListCache.clear();
+          notifyProviderVerificationEvent({
+            providerId: id,
+            userId: prov.userId,
+            event: "provider_approved",
+          }).catch(() => {});
           result = { message: "Provider approved" };
           break;
         }
         case "reject":
           await storage.updateProvider(id, { status: "rejected", rejectionReason: reason || "Rejected by admin" });
           providerListCache.clear();
+          notifyProviderVerificationEvent({
+            providerId: id,
+            userId: prov.userId,
+            event: "provider_rejected",
+            reason: reason || "Rejected by admin",
+          }).catch(() => {});
           result = { message: "Provider rejected" };
           break;
         case "suspend":
@@ -827,33 +877,53 @@ export function registerAdminProvidersRoutes(app: Express): void {
         case "request_changes": {
           await storage.updateProvider(id, { status: "action_required", rejectionReason: reason || "Changes requested by admin" } as any);
           providerListCache.clear();
-          storage.createUserNotification({
+          notifyProviderVerificationEvent({
+            providerId: id,
             userId: prov.userId,
-            title: "Profile Changes Requested",
-            message: reason
-              ? `An admin has requested changes to your profile: ${reason}`
-              : "An admin has requested changes to your profile. Please log in to review and update.",
-            type: "document_status",
-            data: JSON.stringify({ action: "request_changes" }),
-          } as any).catch(() => {});
+            event: "changes_requested",
+            reason: reason || null,
+          }).catch(() => {});
           result = { message: "Changes requested — provider moved to action_required" };
+          break;
+        }
+
+        case "request_reverification": {
+          const { resetDocs } = req.body;
+          await storage.updateProvider(id, {
+            status: "action_required",
+            isVerified: false,
+            rejectionReason: reason || "Re-verification requested by admin",
+          } as any);
+          if (resetDocs) {
+            await pool.query(
+              `UPDATE provider_documents SET verification_status = 'reupload_required', admin_note = $1, verified_by = NULL, verified_at = NULL WHERE provider_id = $2 AND deleted_at IS NULL`,
+              [reason || "Please re-upload for re-verification.", id],
+            );
+          }
+          providerListCache.clear();
+          notifyProviderVerificationEvent({
+            providerId: id,
+            userId: prov.userId,
+            event: "reverification_requested",
+            reason: reason || null,
+          }).catch(() => {});
+          result = { message: "Re-verification requested — provider notified via app and email" };
           break;
         }
 
         case "reset_verification":
           await storage.updateProvider(id, { status: "submitted", isVerified: false, rejectionReason: null } as any);
           await pool.query(
-            `UPDATE provider_documents SET verification_status = 'pending', verified_by = NULL, verified_at = NULL WHERE provider_id = $1`,
+            `UPDATE provider_documents SET verification_status = 'pending', verified_by = NULL, verified_at = NULL WHERE provider_id = $1 AND deleted_at IS NULL`,
             [id],
           );
           providerListCache.clear();
-          storage.createUserNotification({
+          notifyProviderVerificationEvent({
+            providerId: id,
             userId: prov.userId,
-            title: "Verification Reset",
-            message: "Your verification has been reset. All documents will be reviewed again.",
-            type: "document_status",
-            data: JSON.stringify({ action: "reset_verification" }),
-          } as any).catch(() => {});
+            event: "verification_reset",
+            reason: reason || null,
+          }).catch(() => {});
           result = { message: "Verification reset — all documents returned to pending" };
           break;
 
@@ -879,18 +949,13 @@ export function registerAdminProvidersRoutes(app: Express): void {
             }
           }
 
-          const docList = Array.isArray(documentTypes) && documentTypes.length > 0
-            ? documentTypes.map((t: string) => t.replace(/_/g, " ")).join(", ")
-            : "additional documents";
-          storage.createUserNotification({
+          notifyProviderVerificationEvent({
+            providerId: id,
             userId: prov.userId,
-            title: "Documents Required",
-            message: reason
-              ? `${reason} Please re-upload: ${docList}.`
-              : `Please re-upload the following documents to continue: ${docList}.`,
-            type: "document_status",
-            data: JSON.stringify({ action: "request_documents", documentTypes: documentTypes ?? [] }),
-          } as any).catch(() => {});
+            event: "documents_requested",
+            documentTypes: Array.isArray(documentTypes) ? documentTypes : [],
+            reason: reason || null,
+          }).catch(() => {});
           result = { message: "Document request sent — provider moved to action_required" };
           break;
         }
@@ -924,18 +989,109 @@ export function registerAdminProvidersRoutes(app: Express): void {
     try {
       const { expiryDate, expiryRequired, documentCriticality, reminderDaysBefore, adminNote, verificationStatus } = req.body;
       const updates: any = {};
-      if (expiryDate !== undefined) updates.expiryDate = expiryDate;
+      if (expiryDate !== undefined) {
+        if (expiryDate === null || (typeof expiryDate === "string" && expiryDate.trim() === "")) {
+          updates.expiryDate = null;
+        } else if (typeof expiryDate === "string") {
+          const raw = expiryDate.trim();
+          const isValidYmd = (y: number, m: number, d: number): string | null => {
+            if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+            const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+            if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) return null;
+            return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+          };
+          let normalizedExpiry: string | null = null;
+          const ymdMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/);
+          if (ymdMatch) {
+            normalizedExpiry = isValidYmd(Number(ymdMatch[1]), Number(ymdMatch[2]), Number(ymdMatch[3]));
+          } else {
+            const flexMatch = raw.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+            if (flexMatch) {
+              normalizedExpiry = isValidYmd(Number(flexMatch[1]), Number(flexMatch[2]), Number(flexMatch[3]));
+            } else {
+              const parsed = new Date(raw);
+              if (!isNaN(parsed.getTime())) {
+                const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw);
+                normalizedExpiry = hasExplicitTz
+                  ? isValidYmd(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, parsed.getUTCDate())
+                  : isValidYmd(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
+              }
+            }
+          }
+          if (!normalizedExpiry) {
+            return res.status(400).json({ message: "Invalid expiry date format. Please use YYYY-MM-DD." });
+          }
+          updates.expiryDate = normalizedExpiry;
+        } else {
+          return res.status(400).json({ message: "Invalid expiry date format. Please use YYYY-MM-DD." });
+        }
+      }
       if (expiryRequired !== undefined) updates.expiryRequired = expiryRequired;
       if (documentCriticality !== undefined) updates.documentCriticality = documentCriticality;
       if (reminderDaysBefore !== undefined) updates.reminderDaysBefore = reminderDaysBefore;
       if (adminNote !== undefined) updates.adminNote = adminNote;
       if (verificationStatus !== undefined) {
-        updates.verificationStatus = verificationStatus;
-        if (verificationStatus === "approved") { updates.verifiedBy = req.user!.id; updates.verifiedAt = new Date(); }
-        if (verificationStatus === "expired") { updates.expiredAt = new Date(); }
+        const canonicalStatus = normalizeDocStatus(verificationStatus);
+        updates.verificationStatus = canonicalStatus;
+        if (canonicalStatus === "approved") { updates.verifiedBy = req.user!.id; updates.verifiedAt = new Date(); }
+        if (canonicalStatus === "expired") { updates.expiredAt = new Date(); }
       }
       const [doc] = await db.update(providerDocuments).set(updates).where(eq(providerDocuments.id, req.params.id)).returning();
       if (!doc) return res.status(404).json({ message: "Document not found" });
+      providerListCache.clear();
+
+      if (updates.verificationStatus && ["approved", "rejected", "reupload_required"].includes(updates.verificationStatus)) {
+        const canonicalStatus = updates.verificationStatus;
+        const prov = await storage.getProvider((doc as any).providerId).catch(() => null);
+        if (prov) {
+          const eventName =
+            canonicalStatus === "approved"
+              ? "document_approved"
+              : canonicalStatus === "rejected"
+                ? "document_rejected"
+                : "document_reupload_required";
+          notifyProviderVerificationEvent({
+            providerId: prov.id,
+            userId: prov.userId,
+            event: eventName,
+            documentId: (doc as any).id,
+            documentType: (doc as any).documentType ?? null,
+            reason: adminNote ?? (doc as any).adminNote ?? null,
+          }).catch(() => {});
+        }
+        const docLabel = ((doc as any).documentType ?? "document").replace(/_/g, " ");
+        const notifType =
+          canonicalStatus === "approved"
+            ? "document_approved"
+            : canonicalStatus === "rejected"
+              ? "document_rejected"
+              : "document_reupload_required";
+        fireAdminNotification(
+          notifType,
+          canonicalStatus === "approved"
+            ? `Document approved: ${docLabel}`
+            : canonicalStatus === "rejected"
+              ? `Document rejected: ${docLabel}`
+              : `Document re-upload requested: ${docLabel}`,
+          `${docLabel} was marked ${canonicalStatus.replace(/_/g, " ")} by ${req.user?.email || "admin"}${adminNote ? ` — "${adminNote}"` : ""}.`,
+          {
+            providerId: (doc as any).providerId ?? null,
+            countryCode: (prov as any)?.countryCode ?? null,
+            severity: canonicalStatus === "rejected" ? "warning" : "info",
+            actionType: notifType,
+            metadata: { docId: (doc as any).id, documentType: (doc as any).documentType, status: canonicalStatus },
+          },
+        );
+        pool.query(
+          `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
+           VALUES ($1, 'document_verify', 'provider_document', $2, $3, $4)`,
+          [req.user!.id, (doc as any).id, JSON.stringify({ status: canonicalStatus, adminNote: adminNote || null, documentType: (doc as any).documentType }), (prov as any)?.countryCode ?? null]
+        ).catch(() => {});
+        if ((doc as any).providerId) {
+          recomputeProviderVerificationState((doc as any).providerId, req.user!.id, (prov as any)?.countryCode ?? null).catch(() => {});
+        }
+      }
+
       res.json(doc);
     } catch (err) {
       console.error("doc extended update error:", err);
@@ -1446,7 +1602,9 @@ export function registerAdminProvidersRoutes(app: Express): void {
            COALESCE(
              p.license_document_url,
              (SELECT pd.document_url FROM provider_documents pd
-              WHERE pd.provider_id = p.id AND pd.document_type = 'medical_license'
+              WHERE pd.provider_id = p.id
+                AND pd.document_type = 'medical_license'
+                AND pd.deleted_at IS NULL
               ORDER BY pd.created_at DESC LIMIT 1)
            ) AS license_document_url,
            p.national_provider_id, p.bio,
@@ -1460,11 +1618,13 @@ export function registerAdminProvidersRoutes(app: Express): void {
                'documentUrl', pd.document_url,
                'fileName', pd.file_name,
                'verificationStatus', pd.verification_status,
+               'expiryDate', pd.expiry_date,
                'adminNote', pd.admin_note,
                'createdAt', pd.created_at
              ) ORDER BY pd.created_at DESC)
              FROM provider_documents pd
              WHERE pd.provider_id = p.id
+               AND pd.deleted_at IS NULL
            ) AS documents
          FROM providers p
          JOIN users u ON u.id = p.user_id
@@ -1503,20 +1663,47 @@ export function registerAdminProvidersRoutes(app: Express): void {
       const doc = await storage.updateProviderDocumentStatus(documentId, canonicalDocStatus, adminNote ?? null, req.user?.id);
       if (!doc) return res.status(404).json({ message: "Document not found" });
 
-      // Notify the provider about this specific document decision
+      // Notify the provider about this specific document decision (in-app + email)
       const prov = await storage.getProvider(req.params.id).catch(() => null);
       if (prov) {
-        const docTypeName = (doc as any).documentType?.replace(/_/g, " ") ?? "document";
-        storage.createUserNotification({
-          userId:  prov.userId,
-          title:   canonicalDocStatus === "approved" ? "Document Approved ✓" : "Document Requires Attention",
-          message: canonicalDocStatus === "approved"
-            ? `Your ${docTypeName} has been approved.`
-            : `Your ${docTypeName} was ${canonicalDocStatus === "rejected" ? "rejected" : "flagged for re-upload"}.${adminNote ? ` Reason: ${adminNote}` : ""}`,
-          type:    "document_status",
-          data:    JSON.stringify({ docId: documentId, status: canonicalDocStatus, adminNote: adminNote ?? null }),
+        const eventName =
+          canonicalDocStatus === "approved"
+            ? "document_approved"
+            : canonicalDocStatus === "rejected"
+              ? "document_rejected"
+              : "document_reupload_required";
+        notifyProviderVerificationEvent({
+          providerId: prov.id,
+          userId: prov.userId,
+          event: eventName,
+          documentId: documentId,
+          documentType: (doc as any).documentType ?? null,
+          reason: adminNote ?? null,
         }).catch(() => {});
       }
+      const docLabel = ((doc as any).documentType ?? "document").replace(/_/g, " ");
+      const notifType =
+        canonicalDocStatus === "approved"
+          ? "document_approved"
+          : canonicalDocStatus === "rejected"
+            ? "document_rejected"
+            : "document_reupload_required";
+      fireAdminNotification(
+        notifType,
+        canonicalDocStatus === "approved"
+          ? `Document approved: ${docLabel}`
+          : canonicalDocStatus === "rejected"
+            ? `Document rejected: ${docLabel}`
+            : `Document re-upload requested: ${docLabel}`,
+        `${docLabel} was marked ${canonicalDocStatus.replace(/_/g, " ")} by ${req.user?.email || "admin"}${adminNote ? ` — "${adminNote}"` : ""}.`,
+        {
+          providerId: req.params.id,
+          countryCode: (prov as any)?.countryCode ?? null,
+          severity: canonicalDocStatus === "rejected" ? "warning" : "info",
+          actionType: notifType,
+          metadata: { docId: documentId, documentType: (doc as any).documentType, status: canonicalDocStatus },
+        },
+      );
 
       pool.query(
         `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
@@ -1531,6 +1718,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
         (prov as any)?.countryCode ?? null,
       ).catch(() => {});
 
+      providerListCache.clear();
       res.json({ ok: true, doc });
     } catch (err) {
       console.error("[verify-document]", err);
@@ -1550,24 +1738,70 @@ export function registerAdminProvidersRoutes(app: Express): void {
       if (!prov) return res.status(404).json({ message: "Provider not found" });
 
       if (decision === "approve") {
+        // Enforce server-side KYC gate: all 4 mandatory docs must be present, approved, and unexpired,
+        // and no active document may remain rejected / reupload_required / expired.
+        const docsRes = await pool.query<{ document_type: string; verification_status: string; expiry_date: string | null }>(
+          `SELECT document_type, verification_status, expiry_date
+             FROM provider_documents
+            WHERE provider_id = $1
+              AND deleted_at IS NULL
+            ORDER BY created_at DESC`,
+          [id],
+        );
+        const latestByType = new Map<string, { status: string; expiryDate: string | null }>();
+        for (const r of docsRes.rows) {
+          if (!latestByType.has(r.document_type)) {
+            latestByType.set(r.document_type, {
+              status: normalizeDocStatus(r.verification_status),
+              expiryDate: r.expiry_date ?? null,
+            });
+          }
+        }
+        const todayYmd = new Date().toISOString().slice(0, 10);
+        const isExpired = (entry?: { status: string; expiryDate: string | null }): boolean => {
+          if (!entry) return false;
+          if (entry.status === "expired") return true;
+          if (entry.status === "approved" && entry.expiryDate) {
+            const m = String(entry.expiryDate).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+            if (m && m[1] < todayYmd) return true;
+          }
+          return false;
+        };
+        const missingOrUnapproved = MANDATORY_DOC_TYPES.filter((docType) => {
+          const entry = latestByType.get(docType);
+          return !entry || entry.status !== "approved" || isExpired(entry);
+        });
+        if (missingOrUnapproved.length > 0) {
+          return res.status(400).json({
+            message: `Cannot approve provider: mandatory documents must be uploaded, approved, and unexpired (${missingOrUnapproved.join(", ")}).`,
+            missingOrUnapproved,
+          });
+        }
+        const flaggedTypes = Array.from(latestByType.entries())
+          .filter(([, entry]) => entry.status === "rejected" || entry.status === "reupload_required" || isExpired(entry))
+          .map(([docType]) => docType);
+        if (flaggedTypes.length > 0) {
+          return res.status(400).json({
+            message: `Cannot approve provider while active documents require action (${flaggedTypes.join(", ")}).`,
+            flaggedDocuments: flaggedTypes,
+          });
+        }
+
         await storage.updateProvider(id, { status: "approved", isVerified: true } as any);
         providerListCache.clear();
-        storage.createUserNotification({
-          userId:  prov.userId,
-          title:   "Application Approved ✓",
-          message: "Congratulations! Your provider application has been approved. You can now publish services and accept member bookings.",
-          type:    "provider_approved",
-          data:    JSON.stringify({ providerId: id }),
+        notifyProviderVerificationEvent({
+          providerId: id,
+          userId: prov.userId,
+          event: "provider_approved",
         }).catch(() => {});
       } else {
         await storage.updateProvider(id, { status: "rejected", rejectionReason: reason || "Rejected by admin" } as any);
         providerListCache.clear();
-        storage.createUserNotification({
-          userId:  prov.userId,
-          title:   "Application Not Approved",
-          message: `Your provider application was not approved.${reason ? ` Reason: ${reason}` : ""}`,
-          type:    "provider_rejected",
-          data:    JSON.stringify({ providerId: id, reason: reason ?? null }),
+        notifyProviderVerificationEvent({
+          providerId: id,
+          userId: prov.userId,
+          event: "provider_rejected",
+          reason: reason ?? null,
         }).catch(() => {});
       }
 

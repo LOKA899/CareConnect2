@@ -14,8 +14,8 @@ import {
   Loader2, Check, X, RefreshCw, Clock, AlertTriangle, Shield,
   ExternalLink, FileText, Eye, FileCheck, Download,
 } from "lucide-react";
-import { differenceInDays } from "date-fns";
 import { formatDate } from "@/lib/datetime";
+import { getDaysUntilDate } from "@/lib/provider-document-status";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
@@ -114,9 +114,7 @@ function DocRow({
   const c = (key: string, fallback: string, options?: Record<string, unknown>) =>
     String(t(`admin.config.${key}`, { defaultValue: fallback, ...options }));
   const crit = CRIT_CFG[doc.document_criticality ?? "optional"] ?? CRIT_CFG.optional;
-  const daysLeft = doc.expiry_date
-    ? differenceInDays(new Date(doc.expiry_date), new Date())
-    : null;
+  const daysLeft = getDaysUntilDate(doc.expiry_date);
 
   const s = normalizeStatusForDisplay(doc.verification_status);
   const isPending  = s === "pending" || s === "under_review";
@@ -171,10 +169,10 @@ function DocRow({
           {daysLeft !== null && (
             <span className={cn(
               "flex items-center gap-1 font-medium",
-              daysLeft <= 0 ? "text-red-600" : daysLeft <= 7 ? "text-red-500" : daysLeft <= 30 ? "text-amber-500" : "text-green-600"
+              daysLeft < 0 ? "text-red-600" : daysLeft <= 7 ? "text-red-500" : daysLeft <= 30 ? "text-amber-500" : "text-green-600"
             )}>
               <AlertTriangle className="h-3 w-3" />
-               {daysLeft <= 0 ? c("expired", "Expired") : c("days_left", "{{count}}d left", { count: daysLeft })}
+               {daysLeft < 0 ? c("expired", "Expired") : daysLeft === 0 ? c("expires_today", "Expires today") : c("days_left", "{{count}}d left", { count: daysLeft })}
             </span>
           )}
           {doc.admin_note && (
@@ -313,6 +311,7 @@ export function DocumentQueue({ onSelectProvider }: { onSelectProvider: (id: str
       apiRequest("PATCH", `/api/admin/provider-documents/${id}/status`, { status, adminNote }),
     onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/document-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/verification-queue"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/providers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/provider-documents"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/analytics"] });
@@ -606,21 +605,65 @@ export function DocumentQueue({ onSelectProvider }: { onSelectProvider: (id: str
                 </div>
               )}
 
-              {/* Download / open */}
-              {previewDoc.document_url && (
-                <div className="flex gap-2">
-                  <Button variant="outline" size="sm" asChild>
-                    <a href={previewDoc.document_url} target="_blank" rel="noopener noreferrer">
-                       <ExternalLink className="h-3.5 w-3.5 mr-1.5" /> {c("open_new_tab", "Open in new tab")}
-                    </a>
-                  </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <a href={previewDoc.document_url} download={previewDoc.file_name || "document"} rel="noopener noreferrer">
-                       <Download className="h-3.5 w-3.5 mr-1.5" /> {c("download", "Download")}
-                    </a>
-                  </Button>
-                </div>
-              )}
+              {/* Download / open + direct review actions */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                {previewDoc.document_url && (
+                  <div className="flex gap-2">
+                    <Button variant="outline" size="sm" asChild>
+                      <a href={previewDoc.document_url} target="_blank" rel="noopener noreferrer">
+                        <ExternalLink className="h-3.5 w-3.5 mr-1.5" /> {c("open_new_tab", "Open in new tab")}
+                      </a>
+                    </Button>
+                    <Button variant="outline" size="sm" asChild>
+                      <a href={previewDoc.document_url} download={previewDoc.file_name || "document"} rel="noopener noreferrer">
+                        <Download className="h-3.5 w-3.5 mr-1.5" /> {c("download", "Download")}
+                      </a>
+                    </Button>
+                  </div>
+                )}
+                {previewDoc.id && previewDoc.verification_status !== "missing" && (
+                  <div className="flex gap-2 ms-auto">
+                    {normalizeStatusForDisplay(previewDoc.verification_status) !== "approved" && (
+                      <Button
+                        size="sm"
+                        className="bg-green-600 hover:bg-green-700 text-white"
+                        disabled={actionMutation.isPending}
+                        onClick={() => {
+                          const target = previewDoc;
+                          setPreviewDoc(null);
+                          handleAction(target, "approve");
+                        }}
+                      >
+                        <Check className="h-3.5 w-3.5 mr-1" /> {c("approve", "Approve")}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-red-600 border-red-300 hover:bg-red-50"
+                      onClick={() => {
+                        const target = previewDoc;
+                        setPreviewDoc(null);
+                        handleAction(target, "reject");
+                      }}
+                    >
+                      <X className="h-3.5 w-3.5 mr-1" /> {c("reject", "Reject")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-amber-700 border-amber-300 hover:bg-amber-50"
+                      onClick={() => {
+                        const target = previewDoc;
+                        setPreviewDoc(null);
+                        handleAction(target, "reupload");
+                      }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 mr-1" /> {c("request_reupload", "Request re-upload")}
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </DialogContent>

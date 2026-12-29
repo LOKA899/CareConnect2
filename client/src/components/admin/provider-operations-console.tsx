@@ -30,7 +30,7 @@ import {
   Heart, CreditCard, Home, BookOpen, Banknote, Coffee, Trash2,
   RotateCcw, CalendarDays, AlarmClock, Info, EyeOff,
 } from "lucide-react";
-import { differenceInDays, parseISO } from "date-fns";
+import { getDaysUntilDate, MANDATORY_PROVIDER_DOC_TYPES, normalizeProviderDocStatus } from "@/lib/provider-document-status";
 import i18n from "@/lib/i18n";
 import { formatDate, formatDateTime } from "@/lib/datetime";
 import { Switch } from "@/components/ui/switch";
@@ -656,6 +656,11 @@ function ProviderDirectory({
   );
 }
 
+function isPreviewImage(url?: string | null, fileName?: string | null): boolean {
+  const target = (fileName || url || "").toLowerCase();
+  return /\.(jpg|jpeg|png|gif|webp|svg)(\?|$)/i.test(target);
+}
+
 // ─── Document Row ─────────────────────────────────────────────────────────────
 function DocumentRow({
   doc, placeholder, onReload, providerId,
@@ -667,12 +672,14 @@ function DocumentRow({
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [showNoteForm, setShowNoteForm] = useState(false);
+  const qc = useQueryClient();
+  const [noteMode, setNoteMode] = useState<"reject" | "reupload" | null>(null);
   const [noteInput, setNoteInput] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const status = doc?.verificationStatus || "missing";
-  const daysLeft = doc?.expiryDate ? differenceInDays(parseISO(doc.expiryDate), new Date()) : null;
-  const isExpiringSoon = daysLeft !== null && daysLeft <= 30 && daysLeft > 0 && status !== "expired";
+  const daysLeft = getDaysUntilDate(doc?.expiryDate);
+  const isExpiringSoon = daysLeft !== null && daysLeft <= 30 && daysLeft >= 0 && status !== "expired";
 
   const STATUS_LABEL: Record<string, string> = {
     pending:           "Pending",
@@ -692,22 +699,40 @@ function DocumentRow({
 
   const criticality = doc?.documentCriticality || placeholder.criticality;
   const canonicalStatus = LEGACY_LABEL_MAP[status ?? ""] ?? status;
+  const isApproved = canonicalStatus === "approved";
 
-  const reuploadMutation = useMutation({
-    mutationFn: async ({ docId, note }: { docId: string; note: string }) => {
-      const r = await apiRequest("PATCH", `/api/admin/provider-documents/${docId}/extended`, {
-        verificationStatus: "reupload_required",
-        adminNote: note.trim() || t("admin_extra.provider.default_reupload_note", "Please re-upload this document."),
+  const statusMutation = useMutation({
+    mutationFn: async ({ docId, nextStatus, note }: { docId: string; nextStatus: "approved" | "rejected" | "reupload_required"; note?: string }) => {
+      const r = await apiRequest("PATCH", `/api/admin/provider-documents/${docId}/status`, {
+        status: nextStatus,
+        adminNote: note?.trim() || undefined,
       });
-      if (!r.ok) throw new Error("Failed");
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body.message || "Failed to update document status");
+      }
+      return r.json();
     },
-    onSuccess: () => {
-      toast({ title: t("admin_tools.ops.reupload_requested", "Re-upload requested — provider notified on next page load") });
-      setShowNoteForm(false);
+    onSuccess: (_data, vars) => {
+      const msg =
+        vars.nextStatus === "approved"
+          ? t("admin_tools.ops.doc_approved", "Document approved — provider notified")
+          : vars.nextStatus === "rejected"
+            ? t("admin_tools.ops.doc_rejected", "Document rejected — provider notified with reason")
+            : t("admin_tools.ops.reupload_requested", "Re-upload requested — provider notified");
+      toast({ title: msg });
+      setNoteMode(null);
       setNoteInput("");
+      setPreviewOpen(false);
+      qc.invalidateQueries({ queryKey: ["/api/admin/document-queue"] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/verification-queue"] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/providers"] });
       onReload();
     },
-    onError: () => toast({ title: t("admin_tools.ops.reupload_failed", "Failed to request re-upload"), variant: "destructive" }),
+    onError: (err: any) => toast({
+      title: err?.message || t("common.action_failed", "Action failed"),
+      variant: "destructive",
+    }),
   });
 
   const reminderMutation = useMutation({
@@ -728,20 +753,23 @@ function DocumentRow({
     onError: () => toast({ title: t("admin_tools.ops.reminder_failed", "Failed to send reminder"), variant: "destructive" }),
   });
 
+  const canModifyDoc = !!doc?.id && !String(doc.id).startsWith("legacy-");
+  const docLabel = String(t(`admin_extra.provider.document_types.${placeholder.type}`, placeholder.label));
+
   return (
     <div className={`rounded-lg border p-3 space-y-2 ${
-      canonicalStatus === "approved" ? "border-green-200 dark:border-green-900/40 bg-green-50/30 dark:bg-green-950/10"
+      isApproved ? "border-green-200 dark:border-green-900/40 bg-green-50/30 dark:bg-green-950/10"
       : status === "expired" ? "border-red-200 dark:border-red-900/40 bg-red-50/30 dark:bg-red-950/10"
       : isExpiringSoon ? "border-amber-200 dark:border-amber-900/40 bg-amber-50/30 dark:bg-amber-950/10"
       : (["rejected", "reupload_required"].includes(canonicalStatus)) ? "border-orange-200 dark:border-orange-900/40 bg-orange-50/20 dark:bg-orange-950/10"
       : status === "missing" ? "border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/30"
       : "border-slate-200 dark:border-slate-700"}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-2 flex-1 min-w-0">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div className="flex items-start gap-2 flex-1 min-w-[200px]">
           <FileText className={`h-4 w-4 flex-shrink-0 mt-0.5 ${docStatusTextClass(isExpiringSoon ? "expiring_soon" : status)}`} />
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-              {String(t(`admin_extra.provider.document_types.${placeholder.type}`, placeholder.label))}
+              {docLabel}
             </p>
             {doc ? (
               <div className="space-y-0.5 mt-0.5">
@@ -763,12 +791,17 @@ function DocumentRow({
                   </p>
                 )}
                 {doc.adminNote && (
-                  <p className="text-xs text-slate-500 italic truncate">{t("admin_tools.review.note", "Note")}: {doc.adminNote}</p>
+                  <p className="text-xs text-slate-500 italic">{t("admin_tools.review.note", "Note")}: {doc.adminNote}</p>
                 )}
                 {doc.createdAt && (
                   <p className="text-xs text-slate-400">
-                          {t("admin_tools.ops.uploaded", "Uploaded")} {formatAdminDate(doc.createdAt, "date")}
+                    {t("admin_tools.ops.uploaded", "Uploaded")} {formatAdminDate(doc.createdAt, "date")}
                     {doc.fileName && ` · ${doc.fileName}`}
+                  </p>
+                )}
+                {!doc.documentUrl && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    {t("admin_tools.ops.no_file_url", "No file URL attached to this record")}
                   </p>
                 )}
               </div>
@@ -778,26 +811,61 @@ function DocumentRow({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 flex-shrink-0">
+        <div className="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">
           <span className={`text-[10px] px-1.5 py-0.5 rounded border font-medium ${
             criticality === "mandatory" ? "border-red-200 text-red-600 bg-red-50"
             : criticality === "compliance-required" ? "border-purple-200 text-purple-600 bg-purple-50"
             : "border-slate-200 text-slate-500"}`}>
-                    {String(t(`admin_extra.provider.criticality.${criticality}`, criticality))}
+            {String(t(`admin_extra.provider.criticality.${criticality}`, criticality))}
           </span>
           {doc && (
             <>
-              <Button size="sm" variant="ghost" className="h-6 w-6 p-0" asChild>
-                <a href={doc.documentUrl} target="_blank" rel="noreferrer"><Eye className="h-3 w-3" /></a>
-              </Button>
-              <Button size="sm" variant="ghost" className="h-6 w-6 p-0" asChild>
-                <a href={doc.documentUrl} download><Download className="h-3 w-3" /></a>
-              </Button>
+              {doc.documentUrl && (
+                <>
+                  <Button
+                    size="sm" variant="outline"
+                    className="h-7 px-2 text-xs gap-1"
+                    onClick={() => setPreviewOpen(true)}
+                    title={t("admin_tools.ops.preview_document", "Preview document")}
+                    data-testid={`button-preview-doc-${doc.id}`}
+                  >
+                    <Eye className="h-3 w-3" />
+                    <span className="hidden sm:inline">{t("common.view", "View")}</span>
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 w-7 p-0" asChild title={t("common.download", "Download")}>
+                    <a href={doc.documentUrl} download={doc.fileName || "document"} rel="noopener noreferrer"><Download className="h-3 w-3" /></a>
+                  </Button>
+                </>
+              )}
+              {canModifyDoc && !isApproved && (
+                <Button
+                  size="sm" variant="outline"
+                  className="h-7 px-2 text-xs gap-1 text-green-700 border-green-300 hover:bg-green-50 dark:text-green-400 dark:border-green-800 dark:hover:bg-green-950/30"
+                  disabled={statusMutation.isPending}
+                  onClick={() => statusMutation.mutate({ docId: doc.id, nextStatus: "approved" })}
+                  data-testid={`button-approve-doc-${doc.id}`}
+                >
+                  {statusMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle className="h-3 w-3" />}
+                  {t("common.approve", "Approve")}
+                </Button>
+              )}
+              {canModifyDoc && (
+                <Button
+                  size="sm" variant="outline"
+                  className="h-7 px-2 text-xs gap-1 text-red-700 border-red-300 hover:bg-red-50 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-950/30"
+                  disabled={statusMutation.isPending}
+                  onClick={() => { setNoteMode(noteMode === "reject" ? null : "reject"); setNoteInput(""); }}
+                  data-testid={`button-reject-doc-${doc.id}`}
+                >
+                  <XCircle className="h-3 w-3" />
+                  <span className="hidden sm:inline">{isApproved ? t("admin_tools.ops.revoke", "Reject") : t("common.reject", "Reject")}</span>
+                </Button>
+              )}
               {/* Send renewal reminder — expiring or expired docs */}
               {providerId && (status === "expired" || isExpiringSoon) && (
                 <Button
                   size="sm" variant="ghost"
-                  className={`h-6 px-1.5 text-[10px] ${isExpiringSoon ? "text-amber-600 hover:bg-amber-50" : "text-red-600 hover:bg-red-50"}`}
+                  className={`h-7 px-1.5 text-[10px] ${isExpiringSoon ? "text-amber-600 hover:bg-amber-50" : "text-red-600 hover:bg-red-50"}`}
                   onClick={() => reminderMutation.mutate()}
                   disabled={reminderMutation.isPending}
                   title={isExpiringSoon ? t("admin_tools.ops.send_expiry_reminder", "Send expiry reminder ({{count}}d left)", { count: daysLeft }) : t("admin_tools.ops.send_expired_reminder", "Send expired document reminder")}
@@ -806,14 +874,16 @@ function DocumentRow({
                 </Button>
               )}
               {/* Request re-upload */}
-              {canonicalStatus !== "reupload_required" && (
+              {canModifyDoc && canonicalStatus !== "reupload_required" && (
                 <Button
                   size="sm" variant="ghost"
-                  className="h-6 px-1.5 text-[10px] text-orange-600 hover:text-orange-700 hover:bg-orange-50"
-                  onClick={() => setShowNoteForm(v => !v)}
+                  className="h-7 px-2 text-xs gap-1 text-orange-600 hover:text-orange-700 hover:bg-orange-50"
+                  onClick={() => { setNoteMode(noteMode === "reupload" ? null : "reupload"); setNoteInput(""); }}
                   title={t("admin_tools.review.request_reupload", "Request re-upload")}
+                  data-testid={`button-reupload-doc-${doc.id}`}
                 >
                   <RefreshCw className="h-3 w-3" />
+                  <span className="hidden md:inline">{t("admin_tools.ops.reupload", "Re-upload")}</span>
                 </Button>
               )}
             </>
@@ -821,28 +891,125 @@ function DocumentRow({
         </div>
       </div>
 
-      {/* Per-document re-upload request form */}
-      {doc && showNoteForm && (
-        <div className="rounded-md bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800 p-2.5 space-y-2">
-          <p className="text-[11px] font-semibold text-orange-800 dark:text-orange-300">{t("admin_tools.expiry.request_reupload", "Request Re-upload")}</p>
+      {/* Per-document reject / re-upload reason form */}
+      {doc && noteMode && (
+        <div className={`rounded-md border p-2.5 space-y-2 ${
+          noteMode === "reject"
+            ? "bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800"
+            : "bg-orange-50 dark:bg-orange-950/30 border-orange-200 dark:border-orange-800"
+        }`}>
+          <p className={`text-[11px] font-semibold ${
+            noteMode === "reject"
+              ? "text-red-800 dark:text-red-300"
+              : "text-orange-800 dark:text-orange-300"
+          }`}>
+            {noteMode === "reject"
+              ? t("admin_tools.review.rejection_reason", "Rejection reason (required — sent to provider)")
+              : t("admin_tools.expiry.request_reupload", "Request Re-upload (instructions sent to provider)")}
+          </p>
           <Input
-            placeholder={t("admin_tools.ops.reupload_reason_placeholder", "Reason (e.g. image too blurry, document expired)")}
+            placeholder={
+              noteMode === "reject"
+                ? t("admin_tools.ops.reject_reason_placeholder", "Reason for rejecting this document")
+                : t("admin_tools.ops.reupload_reason_placeholder", "Reason (e.g. image too blurry, document expired)")
+            }
             value={noteInput}
             onChange={e => setNoteInput(e.target.value)}
-            className="h-7 text-xs"
+            className="h-7 text-xs bg-white dark:bg-slate-900"
           />
           <div className="flex gap-1.5">
             <Button
-              size="sm" className="h-7 text-xs bg-orange-600 hover:bg-orange-700"
-              onClick={() => reuploadMutation.mutate({ docId: doc.id, note: noteInput })}
-              disabled={reuploadMutation.isPending}
+              size="sm"
+              className={`h-7 text-xs text-white ${noteMode === "reject" ? "bg-red-600 hover:bg-red-700" : "bg-orange-600 hover:bg-orange-700"}`}
+              onClick={() => statusMutation.mutate({
+                docId: doc.id,
+                nextStatus: noteMode === "reject" ? "rejected" : "reupload_required",
+                note: noteInput.trim() || (noteMode === "reupload" ? t("admin_extra.provider.default_reupload_note", "Please re-upload this document.") : undefined),
+              })}
+              disabled={statusMutation.isPending || (noteMode === "reject" && !noteInput.trim())}
             >
-              {reuploadMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : <RefreshCw className="h-3 w-3 mr-1" />}
+              {statusMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
               {t("common.confirm", "Confirm")}
             </Button>
-            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setShowNoteForm(false)}>{t("common.cancel", "Cancel")}</Button>
+            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => { setNoteMode(null); setNoteInput(""); }}>{t("common.cancel", "Cancel")}</Button>
           </div>
         </div>
+      )}
+
+      {/* Document preview dialog */}
+      {doc?.documentUrl && (
+        <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+          <DialogContent className="max-w-3xl">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <FileText className="h-4 w-4 text-slate-400" />
+                {docLabel}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="border rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-900 flex items-center justify-center" style={{ maxHeight: "56vh", minHeight: "220px" }}>
+                {isPreviewImage(doc.documentUrl, doc.fileName) ? (
+                  <img
+                    src={doc.documentUrl}
+                    alt={docLabel}
+                    className="max-w-full max-h-[56vh] object-contain"
+                  />
+                ) : (
+                  <iframe
+                    src={doc.documentUrl}
+                    title={docLabel}
+                    className="w-full"
+                    style={{ height: "56vh" }}
+                  />
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={doc.documentUrl} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink className="h-3.5 w-3.5 mr-1.5" />{t("common.open_new_tab", "Open in new tab")}
+                    </a>
+                  </Button>
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={doc.documentUrl} download={doc.fileName || "document"} rel="noopener noreferrer">
+                      <Download className="h-3.5 w-3.5 mr-1.5" />{t("common.download", "Download")}
+                    </a>
+                  </Button>
+                </div>
+                {canModifyDoc && (
+                  <div className="flex gap-2">
+                    {!isApproved && (
+                      <Button
+                        size="sm"
+                        className="bg-green-600 hover:bg-green-700 text-white gap-1.5"
+                        disabled={statusMutation.isPending}
+                        onClick={() => statusMutation.mutate({ docId: doc.id, nextStatus: "approved" })}
+                      >
+                        <CheckCircle className="h-3.5 w-3.5" />{t("common.approve", "Approve")}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-red-700 border-red-300 hover:bg-red-50 gap-1.5"
+                      onClick={() => { setPreviewOpen(false); setNoteMode("reject"); setNoteInput(""); }}
+                    >
+                      <XCircle className="h-3.5 w-3.5" />{t("common.reject", "Reject")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-orange-700 border-orange-300 hover:bg-orange-50 gap-1.5"
+                      onClick={() => { setPreviewOpen(false); setNoteMode("reupload"); setNoteInput(""); }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />{t("admin_tools.review.request_reupload", "Request re-upload")}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );
@@ -1142,9 +1309,11 @@ function CategoryPermissionsTab({ providerId }: { providerId: string }) {
 function ProviderCommandHeader({
   data,
   onRefresh,
+  onOpenDocs,
 }: {
   data: ConsoleData;
   onRefresh: () => void;
+  onOpenDocs?: () => void;
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -1178,6 +1347,7 @@ function ProviderCommandHeader({
     deactivate:         { title: t("admin_tools.ops.deactivate_provider", "Deactivate Provider"), desc: t("admin_tools.ops.deactivate_provider_desc", "This will permanently deactivate this provider. They will not be able to log in or accept bookings."), needsReason: true, variant: "red" },
     reactivate:         { title: t("admin_tools.ops.reactivate_account", "Reactivate Account"), desc: t("admin_tools.ops.reactivate_account_desc", "This will reactivate the deactivated provider account."), needsReason: false, variant: "green" },
     request_changes:    { title: t("admin_tools.ops.request_changes", "Request Profile Changes"), desc: t("admin_tools.ops.request_changes_desc", "Provider will be moved to Action Required and notified to update their profile."), needsReason: true, variant: "orange" },
+    request_reverification: { title: t("admin_tools.ops.request_reverification", "Request Re-verification"), desc: t("admin_tools.ops.request_reverification_desc", "Provider will be moved to Action Required and notified via app and email to re-verify their account and documents."), needsReason: true, variant: "orange" },
     reset_verification: { title: t("admin_tools.ops.reset_verification", "Reset Verification"), desc: t("admin_tools.ops.reset_verification_desc", "All documents will be returned to Pending and provider status set to Submitted. This cannot be undone."), needsReason: false, variant: "orange" },
     enable_bookings:    { title: t("admin_tools.ops.enable_bookings", "Enable Bookings"), desc: t("admin_tools.ops.enable_bookings_desc", "This will allow the provider to accept new member bookings."), needsReason: false, variant: "green" },
     disable_bookings:   { title: t("admin_tools.ops.disable_bookings", "Disable Bookings"), desc: t("admin_tools.ops.disable_bookings_desc", "New member bookings will be blocked for this provider. Existing appointments are unaffected."), needsReason: false, variant: "orange" },
@@ -1308,6 +1478,14 @@ function ProviderCommandHeader({
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="text-xs font-semibold text-slate-400 uppercase">{t("admin_tools.ops.verification", "Verification")}</DropdownMenuLabel>
+              {onOpenDocs && (
+                <DropdownMenuItem onClick={onOpenDocs}>
+                  <FileText className="h-3.5 w-3.5 mr-2" />{t("admin_tools.ops.review_documents", "Review & Approve Documents")}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={() => setConfirmAction("request_reverification")} className="text-orange-600 focus:text-orange-600">
+                <ShieldAlert className="h-3.5 w-3.5 mr-2" />{t("admin_tools.ops.request_reverification", "Request Re-verification")}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setConfirmAction("reset_verification")}>
                 <RefreshCw className="h-3.5 w-3.5 mr-2" />{t("admin_tools.ops.reset_verification", "Reset Verification")}
               </DropdownMenuItem>
@@ -1378,18 +1556,23 @@ function ProviderCommandHeader({
              <p className="text-[11px] text-slate-400">{d("completed_count", "{{count}} completed", { count: appointments.completed })}</p>
           </div>
         </div>
-        {/* Docs */}
-        <div className={`rounded-xl border px-4 py-3 flex items-center gap-3 ${
-          metrics.verificationPct === 100 ? "border-green-200 bg-green-50/60 dark:bg-green-950/20"
-          : metrics.pendingDocs > 0 ? "border-yellow-200 bg-yellow-50/60 dark:bg-yellow-950/20"
-          : "border-slate-200 bg-slate-50/60 dark:bg-slate-900/40"
-        }`}>
+        {/* Docs (click to jump directly to KYC & Docs review tab) */}
+        <button
+          type="button"
+          onClick={() => onOpenDocs?.()}
+          className={`rounded-xl border px-4 py-3 flex items-center gap-3 text-left transition-colors hover:border-blue-400 ${
+            metrics.verificationPct === 100 ? "border-green-200 bg-green-50/60 dark:bg-green-950/20"
+            : metrics.pendingDocs > 0 ? "border-yellow-200 bg-yellow-50/60 dark:bg-yellow-950/20"
+            : "border-slate-200 bg-slate-50/60 dark:bg-slate-900/40"
+          }`}
+          data-testid="button-kpi-open-docs"
+        >
           <FileText className={`h-5 w-5 flex-shrink-0 ${metrics.verificationPct === 100 ? "text-green-500" : metrics.pendingDocs > 0 ? "text-yellow-500" : "text-slate-400"}`} />
           <div>
             <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">{metrics.approvedDocs}/{metrics.totalDocs}</p>
-             <p className="text-[11px] text-slate-400">{d("verified_percent", "{{percent}}% verified", { percent: metrics.verificationPct })}</p>
+            <p className="text-[11px] text-blue-600 dark:text-blue-400 underline-offset-2 hover:underline">{d("verified_percent", "{{percent}}% verified", { percent: metrics.verificationPct })} →</p>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Send Notification inline form (conditionally shown below KPIs) */}
@@ -1435,11 +1618,32 @@ function ProviderCommandHeader({
             <p className="text-sm text-slate-600 dark:text-slate-400">
               {confirmAction ? CONFIRM_COPY[confirmAction]?.desc : ""}
             </p>
+            {confirmAction === "approve" && (metrics.totalDocs === 0 || metrics.approvedDocs < metrics.totalDocs) && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 p-3 space-y-2">
+                <p className="text-xs text-amber-800 dark:text-amber-300 font-medium">
+                  {metrics.totalDocs === 0
+                    ? t("admin_tools.ops.no_docs_warning", "No uploaded documents found yet for this provider.")
+                    : t("admin_tools.ops.unapproved_docs_warning", "{{approved}}/{{total}} uploaded documents are approved. You can inspect and approve them before approving the provider.", { approved: metrics.approvedDocs, total: metrics.totalDocs })}
+                </p>
+                {onOpenDocs && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs border-amber-300 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200"
+                    onClick={() => { setConfirmAction(null); onOpenDocs(); }}
+                  >
+                    <Eye className="h-3 w-3 mr-1.5" />
+                    {t("admin_tools.ops.review_documents_first", "Review & Approve Documents")}
+                  </Button>
+                )}
+              </div>
+            )}
             {confirmAction && CONFIRM_COPY[confirmAction]?.needsReason && (
               <div>
-                 <Label className="text-xs">{d("reason", "Reason")} {confirmAction !== "request_changes" ? d("optional", "(optional)") : ""}</Label>
+                <Label className="text-xs">{d("reason", "Reason")} {!["request_changes", "request_reverification"].includes(confirmAction) ? d("optional", "(optional)") : ""}</Label>
                 <Textarea
-                   placeholder={d("reason_placeholder", "Reason…")}
+                  placeholder={d("reason_placeholder", "Reason…")}
                   value={reason}
                   onChange={e => setReason(e.target.value)}
                   className="mt-1.5 text-sm min-h-[80px]"
@@ -1448,7 +1652,7 @@ function ProviderCommandHeader({
             )}
           </div>
           <DialogFooter>
-             <Button variant="outline" size="sm" onClick={() => { setConfirmAction(null); setReason(""); }}>{d("cancel", "Cancel")}</Button>
+            <Button variant="outline" size="sm" onClick={() => { setConfirmAction(null); setReason(""); }}>{d("cancel", "Cancel")}</Button>
             <Button
               size="sm"
               className={
@@ -1473,9 +1677,11 @@ function ProviderCommandHeader({
 function ProviderCommandCenter({
   data,
   onRefresh,
+  initialTab = "overview",
 }: {
   data: ConsoleData;
   onRefresh: () => void;
+  initialTab?: string;
 }) {
   const { t } = useTranslation();
   const { format: fmtUSD } = useAdminCurrency();
@@ -1522,27 +1728,60 @@ function ProviderCommandCenter({
      onError: (e: any) => toast({ title: e?.message || d("action_failed", "Action failed"), variant: "destructive" }),
   });
 
-  // Track which heavy tabs have been mounted at least once (lazy render)
-  const [mountedTabs, setMountedTabs] = useState<Set<string>>(new Set(["overview"]));
+  // Controlled active tab + track which heavy tabs have been mounted (lazy render)
+  const [activeTab, setActiveTab] = useState<string>(initialTab || "overview");
+  const [mountedTabs, setMountedTabs] = useState<Set<string>>(new Set(["overview", initialTab || "overview"]));
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+      setMountedTabs(prev => { const s = new Set(prev); s.add(initialTab); return s; });
+    }
+  }, [initialTab]);
   const onTabChange = useCallback((tab: string) => {
+    setActiveTab(tab);
     setMountedTabs(prev => { const s = new Set(prev); s.add(tab); return s; });
   }, []);
 
   // Document urgency
-  const mergedDocs = DOC_PLACEHOLDERS.map(ph => ({
-    placeholder: ph,
-    doc: documents.find((d: any) => d.documentType === ph.type) || null,
-  }));
+  const mergedDocs = DOC_PLACEHOLDERS.map(ph => {
+    const existing = documents.find((d: any) => d.documentType === ph.type) || null;
+    if (!existing && ph.type === "medical_license" && prov.licenseDocumentUrl) {
+      return {
+        placeholder: ph,
+        doc: {
+          id: `legacy-${prov.id}-license`,
+          documentType: "medical_license",
+          documentUrl: prov.licenseDocumentUrl,
+          verificationStatus: "pending",
+          fileName: "medical_license",
+        },
+      };
+    }
+    return { placeholder: ph, doc: existing };
+  });
   const extraDocs = documents.filter((d: any) => !DOC_PLACEHOLDERS.find(ph => ph.type === d.documentType));
 
-  const urgencyExpired  = mergedDocs.filter(({ doc }) => doc?.verificationStatus === "expired").length;
+  const urgencyExpired  = mergedDocs.filter(({ doc }) => {
+    if (!doc) return false;
+    const ns = normalizeProviderDocStatus(doc.verificationStatus);
+    if (ns === "expired") return true;
+    const days = getDaysUntilDate(doc.expiryDate);
+    return ns === "approved" && days !== null && days < 0;
+  }).length;
   const urgencyExpiring = mergedDocs.filter(({ doc }) => {
     if (!doc?.expiryDate) return false;
-    const days = differenceInDays(parseISO(doc.expiryDate), new Date());
-    return days >= 0 && days <= 30 && doc?.verificationStatus === "approved";
+    const days = getDaysUntilDate(doc.expiryDate);
+    return days !== null && days >= 0 && days <= 30 && normalizeProviderDocStatus(doc.verificationStatus) === "approved";
   }).length;
-  const urgencyReupload = mergedDocs.filter(({ doc }) => ["rejected","reupload_required"].includes(doc?.verificationStatus ?? "")).length;
+  const urgencyReupload = mergedDocs.filter(({ doc }) => ["rejected","reupload_required"].includes(normalizeProviderDocStatus(doc?.verificationStatus))).length;
   const urgencyMissing  = mergedDocs.filter(({ placeholder, doc }) => placeholder.criticality === "mandatory" && !doc).length;
+  const mandatoryApprovedCount = MANDATORY_PROVIDER_DOC_TYPES.filter((type) => {
+    const match = mergedDocs.find(({ placeholder }) => placeholder.type === type)?.doc;
+    if (!match) return false;
+    const ns = normalizeProviderDocStatus(match.verificationStatus);
+    const days = getDaysUntilDate(match.expiryDate);
+    return ns === "approved" && !(days !== null && days < 0);
+  }).length;
   const hasDocUrgency   = urgencyExpired + urgencyExpiring + urgencyReupload + urgencyMissing > 0;
 
   // Health factors (for overview)
@@ -1550,7 +1789,7 @@ function ProviderCommandCenter({
   const healthFactors = [
     { label: t("admin_tools.ops.identity_verified", "Identity Verified"), pass: prov.isVerified, impact: "high" as const, note: prov.isVerified ? t("admin_tools.ops.kyc_confirmed", "KYC identity confirmed") : t("admin_tools.ops.verification_incomplete", "Admin has not finalized verification") },
     { label: t("admin_tools.ops.account_status", "Account Status"), pass: ["approved","active"].includes(prov.status), impact: "high" as const, note: `${t("admin_tools.ops.current_status", "Current status")}: ${statusLabel(prov.status)}` },
-    { label: t("admin_tools.ops.mandatory_docs", "Mandatory Docs Approved"), pass: metrics.pendingDocs === 0 && metrics.approvedDocs >= 3, impact: "high" as const, note: t("admin_tools.ops.documents_approved", "{{approved}}/{{total}} documents approved", { approved: metrics.approvedDocs, total: metrics.totalDocs }) },
+    { label: t("admin_tools.ops.mandatory_docs", "Mandatory Docs Approved"), pass: mandatoryApprovedCount === MANDATORY_PROVIDER_DOC_TYPES.length && urgencyExpired === 0, impact: "high" as const, note: t("admin_tools.ops.mandatory_documents_approved", "{{approved}}/{{total}} mandatory documents approved", { approved: mandatoryApprovedCount, total: MANDATORY_PROVIDER_DOC_TYPES.length }) },
     { label: t("admin_tools.ops.low_cancellation", "Low Cancellation Rate"), pass: appointments.cancellationRate < 20, impact: "medium" as const, note: `${appointments.cancellationRate}% ${t("admin_tools.ops.cancellation_rate", "cancellation rate")}` },
     { label: t("admin_tools.ops.has_services", "Has Services"), pass: metrics.servicesCount > 0, impact: "medium" as const, note: t("admin_tools.ops.services_configured", "{{count}} service(s) configured", { count: metrics.servicesCount }) },
     { label: t("admin_tools.ops.bookings_enabled", "Bookings Enabled"), pass: prov.bookingsEnabled !== false, impact: "medium" as const, note: prov.bookingsEnabled !== false ? t("admin_tools.ops.accepting_bookings", "Accepting new bookings") : t("admin_tools.ops.booking_disabled", "Booking intake disabled") },
@@ -1562,10 +1801,10 @@ function ProviderCommandCenter({
   return (
     <div className="flex flex-col h-full">
       {/* Sticky Header */}
-      <ProviderCommandHeader data={data} onRefresh={onRefresh} />
+      <ProviderCommandHeader data={data} onRefresh={onRefresh} onOpenDocs={() => onTabChange("kycdocs")} />
 
       {/* 11-Tab Workspace */}
-      <Tabs defaultValue="overview" onValueChange={onTabChange} className="flex-1 flex flex-col min-h-0">
+      <Tabs value={activeTab} onValueChange={onTabChange} className="flex-1 flex flex-col min-h-0">
         <div className="border-b border-slate-200 dark:border-slate-800 px-4 bg-white dark:bg-slate-950">
           <TabsList className="h-auto bg-transparent border-0 p-0 gap-0 overflow-x-auto flex">
             {[
@@ -2318,7 +2557,13 @@ function ProviderNotesPanel({ providerId }: { providerId: string }) {
 }
 
 // ─── Main Export: Provider Command Center ─────────────────────────────────────
-export function ProviderOperationsConsole({ jumpToProviderId }: { jumpToProviderId?: string | null } = {}) {
+export function ProviderOperationsConsole({
+  jumpToProviderId,
+  jumpToTab,
+}: {
+  jumpToProviderId?: string | null;
+  jumpToTab?: string | null;
+} = {}) {
   const { t } = useTranslation();
   const [selectedId, setSelectedId] = useState<string | null>(jumpToProviderId ?? null);
 
@@ -2391,7 +2636,11 @@ export function ProviderOperationsConsole({ jumpToProviderId }: { jumpToProvider
             <Loader2 className="h-7 w-7 animate-spin text-slate-400" />
           </div>
         ) : consoleData ? (
-          <ProviderCommandCenter data={consoleData} onRefresh={refetchConsole} />
+          <ProviderCommandCenter
+            data={consoleData}
+            onRefresh={refetchConsole}
+            initialTab={jumpToTab || "overview"}
+          />
         ) : (
           <div className="flex items-center justify-center h-full text-slate-400 text-sm">
              {t("admin_provider_details.failed_to_load", "Failed to load provider data")}
