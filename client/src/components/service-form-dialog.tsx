@@ -275,6 +275,16 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
 
   const subServices = allSubServices;
 
+  const { data: catalogCategories = [] } = useQuery<Array<{ slug: string; name: string; isActive?: boolean; deletedAt?: string | null }>>({
+    queryKey: ["/api/categories"],
+    enabled: open,
+    staleTime: 60_000,
+  });
+  const activeDbOptions = catalogCategories
+    .filter((c) => c && !c.deletedAt && c.isActive !== false && c.slug)
+    .map((c) => ({ value: c.slug, label: c.name || c.slug }));
+  const providerTypeOptions = activeDbOptions.length > 0 ? activeDbOptions : PROVIDER_TYPE_OPTIONS;
+
   const { data: priceHistory = [], isLoading: historyLoading } = useQuery<any[]>({
     queryKey: ["/api/services", service?.id, "price-history"],
     queryFn: () =>
@@ -761,7 +771,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {PROVIDER_TYPE_OPTIONS.map((o) => (
+                        {providerTypeOptions.map((o) => (
                           <SelectItem key={o.value} value={o.value}>{t(`categories.${o.value}`, { defaultValue: o.label })}</SelectItem>
                         ))}
                       </SelectContent>
@@ -803,8 +813,8 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {PROVIDER_TYPE_OPTIONS.map((o) => (
-                          <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                        {providerTypeOptions.map((o) => (
+                          <SelectItem key={o.value} value={o.value}>{t(`categories.${o.value}`, { defaultValue: o.label })}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>

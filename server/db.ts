@@ -4010,6 +4010,17 @@ export async function runCatalogSeed(): Promise<void> {
         deleted_at  = NULL
     `);
 
+    // 1b. Ensure any custom provider type slugs in categories also exist in provider_type PG enum
+    const { rows: allCatSlugs } = await pool.query<{ slug: string }>(`SELECT slug FROM categories WHERE slug IS NOT NULL`).catch(() => ({ rows: [] as { slug: string }[] }));
+    for (const row of allCatSlugs) {
+      const slug = String(row.slug ?? "").trim().toLowerCase();
+      if (/^[a-z][a-z0-9_-]{0,62}$/.test(slug)) {
+        await pool.query(
+          `DO $$ BEGIN ALTER TYPE provider_type ADD VALUE IF NOT EXISTS '${slug}'; EXCEPTION WHEN others THEN NULL; END $$`
+        ).catch(() => {});
+      }
+    }
+
     // 2. For each seed sub_group, ensure a catalog_services row exists linked to the right category
     //    Uses a VALUES list of (category_slug, group_name, sort_order) and inserts only if missing.
     const groupDefs: [string, string, number][] = [

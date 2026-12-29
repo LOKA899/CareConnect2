@@ -146,14 +146,35 @@ const EMPTY_CS  = { name: "", nameEn: "", nameHu: "", nameFa: "", description: "
 /* ────────────────────────────────────────────────────────────────── */
 /*  SubServiceForm                                                    */
 /* ────────────────────────────────────────────────────────────────── */
-function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix }: {
+function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix, categories = [] }: {
   initial: typeof EMPTY_SUB; onSave: (d: typeof EMPTY_SUB) => void;
   onCancel: () => void; isSaving: boolean; testPrefix: string;
+  categories?: Category[];
 }) {
   const { t, i18n } = useTranslation();
   const [d, setD] = useState(initial);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showLang, setShowLang] = useState(false);
+  const providerCategoryOptions = useMemo(() => {
+    const builtInKeyByValue = new Map<string, string>(PROVIDER_CATEGORIES.map((c) => [c.value, c.key]));
+    const seen = new Set<string>();
+    const opts: Array<{ value: string; label: string }> = [];
+    for (const c of categories) {
+      if (c.deletedAt || !c.name) continue;
+      const key = builtInKeyByValue.get(c.name);
+      opts.push({
+        value: c.name,
+        label: key ? t(`admin.catalog_extra.provider_categories.${key}`, c.name) : localizeCatalogCategory(t, c.slug, c.name),
+      });
+      seen.add(c.name.toLowerCase());
+    }
+    for (const c of PROVIDER_CATEGORIES) {
+      if (!seen.has(c.value.toLowerCase())) {
+        opts.push({ value: c.value, label: t(`admin.catalog_extra.provider_categories.${c.key}`, c.value) });
+      }
+    }
+    return opts;
+  }, [categories, t]);
 
   const statusMeta = LIFECYCLE_STATUSES.find(s => s.value === d.status) ?? LIFECYCLE_STATUSES[2];
 
@@ -175,9 +196,9 @@ function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix }: {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="__all__">{t("admin.catalog.form.all_provider_types", "— All provider types —")}</SelectItem>
-            {PROVIDER_CATEGORIES.map((c) => (
+            {providerCategoryOptions.map((c) => (
               <SelectItem key={c.value} value={c.value}>
-                {t(`admin.catalog_extra.provider_categories.${c.key}`, c.value)}
+                {c.label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -452,26 +473,26 @@ function CategoryForm({ initial, onSave, onCancel, isSaving, testPrefix }: {
 }) {
   const { t } = useTranslation();
   const [d, setD] = useState(initial);
-  const autoSlug = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const autoSlug = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   return (
     <div className="bg-primary/5 rounded-lg border border-dashed border-primary/40 p-3 space-y-2">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
-          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.category_name", "Category name")}</label>
+          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.provider_type_name", "Provider type / category name")}</label>
           <Input
             value={d.name}
             onChange={e => {
               const n = e.target.value;
-              setD({ ...d, name: n, slug: d.slug || autoSlug(n) });
+              setD({ ...d, name: n, slug: initial.slug ? d.slug : autoSlug(n) });
             }}
             onBlur={e => setD({ ...d, name: toTitleCase(e.target.value) })}
-            placeholder={t("admin.catalog.form.category_placeholder", "e.g. Cardiology")}
+            placeholder={t("admin.catalog.form.provider_type_placeholder", "e.g. Optometry & Vision Care")}
             data-testid={`${testPrefix}-name`}
           />
         </div>
         <div>
           <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.slug", "Slug (internal, auto-generated)")}</label>
-          <Input value={d.slug} onChange={e => setD({ ...d, slug: e.target.value })} placeholder={t("admin.catalog.form.auto_generated", "auto-generated")} data-testid={`${testPrefix}-slug`} />
+          <Input value={d.slug} onChange={e => setD({ ...d, slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "_") })} placeholder={t("admin.catalog.form.auto_generated", "auto-generated")} data-testid={`${testPrefix}-slug`} />
         </div>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -487,7 +508,7 @@ function CategoryForm({ initial, onSave, onCancel, isSaving, testPrefix }: {
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="outline" onClick={onCancel}><X className="h-3 w-3 mr-1" /> {t("admin.catalog.form.cancel", "Cancel")}</Button>
         <Button size="sm" disabled={!d.name.trim() || !d.slug.trim() || isSaving} onClick={() => onSave({ ...d, name: toTitleCase(d.name) })} data-testid={`${testPrefix}-save`}>
-          {isSaving ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Check className="h-3 w-3 mr-1" />} {t("admin.catalog.form.save_category", "Save category")}
+          {isSaving ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Check className="h-3 w-3 mr-1" />} {t("admin.catalog.form.save_provider_type", "Save provider type")}
         </Button>
       </div>
     </div>
@@ -631,6 +652,7 @@ export function ServiceCatalogHierarchy() {
             onCancel={() => setEditingSub(null)}
             isSaving={updateSub.isPending}
             testPrefix={`edit-sub-${s.id}`}
+            categories={activeCats}
           />
         </div>
       );
@@ -809,6 +831,7 @@ export function ServiceCatalogHierarchy() {
                   onCancel={() => setAddingSubFor(null)}
                   isSaving={createSub.isPending}
                   testPrefix={`new-sub-${cs.id}`}
+                  categories={activeCats}
                 />
               </div>
             )}
@@ -1029,6 +1052,7 @@ export function ServiceCatalogHierarchy() {
                       onCancel={() => setAddingSubFor(null)}
                       isSaving={createSub.isPending}
                       testPrefix={`new-sub-direct-${cat.id}`}
+                      categories={activeCats}
                     />
                   </div>
                 )}
@@ -1067,11 +1091,11 @@ export function ServiceCatalogHierarchy() {
             <ListTree className="h-5 w-5 text-primary" />{t("admin.catalog.title", "Service Catalog")}
           </h2>
           <p className="text-sm text-muted-foreground mt-0.5">
-            {t("admin.catalog.description", "Manage categories, service groups, and sub-services with global pricing defaults and guardrails.")}
+            {t("admin.catalog.description_provider_types", "Manage provider types / categories, service groups, and sub-services with global pricing defaults and guardrails.")}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Badge variant="secondary">{t("admin.catalog.active_categories", "{{count}} active categories", { count: activeCats.length })}</Badge>
+          <Badge variant="secondary">{t("admin.catalog.active_provider_types", "{{count}} provider types", { count: activeCats.length })}</Badge>
           <Badge variant="secondary">{t("admin.catalog.groups", "{{count}} groups", { count: csAll.filter(c => !c.deletedAt).length })}</Badge>
           <Badge variant="secondary">{t("admin.catalog.sub_services", "{{count}} sub-services", { count: subs.filter(s => !s.deletedAt).length })}</Badge>
           <Button
@@ -1080,7 +1104,7 @@ export function ServiceCatalogHierarchy() {
             disabled={addingCat}
             data-testid="button-add-category"
           >
-            <Plus className="h-4 w-4 mr-1" />{t("admin.catalog.add_category", "Add Category")}
+            <Plus className="h-4 w-4 mr-1" />{t("admin.catalog.add_provider_type", "Add Provider Type")}
           </Button>
         </div>
       </div>

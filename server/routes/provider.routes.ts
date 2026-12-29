@@ -1378,12 +1378,6 @@ export function registerProviderRoutes(app: Express): void {
     }
   });
 
-  // The 7 canonical category slugs — only values allowed in providers.provider_type
-  const CANONICAL_SLUGS = new Set([
-    "physician", "mental_health", "nutrition", "rehabilitation",
-    "dental", "alternative_medicine", "nursing",
-  ]);
-
   // GET /api/provider/my-categories — allowed categories for the logged-in provider
   app.get("/api/provider/my-categories", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
@@ -1401,11 +1395,7 @@ export function registerProviderRoutes(app: Express): void {
         allowed = allCategories.filter(c => enabledIds.has(c.id));
       } else {
         const rawType = (provider as any).providerType ?? "";
-        if (CANONICAL_SLUGS.has(rawType)) {
-          allowed = allCategories.filter(cat => cat.slug === rawType);
-        } else {
-          allowed = [];
-        }
+        allowed = rawType ? allCategories.filter(cat => cat.slug === rawType) : [];
       }
 
       res.json({ categories: allowed, hasAdminOverride: perms.length > 0 });
@@ -2552,6 +2542,15 @@ export function registerProviderRoutes(app: Express): void {
         const derivedSlug = CATEGORY_NAME_TO_SLUG[providerData.providerCategory as string];
         if (derivedSlug) {
           providerData.providerType = derivedSlug;
+        } else if (typeof providerData.providerCategory === "string" && providerData.providerCategory.trim()) {
+          const allCats = await storage.getAllCategories(false).catch(() => []);
+          const targetName = providerData.providerCategory.trim().toLowerCase();
+          const matchedCat = allCats.find(
+            (c: any) => !c.deletedAt && (c.name?.trim().toLowerCase() === targetName || c.slug?.trim().toLowerCase() === targetName),
+          );
+          if (matchedCat?.slug) {
+            providerData.providerType = matchedCat.slug;
+          }
         }
       }
 

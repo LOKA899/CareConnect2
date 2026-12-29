@@ -77,6 +77,19 @@ function ProposeServiceForm({ category, onClose }: { category?: string; onClose:
   const { t } = useTranslation();
   const { toast } = useToast();
   const [form, setForm] = useState({ ...PROPOSE_EMPTY, category: category ?? "" });
+  const { data: catalogCategories = [] } = useQuery<Array<{ slug: string; name: string; isActive?: boolean; deletedAt?: string | null }>>({
+    queryKey: ["/api/categories"],
+    staleTime: 60_000,
+  });
+  const categoryOptions = useMemo(() => {
+    const map = new Map<string, string>(Object.entries(CATEGORY_LABELS));
+    for (const c of catalogCategories) {
+      if (c && !c.deletedAt && c.isActive !== false && c.slug && !map.has(c.slug)) {
+        map.set(c.slug, c.name || c.slug);
+      }
+    }
+    return Array.from(map.entries());
+  }, [catalogCategories]);
 
   const propose = useMutation({
     mutationFn: async () => {
@@ -122,7 +135,7 @@ function ProposeServiceForm({ category, onClose }: { category?: string; onClose:
               <SelectValue placeholder={t("provider_forms.select_category", "Select category…")} />
             </SelectTrigger>
             <SelectContent>
-              {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+              {categoryOptions.map(([k, v]) => (
                 <SelectItem key={k} value={k}>{t(`categories.${k}`, { defaultValue: v })}</SelectItem>
               ))}
             </SelectContent>
@@ -273,8 +286,32 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
     staleTime: 0,
   });
 
+  const { data: allCatalogCategories = [] } = useQuery<Array<{ slug: string; name: string; isActive?: boolean; deletedAt?: string | null }>>({
+    queryKey: ["/api/categories"],
+    enabled: open,
+    staleTime: 60_000,
+  });
+
   const allowedCategories = myCategoriesData?.categories ?? [];
   const hasAdminOverride = myCategoriesData?.hasAdminOverride ?? false;
+
+  const categoryLabelMap = useMemo(() => {
+    const map: Record<string, string> = { ...CATEGORY_LABELS };
+    for (const c of allCatalogCategories) {
+      if (c?.slug && c.name && !c.deletedAt && c.isActive !== false) {
+        map[c.slug] = c.name;
+      }
+    }
+    for (const c of allowedCategories) {
+      if (c?.slug && c.name) {
+        map[c.slug] = c.name;
+      }
+    }
+    return map;
+  }, [allCatalogCategories, allowedCategories]);
+
+  const getCategoryLabel = (slug: string) =>
+    t(`categories.${slug}`, { defaultValue: categoryLabelMap[slug] || slug.replace(/_/g, " ") });
 
   // The server is the sole source of truth — returns exactly 1 category per provider
   const myCategory = useMemo((): string | null => {
@@ -313,10 +350,10 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
       return (
         s.name.toLowerCase().includes(q) ||
         (s.description || "").toLowerCase().includes(q) ||
-        (CATEGORY_LABELS[s.category] || s.category).toLowerCase().includes(q)
+        (categoryLabelMap[s.category] || s.category).toLowerCase().includes(q)
       );
     });
-  }, [allSubServices, search, myCategory, showAllTypes]);
+  }, [allSubServices, search, myCategory, showAllTypes, categoryLabelMap]);
 
   const grouped = useMemo(() => {
     const map: Record<string, SubService[]> = {};
@@ -504,7 +541,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs text-muted-foreground font-medium">{t("provider_forms.your_category", "Your category:")}</span>
                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${CATEGORY_COLORS[myCategory] ?? "bg-muted text-muted-foreground"}`}>
-                    {t(`categories.${myCategory}`, { defaultValue: CATEGORY_LABELS[myCategory] ?? myCategory })}
+                    {getCategoryLabel(myCategory)}
                   </span>
                   {hasAdminOverride && (
                     <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">({t("provider_forms.admin_override", "admin override")})</span>
@@ -535,7 +572,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                     <Badge variant="secondary" className="text-xs">{t("provider_forms.admin_override", "Admin override")}</Badge>
                   )}
                   <Badge variant="default" className="text-xs">
-                    {t(`categories.${myCategory}`, { defaultValue: CATEGORY_LABELS[myCategory] ?? myCategory })}
+                    {getCategoryLabel(myCategory)}
                   </Badge>
                   {allowedCategories.length > 1 && allowedCategories.slice(1, 5).map(cat => (
                     <Badge key={cat.id} variant="outline" className="text-xs">{cat.name}</Badge>
@@ -569,7 +606,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                     categories.map(cat => (
                       <div key={cat}>
                         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                          {t(`categories.${cat}`, { defaultValue: CATEGORY_LABELS[cat] || cat })}
+                          {getCategoryLabel(cat)}
                         </p>
                         <div className="space-y-2">
                           {grouped[cat].map(s => (
@@ -587,7 +624,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                                     variant="secondary"
                                     className={`text-[10px] px-1.5 h-4 shrink-0 ${CATEGORY_COLORS[s.category] || ""}`}
                                   >
-                                    {t(`categories.${s.category}`, { defaultValue: CATEGORY_LABELS[s.category] || s.category })}
+                                    {getCategoryLabel(s.category)}
                                   </Badge>
                                   {((s as any).minPrice || (s as any).maxPrice) && (
                                     <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
@@ -669,7 +706,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                           variant="secondary"
                           className={`text-[10px] px-1.5 h-4 mt-1.5 ${CATEGORY_COLORS[selected.category] || ""}`}
                         >
-                          {t(`categories.${selected.category}`, { defaultValue: CATEGORY_LABELS[selected.category] || selected.category })}
+                          {getCategoryLabel(selected.category)}
                         </Badge>
                       </div>
                     </div>

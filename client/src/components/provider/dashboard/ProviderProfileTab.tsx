@@ -778,6 +778,20 @@ export function ProviderProfileTab({
   // ── Queries ───────────────────────────────────────────────────────────────
   const { data: notifPrefs } = useQuery<any>({ queryKey: QK.notificationPreferences() });
   const { data: commsCaps } = useQuery<any>({ queryKey: QK.commsCapabilities() });
+  const { data: dbCategories = [] } = useQuery<Array<{ id: string; slug: string; name: string; isActive?: boolean; deletedAt?: string | null }>>({
+    queryKey: ["/api/categories"],
+    staleTime: 60_000,
+  });
+  const providerCategoryOptions = [
+    ...PROVIDER_TAXONOMY.map((entry) => entry.category),
+    ...dbCategories
+      .filter((c) => c && !c.deletedAt && c.isActive !== false && c.name?.trim())
+      .map((c) => c.name.trim())
+      .filter((name, idx, arr) =>
+        arr.indexOf(name) === idx &&
+        !PROVIDER_TAXONOMY.some((e) => e.category.toLowerCase() === name.toLowerCase()),
+      ),
+  ];
 
   // ── Password form ─────────────────────────────────────────────────────────
   const [passwordForm, setPasswordForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
@@ -1492,12 +1506,41 @@ export function ProviderProfileTab({
                         </SelectTrigger>
                         <SelectContent>
                            <SelectItem value="__none__">— {t("provider_dashboard.select_category", "Select category")} —</SelectItem>
-                          {PROVIDER_TAXONOMY.map((entry) => (
-                            <SelectItem key={entry.category} value={entry.category}>{localizeMedicalTerm(entry.category, t)}</SelectItem>
+                          {providerCategoryOptions.map((catName) => (
+                            <SelectItem key={catName} value={catName}>{localizeMedicalTerm(catName, t)}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     </div>
+
+                    {!editTaxonomy && effectiveEditCategory && (
+                      <div className="space-y-3">
+                        <div className="space-y-1.5">
+                          <Label>{t("provider_dashboard.new_subcategory", "New Sub-Category")}</Label>
+                          <Input
+                            value={categoryChangeDraft.newSubcategory}
+                            onChange={(e) => setCategoryChangeDraft(d => ({ ...d, newSubcategory: e.target.value }))}
+                            placeholder={t("provider_dashboard.enter_subcategory", "Enter sub-category")}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label>{t("provider_dashboard.new_specialization", "New Specialization")}</Label>
+                          <Input
+                            value={categoryChangeDraft.newSpecialization}
+                            onChange={(e) => setCategoryChangeDraft(d => ({ ...d, newSpecialization: e.target.value }))}
+                            placeholder={t("provider_dashboard.enter_specialization", "Enter specialization")}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label>{t("provider_dashboard.new_display_title", "New Display Title")}</Label>
+                          <Input
+                            value={categoryChangeDraft.newDisplayTitle}
+                            onChange={(e) => setCategoryChangeDraft(d => ({ ...d, newDisplayTitle: e.target.value }))}
+                            placeholder={t("provider_dashboard.enter_display_title", "e.g. Specialist, Optometrist")}
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     {editTaxonomy && (
                       <div className="space-y-1.5">
@@ -1649,12 +1692,44 @@ export function ProviderProfileTab({
                   </SelectTrigger>
                   <SelectContent>
                    <SelectItem value="__none__">— {t("provider_dashboard.select_category", "Select category")} —</SelectItem>
-                    {PROVIDER_TAXONOMY.map((entry) => (
-                      <SelectItem key={entry.category} value={entry.category}>{localizeMedicalTerm(entry.category, t)}</SelectItem>
+                    {providerCategoryOptions.map((catName) => (
+                      <SelectItem key={catName} value={catName}>{localizeMedicalTerm(catName, t)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
+
+              {!selTaxonomy && categoryData.providerCategory && (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <Label>{t("provider_dashboard.subcategory", "Sub-Category")}</Label>
+                    <Input
+                      value={categoryData.providerSubcategory}
+                      onChange={(e) => setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), providerSubcategory: e.target.value }))}
+                      placeholder={t("provider_dashboard.enter_subcategory", "Enter sub-category")}
+                      data-testid="input-provider-subcategory"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>{t("provider_dashboard.specialization", "Specialization")} <span className="text-destructive">*</span></Label>
+                    <Input
+                      value={categoryData.providerSpecialization}
+                      onChange={(e) => setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), providerSpecialization: e.target.value }))}
+                      placeholder={t("provider_dashboard.enter_specialization", "Enter specialization")}
+                      data-testid="input-provider-specialization"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>{t("provider_dashboard.display_title", "Display Title")}</Label>
+                    <Input
+                      value={categoryData.displayTitle}
+                      onChange={(e) => setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), displayTitle: e.target.value }))}
+                      placeholder={t("provider_dashboard.enter_display_title", "e.g. Specialist, Optometrist")}
+                      data-testid="input-display-title"
+                    />
+                  </div>
+                </div>
+              )}
 
               {selTaxonomy && (
                 <div className="space-y-1.5">

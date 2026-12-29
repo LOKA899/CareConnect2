@@ -329,7 +329,7 @@ export const catalogServices = pgTable("catalog_services", {
 
 export const subServices = pgTable("sub_services", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  category: providerTypeEnum("category").notNull(),
+  category: text("category").notNull(),
   catalogServiceId: varchar("catalog_service_id").references(() => catalogServices.id, { onDelete: "set null" }),
   name: text("name").notNull(),
   description: text("description"),
