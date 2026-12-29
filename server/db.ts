@@ -2501,6 +2501,15 @@ async function seedRbacRoles(): Promise<void> {
     console.warn("[db] Phase D providers location:", err.message);
   }
 
+  // ── Categories: admin-managed specializations & display titles ──────────────
+  try {
+    await pool.query(`ALTER TABLE categories ADD COLUMN IF NOT EXISTS specializations TEXT[] NOT NULL DEFAULT '{}'::text[]`);
+    await pool.query(`ALTER TABLE categories ADD COLUMN IF NOT EXISTS display_titles TEXT[] NOT NULL DEFAULT '{}'::text[]`);
+    console.log("[db] categories specializations/display_titles columns ready");
+  } catch (err: any) {
+    console.warn("[db] categories specializations/display_titles migration:", err.message);
+  }
+
   // ── Phase D: Location Intelligence — family_members address fields ──────────
   try {
     await pool.query(`ALTER TABLE family_members ADD COLUMN IF NOT EXISTS address_line1 TEXT`);

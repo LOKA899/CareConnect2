@@ -778,10 +778,38 @@ export function ProviderProfileTab({
   // ── Queries ───────────────────────────────────────────────────────────────
   const { data: notifPrefs } = useQuery<any>({ queryKey: QK.notificationPreferences() });
   const { data: commsCaps } = useQuery<any>({ queryKey: QK.commsCapabilities() });
-  const { data: dbCategories = [] } = useQuery<Array<{ id: string; slug: string; name: string; isActive?: boolean; deletedAt?: string | null }>>({
+  const { data: dbCategories = [] } = useQuery<Array<{
+    id: string;
+    slug: string;
+    name: string;
+    isActive?: boolean;
+    deletedAt?: string | null;
+    specializations?: string[] | null;
+    displayTitles?: string[] | null;
+  }>>({
     queryKey: ["/api/categories"],
     staleTime: 60_000,
   });
+  const findDbCategory = (nameOrSlug?: string | null) => {
+    const key = String(nameOrSlug ?? "").trim().toLowerCase();
+    if (!key) return undefined;
+    return dbCategories.find(
+      (c) => c && !c.deletedAt && c.isActive !== false && (c.name?.trim().toLowerCase() === key || c.slug?.trim().toLowerCase() === key),
+    );
+  };
+  const mergeUniqueOptions = (primary: readonly string[], extra: readonly string[], current?: string | null): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of [...primary, ...extra, ...(current ? [current] : [])]) {
+      const val = String(raw ?? "").trim();
+      if (!val) continue;
+      const key = val.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(val);
+    }
+    return out;
+  };
   const providerCategoryOptions = [
     ...PROVIDER_TAXONOMY.map((entry) => entry.category),
     ...dbCategories
@@ -1424,6 +1452,20 @@ export function ProviderProfileTab({
             const effectiveEditSubcat   = categoryChangeDraft.newSubcategory || provider?.providerSubcategory || "";
             const editTaxonomy = PROVIDER_TAXONOMY.find(t => t.category === effectiveEditCategory) as TaxonomyEntry | undefined;
             const editSubcat = editTaxonomy?.subcategories.find((sc: any) => sc.name === effectiveEditSubcat);
+            const editDbCat = findDbCategory(effectiveEditCategory);
+            const editAdminSpecs = Array.isArray(editDbCat?.specializations) ? editDbCat.specializations : [];
+            const editAdminTitles = Array.isArray(editDbCat?.displayTitles) ? editDbCat.displayTitles : [];
+            const isSameEditCategory = effectiveEditCategory === (provider?.providerCategory ?? "");
+            const editSpecOptions = mergeUniqueOptions(
+              (editSubcat as any)?.specializations ?? [],
+              editAdminSpecs,
+              categoryChangeDraft.newSpecialization || (isSameEditCategory ? (provider as any)?.specialization : ""),
+            );
+            const editTitleOptions = mergeUniqueOptions(
+              editTaxonomy?.displayTitles ?? [],
+              editAdminTitles,
+              categoryChangeDraft.newDisplayTitle || (isSameEditCategory ? (provider as any)?.displayTitle : ""),
+            );
 
             return (
               <div className="rounded-xl border border-indigo-200 dark:border-indigo-800 p-4 space-y-4 bg-indigo-50/30 dark:bg-indigo-950/10">
@@ -1497,9 +1539,17 @@ export function ProviderProfileTab({
                        <Label>{t("provider_dashboard.new_category", "New Category")} <span className="text-muted-foreground text-xs">({t("provider_dashboard.optional_specialization_title", "optional if only changing specialization/title")})</span></Label>
                       <Select
                         value={categoryChangeDraft.newCategory || "__none__"}
-                        onValueChange={(v) => setCategoryChangeDraft(d => ({
-                          ...d, newCategory: v === "__none__" ? "" : v, newSubcategory: "", newSpecialization: "",
-                        }))}
+                        onValueChange={(v) => setCategoryChangeDraft(d => {
+                          const nextCategory = v === "__none__" ? "" : v;
+                          const changed = nextCategory !== d.newCategory;
+                          return {
+                            ...d,
+                            newCategory: nextCategory,
+                            newSubcategory: changed ? "" : d.newSubcategory,
+                            newSpecialization: changed ? "" : d.newSpecialization,
+                            newDisplayTitle: changed ? "" : d.newDisplayTitle,
+                          };
+                        })}
                       >
                         <SelectTrigger data-testid="select-new-category">
                            <SelectValue placeholder={t("provider_dashboard.select_new_category", "Select new category...")} />
@@ -1525,19 +1575,53 @@ export function ProviderProfileTab({
                         </div>
                         <div className="space-y-1.5">
                           <Label>{t("provider_dashboard.new_specialization", "New Specialization")}</Label>
-                          <Input
-                            value={categoryChangeDraft.newSpecialization}
-                            onChange={(e) => setCategoryChangeDraft(d => ({ ...d, newSpecialization: e.target.value }))}
-                            placeholder={t("provider_dashboard.enter_specialization", "Enter specialization")}
-                          />
+                          {editAdminSpecs.length > 0 ? (
+                            <Select
+                              value={categoryChangeDraft.newSpecialization || "__none__"}
+                              onValueChange={(v) => setCategoryChangeDraft(d => ({ ...d, newSpecialization: v === "__none__" ? "" : v }))}
+                            >
+                              <SelectTrigger data-testid="select-new-specialization">
+                                <SelectValue placeholder={t("provider_dashboard.select_specialization", "Select specialization...")} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
+                                {editSpecOptions.map((sp) => (
+                                  <SelectItem key={sp} value={sp}>{localizeMedicalTerm(sp, t)}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <Input
+                              value={categoryChangeDraft.newSpecialization}
+                              onChange={(e) => setCategoryChangeDraft(d => ({ ...d, newSpecialization: e.target.value }))}
+                              placeholder={t("provider_dashboard.enter_specialization", "Enter specialization")}
+                            />
+                          )}
                         </div>
                         <div className="space-y-1.5">
                           <Label>{t("provider_dashboard.new_display_title", "New Display Title")}</Label>
-                          <Input
-                            value={categoryChangeDraft.newDisplayTitle}
-                            onChange={(e) => setCategoryChangeDraft(d => ({ ...d, newDisplayTitle: e.target.value }))}
-                            placeholder={t("provider_dashboard.enter_display_title", "e.g. Specialist, Optometrist")}
-                          />
+                          {editAdminTitles.length > 0 ? (
+                            <Select
+                              value={categoryChangeDraft.newDisplayTitle || "__none__"}
+                              onValueChange={(v) => setCategoryChangeDraft(d => ({ ...d, newDisplayTitle: v === "__none__" ? "" : v }))}
+                            >
+                              <SelectTrigger data-testid="select-new-display-title">
+                                <SelectValue placeholder={t("provider_dashboard.select_display_title", "Select display title...")} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
+                                {editTitleOptions.map((titleOpt) => (
+                                  <SelectItem key={titleOpt} value={titleOpt}>{localizeMedicalTerm(titleOpt, t)}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <Input
+                              value={categoryChangeDraft.newDisplayTitle}
+                              onChange={(e) => setCategoryChangeDraft(d => ({ ...d, newDisplayTitle: e.target.value }))}
+                              placeholder={t("provider_dashboard.enter_display_title", "e.g. Specialist, Optometrist")}
+                            />
+                          )}
                         </div>
                       </div>
                     )}
@@ -1562,7 +1646,7 @@ export function ProviderProfileTab({
                       </div>
                     )}
 
-                    {editSubcat && (
+                    {editTaxonomy && (editSubcat || editAdminSpecs.length > 0) && (
                       <div className="space-y-1.5">
                          <Label>{t("provider_dashboard.new_specialization", "New Specialization")}</Label>
                         <Select
@@ -1574,7 +1658,7 @@ export function ProviderProfileTab({
                           </SelectTrigger>
                           <SelectContent>
                              <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
-                            {(editSubcat as any).specializations.map((sp: string) => (
+                            {editSpecOptions.map((sp: string) => (
                               <SelectItem key={sp} value={sp}>{localizeMedicalTerm(sp, t)}</SelectItem>
                             ))}
                           </SelectContent>
@@ -1595,7 +1679,7 @@ export function ProviderProfileTab({
                           </SelectTrigger>
                           <SelectContent>
                              <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
-                            {(editTaxonomy.displayTitles ?? []).map((titleOpt: string) => (
+                            {editTitleOptions.map((titleOpt: string) => (
                               <SelectItem key={titleOpt} value={titleOpt}>{localizeMedicalTerm(titleOpt, t)}</SelectItem>
                             ))}
                           </SelectContent>
@@ -1668,6 +1752,19 @@ export function ProviderProfileTab({
           // ── UNLOCKED: editable selects (not yet approved) ───────────────
           const selTaxonomy = PROVIDER_TAXONOMY.find(t => t.category === categoryData.providerCategory) as TaxonomyEntry | undefined;
           const selSubcat = selTaxonomy?.subcategories.find((sc: any) => sc.name === categoryData.providerSubcategory);
+          const selDbCat = findDbCategory(categoryData.providerCategory);
+          const selAdminSpecs = Array.isArray(selDbCat?.specializations) ? selDbCat.specializations : [];
+          const selAdminTitles = Array.isArray(selDbCat?.displayTitles) ? selDbCat.displayTitles : [];
+          const selSpecOptions = mergeUniqueOptions(
+            (selSubcat as any)?.specializations ?? [],
+            selAdminSpecs,
+            categoryData.providerSpecialization,
+          );
+          const selTitleOptions = mergeUniqueOptions(
+            selTaxonomy?.displayTitles ?? [],
+            selAdminTitles,
+            categoryData.displayTitle,
+          );
           return (
             <div className="rounded-xl border border-indigo-200 dark:border-indigo-800 p-4 space-y-4 bg-indigo-50/30 dark:bg-indigo-950/10">
               <div>
@@ -1684,7 +1781,13 @@ export function ProviderProfileTab({
                   value={categoryData.providerCategory || "__none__"}
                   onValueChange={(v) => {
                     const val = v === "__none__" ? "" : v;
-                    setCategoryDraft((_d) => ({ providerCategory: val, providerSubcategory: "", providerSpecialization: "", displayTitle: categoryData.displayTitle }));
+                    const changed = val !== categoryData.providerCategory;
+                    setCategoryDraft((_d) => ({
+                      providerCategory: val,
+                      providerSubcategory: changed ? "" : categoryData.providerSubcategory,
+                      providerSpecialization: changed ? "" : categoryData.providerSpecialization,
+                      displayTitle: changed ? "" : categoryData.displayTitle,
+                    }));
                   }}
                 >
                   <SelectTrigger data-testid="select-provider-category">
@@ -1712,21 +1815,61 @@ export function ProviderProfileTab({
                   </div>
                   <div className="space-y-1.5">
                     <Label>{t("provider_dashboard.specialization", "Specialization")} <span className="text-destructive">*</span></Label>
-                    <Input
-                      value={categoryData.providerSpecialization}
-                      onChange={(e) => setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), providerSpecialization: e.target.value }))}
-                      placeholder={t("provider_dashboard.enter_specialization", "Enter specialization")}
-                      data-testid="input-provider-specialization"
-                    />
+                    {selAdminSpecs.length > 0 ? (
+                      <Select
+                        value={categoryData.providerSpecialization || "__none__"}
+                        onValueChange={(v) => {
+                          const val = v === "__none__" ? "" : v;
+                          setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), providerSpecialization: val }));
+                        }}
+                      >
+                        <SelectTrigger data-testid="select-provider-specialization">
+                          <SelectValue placeholder={t("provider_dashboard.select_specialization", "Select specialization...")} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">— {t("provider_dashboard.select_specialization", "Select specialization")} —</SelectItem>
+                          {selSpecOptions.map((sp) => (
+                            <SelectItem key={sp} value={sp}>{localizeMedicalTerm(sp, t)}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        value={categoryData.providerSpecialization}
+                        onChange={(e) => setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), providerSpecialization: e.target.value }))}
+                        placeholder={t("provider_dashboard.enter_specialization", "Enter specialization")}
+                        data-testid="input-provider-specialization"
+                      />
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     <Label>{t("provider_dashboard.display_title", "Display Title")}</Label>
-                    <Input
-                      value={categoryData.displayTitle}
-                      onChange={(e) => setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), displayTitle: e.target.value }))}
-                      placeholder={t("provider_dashboard.enter_display_title", "e.g. Specialist, Optometrist")}
-                      data-testid="input-display-title"
-                    />
+                    {selAdminTitles.length > 0 ? (
+                      <Select
+                        value={categoryData.displayTitle || "__none__"}
+                        onValueChange={(v) => {
+                          const val = v === "__none__" ? "" : v;
+                          setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), displayTitle: val }));
+                        }}
+                      >
+                        <SelectTrigger data-testid="select-display-title">
+                          <SelectValue placeholder={`— ${t("provider_dashboard.select_display_title", "Select display title")} —`} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
+                          {selTitleOptions.map((titleOpt) => (
+                            <SelectItem key={titleOpt} value={titleOpt}>{localizeMedicalTerm(titleOpt, t)}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        value={categoryData.displayTitle}
+                        onChange={(e) => setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), displayTitle: e.target.value }))}
+                        placeholder={t("provider_dashboard.enter_display_title", "e.g. Specialist, Optometrist")}
+                        data-testid="input-display-title"
+                      />
+                    )}
                   </div>
                 </div>
               )}
@@ -1754,7 +1897,7 @@ export function ProviderProfileTab({
                 </div>
               )}
 
-              {selSubcat && (
+              {selTaxonomy && (selSubcat || selAdminSpecs.length > 0) && (
                 <div className="space-y-1.5">
                    <Label>{t("provider_dashboard.specialization", "Specialization")} <span className="text-destructive">*</span></Label>
                   <Select
@@ -1769,7 +1912,7 @@ export function ProviderProfileTab({
                     </SelectTrigger>
                     <SelectContent>
                        <SelectItem value="__none__">— {t("provider_dashboard.select_specialization", "Select specialization")} —</SelectItem>
-                      {(selSubcat as any).specializations.map((sp: string) => (
+                      {selSpecOptions.map((sp: string) => (
                         <SelectItem key={sp} value={sp}>{localizeMedicalTerm(sp, t)}</SelectItem>
                       ))}
                     </SelectContent>
@@ -1777,7 +1920,7 @@ export function ProviderProfileTab({
                 </div>
               )}
 
-              {categoryData.providerCategory && (
+              {selTaxonomy && (
                 <div className="space-y-1.5">
                    <Label>{t("provider_dashboard.display_title", "Display Title")}</Label>
                    <p className="text-xs text-muted-foreground">{t("provider_dashboard.display_title_category_help", 'Title shown on your public provider card (e.g. "Dr.", "Physiotherapist"). Options are tailored to your category.')}</p>
@@ -1793,7 +1936,7 @@ export function ProviderProfileTab({
                     </SelectTrigger>
                     <SelectContent>
                      <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
-                      {(selTaxonomy?.displayTitles ?? []).map((titleOpt: string) => (
+                      {selTitleOptions.map((titleOpt: string) => (
                         <SelectItem key={titleOpt} value={titleOpt}>{localizeMedicalTerm(titleOpt, t)}</SelectItem>
                       ))}
                     </SelectContent>

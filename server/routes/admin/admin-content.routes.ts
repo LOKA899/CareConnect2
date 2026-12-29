@@ -318,6 +318,26 @@ export function registerAdminContentRoutes(app: Express): void {
   const normalizeProviderTypeSlug = (raw: string): string =>
     raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
+  const normalizeStringList = (raw: unknown): string[] => {
+    const items = Array.isArray(raw)
+      ? raw
+      : typeof raw === "string"
+        ? raw.split(/[\n,]/)
+        : [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of items) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim().replace(/\s+/g, " ");
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(trimmed);
+    }
+    return out;
+  };
+
   const ensureProviderTypeEnumValue = async (slug: string): Promise<void> => {
     if (!/^[a-z][a-z0-9_-]{0,62}$/.test(slug)) return;
     await pool.query(
@@ -338,6 +358,12 @@ export function registerAdminContentRoutes(app: Express): void {
         return res.status(400).json({ message: "Slug must start with a letter and contain only lowercase letters, numbers, underscores, or hyphens." });
       }
       body.slug = slug;
+      if (body.specializations !== undefined) {
+        body.specializations = normalizeStringList(body.specializations);
+      }
+      if (body.displayTitles !== undefined) {
+        body.displayTitles = normalizeStringList(body.displayTitles);
+      }
       const data = insertCategorySchema.parse(body);
       const existing = await storage.getCategoryBySlug(data.slug);
       if (existing) return res.status(409).json({ message: `A provider type / category with slug "${data.slug}" already exists.` });
@@ -346,13 +372,14 @@ export function registerAdminContentRoutes(app: Express): void {
       categoriesCache.clear();
       res.json(created);
     } catch (error: any) {
+      console.error("[admin/categories POST]", error);
       res.status(400).json({ message: error?.message || "Invalid category data" });
     }
   });
 
   app.patch("/api/admin/categories/:id", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const updates = { ...req.body };
+      const updates: Record<string, any> = { ...req.body };
       if (typeof updates.slug === "string" && updates.slug.trim()) {
         const slug = normalizeProviderTypeSlug(updates.slug);
         if (!slug || !/^[a-z][a-z0-9_-]{0,62}$/.test(slug)) {
@@ -361,11 +388,18 @@ export function registerAdminContentRoutes(app: Express): void {
         updates.slug = slug;
         await ensureProviderTypeEnumValue(slug);
       }
+      if (updates.specializations !== undefined) {
+        updates.specializations = normalizeStringList(updates.specializations);
+      }
+      if (updates.displayTitles !== undefined) {
+        updates.displayTitles = normalizeStringList(updates.displayTitles);
+      }
       const updated = await storage.updateCategory(req.params.id, updates);
       if (!updated) return res.status(404).json({ message: "Category not found" });
       categoriesCache.clear();
       res.json(updated);
     } catch (error: any) {
+      console.error("[admin/categories PATCH]", error);
       res.status(400).json({ message: error?.message || "Failed to update category" });
     }
   });
@@ -385,7 +419,7 @@ export function registerAdminContentRoutes(app: Express): void {
   app.post("/api/admin/categories/:id/restore", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     const c = await storage.restoreCategory(req.params.id);
     if (!c) return res.status(404).json({ message: "Not found" });
-    categoriesCache.delete("public:all");
+    categoriesCache.clear();
     res.json(c);
   });
 
