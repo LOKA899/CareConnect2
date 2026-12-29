@@ -418,8 +418,19 @@ export function registerAdminProvidersRoutes(app: Express): void {
 
   app.get("/api/admin/providers/:id/category-permissions", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const perms = await storage.getProviderCategoryPermissions(req.params.id);
-      res.json({ permissions: perms, allCategories: PROVIDER_TYPE_OPTIONS });
+      const [perms, dbCategories] = await Promise.all([
+        storage.getProviderCategoryPermissions(req.params.id),
+        storage.getAllCategories(false).catch(() => []),
+      ]);
+      const dynamicOptions = dbCategories
+        .filter((c: any) => c && !c.deletedAt && c.isActive !== false && c.slug)
+        .map((c: any) => ({
+          id: c.slug,
+          name: c.name || c.slug,
+          slug: c.slug,
+        }));
+      const allCategories = dynamicOptions.length > 0 ? dynamicOptions : PROVIDER_TYPE_OPTIONS;
+      res.json({ permissions: perms, allCategories });
     } catch (err) {
       res.status(500).json({ message: "Failed to fetch permissions" });
     }
@@ -1237,16 +1248,22 @@ export function registerAdminProvidersRoutes(app: Express): void {
              provider_subcategory = COALESCE(pending_provider_subcategory, provider_subcategory),
              specialization       = COALESCE(pending_specialization, specialization),
              display_title        = COALESCE(pending_display_title, display_title),
-             provider_type        = CASE COALESCE(pending_provider_category, provider_category)
-               WHEN 'Medical Doctors & Specialists'               THEN 'physician'
-               WHEN 'Mental Health & Behavioral Professionals'    THEN 'mental_health'
-               WHEN 'Nutrition, Dietetics & Metabolic Wellness'   THEN 'nutrition'
-               WHEN 'Physical Therapy & Rehabilitation'           THEN 'rehabilitation'
-               WHEN 'Dental Care Professionals'                   THEN 'dental'
-               WHEN 'Alternative, Holistic & Integrative Medicine' THEN 'alternative_medicine'
-               WHEN 'Maternal, Nursing & Allied Health Support'   THEN 'nursing'
-               ELSE provider_type
-             END,
+             provider_type        = COALESCE(
+               (SELECT c.slug FROM categories c
+                 WHERE LOWER(c.name) = LOWER(COALESCE(pending_provider_category, provider_category))
+                   AND c.deleted_at IS NULL
+                 LIMIT 1),
+               CASE COALESCE(pending_provider_category, provider_category)
+                 WHEN 'Medical Doctors & Specialists'               THEN 'physician'
+                 WHEN 'Mental Health & Behavioral Professionals'    THEN 'mental_health'
+                 WHEN 'Nutrition, Dietetics & Metabolic Wellness'   THEN 'nutrition'
+                 WHEN 'Physical Therapy & Rehabilitation'           THEN 'rehabilitation'
+                 WHEN 'Dental Care Professionals'                   THEN 'dental'
+                 WHEN 'Alternative, Holistic & Integrative Medicine' THEN 'alternative_medicine'
+                 WHEN 'Maternal, Nursing & Allied Health Support'   THEN 'nursing'
+                 ELSE provider_type
+               END
+             ),
              pending_provider_category    = NULL,
              pending_provider_subcategory = NULL,
              pending_specialization       = NULL,

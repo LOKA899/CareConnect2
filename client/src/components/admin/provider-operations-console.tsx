@@ -494,6 +494,26 @@ function ProviderDirectory({
   const [riskFilter, setRiskFilter] = useState("all");
   const [countryFilter, setCountryFilter] = useState("all");
   const [showFilters, setShowFilters] = useState(false);
+  const { data: catalogCategories = [] } = useQuery<Array<{ slug: string; name: string; isActive?: boolean; deletedAt?: string | null }>>({
+    queryKey: ["/api/categories"],
+    staleTime: 60_000,
+  });
+  const typeFilterOptions = useMemo(() => {
+    const builtIn = [
+      { value: "physician", label: d("physician", "Medical Doctors & Specialists") },
+      { value: "mental_health", label: d("mental_health", "Mental Health & Behavioral") },
+      { value: "nutrition", label: d("nutrition", "Nutrition & Dietetics") },
+      { value: "rehabilitation", label: d("rehabilitation", "Physical Therapy & Rehab") },
+      { value: "dental", label: d("dental", "Dental Care") },
+      { value: "alternative_medicine", label: d("alternative_medicine", "Alternative & Holistic") },
+      { value: "nursing", label: d("nursing", "Maternal, Nursing & Allied") },
+    ];
+    const seen = new Set(builtIn.map((b) => b.value));
+    const extras = catalogCategories
+      .filter((c) => c && !c.deletedAt && c.isActive !== false && c.slug && !seen.has(c.slug))
+      .map((c) => ({ value: c.slug, label: d(c.slug, c.name || c.slug) }));
+    return [...builtIn, ...extras];
+  }, [catalogCategories, t]);
 
   const filtered = useMemo(() => {
     return providers.filter((p) => {
@@ -564,13 +584,9 @@ function ProviderDirectory({
                <SelectTrigger className="h-7 text-xs"><SelectValue placeholder={d("type", "Type")} /></SelectTrigger>
               <SelectContent>
                  <SelectItem value="all">{d("all_types", "All types")}</SelectItem>
-                 <SelectItem value="physician">{d("physician", "Medical Doctors & Specialists")}</SelectItem>
-                 <SelectItem value="mental_health">{d("mental_health", "Mental Health & Behavioral")}</SelectItem>
-                 <SelectItem value="nutrition">{d("nutrition", "Nutrition & Dietetics")}</SelectItem>
-                 <SelectItem value="rehabilitation">{d("rehabilitation", "Physical Therapy & Rehab")}</SelectItem>
-                 <SelectItem value="dental">{d("dental", "Dental Care")}</SelectItem>
-                 <SelectItem value="alternative_medicine">{d("alternative_medicine", "Alternative & Holistic")}</SelectItem>
-                 <SelectItem value="nursing">{d("nursing", "Maternal, Nursing & Allied")}</SelectItem>
+                 {typeFilterOptions.map((opt) => (
+                   <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                 ))}
               </SelectContent>
             </Select>
             <Select value={countryFilter} onValueChange={setCountryFilter}>
