@@ -8,6 +8,13 @@ import { Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useCurrency } from "@/lib/currency";
 import { formatDate, formatTime } from "@/lib/datetime";
+import {
+  getFlaggedProviderDocs,
+  getDaysUntilDate,
+  normalizeProviderDocStatus,
+  getProviderDocLabel,
+  getLatestDocsByType,
+} from "@/lib/provider-document-status";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { Button } from "@/components/ui/button";
@@ -357,14 +364,15 @@ export default function ProviderHome() {
   );
 
   // Documents with issues
-  const now = new Date();
-  const expiringSoon = documents.filter(d => {
+  const latestDocuments = getLatestDocsByType(documents);
+  const flaggedDocs = getFlaggedProviderDocs(documents);
+  const expiringSoon = latestDocuments.filter(d => {
     if (!d.expiryDate) return false;
-    const diff = (new Date(d.expiryDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24);
-    return diff >= 0 && diff <= 60 && d.verificationStatus === "approved";
+    const diff = getDaysUntilDate(d.expiryDate);
+    return diff !== null && diff >= 0 && diff <= 60 && normalizeProviderDocStatus(d.verificationStatus) === "approved";
   });
-  const expiredDocs = documents.filter(d => d.verificationStatus === "expired");
-  const pendingDocs = documents.filter(d => ["pending", "under_review"].includes(d.verificationStatus));
+  const expiredDocs = flaggedDocs;
+  const pendingDocs = latestDocuments.filter(d => ["pending", "under_review"].includes(normalizeProviderDocStatus(d.verificationStatus)));
 
   // Action required alerts
   const alerts: { icon: React.ElementType; color: string; label: string; desc: string; href?: string }[] = [];
@@ -380,14 +388,25 @@ export default function ProviderHome() {
   if (pendingReviewReplies > 0) {
     alerts.push({ icon: MessageSquare, color: "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-300", label: t("provider_dashboard.reviews_waiting", "{{count}} review{{suffix}} awaiting reply", { count: pendingReviewReplies, suffix: pendingReviewReplies !== 1 ? "s" : "" }), desc: t("provider_dashboard.prompt_response", "Members appreciate a prompt response"), href: "/provider/dashboard" });
   }
-  if (expiredDocs.length > 0) {
-    alerts.push({ icon: AlertTriangle, color: "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300", label: t("provider_dashboard.documents_expired", "{{count}} document{{suffix}} expired", { count: expiredDocs.length, suffix: expiredDocs.length !== 1 ? "s" : "" }), desc: t("provider_dashboard.upload_updated_docs", "Upload updated documents to remain compliant"), href: "/provider/dashboard" });
+  if (flaggedDocs.length > 0) {
+    const flaggedNames = flaggedDocs.map((d) => getProviderDocLabel(d.documentType, t)).join(", ");
+    alerts.push({
+      icon: AlertTriangle,
+      color: "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300",
+      label: t("provider_dashboard.documents_need_attention", "{{count}} document{{suffix}} need{{verb}} attention", {
+        count: flaggedDocs.length,
+        suffix: flaggedDocs.length !== 1 ? "s" : "",
+        verb: flaggedDocs.length === 1 ? "s" : "",
+      }),
+      desc: flaggedNames,
+      href: `/provider/dashboard?tab=profile&section=verification&doc=${encodeURIComponent(flaggedDocs[0].documentType)}`,
+    });
   }
   if (expiringSoon.length > 0) {
-    alerts.push({ icon: Clock, color: "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950/30 dark:text-orange-300", label: t("provider_dashboard.documents_expiring", "{{count}} document{{suffix}} expiring soon", { count: expiringSoon.length, suffix: expiringSoon.length !== 1 ? "s" : "" }), desc: t("provider_dashboard.schedule_renewal", "Within 60 days — schedule renewal"), href: "/provider/dashboard" });
+    alerts.push({ icon: Clock, color: "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950/30 dark:text-orange-300", label: t("provider_dashboard.documents_expiring", "{{count}} document{{suffix}} expiring soon", { count: expiringSoon.length, suffix: expiringSoon.length !== 1 ? "s" : "" }), desc: t("provider_dashboard.schedule_renewal", "Within 60 days — schedule renewal"), href: "/provider/dashboard?tab=profile&section=verification" });
   }
   if (pendingDocs.length > 0) {
-    alerts.push({ icon: FileText, color: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-300", label: t("provider_dashboard.documents_under_review", "{{count}} document{{suffix}} under review", { count: pendingDocs.length, suffix: pendingDocs.length !== 1 ? "s" : "" }), desc: t("provider_dashboard.admin_verifying", "Admin is verifying your credentials"), href: "/provider/dashboard" });
+    alerts.push({ icon: FileText, color: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-300", label: t("provider_dashboard.documents_under_review", "{{count}} document{{suffix}} under review", { count: pendingDocs.length, suffix: pendingDocs.length !== 1 ? "s" : "" }), desc: t("provider_dashboard.admin_verifying", "Admin is verifying your credentials"), href: "/provider/dashboard?tab=profile&section=verification" });
   }
   if (last7Stats.rate >= 0.20 && last7Stats.total >= 3) {
     alerts.push({ icon: TrendingDown, color: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-300", label: t("provider_dashboard.high_cancellation_rate", "High cancellation rate: {{rate}}% over the last 7 days", { rate: Math.round(last7Stats.rate * 100) }), desc: t("provider_dashboard.cancelled_recent_desc", "{{cancelled}} of {{total}} recent appointments were cancelled or not attended — consider reaching out to members", { cancelled: last7Stats.cancelled, total: last7Stats.total }), href: "/provider/dashboard" });

@@ -244,6 +244,9 @@ export function registerAdminUsersRoutes(app: Express): void {
       ).catch(() => {});
       res.status(201).json(safe);
     } catch (error: any) {
+      if (error?.code === "23505") {
+        return res.status(400).json({ message: "Email already registered" });
+      }
       console.error("Failed to create admin user:", error);
       res.status(500).json({ message: error?.message || "Failed to create admin" });
     }
@@ -361,6 +364,9 @@ export function registerAdminUsersRoutes(app: Express): void {
       }
       return res.json(roles.map(r => ({ ...r, permissions: permsMap[r.id] ?? [] })));
     } catch (e: any) {
+      if (e?.code === "23505") {
+        return res.status(400).json({ message: "Email already registered" });
+      }
       return res.status(500).json({ message: e.message });
     }
   });

@@ -105,6 +105,9 @@ export function sanitizeInternalRedirect(raw?: string | null): string {
   if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
     return "/";
   }
+  if (/^\/provider-dashboard(?:[/?#]|$)/.test(trimmed)) {
+    return trimmed.replace(/^\/provider-dashboard/, "/provider/dashboard");
+  }
   return trimmed;
 }
 

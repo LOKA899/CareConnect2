@@ -129,7 +129,7 @@ function buildAuthEmail(kind: "verify" | "reset" | "verified", lang: Lang, code?
 const registerSchema = z.object({
   firstName: z.string().min(2, "First name must be at least 2 characters"),
   lastName: z.string().min(2, "Last name must be at least 2 characters"),
-  email: z.string().email("Invalid email address"),
+  email: z.string().trim().email("Invalid email address"),
   password: z.string().min(6, "Password must be at least 6 characters"),
   role: z.enum(["patient", "provider"]).optional().default("patient"),
   countryCode: z.enum(["HU", "IR"]).optional(),
@@ -159,7 +159,8 @@ export function registerAuthRoutes(app: Express): void {
         const firstError = parsed.error.errors[0];
         return res.status(400).json({ message: firstError?.message || "Invalid input" });
       }
-      const { email, password, firstName, lastName, phone, role, referralCode, countryCode, language, legalAcceptances } = parsed.data;
+      const { email: rawEmail, password, firstName, lastName, phone, role, referralCode, countryCode, language, legalAcceptances } = parsed.data;
+      const email = rawEmail.trim().toLowerCase();
 
       // Section C — password policy enforcement
       const pwCheck = validatePasswordStrength(password);
@@ -183,7 +184,10 @@ export function registerAuthRoutes(app: Express): void {
       const existingUser = await storage.getUserByEmail(email);
       if (existingUser) {
         if (existingUser.isEmailVerified) {
-          return res.status(400).json({ message: "Email already registered" });
+          return res.status(400).json({
+            code: "EMAIL_ALREADY_REGISTERED",
+            message: "An account with this email already exists. Please sign in or use Forgot Password to set a password.",
+          });
         }
         // Unverified account: regenerate OTP and redirect to verification.
         const otp = generateOtp();
@@ -343,6 +347,12 @@ export function registerAuthRoutes(app: Express): void {
       const { password: _, ...userWithoutPassword } = user;
       res.status(201).json({ user: userWithoutPassword, accountStatus: "pending_verification" });
     } catch (error: any) {
+      if (error?.code === "23505") {
+        return res.status(400).json({
+          code: "EMAIL_ALREADY_REGISTERED",
+          message: "An account with this email already exists. Please sign in or use Forgot Password to set a password.",
+        });
+      }
       console.error("Registration error:", error);
       res.status(500).json({ message: "Registration failed" });
     }
@@ -351,7 +361,11 @@ export function registerAuthRoutes(app: Express): void {
   // ── POST /api/auth/login ────────────────────────────────────────────────
   app.post("/api/auth/login", authLimiter, async (req: Request, res: Response) => {
     try {
-      const { email, password } = req.body;
+      const { email: rawEmail, password } = req.body ?? {};
+      if (typeof rawEmail !== "string" || typeof password !== "string" || !rawEmail.trim() || !password) {
+        return res.status(400).json({ message: "Email and password are required" });
+      }
+      const email = rawEmail.trim().toLowerCase();
       const clientIp = (req.ip ?? req.socket?.remoteAddress ?? "unknown").replace(/^::ffff:/, "");
 
       // Section B — brute-force lockout check (before any DB user lookup)
@@ -371,7 +385,10 @@ export function registerAuthRoutes(app: Express): void {
         return res.status(401).json({ message: "Invalid email or password" });
       }
 
-      const validPassword = await bcrypt.compare(password, user.password);
+      const validPassword =
+        typeof user.password === "string" && user.password.length > 0
+          ? await bcrypt.compare(password, user.password)
+          : false;
       if (!validPassword) {
         await recordLoginAttempt(email, clientIp, false, pool);
         const failCount = await getFailedAttemptCount(email, pool);
@@ -683,26 +700,56 @@ export function registerAuthRoutes(app: Express): void {
     }
   });
 
-  // ── POST /api/auth/reset-password ──────────────────────────────────────
+  // ── POST /api/auth/reset-password (Change password or set first password for Google users) ──
   app.post("/api/auth/reset-password", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const { currentPassword, newPassword } = req.body;
+      const { currentPassword, newPassword } = req.body ?? {};
+      if (typeof newPassword !== "string" || !newPassword) {
+        return res.status(400).json({ message: "New password is required" });
+      }
+
+      const pwCheck = validatePasswordStrength(newPassword);
+      if (!pwCheck.valid) {
+        return res.status(400).json({ message: pwCheck.errors[0], passwordErrors: pwCheck.errors });
+      }
+
       const user = await storage.getUser(req.user!.id);
       if (!user) return res.status(404).json({ message: "User not found" });
 
-      const validPassword = await bcrypt.compare(currentPassword, user.password);
-      if (!validPassword) {
-        return res.status(400).json({ message: "Incorrect current password" });
+      const isGoogleOnly = (user as any).authProvider === "google";
+      if (!isGoogleOnly) {
+        if (typeof currentPassword !== "string" || !currentPassword) {
+          return res.status(400).json({ message: "Current password is required" });
+        }
+        const validPassword = await bcrypt.compare(currentPassword, user.password);
+        if (!validPassword) {
+          return res.status(400).json({ message: "Incorrect current password" });
+        }
       }
 
       const hashedPassword = await bcrypt.hash(newPassword, 10);
-      await storage.updateUser(user.id, { password: hashedPassword });
-      // Password changes invalidate every access and refresh token issued
-      // before the change, including sessions on other devices.
-      await pool.query(`UPDATE users SET session_revoked_at = NOW() WHERE id = $1`, [user.id]);
-      await storage.deleteRefreshTokensByUser(user.id);
+      const nextAuthProvider = isGoogleOnly ? "both" : (user as any).authProvider || "local";
+      const updatedUser = await storage.updateUser(user.id, {
+        password: hashedPassword,
+        authProvider: nextAuthProvider,
+      } as any);
+
+      if (!isGoogleOnly) {
+        // Password changes invalidate every access and refresh token issued
+        // before the change, including sessions on other devices.
+        await pool.query(`UPDATE users SET session_revoked_at = NOW() WHERE id = $1`, [user.id]);
+        await storage.deleteRefreshTokensByUser(user.id);
+      }
+
       invalidateAuthCache(user.id);
-      res.json({ message: "Password updated successfully" });
+      const safeUser = updatedUser ? (() => { const { password: _, ...rest } = updatedUser; return rest; })() : undefined;
+      res.json({
+        message: isGoogleOnly
+          ? "Password set successfully. You can now sign in with Google or your email and password."
+          : "Password updated successfully",
+        authProvider: nextAuthProvider,
+        user: safeUser,
+      });
     } catch {
       res.status(500).json({ message: "Failed to update password" });
     }
@@ -711,7 +758,11 @@ export function registerAuthRoutes(app: Express): void {
   // ── POST /api/auth/forgot-password ─────────────────────────────────────
   app.post("/api/auth/forgot-password", authLimiter, async (req: Request, res: Response) => {
     try {
-      const { email } = req.body;
+      const rawEmail = req.body?.email;
+      const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+      if (!email) {
+        return res.json({ message: "If an account exists with this email, you will receive a reset link." });
+      }
       const user = await storage.getUserByEmail(email);
 
       if (!user) {
@@ -757,11 +808,17 @@ export function registerAuthRoutes(app: Express): void {
   // ── POST /api/auth/complete-reset-password ──────────────────────────────
   app.post("/api/auth/complete-reset-password", async (req: Request, res: Response) => {
     try {
-      const { email, code, newPassword } = req.body;
-      if (!email || !code || !newPassword) {
+      const { email: rawEmail, code, newPassword } = req.body ?? {};
+      if (typeof rawEmail !== "string" || typeof code !== "string" || typeof newPassword !== "string" || !rawEmail.trim() || !code.trim() || !newPassword) {
         return res.status(400).json({ message: "Missing required fields" });
       }
 
+      const pwCheck = validatePasswordStrength(newPassword);
+      if (!pwCheck.valid) {
+        return res.status(400).json({ message: pwCheck.errors[0], passwordErrors: pwCheck.errors });
+      }
+
+      const email = rawEmail.trim().toLowerCase();
       const user = await storage.getUserByEmail(email);
       if (!user) return res.status(404).json({ message: "User not found" });
 
@@ -772,7 +829,7 @@ export function registerAuthRoutes(app: Express): void {
         return res.status(400).json({ message: "Too many attempts. Please request a new code." });
       }
 
-      if (user.emailOtpHash !== hashOtp(code)) {
+      if (!user.emailOtpHash || user.emailOtpHash !== hashOtp(code.trim())) {
         await storage.updateUserOtp(user.id, {
           emailOtpHash: user.emailOtpHash,
           emailOtpExpiresAt: user.emailOtpExpiresAt,
@@ -782,19 +839,24 @@ export function registerAuthRoutes(app: Express): void {
       }
 
       const hashedPassword = await bcrypt.hash(newPassword, 10);
+      const nextAuthProvider = (user as any).authProvider === "google" ? "both" : ((user as any).authProvider || "local");
       await storage.updateUser(user.id, {
         password: hashedPassword,
+        authProvider: nextAuthProvider,
         emailOtpHash: null,
         emailOtpExpiresAt: null,
         otpAttempts: 0,
-      });
+      } as any);
       // A password reset is a credential compromise boundary: revoke all
       // existing sessions before allowing the user to sign in again.
       await pool.query(`UPDATE users SET session_revoked_at = NOW() WHERE id = $1`, [user.id]);
       await storage.deleteRefreshTokensByUser(user.id);
       invalidateAuthCache(user.id);
 
-      res.json({ message: "Password reset successfully. You can now login with your new password." });
+      res.json({
+        message: "Password reset successfully. You can now login with your new password.",
+        authProvider: nextAuthProvider,
+      });
     } catch (error) {
       console.error("Complete password reset error:", error);
       res.status(500).json({ message: "Failed to reset password" });
@@ -806,7 +868,7 @@ export function registerAuthRoutes(app: Express): void {
     try {
       const allowedFields = [
         "firstName", "lastName", "phone", "mobileNumber",
-        "address", "city", "state", "zipCode",
+        "address", "addressLine2", "city", "state", "zipCode", "country",
         "placeId", "formattedAddress", "savedLatitude", "savedLongitude",
         "avatarUrl", "gallery",
         "gender", "dateOfBirth", "preferredPronouns", "occupation", "maritalStatus",
@@ -943,6 +1005,43 @@ export function registerAuthRoutes(app: Express): void {
         if (!user) return res.status(404).json({ message: "User not found" });
         const { password: _, ...userWithoutPassword } = user;
         return res.json({ user: userWithoutPassword, mobileVerificationReset: false });
+      }
+
+      const geoFieldsTouched =
+        updateData.address !== undefined ||
+        updateData.city !== undefined ||
+        updateData.state !== undefined ||
+        updateData.zipCode !== undefined ||
+        updateData.country !== undefined;
+      const missingUserCoords =
+        updateData.savedLatitude == null || updateData.savedLongitude == null;
+      if (geoFieldsTouched && missingUserCoords) {
+        const queryText = [
+          updateData.address,
+          updateData.city,
+          updateData.state,
+          updateData.zipCode,
+          updateData.country,
+        ]
+          .map((v) => (typeof v === "string" ? v.trim() : ""))
+          .filter(Boolean)
+          .join(", ");
+        if (queryText.length >= 4) {
+          try {
+            const { geocodeAddressCached } = await import("../services/location.service");
+            const geo = await geocodeAddressCached(queryText);
+            if (geo) {
+              updateData.savedLatitude = geo.latitude;
+              updateData.savedLongitude = geo.longitude;
+              if (!updateData.placeId && geo.placeId) updateData.placeId = geo.placeId;
+              if (!updateData.formattedAddress && geo.formattedAddress) {
+                updateData.formattedAddress = geo.formattedAddress;
+              }
+            }
+          } catch {
+            // Non-fatal: save address text even if geocoding is unavailable.
+          }
+        }
       }
 
       const user = await storage.updateUser(req.user!.id, updateData);
@@ -1129,6 +1228,7 @@ export function registerAuthRoutes(app: Express): void {
       referralCode?: string;
       consentsAccepted: boolean;
       redirectTo: string;
+      retried?: boolean;
     },
   ): Promise<
     | {
@@ -1162,6 +1262,21 @@ export function registerAuthRoutes(app: Express): void {
     }
 
     const safeRedirect = sanitizeInternalRedirect(opts.redirectTo);
+    const resolveRoleRedirect = (role: string, isNewUser: boolean): string => {
+      if (role === "provider") {
+        if (isNewUser && (safeRedirect === "/" || safeRedirect === "/provider/dashboard")) {
+          return "/provider/dashboard?tab=profile";
+        }
+        if (safeRedirect === "/") {
+          return "/provider/home";
+        }
+        return safeRedirect;
+      }
+      if (role === "patient" && safeRedirect.startsWith("/provider")) {
+        return "/dashboard";
+      }
+      return safeRedirect;
+    };
 
     if (user) {
       if (user.isSuspended) {
@@ -1200,17 +1315,41 @@ export function registerAuthRoutes(app: Express): void {
         }
       }
 
+      const existingGoogleId = (user as any).googleId as string | null | undefined;
+      if (existingGoogleId && existingGoogleId !== profile.sub) {
+        return {
+          ok: false,
+          status: 409,
+          code: "GOOGLE_ACCOUNT_MISMATCH",
+          message: "This email address is already linked to a different Google account.",
+        };
+      }
+
       const updates: Record<string, any> = {};
-      if (!(user as any).googleId) updates.googleId = profile.sub;
-      if (!user.isEmailVerified) updates.isEmailVerified = true;
+      if (user.email !== email) updates.email = email;
+      if (!existingGoogleId) updates.googleId = profile.sub;
       if (!user.avatarUrl && profile.picture) updates.avatarUrl = profile.picture;
-      if ((user as any).authProvider === "local") updates.authProvider = "both";
+
+      if (!user.isEmailVerified) {
+        // Security: if someone pre-registered this email without verifying it,
+        // replace the unverified password and clear pending OTPs when the real
+        // Google account owner claims the email.
+        updates.password = await bcrypt.hash(randomBytes(32).toString("hex"), 10);
+        updates.authProvider = "google";
+        updates.isEmailVerified = true;
+        updates.emailOtpHash = null;
+        updates.emailOtpExpiresAt = null;
+        updates.otpAttempts = 0;
+      } else if ((user as any).authProvider === "local") {
+        updates.authProvider = "both";
+      }
 
       if (Object.keys(updates).length > 0) {
         const updated = await storage.updateUser(user.id, updates);
         if (updated) user = updated;
       }
 
+      const existingRedirect = resolveRoleRedirect(user.role, false);
       const mfaDecision = await evaluateLoginMfa(user.id, user.role);
       if (mfaDecision.action === "setup_required") {
         return {
@@ -1219,7 +1358,7 @@ export function registerAuthRoutes(app: Express): void {
           mfaSetupRequired: true,
           mfaToken: issueMfaSetupToken(user.id),
           mfaMethods: mfaDecision.methods,
-          redirectTo: safeRedirect,
+          redirectTo: existingRedirect,
         };
       }
       if (mfaDecision.action === "challenge") {
@@ -1229,7 +1368,7 @@ export function registerAuthRoutes(app: Express): void {
           mfaSetupRequired: false,
           mfaToken: issueMfaChallengeToken(user.id),
           mfaMethods: mfaDecision.methods,
-          redirectTo: safeRedirect,
+          redirectTo: existingRedirect,
         };
       }
 
@@ -1245,7 +1384,7 @@ export function registerAuthRoutes(app: Express): void {
         user: userWithoutPassword,
         accessToken,
         isNewUser: false,
-        redirectTo: safeRedirect,
+        redirectTo: existingRedirect,
       };
     }
 
@@ -1263,19 +1402,33 @@ export function registerAuthRoutes(app: Express): void {
     }
 
     const randomPasswordHash = await bcrypt.hash(randomBytes(32).toString("hex"), 10);
-    const createdUser = await storage.createUser({
-      email,
-      password: randomPasswordHash,
-      firstName: profile.firstName,
-      lastName: profile.lastName,
-      role: safeRole,
-      countryCode: resolvedCountry,
-      isEmailVerified: true,
-      googleId: profile.sub,
-      authProvider: "google",
-      avatarUrl: profile.picture || null,
-      referredByUserId: referrerUser ? referrerUser.id : null,
-    } as any);
+    let createdUser: any;
+    try {
+      createdUser = await storage.createUser({
+        email,
+        password: randomPasswordHash,
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+        role: safeRole,
+        countryCode: resolvedCountry,
+        isEmailVerified: true,
+        googleId: profile.sub,
+        authProvider: "google",
+        avatarUrl: profile.picture || null,
+        referredByUserId: referrerUser ? referrerUser.id : null,
+      } as any);
+    } catch (err: any) {
+      if (err?.code === "23505" && !opts.retried) {
+        // Concurrent signup race for the same email/Google ID: retry once cleanly.
+        const raced =
+          (await storage.getUserByGoogleId(profile.sub)) ||
+          (await storage.getUserByEmail(email));
+        if (raced) {
+          return completeGoogleAuthentication(req, res, profile, { ...opts, retried: true });
+        }
+      }
+      throw err;
+    }
 
     if (referrerUser && referrerUser.id !== createdUser.id) {
       try {
@@ -1355,7 +1508,7 @@ export function registerAuthRoutes(app: Express): void {
       user: userWithoutPassword,
       accessToken,
       isNewUser: true,
-      redirectTo: safeRedirect,
+      redirectTo: resolveRoleRedirect(createdUser.role, true),
     };
   }
 

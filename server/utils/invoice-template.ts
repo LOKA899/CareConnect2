@@ -19,6 +19,8 @@ export interface InvoiceTemplate {
   addressLine1: string;
   addressLine2: string;
   city: string;
+  state: string;
+  postalCode: string;
   country: string;
   email: string;
   phone: string;
@@ -38,6 +40,8 @@ export const DEFAULT_INVOICE_TEMPLATE: InvoiceTemplate = {
   addressLine1: "",
   addressLine2: "",
   city: "",
+  state: "",
+  postalCode: "",
   country: "",
   email: "billing@goldenlife.health",
   phone: "",

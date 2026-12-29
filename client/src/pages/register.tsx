@@ -624,7 +624,7 @@ export default function Register() {
                           )
                         : true
                     }
-                    redirectTo={selectedRole === "provider" ? "/provider-dashboard" : "/"}
+                    redirectTo={selectedRole === "provider" ? "/provider/dashboard?tab=profile" : "/"}
                     disabled={isLoading}
                     onBeforeStart={() => {
                       if (selectedRole !== "patient") return true;

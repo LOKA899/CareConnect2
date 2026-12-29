@@ -39,7 +39,11 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { PlacesAutocomplete, type StructuredAddress } from "./PlacesAutocomplete";
+import {
+  StandardAddressFields,
+  formatStandardAddress,
+  type StandardAddressValue,
+} from "./StandardAddressFields";
 
 export interface SavedAddress {
   id: string;
@@ -79,21 +83,7 @@ function getNicknameIcon(nickname: string) {
 }
 
 export function formatSavedAddress(addr: Partial<SavedAddress>): string {
-  const street = [addr.addressLine1, addr.addressLine2].filter((v) => v?.trim()).join(", ");
-  const cityLine = [addr.city, addr.state, addr.postalCode].filter((v) => v?.trim()).join(", ");
-  const assembled = [street, cityLine, addr.country?.trim()].filter(Boolean).join(", ");
-  if (assembled) return assembled;
-  return addr.formattedAddress?.trim() || "";
-}
-
-function hasValidCoords(lat?: number | null, lng?: number | null): boolean {
-  return (
-    typeof lat === "number" &&
-    typeof lng === "number" &&
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    !(lat === 0 && lng === 0)
-  );
+  return formatStandardAddress(addr);
 }
 
 const SAVED_ADDRESSES_KEY = ["/api/locations/saved-addresses"];
@@ -104,17 +94,7 @@ interface AddressFormState {
   nickname: string;
   isCustomNickname: boolean;
   customNickname: string;
-  searchQuery: string;
-  addressLine1: string;
-  addressLine2: string;
-  city: string;
-  state: string;
-  postalCode: string;
-  country: string;
-  latitude?: number;
-  longitude?: number;
-  placeId?: string;
-  formattedAddress?: string;
+  address: StandardAddressValue;
 }
 
 const PRESET_NICKNAMES = ["Home", "Work", "Office", "Parents", "Relative"];
@@ -126,17 +106,18 @@ function buildInitialForm(initial?: Partial<SavedAddress> | null): AddressFormSt
     nickname: isPreset ? rawNick : "Other",
     isCustomNickname: !isPreset,
     customNickname: isPreset ? "" : rawNick,
-    searchQuery: initial?.formattedAddress ?? "",
-    addressLine1: initial?.addressLine1 ?? "",
-    addressLine2: initial?.addressLine2 ?? "",
-    city: initial?.city ?? "",
-    state: initial?.state ?? "",
-    postalCode: initial?.postalCode ?? "",
-    country: initial?.country ?? "",
-    latitude: typeof initial?.latitude === "number" ? initial.latitude : undefined,
-    longitude: typeof initial?.longitude === "number" ? initial.longitude : undefined,
-    placeId: initial?.placeId,
-    formattedAddress: initial?.formattedAddress,
+    address: {
+      addressLine1: initial?.addressLine1 ?? "",
+      addressLine2: initial?.addressLine2 ?? "",
+      city: initial?.city ?? "",
+      state: initial?.state ?? "",
+      postalCode: initial?.postalCode ?? "",
+      country: initial?.country ?? "",
+      latitude: typeof initial?.latitude === "number" ? initial.latitude : undefined,
+      longitude: typeof initial?.longitude === "number" ? initial.longitude : undefined,
+      placeId: initial?.placeId,
+      formattedAddress: initial?.formattedAddress,
+    },
   };
 }
 
@@ -171,79 +152,33 @@ function AddressFormDialog({
 
   const [form, setForm] = useState<AddressFormState>(() => buildInitialForm(initial));
 
-  const updateGeoField = (
-    key: "addressLine1" | "city" | "state" | "postalCode" | "country",
-    value: string,
-  ) => {
-    // Clear stale pinned coordinates whenever any geocodable field changes manually
-    // so the server re-geocodes accurately on save.
-    setForm((f) => ({
-      ...f,
-      [key]: value,
-      latitude: undefined,
-      longitude: undefined,
-      placeId: undefined,
-      formattedAddress: undefined,
-    }));
-  };
-
-  const handleAutocompleteChange = (rawText: string, structured?: StructuredAddress) => {
-    if (structured) {
-      setForm((f) => ({
-        ...f,
-        searchQuery: rawText,
-        addressLine1: structured.addressLine1 ?? f.addressLine1,
-        addressLine2: structured.addressLine2 ?? f.addressLine2,
-        city: structured.city ?? f.city,
-        state: structured.state ?? f.state,
-        postalCode: structured.postalCode ?? f.postalCode,
-        country: structured.country ?? f.country,
-        latitude: structured.latitude,
-        longitude: structured.longitude,
-        placeId: structured.placeId,
-        formattedAddress: structured.formattedAddress ?? rawText,
-      }));
-    } else {
-      setForm((f) => ({ ...f, searchQuery: rawText }));
-    }
-  };
-
   const effectiveNickname = form.isCustomNickname
     ? form.customNickname.trim()
     : form.nickname;
 
   const isValid =
     effectiveNickname.length > 0 &&
-    form.addressLine1.trim().length > 0 &&
-    form.city.trim().length > 0 &&
-    form.country.trim().length > 0;
-
-  const pinned = hasValidCoords(form.latitude, form.longitude);
+    form.address.addressLine1.trim().length > 0 &&
+    form.address.city.trim().length > 0 &&
+    form.address.country.trim().length > 0;
 
   const handleSubmit = () => {
     if (!isValid) return;
     const formatted =
-      form.formattedAddress?.trim() ||
-      formatSavedAddress({
-        addressLine1: form.addressLine1,
-        addressLine2: form.addressLine2,
-        city: form.city,
-        state: form.state,
-        postalCode: form.postalCode,
-        country: form.country,
-      });
+      form.address.formattedAddress?.trim() ||
+      formatStandardAddress(form.address);
 
     onSave({
       nickname: effectiveNickname,
-      addressLine1: form.addressLine1.trim(),
-      addressLine2: form.addressLine2.trim() || undefined,
-      city: form.city.trim(),
-      state: form.state.trim() || undefined,
-      postalCode: form.postalCode.trim() || undefined,
-      country: form.country.trim(),
-      latitude: form.latitude,
-      longitude: form.longitude,
-      placeId: form.placeId,
+      addressLine1: form.address.addressLine1.trim(),
+      addressLine2: form.address.addressLine2.trim() || undefined,
+      city: form.address.city.trim(),
+      state: form.address.state.trim() || undefined,
+      postalCode: form.address.postalCode.trim() || undefined,
+      country: form.address.country.trim(),
+      latitude: form.address.latitude ?? undefined,
+      longitude: form.address.longitude ?? undefined,
+      placeId: form.address.placeId,
       formattedAddress: formatted,
     });
   };
@@ -306,125 +241,23 @@ function AddressFormDialog({
             )}
           </div>
 
-          {/* Autocomplete quick-fill helper */}
-          <div className="space-y-1.5">
-            <Label>{t("saved_addresses.quick_search", "Search address to autofill (optional)")}</Label>
-            <PlacesAutocomplete
-              value={form.searchQuery}
-              onChange={handleAutocompleteChange}
-              placeholder={t("saved_addresses.address_placeholder", "Start typing street, city, or postal code…")}
-              data-testid="input-address-autocomplete"
-            />
-          </div>
-
-          {/* Standard structured address fields */}
-          <div className="space-y-3 pt-1 border-t border-border">
-            <div className="space-y-1.5">
-              <Label htmlFor="addr-line1">
-                {t("saved_addresses.street_line1", "Street address")} <span className="text-destructive">*</span>
-              </Label>
-              <Input
-                id="addr-line1"
-                value={form.addressLine1}
-                onChange={(e) => updateGeoField("addressLine1", e.target.value)}
-                placeholder={t("saved_addresses.street_line1_placeholder", "e.g. Semmelweis utca 10")}
-                autoComplete="address-line1"
-                data-testid="input-address-line1"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="addr-line2">
-                {t("saved_addresses.street_line2", "Apartment, suite, floor, or unit")}
-              </Label>
-              <Input
-                id="addr-line2"
-                value={form.addressLine2}
-                onChange={(e) => setForm((f) => ({ ...f, addressLine2: e.target.value }))}
-                placeholder={t("saved_addresses.street_line2_placeholder", "e.g. Apt 4B, 2nd floor, door code (optional)")}
-                autoComplete="address-line2"
-                data-testid="input-address-line2"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="addr-city">
-                  {t("saved_addresses.city", "City")} <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  id="addr-city"
-                  value={form.city}
-                  onChange={(e) => updateGeoField("city", e.target.value)}
-                  placeholder={t("saved_addresses.city_placeholder", "e.g. Budapest")}
-                  autoComplete="address-level2"
-                  data-testid="input-address-city"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="addr-state">
-                  {t("saved_addresses.state", "State / Province / County")}
-                </Label>
-                <Input
-                  id="addr-state"
-                  value={form.state}
-                  onChange={(e) => updateGeoField("state", e.target.value)}
-                  placeholder={t("saved_addresses.state_placeholder", "Optional")}
-                  autoComplete="address-level1"
-                  data-testid="input-address-state"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="addr-postal">
-                  {t("saved_addresses.postal_code", "Postal / ZIP code")}
-                </Label>
-                <Input
-                  id="addr-postal"
-                  value={form.postalCode}
-                  onChange={(e) => updateGeoField("postalCode", e.target.value)}
-                  placeholder={t("saved_addresses.postal_code_placeholder", "e.g. 1051")}
-                  autoComplete="postal-code"
-                  data-testid="input-address-postal"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="addr-country">
-                  {t("saved_addresses.country", "Country")} <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  id="addr-country"
-                  value={form.country}
-                  onChange={(e) => updateGeoField("country", e.target.value)}
-                  placeholder={t("saved_addresses.country_placeholder", "e.g. Hungary")}
-                  autoComplete="country-name"
-                  data-testid="input-address-country"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-xs pt-0.5">
-              {pinned ? (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="text-emerald-700 dark:text-emerald-400">
-                    {t("saved_addresses.coords_pinned", "Map location verified for distance calculation.")}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <MapPin className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                  <span className="text-muted-foreground">
-                    {t("saved_addresses.coords_on_save", "Map location will be looked up automatically when you save.")}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
+          <StandardAddressFields
+            idPrefix="addr"
+            value={form.address}
+            onChange={(address) => setForm((f) => ({ ...f, address }))}
+            showSearch
+            showCoordsStatus
+            requiredFields={{ addressLine1: true, city: true, country: true }}
+            testIds={{
+              search: "input-address-autocomplete",
+              addressLine1: "input-address-line1",
+              addressLine2: "input-address-line2",
+              city: "input-address-city",
+              state: "input-address-state",
+              postalCode: "input-address-postal",
+              country: "input-address-country",
+            }}
+          />
         </div>
 
         <DialogFooter>

@@ -1009,10 +1009,12 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
+    const normalized = String(email ?? "").trim().toLowerCase();
+    if (!normalized) return undefined;
     const [user] = await db
       .select()
       .from(users)
-      .where(and(eq(users.email, email), eq(users.isDeleted, false)));
+      .where(and(sql`LOWER(TRIM(${users.email})) = ${normalized}`, eq(users.isDeleted, false)));
     return user || undefined;
   }
 
@@ -1092,12 +1094,20 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const [user] = await db.insert(users).values(insertUser).returning();
+    const normalizedUser = {
+      ...insertUser,
+      email: String(insertUser.email ?? "").trim().toLowerCase(),
+    };
+    const [user] = await db.insert(users).values(normalizedUser).returning();
     return user;
   }
 
   async updateUser(id: string, data: Partial<User>): Promise<User | undefined> {
-    const [user] = await db.update(users).set(data).where(eq(users.id, id)).returning();
+    const normalizedData =
+      typeof data.email === "string"
+        ? { ...data, email: data.email.trim().toLowerCase() }
+        : data;
+    const [user] = await db.update(users).set(normalizedData).where(eq(users.id, id)).returning();
     return user || undefined;
   }
 

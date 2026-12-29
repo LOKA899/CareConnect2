@@ -17,6 +17,15 @@ import {
   Receipt, Briefcase, FileBadge,
 } from "lucide-react";
 
+import {
+  normalizeProviderDocStatus as normStatus,
+  toDateInputValue,
+  getDaysUntilDate,
+  getLatestDocsByType,
+  getProviderDocActionStatusLabel,
+} from "@/lib/provider-document-status";
+import { QK } from "@/lib/query-keys";
+
 async function fetchMultipart(url: string, body: FormData): Promise<Response> {
   const res = await fetch(url, { method: "POST", credentials: "include", body });
   if (!res.ok) {
@@ -26,12 +35,6 @@ async function fetchMultipart(url: string, body: FormData): Promise<Response> {
     throw new Error(msg);
   }
   return res;
-}
-
-function normStatus(raw: string): string {
-  if (raw === "pending_review" || raw === "verification_pending") return "under_review";
-  if (raw === "reupload_requested" || raw === "needs_reupload") return "reupload_required";
-  return raw;
 }
 
 function statusBadge(raw: string, t: any) {
@@ -323,12 +326,20 @@ function ProfilePhotoSection() {
 }
 
 // ── 1. Unified Documents Section ──────────────────────────────────────────────
-function UnifiedDocumentsSection() {
+function UnifiedDocumentsSection({
+  focusDocType,
+  onFocusDocHandled,
+}: {
+  focusDocType?: string | null;
+  onFocusDocHandled?: () => void;
+}) {
   const { toast } = useToast();
   const { t } = useTranslation();
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const slotRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [uploading, setUploading] = useState<string | null>(null);
   const [showForm, setShowForm] = useState<string | null>(null);
+  const [highlightedDoc, setHighlightedDoc] = useState<string | null>(null);
   const [expiries, setExpiries] = useState<Record<string, string>>({});
 
   const { data: docs = [], isLoading } = useQuery<any[]>({
@@ -339,23 +350,89 @@ function UnifiedDocumentsSection() {
     mutationFn: (id: string) => apiRequest("DELETE", `/api/provider/documents/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/provider/documents"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/provider/me"] });
+      queryClient.invalidateQueries({ queryKey: QK.providerMe() });
       toast({ title: t("provider_dashboard.document_removed", "Document removed") });
     },
       onError: (err: any) => toast({ title: err?.message ?? t("provider_dashboard.failed_to_remove", "Failed to remove"), variant: "destructive" }),
   });
 
+  const latestDocs = getLatestDocsByType(docs as any[]);
+
   function getDocForSlot(slot: DocSlot): any | undefined {
-    return (docs as any[]).find((d: any) => d.documentType === slot.type);
+    return latestDocs.find((d: any) => d.documentType === slot.type);
   }
 
-  function daysUntilExpiry(expiryDate: string): number {
-    return Math.ceil((new Date(expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+  function daysUntilExpiry(expiryDate: string): number | null {
+    return getDaysUntilDate(expiryDate);
+  }
+
+  function openSlotForm(slot: DocSlot, existing?: any) {
+    const normalizedExisting = toDateInputValue(existing?.expiryDate);
+    setExpiries((p) => (p[slot.type] !== undefined ? p : { ...p, [slot.type]: normalizedExisting }));
+    setShowForm(slot.type);
+  }
+
+  useEffect(() => {
+    if (!focusDocType || isLoading) return;
+    const slot = DOC_SLOTS.find((s) => s.type === focusDocType);
+    if (!slot) {
+      onFocusDocHandled?.();
+      return;
+    }
+    const existing = latestDocs.find((d: any) => d.documentType === slot.type);
+    openSlotForm(slot, existing);
+    setHighlightedDoc(slot.type);
+    const scrollTimer = window.setTimeout(() => {
+      slotRefs.current[slot.type]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 120);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedDoc((cur) => (cur === slot.type ? null : cur));
+    }, 3000);
+    onFocusDocHandled?.();
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusDocType, isLoading]);
+
+  function getEffectiveExpiry(slot: DocSlot, existing?: any): string {
+    if (expiries[slot.type] !== undefined) {
+      return toDateInputValue(expiries[slot.type]) || expiries[slot.type];
+    }
+    return toDateInputValue(existing?.expiryDate);
   }
 
   async function handleUpload(slot: DocSlot, file: File) {
-    if (slot.expiryRequired === "yes" && !expiries[slot.type]) {
-      toast({ title: t("provider_dashboard.expiry_required", "Expiry date is required"), description: t("provider_dashboard.enter_expiry_for", "Please enter the expiry date for your {{label}} before uploading.", { label: t(`provider_dashboard.doc_${slot.type}`, slot.label) }), variant: "destructive" });
+    const existing = getDocForSlot(slot);
+    const rawExpiry = getEffectiveExpiry(slot, existing);
+    const effectiveExpiry = rawExpiry ? toDateInputValue(rawExpiry) : "";
+    if (slot.expiryRequired === "yes" && !effectiveExpiry) {
+      toast({
+        title: t("provider_dashboard.expiry_required", "Expiry date is required"),
+        description: t("provider_dashboard.enter_expiry_for", "Please enter the expiry date for your {{label}} before uploading.", { label: t(`provider_dashboard.doc_${slot.type}`, slot.label) }),
+        variant: "destructive",
+      });
       return;
+    }
+    if (rawExpiry && !effectiveExpiry) {
+      toast({
+        title: t("provider_dashboard.invalid_expiry_date", "Invalid expiry date"),
+        description: t("provider_dashboard.invalid_expiry_date_desc", "Please enter a valid date (YYYY-MM-DD) before uploading."),
+        variant: "destructive",
+      });
+      return;
+    }
+    if (effectiveExpiry) {
+      const daysUntil = getDaysUntilDate(effectiveExpiry);
+      if (daysUntil !== null && daysUntil < 0) {
+        toast({
+          title: t("provider_dashboard.expiry_in_past", "Expiry date cannot be in the past"),
+          description: t("provider_dashboard.expiry_in_past_desc", "Please enter today's date or a future expiry date for this document."),
+          variant: "destructive",
+        });
+        return;
+      }
     }
     setUploading(slot.type);
     try {
@@ -365,10 +442,13 @@ function UnifiedDocumentsSection() {
       form.append("expiryRequired", String(slot.expiryRequired !== "no"));
       form.append("documentCriticality", slot.criticality);
       form.append("reminderDaysBefore", "30");
-      if (expiries[slot.type]) form.append("expiryDate", expiries[slot.type]);
+      if (effectiveExpiry) form.append("expiryDate", effectiveExpiry);
       await fetchMultipart("/api/provider/documents/upload", form);
-      queryClient.invalidateQueries({ queryKey: ["/api/provider/documents"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/provider/me"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/provider/documents"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/provider/me"] }),
+        queryClient.invalidateQueries({ queryKey: QK.providerMe() }),
+      ]);
       toast({ title: t("provider_dashboard.document_uploaded_pending", "{{label}} uploaded — pending admin review", { label: t(`provider_dashboard.doc_${slot.type}`, slot.label) }) });
       setShowForm(null);
       setExpiries(p => { const n = { ...p }; delete n[slot.type]; return n; });
@@ -382,13 +462,18 @@ function UnifiedDocumentsSection() {
 
   const mandatoryMissing = DOC_SLOTS.filter(s => s.mandatory && !getDocForSlot(s));
 
-  // Docs needing action (re-upload or rejected)
+  // Docs needing action (re-upload, rejected, or expired)
   const needsActionDocs = DOC_SLOTS
     .map(s => ({ slot: s, doc: getDocForSlot(s) }))
     .filter(({ doc: d }) => {
       if (!d) return false;
       const s = normStatus(d.verificationStatus ?? "");
-      return s === "reupload_required" || s === "rejected";
+      if (s === "reupload_required" || s === "rejected" || s === "expired") return true;
+      if (s === "approved" && d.expiryDate) {
+        const days = daysUntilExpiry(d.expiryDate);
+        return days !== null && days < 0;
+      }
+      return false;
     });
 
   // Docs expiring within 30 days (approved)
@@ -397,9 +482,9 @@ function UnifiedDocumentsSection() {
     .filter(({ doc: d }) => {
       if (!d?.expiryDate) return false;
       const days = daysUntilExpiry(d.expiryDate);
-      return days > 0 && days <= 30 && normStatus(d.verificationStatus ?? "") === "approved";
+      return days !== null && days > 0 && days <= 30 && normStatus(d.verificationStatus ?? "") === "approved";
     })
-    .map(({ slot, doc: d }) => ({ slot, days: daysUntilExpiry(d!.expiryDate) }));
+    .map(({ slot, doc: d }) => ({ slot, days: daysUntilExpiry(d!.expiryDate) ?? 0 }));
 
   if (isLoading) {
     return (
@@ -428,15 +513,21 @@ function UnifiedDocumentsSection() {
     const open   = showForm  === slot.type;
     const raw    = existing?.verificationStatus ?? (slot.mandatory ? "missing" : null);
     const days   = existing?.expiryDate ? daysUntilExpiry(existing.expiryDate) : null;
-    const expSoon = days !== null && days <= 30 && days > 0 && raw === "approved";
-    const displayStatus = expSoon ? "expiring_soon" : (raw ?? undefined);
+    const isPastApproved = days !== null && days < 0 && normStatus(raw ?? "") === "approved";
+    const expSoon = days !== null && days <= 30 && days >= 0 && normStatus(raw ?? "") === "approved";
+    const displayStatus = isPastApproved ? "expired" : expSoon ? "expiring_soon" : (raw ?? undefined);
     const s      = displayStatus ? normStatus(displayStatus) : null;
     const needsAction = s && ["rejected", "reupload_required", "expired", "expiring_soon"].includes(s);
+
+    const isHighlighted = highlightedDoc === slot.type;
 
     return (
       <div
         key={slot.type}
-        className={`rounded-xl border p-4 space-y-2 ${
+        ref={(el) => { slotRefs.current[slot.type] = el; }}
+        className={`rounded-xl border p-4 space-y-2 transition-shadow ${
+          isHighlighted ? "ring-2 ring-rose-500 ring-offset-2 ring-offset-background" : ""
+        } ${
           s === "approved" ? "border-emerald-200 bg-emerald-50/30 dark:border-emerald-900/40 dark:bg-emerald-950/10"
           : s === "expired" ? "border-red-200 bg-red-50/30 dark:border-red-900/40 dark:bg-red-950/10"
           : expSoon ? "border-amber-200 bg-amber-50/30 dark:border-amber-900/40 dark:bg-amber-950/10"
@@ -483,8 +574,10 @@ function UnifiedDocumentsSection() {
                   <div className="flex items-center gap-2 flex-wrap">
                      {statusBadge(displayStatus, t)}
                     {existing?.expiryDate && (
-                      <span className={`text-xs ${expSoon ? "text-amber-600 font-medium" : "text-muted-foreground"}`}>
-                         {days !== null && days <= 0 ? t("provider_dashboard.expired", "Expired") : `${t("provider_dashboard.expires", "Expires")} ${existing.expiryDate}`}
+                      <span className={`text-xs ${expSoon ? "text-amber-600 font-medium" : days !== null && days < 0 ? "text-red-600 font-medium" : "text-muted-foreground"}`}>
+                         {days !== null && days < 0
+                           ? `${t("provider_dashboard.expired", "Expired")} (${formatDate(toDateInputValue(existing.expiryDate) || existing.expiryDate)})`
+                           : `${t("provider_dashboard.expires", "Expires")} ${formatDate(toDateInputValue(existing.expiryDate) || existing.expiryDate)}`}
                          {expSoon && days !== null && ` (${days}${t("provider_dashboard.days_short", "d")})`}
                       </span>
                     )}
@@ -533,7 +626,7 @@ function UnifiedDocumentsSection() {
                   size="sm"
                   variant={needsAction ? "default" : "ghost"}
                   className={`h-8 text-xs px-2 ${needsAction ? "bg-primary text-primary-foreground" : ""}`}
-                  onClick={() => setShowForm(open ? null : slot.type)}
+                  onClick={() => (open ? setShowForm(null) : openSlotForm(slot, existing))}
                   data-testid={`button-replace-doc-${slot.type}`}
                 >
                    {needsAction ? <><Upload className="h-3.5 w-3.5 mr-1.5" />{t("provider_dashboard.reupload", "Re-upload")}</> : t("provider_dashboard.replace", "Replace")}
@@ -552,7 +645,7 @@ function UnifiedDocumentsSection() {
                 size="sm"
                 variant={slot.mandatory ? "default" : "outline"}
                 className="h-8 text-xs"
-                onClick={() => setShowForm(open ? null : slot.type)}
+                onClick={() => (open ? setShowForm(null) : openSlotForm(slot, existing))}
                 data-testid={`button-upload-doc-${slot.type}`}
               >
                  <Upload className="h-3.5 w-3.5 mr-1.5" />{t("provider_dashboard.upload", "Upload")}
@@ -572,7 +665,8 @@ function UnifiedDocumentsSection() {
                 </Label>
                 <Input
                   type="date"
-                  value={expiries[slot.type] ?? existing?.expiryDate ?? ""}
+                  min={new Date().toISOString().slice(0, 10)}
+                  value={getEffectiveExpiry(slot, existing)}
                   onChange={e => setExpiries(p => ({ ...p, [slot.type]: e.target.value }))}
                   className="h-8 text-sm rounded-lg"
                   data-testid={`input-doc-expiry-${slot.type}`}
@@ -590,7 +684,21 @@ function UnifiedDocumentsSection() {
               >
                  {isUp ? <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />{t("provider_dashboard.uploading", "Uploading…")}</> : <><Upload className="h-3.5 w-3.5 mr-1.5" />{t("provider_dashboard.choose_upload", "Choose file & upload")}</>}
               </Button>
-               <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setShowForm(null)}>{t("common.cancel", "Cancel")}</Button>
+               <Button
+                 size="sm"
+                 variant="ghost"
+                 className="h-8 text-xs"
+                 onClick={() => {
+                   setShowForm(null);
+                   setExpiries((p) => {
+                     const n = { ...p };
+                     delete n[slot.type];
+                     return n;
+                   });
+                 }}
+               >
+                 {t("common.cancel", "Cancel")}
+               </Button>
             </div>
              <p className="text-xs text-muted-foreground">{t("provider_dashboard.document_constraints", "PDF, JPG, PNG, WebP · Max 10 MB")}</p>
             <input
@@ -631,11 +739,33 @@ function UnifiedDocumentsSection() {
                 </p>
                 <ul className="space-y-1">
                   {needsActionDocs.map(({ slot, doc: d }) => (
-                    <li key={slot.type} className="text-xs text-orange-700 dark:text-orange-400">
-                       <span className="font-medium">• {t(`provider_dashboard.doc_${slot.type}`, slot.label)}</span>
-                      {d?.adminNote && (
-                        <span className="block pl-3 text-orange-600 dark:text-orange-500 italic">"{d.adminNote}"</span>
-                      )}
+                    <li key={slot.type} className="text-xs text-orange-700 dark:text-orange-400 flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <span className="font-medium">• {t(`provider_dashboard.doc_${slot.type}`, slot.label)}</span>
+                        <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-orange-100 dark:bg-orange-900/50 text-[10px] font-medium text-orange-800 dark:text-orange-300">
+                          {getProviderDocActionStatusLabel(d?.verificationStatus, t, d?.expiryDate)}
+                        </span>
+                        {d?.adminNote && (
+                          <span className="block pl-3 text-orange-600 dark:text-orange-500 italic">"{d.adminNote}"</span>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px] shrink-0 border-orange-300 text-orange-800 hover:bg-orange-100 dark:border-orange-700 dark:text-orange-200"
+                        onClick={() => {
+                          openSlotForm(slot, d);
+                          setHighlightedDoc(slot.type);
+                          window.setTimeout(() => {
+                            slotRefs.current[slot.type]?.scrollIntoView({ behavior: "smooth", block: "center" });
+                          }, 80);
+                          window.setTimeout(() => {
+                            setHighlightedDoc((cur) => (cur === slot.type ? null : cur));
+                          }, 3000);
+                        }}
+                      >
+                        {t("provider_dashboard.reupload", "Re-upload")} →
+                      </Button>
                     </li>
                   ))}
                 </ul>
@@ -702,11 +832,20 @@ function UnifiedDocumentsSection() {
 }
 
 // ── Exported panel ─────────────────────────────────────────────────────────────
-export function ProviderDocumentsPanel() {
+export function ProviderDocumentsPanel({
+  focusDocType,
+  onFocusDocHandled,
+}: {
+  focusDocType?: string | null;
+  onFocusDocHandled?: () => void;
+} = {}) {
   return (
     <div className="space-y-4">
       <ProfilePhotoSection />
-      <UnifiedDocumentsSection />
+      <UnifiedDocumentsSection
+        focusDocType={focusDocType}
+        onFocusDocHandled={onFocusDocHandled}
+      />
     </div>
   );
 }

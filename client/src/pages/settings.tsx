@@ -179,15 +179,20 @@ export default function Settings() {
     }
   }, [isAuthenticated, authLoading, navigate]);
 
+  const isGoogleOnly = (user as any)?.authProvider === "google";
+
   const changePasswordMutation = useMutation({
     mutationFn: async (data: typeof passwordForm) => {
+      const payload = isGoogleOnly
+        ? { newPassword: data.newPassword }
+        : { currentPassword: data.currentPassword, newPassword: data.newPassword };
       const response = await fetch("/api/auth/reset-password", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         credentials: "include",
-        body: JSON.stringify(data),
+        body: JSON.stringify(payload),
       });
       if (!response.ok) {
         const error = await response.json();
@@ -195,11 +200,16 @@ export default function Settings() {
       }
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      await refreshUser();
       toast({
-        title: t("settings_page.password_changed"),
-        description: t("settings_page.password_changed_desc"),
+        title: isGoogleOnly
+          ? t("settings_page.password_set_title", "Password set")
+          : t("settings_page.password_changed"),
+        description: isGoogleOnly
+          ? t("settings_page.password_set_desc", "You can now sign in with Google or your email and password.")
+          : t("settings_page.password_changed_desc"),
       });
     },
     onError: (error: Error) => {
@@ -524,41 +534,54 @@ export default function Settings() {
             <CardHeader>
               <div className="flex items-center gap-2">
                 <Lock className="h-5 w-5 text-primary" />
-                <CardTitle className="text-lg">{t("settings_page.change_password_title")}</CardTitle>
+                <CardTitle className="text-lg">
+                  {isGoogleOnly
+                    ? t("settings_page.set_password_title", "Set Password")
+                    : t("settings_page.change_password_title")}
+                </CardTitle>
               </div>
-              <CardDescription>{t("settings_page.change_password_desc")}</CardDescription>
+              <CardDescription>
+                {isGoogleOnly
+                  ? t(
+                      "settings_page.set_password_desc",
+                      "You signed up with Google. Set a password so you can also sign in with your email and password.",
+                    )
+                  : t("settings_page.change_password_desc")}
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handlePasswordSubmit} className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="currentPassword">{t("settings_page.current_password")}</Label>
-                  <div className="relative">
-                    <Input
-                      id="currentPassword"
-                      type={showPasswords.current ? "text" : "password"}
-                      value={passwordForm.currentPassword}
-                      onChange={(e) =>
-                        setPasswordForm({ ...passwordForm, currentPassword: e.target.value })
-                      }
-                      placeholder={t("settings_page.current_password_placeholder")}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="absolute right-0 top-0 h-full"
-                      onClick={() =>
-                        setShowPasswords({ ...showPasswords, current: !showPasswords.current })
-                      }
-                    >
-                      {showPasswords.current ? (
-                        <EyeOff className="h-4 w-4" />
-                      ) : (
-                        <Eye className="h-4 w-4" />
-                      )}
-                    </Button>
+                {!isGoogleOnly && (
+                  <div className="space-y-2">
+                    <Label htmlFor="currentPassword">{t("settings_page.current_password")}</Label>
+                    <div className="relative">
+                      <Input
+                        id="currentPassword"
+                        type={showPasswords.current ? "text" : "password"}
+                        value={passwordForm.currentPassword}
+                        onChange={(e) =>
+                          setPasswordForm({ ...passwordForm, currentPassword: e.target.value })
+                        }
+                        placeholder={t("settings_page.current_password_placeholder")}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute right-0 top-0 h-full"
+                        onClick={() =>
+                          setShowPasswords({ ...showPasswords, current: !showPasswords.current })
+                        }
+                      >
+                        {showPasswords.current ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </Button>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="space-y-2">
                   <Label htmlFor="newPassword">{t("settings_page.new_password")}</Label>
@@ -625,7 +648,11 @@ export default function Settings() {
                   className="w-full"
                   disabled={changePasswordMutation.isPending}
                 >
-                  {changePasswordMutation.isPending ? t("settings_page.updating") : t("settings_page.update_password")}
+                  {changePasswordMutation.isPending
+                    ? t("settings_page.updating")
+                    : isGoogleOnly
+                      ? t("settings_page.set_password_btn", "Set Password")
+                      : t("settings_page.update_password")}
                 </Button>
               </form>
             </CardContent>

@@ -1,5 +1,5 @@
 import { ProviderGalleryManager } from "@/components/provider-gallery-manager";
-import { PlacesAutocomplete, type StructuredAddress } from "@/components/location/PlacesAutocomplete";
+import { StandardAddressFields, formatStandardAddress } from "@/components/location/StandardAddressFields";
 import { SavedAddressesPicker } from "@/components/location/SavedAddressesPicker";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
@@ -44,9 +44,11 @@ type FormState = {
   phone: string;
   mobileNumber: string;
   address: string;
+  addressLine2: string;
   city: string;
   state: string;
   zipCode: string;
+  country: string;
   placeId: string;
   formattedAddress: string;
   savedLatitude: number | null;
@@ -85,7 +87,7 @@ type FormState = {
 
 const emptyForm: FormState = {
   firstName: "", lastName: "", phone: "", mobileNumber: "",
-  address: "", city: "", state: "", zipCode: "",
+  address: "", addressLine2: "", city: "", state: "", zipCode: "", country: "",
   placeId: "", formattedAddress: "", savedLatitude: null, savedLongitude: null,
   gender: "", dateOfBirth: "", preferredPronouns: "", occupation: "", maritalStatus: "",
   socialNumber: "",
@@ -189,9 +191,11 @@ export default function Profile() {
         phone: u.phone || "",
         mobileNumber: u.mobileNumber || "",
         address: u.address || "",
+        addressLine2: u.addressLine2 || "",
         city: u.city || "",
         state: u.state || "",
         zipCode: u.zipCode || "",
+        country: u.country || "",
         placeId: u.placeId || "",
         formattedAddress: u.formattedAddress || "",
         savedLatitude: u.savedLatitude ?? null,
@@ -322,11 +326,23 @@ export default function Profile() {
         phone: normalizedPhone,
         mobileNumber: normalizedMobile,
         address: data.address,
+        addressLine2: data.addressLine2,
         city: data.city,
         state: data.state,
         zipCode: data.zipCode,
+        country: data.country,
         placeId: data.placeId || null,
-        formattedAddress: data.formattedAddress || null,
+        formattedAddress:
+          data.formattedAddress ||
+          formatStandardAddress({
+            addressLine1: data.address,
+            addressLine2: data.addressLine2,
+            city: data.city,
+            state: data.state,
+            postalCode: data.zipCode,
+            country: data.country,
+          }) ||
+          null,
         savedLatitude: data.savedLatitude,
         savedLongitude: data.savedLongitude,
         gender: data.gender || null,
@@ -386,26 +402,33 @@ export default function Profile() {
     },
   });
 
+  const isGoogleOnly = (user as any)?.authProvider === "google";
+
   const updatePasswordMutation = useMutation({
     mutationFn: async (data: typeof passwordData) => {
       if (data.newPassword !== data.confirmPassword) {
         throw new Error(t("profile_page.toast_passwords_no_match", "New passwords do not match"));
       }
-      const response = await apiRequest("POST", "/api/auth/reset-password", {
-        currentPassword: data.currentPassword,
-        newPassword: data.newPassword,
-      });
+      const payload = isGoogleOnly
+        ? { newPassword: data.newPassword }
+        : { currentPassword: data.currentPassword, newPassword: data.newPassword };
+      const response = await apiRequest("POST", "/api/auth/reset-password", payload);
       if (!response.ok) {
         const error = await response.json();
         throw new Error(error.message || "Failed to reset password");
       }
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setPasswordData({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      await refreshUser();
       toast({
-        title: t("profile_page.toast_password_reset", "Password reset"),
-        description: t("profile_page.toast_password_reset_desc", "Your password has been reset successfully."),
+        title: isGoogleOnly
+          ? t("profile_page.toast_password_set", "Password set")
+          : t("profile_page.toast_password_reset", "Password reset"),
+        description: isGoogleOnly
+          ? t("profile_page.toast_password_set_desc", "You can now sign in with Google or your email and password.")
+          : t("profile_page.toast_password_reset_desc", "Your password has been reset successfully."),
       });
     },
     onError: (error: Error) => {
@@ -901,47 +924,49 @@ export default function Profile() {
                     <CardTitle>{t("profile_page.address_info", "Address")}</CardTitle>
                     <CardDescription>{t("profile_page.address_info_desc", "Where we can reach you for in-person visits and correspondence.")}</CardDescription>
                   </CardHeader>
-                  <CardContent className="space-y-5">
-                    <div className="space-y-2">
-                      <Label htmlFor="address">{t("profile_page.address", "Street Address")}</Label>
-                      <PlacesAutocomplete
-                        value={formData.address}
-                        onChange={(text, structured?: StructuredAddress) => {
-                          set("address", text);
-                          if (structured) {
-                            if (structured.city) set("city", structured.city);
-                            if (structured.state) set("state", structured.state);
-                            if (structured.postalCode) set("zipCode", structured.postalCode);
-                            if (structured.placeId) set("placeId", structured.placeId);
-                            if (structured.formattedAddress) set("formattedAddress", structured.formattedAddress);
-                            set("savedLatitude", structured.latitude ?? null);
-                            set("savedLongitude", structured.longitude ?? null);
-                          }
-                        }}
-                        placeholder={t("profile_page.address_placeholder", "Start typing your address…")}
-                        data-testid="input-address"
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="city">{t("profile_page.city", "City")}</Label>
-                        <Input id="city" value={formData.city}
-                          onChange={(e) => set("city", e.target.value)}
-                          data-testid="input-city" />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="state">{t("profile_page.state", "State / Province")}</Label>
-                        <Input id="state" value={formData.state}
-                          onChange={(e) => set("state", e.target.value)}
-                          data-testid="input-state" />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="zipCode">{t("profile_page.zip_code", "Zip / Postal Code")}</Label>
-                        <Input id="zipCode" value={formData.zipCode}
-                          onChange={(e) => set("zipCode", e.target.value)}
-                          data-testid="input-zip" />
-                      </div>
-                    </div>
+                  <CardContent className="space-y-4">
+                    <StandardAddressFields
+                      key={`profile-addr-${(user as any)?.id ?? "anon"}-${(user as any)?.placeId ?? ""}`}
+                      idPrefix="profile-addr"
+                      value={{
+                        addressLine1: formData.address,
+                        addressLine2: formData.addressLine2,
+                        city: formData.city,
+                        state: formData.state,
+                        postalCode: formData.zipCode,
+                        country: formData.country,
+                        latitude: formData.savedLatitude,
+                        longitude: formData.savedLongitude,
+                        placeId: formData.placeId || undefined,
+                        formattedAddress: formData.formattedAddress || undefined,
+                      }}
+                      onChange={(next) => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          address: next.addressLine1,
+                          addressLine2: next.addressLine2,
+                          city: next.city,
+                          state: next.state,
+                          zipCode: next.postalCode,
+                          country: next.country,
+                          placeId: next.placeId ?? "",
+                          formattedAddress: next.formattedAddress ?? "",
+                          savedLatitude: next.latitude ?? null,
+                          savedLongitude: next.longitude ?? null,
+                        }));
+                      }}
+                      showSearch
+                      showCoordsStatus
+                      testIds={{
+                        search: "input-address-search",
+                        addressLine1: "input-address",
+                        addressLine2: "input-address-line2",
+                        city: "input-city",
+                        state: "input-state",
+                        postalCode: "input-zip",
+                        country: "input-country",
+                      }}
+                    />
                   </CardContent>
                 </Card>
 
@@ -1223,13 +1248,22 @@ export default function Profile() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Lock className="h-5 w-5" />
-                    {t("profile_page.reset_password_title", "Reset Password")}
+                    {isGoogleOnly
+                      ? t("profile_page.set_password_title", "Set Password")
+                      : t("profile_page.reset_password_title", "Reset Password")}
                   </CardTitle>
-                  <CardDescription>{t("profile_page.reset_password_desc", "Change your login password")}</CardDescription>
+                  <CardDescription>
+                    {isGoogleOnly
+                      ? t(
+                          "profile_page.set_password_desc",
+                          "You signed up with Google. Set a password so you can also sign in with your email and password.",
+                        )
+                      : t("profile_page.reset_password_desc", "Change your login password")}
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-4 max-w-md">
-                    {(["current", "new", "confirm"] as const).map((field) => (
+                    {(isGoogleOnly ? (["new", "confirm"] as const) : (["current", "new", "confirm"] as const)).map((field) => (
                       <div key={field} className="space-y-2">
                         <Label htmlFor={`${field}Password`}>
                           {field === "current" ? t("profile_page.current_password", "Current Password")
@@ -1272,7 +1306,9 @@ export default function Profile() {
                       data-testid="button-reset-password"
                     >
                       {updatePasswordMutation.isPending ? (
-                        <><Loader2 className="h-4 w-4 mr-2 animate-spin" />{t("profile_page.resetting", "Resetting...")}</>
+                        <><Loader2 className="h-4 w-4 mr-2 animate-spin" />{t("profile_page.resetting", "Saving...")}</>
+                      ) : isGoogleOnly ? (
+                        t("profile_page.set_password_btn", "Set Password")
                       ) : (
                         t("profile_page.reset_password_btn", "Reset Password")
                       )}

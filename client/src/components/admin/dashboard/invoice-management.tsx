@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import { StandardAddressFields } from "@/components/location/StandardAddressFields";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
@@ -484,47 +485,39 @@ function InvoiceTemplateEditor() {
               {tr("section_contact_desc", "Billing address and support details printed in the header and footer.")}
             </CardDescription>
           </CardHeader>
-          <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="tpl-addressLine1">{tr("address_line_1", "Address line 1")}</Label>
-              <Input
-                id="tpl-addressLine1"
-                value={form.addressLine1 ?? ""}
-                onChange={(e) => set("addressLine1", e.target.value)}
-                placeholder="123 Main St"
-                data-testid="input-tpl-addressLine1"
-              />
-            </div>
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="tpl-addressLine2">{tr("address_line_2", "Address line 2")}</Label>
-              <Input
-                id="tpl-addressLine2"
-                value={form.addressLine2 ?? ""}
-                onChange={(e) => set("addressLine2", e.target.value)}
-                placeholder="Suite 200"
-                data-testid="input-tpl-addressLine2"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="tpl-city">{tr("city", "City")}</Label>
-              <Input
-                id="tpl-city"
-                value={form.city ?? ""}
-                onChange={(e) => set("city", e.target.value)}
-                placeholder={selectedCountry === "IR" ? "Tehran" : "Budapest"}
-                data-testid="input-tpl-city"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="tpl-country">{tr("country", "Country")}</Label>
-              <Input
-                id="tpl-country"
-                value={form.country ?? ""}
-                onChange={(e) => set("country", e.target.value)}
-                placeholder={selectedCountry === "IR" ? "Iran" : "Hungary"}
-                data-testid="input-tpl-country"
-              />
-            </div>
+          <CardContent className="space-y-4">
+            <StandardAddressFields
+              idPrefix="tpl-addr"
+              value={{
+                addressLine1: form.addressLine1 ?? "",
+                addressLine2: form.addressLine2 ?? "",
+                city: form.city ?? "",
+                state: form.state ?? "",
+                postalCode: form.postalCode ?? "",
+                country: form.country ?? "",
+              }}
+              onChange={(next) =>
+                setForm((prev) => ({
+                  ...prev,
+                  addressLine1: next.addressLine1,
+                  addressLine2: next.addressLine2,
+                  city: next.city,
+                  state: next.state,
+                  postalCode: next.postalCode,
+                  country: next.country,
+                }))
+              }
+              showSearch={false}
+              testIds={{
+                addressLine1: "input-tpl-addressLine1",
+                addressLine2: "input-tpl-addressLine2",
+                city: "input-tpl-city",
+                state: "input-tpl-state",
+                postalCode: "input-tpl-postalCode",
+                country: "input-tpl-country",
+              }}
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="tpl-email">{tr("billing_email", "Billing email")}</Label>
               <Input
@@ -554,6 +547,7 @@ function InvoiceTemplateEditor() {
                 placeholder="goldenlife.health"
                 data-testid="input-tpl-website"
               />
+            </div>
             </div>
           </CardContent>
         </Card>

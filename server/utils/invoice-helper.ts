@@ -388,7 +388,7 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
 
   const platformSellerName = (template.companyName || "Golden Life").trim();
   const platformSellerTaxId = (template.taxId || "").trim() || null;
-  const platformSellerAddress = [template.addressLine1, template.addressLine2, template.city, template.country].filter(Boolean).join(", ") || null;
+  const platformSellerAddress = [template.addressLine1, template.addressLine2, template.city, template.state, template.postalCode, template.country].filter(Boolean).join(", ") || null;
 
   const year = new Date().getUTCFullYear();
   const dueDate = new Date();

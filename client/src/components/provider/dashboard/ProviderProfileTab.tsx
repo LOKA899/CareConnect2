@@ -33,7 +33,17 @@ import { QK } from "@/lib/query-keys";
 import { subscribeToPush, unsubscribeFromPush, getPushCapability, getCurrentPushSubscription } from "@/lib/push";
 import { normalizePhoneNumber } from "@shared/phone";
 import { MobileOtpVerify } from "@/components/mobile-otp-verify";
+import { StandardAddressFields, formatStandardAddress } from "@/components/location/StandardAddressFields";
 import { MfaSecurityCard } from "@/components/security/MfaSecurityCard";
+import {
+  getLatestDocsByType,
+  getFlaggedProviderDocs,
+  isDocCompleteForProfile,
+  isDocActionRequired,
+  getProviderDocLabel,
+  getProviderDocActionStatusLabel,
+  toDateInputValue,
+} from "@/lib/provider-document-status";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const LANGUAGE_OPTIONS = ["English", "Hungarian", "Persian", "Arabic", "German", "French", "Spanish", "Turkish", "Russian"];
@@ -197,7 +207,7 @@ function ProfileStrength({
 }: {
   provider: any;
   user: any;
-  onOpenSection: (section: ProfileSubSection) => void;
+  onOpenSection: (section: ProfileSubSection, docType?: string) => void;
   locked?: boolean;
 }) {
   const [expanded, setExpanded] = useState<boolean | null>(null);
@@ -240,7 +250,42 @@ function ProfileStrength({
     },
   });
 
-  const items: { id: string; label: string; done: boolean; section: ProfileSubSection; pts: number }[] = [
+  const latestDocs = getLatestDocsByType(docs);
+  const flaggedDocs = getFlaggedProviderDocs(docs);
+  const docByType = new Map(latestDocs.map((d: any) => [d.documentType, d]));
+  const providerActionStatus = provider?.status === "action_required" || provider?.status === "rejected";
+  const hasActionRequired = flaggedDocs.length > 0 || providerActionStatus;
+
+  const mandatoryDocEntries = [
+    { id: "medical-license", docType: "medical_license", label: t("provider_dashboard.strength_medical_license", "Medical / Professional Practising Licence"), pts: 10 },
+    { id: "medical-degree", docType: "degree", label: t("provider_dashboard.strength_medical_degree", "Primary Medical Degree / Professional Qualification"), pts: 8 },
+    { id: "government-id", docType: "id_card", label: t("provider_dashboard.strength_government_id", "Government-Issued Photo ID"), pts: 5 },
+    { id: "residential-address", docType: "address_proof", label: t("provider_dashboard.strength_residential_address", "Proof of Residential Address"), pts: 5 },
+  ];
+  const mandatoryDocTypes = new Set(mandatoryDocEntries.map((d) => d.docType));
+  const flaggedOptionalEntries = flaggedDocs
+    .filter((doc: any) => !mandatoryDocTypes.has(doc.documentType))
+    .map((doc: any) => ({
+      id: `flagged-doc-${doc.documentType}`,
+      label: getProviderDocLabel(doc.documentType, t),
+      done: false,
+      section: "verification" as ProfileSubSection,
+      pts: 10,
+      docType: doc.documentType,
+      flaggedStatus: getProviderDocActionStatusLabel(doc.verificationStatus, t, doc.expiryDate),
+      adminNote: doc.adminNote ?? null,
+    }));
+
+  const items: {
+    id: string;
+    label: string;
+    done: boolean;
+    section: ProfileSubSection;
+    pts: number;
+    docType?: string;
+    flaggedStatus?: string;
+    adminNote?: string | null;
+  }[] = [
     { id: "first-last-name", label: t("provider_dashboard.strength_first_last_name", "First and last name"), done: !!(user?.firstName?.trim() && user?.lastName?.trim()), section: "personal", pts: 5 },
     { id: "phone-number", label: t("provider_dashboard.strength_phone_number", "Phone number"), done: !!((user as any)?.phone?.trim()), section: "personal", pts: 5 },
     { id: "profile-photo", label: t("provider_dashboard.strength_profile_photo", "Profile photo"), done: !!(user as any)?.avatarUrl, section: "verification", pts: 5 },
@@ -254,10 +299,29 @@ function ProfileStrength({
     { id: "service-mode", label: t("provider_dashboard.strength_service_mode", "Service mode selected"), done: Array.isArray(provider?.serviceModes) && provider.serviceModes.length > 0, section: "services", pts: 10 },
     { id: "practice-city", label: t("provider_dashboard.strength_practice_city", "Practice city / location"), done: !!provider?.city?.trim(), section: "workplace", pts: 5 },
     { id: "permanent-address", label: t("provider_dashboard.strength_permanent_address", "Permanent address"), done: !!provider?.permanentAddressLine1?.trim(), section: "workplace", pts: 5 },
-    { id: "medical-license", label: t("provider_dashboard.strength_medical_license", "Medical / Professional Practising Licence"), done: docs.some((d: any) => d.documentType === "medical_license" && d.verificationStatus !== "rejected"), section: "verification", pts: 10 },
-    { id: "medical-degree", label: t("provider_dashboard.strength_medical_degree", "Primary Medical Degree / Professional Qualification"), done: docs.some((d: any) => d.documentType === "degree" && d.verificationStatus !== "rejected"), section: "verification", pts: 8 },
-    { id: "government-id", label: t("provider_dashboard.strength_government_id", "Government-Issued Photo ID"), done: docs.some((d: any) => d.documentType === "id_card" && d.verificationStatus !== "rejected"), section: "verification", pts: 5 },
-    { id: "residential-address", label: t("provider_dashboard.strength_residential_address", "Proof of Residential Address"), done: docs.some((d: any) => d.documentType === "address_proof" && d.verificationStatus !== "rejected"), section: "verification", pts: 5 },
+    ...(mandatoryDocEntries.map((entry) => {
+      const doc = docByType.get(entry.docType);
+      const flagged = isDocActionRequired(doc);
+      return {
+        ...entry,
+        done: isDocCompleteForProfile(latestDocs, entry.docType),
+        section: "verification" as ProfileSubSection,
+        flaggedStatus: flagged ? getProviderDocActionStatusLabel(doc?.verificationStatus, t, doc?.expiryDate) : undefined,
+        adminNote: flagged ? (doc?.adminNote ?? null) : null,
+      };
+    })),
+    ...flaggedOptionalEntries,
+    ...(providerActionStatus && flaggedDocs.length === 0
+      ? [{
+          id: "admin-requested-updates",
+          label: t("provider_dashboard.requested_profile_updates", "Requested profile updates"),
+          done: false,
+          section: "verification" as ProfileSubSection,
+          pts: 10,
+          flaggedStatus: t("provider_dashboard.status_action_required", "Action Required"),
+          adminNote: provider?.rejectionReason ?? null,
+        }]
+      : []),
     { id: "payment-methods", label: t("provider_dashboard.strength_payment_methods", "Payment methods accepted"), done: Array.isArray(provider?.paymentMethods) && provider.paymentMethods.length > 0, section: "settings", pts: 5 },
     { id: "emergency-contact", label: t("provider_dashboard.strength_emergency_contact", "Emergency contact"), done: !!provider?.emergencyContact?.trim(), section: "settings", pts: 5 },
   ];
@@ -266,17 +330,17 @@ function ProfileStrength({
   const earnedPts = items.filter((i) => i.done).reduce((s, i) => s + i.pts, 0);
   const pct = Math.round((earnedPts / totalPts) * 100);
   const incomplete = items.filter((i) => !i.done);
-  const canSubmit = !locked && pct >= 60 && !BLOCKED_STATUSES.includes(provider?.status ?? "");
-  const isExpanded = expanded === null ? pct < 80 : expanded;
+  const canSubmit = !locked && pct >= 60 && flaggedDocs.length === 0 && !BLOCKED_STATUSES.includes(provider?.status ?? "");
+  const isExpanded = expanded === null ? (pct < 80 || hasActionRequired) : expanded;
 
-  const strengthLabel = pct >= 80 ? "Strong" : pct >= 50 ? "Good" : "Needs work";
-  const ringColor = pct >= 80 ? "text-emerald-500" : pct >= 50 ? "text-amber-500" : "text-rose-500";
-  const barColor = pct >= 80 ? "bg-emerald-500" : pct >= 50 ? "bg-amber-500" : "bg-rose-500";
-  const borderColor = pct >= 80 ? "border-emerald-200 dark:border-emerald-800" : pct >= 50 ? "border-amber-200 dark:border-amber-800" : "border-rose-200 dark:border-rose-800";
-  const cardBg = pct >= 80 ? "bg-emerald-50/50 dark:bg-emerald-950/20" : pct >= 50 ? "bg-amber-50/50 dark:bg-amber-950/20" : "bg-rose-50/50 dark:bg-rose-950/20";
+  const strengthLabel = hasActionRequired ? "Needs work" : pct >= 80 ? "Strong" : pct >= 50 ? "Good" : "Needs work";
+  const ringColor = hasActionRequired ? "text-rose-500" : pct >= 80 ? "text-emerald-500" : pct >= 50 ? "text-amber-500" : "text-rose-500";
+  const barColor = hasActionRequired ? "bg-rose-500" : pct >= 80 ? "bg-emerald-500" : pct >= 50 ? "bg-amber-500" : "bg-rose-500";
+  const borderColor = hasActionRequired ? "border-rose-200 dark:border-rose-800" : pct >= 80 ? "border-emerald-200 dark:border-emerald-800" : pct >= 50 ? "border-amber-200 dark:border-amber-800" : "border-rose-200 dark:border-rose-800";
+  const cardBg = hasActionRequired ? "bg-rose-50/50 dark:bg-rose-950/20" : pct >= 80 ? "bg-emerald-50/50 dark:bg-emerald-950/20" : pct >= 50 ? "bg-amber-50/50 dark:bg-amber-950/20" : "bg-rose-50/50 dark:bg-rose-950/20";
   const circumference = 2 * Math.PI * 15.5;
 
-  if (pct === 100) {
+  if (pct === 100 && !hasActionRequired) {
     return (
       <div className={`rounded-xl border ${borderColor} ${cardBg} px-4 py-3 flex items-center gap-3`} data-testid="profile-strength-complete">
         <CheckCircle className="h-5 w-5 text-emerald-500 shrink-0" />
@@ -307,34 +371,122 @@ function ProfileStrength({
             </div>
           </div>
           <div>
-            <p className="text-sm font-semibold">{t("provider_dashboard.profile_strength", "Profile Strength")}: <span className={ringColor}>{t(`provider_dashboard.strength_${strengthLabel.toLowerCase().replace(" ", "_")}`, strengthLabel)}</span></p>
+            <p className="text-sm font-semibold">
+              {hasActionRequired
+                ? t("provider_dashboard.action_required_resubmit", "Action Required — Resubmission Needed")
+                : <>{t("provider_dashboard.profile_strength", "Profile Strength")}: <span className={ringColor}>{t(`provider_dashboard.strength_${strengthLabel.toLowerCase().replace(" ", "_")}`, strengthLabel)}</span></>}
+            </p>
              <p className="text-xs text-muted-foreground mt-0.5">
-               {incomplete.length === 0
-                 ? t("provider_dashboard.strength_all_complete", "All complete!")
-                 : t(incomplete.length === 1 ? "provider_dashboard.strength_one_attention" : "provider_dashboard.strength_many_attention", { count: incomplete.length })}
+               {flaggedDocs.length > 0
+                 ? t("provider_dashboard.flagged_docs_summary", "{{count}} document(s) require re-upload before review can continue.", { count: flaggedDocs.length })
+                 : incomplete.length === 0
+                   ? t("provider_dashboard.action_required_desc", "Our team has requested changes to your profile. Update the flagged items, then resubmit.")
+                   : t(incomplete.length === 1 ? "provider_dashboard.strength_one_attention" : "provider_dashboard.strength_many_attention", { count: incomplete.length })}
             </p>
           </div>
         </div>
         <ChevronDown className={`h-4 w-4 text-muted-foreground shrink-0 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} />
       </button>
 
+      {hasActionRequired && (
+        <div className="border-t border-rose-200 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/30 px-5 py-3.5 space-y-2.5" data-testid="profile-resubmit-details">
+          {provider?.rejectionReason && (
+            <p className="text-xs text-rose-800 dark:text-rose-300">
+              <span className="font-semibold">{t("provider_dashboard.admin_feedback", "Admin feedback:")}</span> {provider.rejectionReason}
+            </p>
+          )}
+          {flaggedDocs.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-rose-800 dark:text-rose-300">
+                {t("provider_dashboard.docs_to_resubmit", "Items to re-upload / resubmit:")}
+              </p>
+              <ul className="space-y-1.5">
+                {flaggedDocs.map((doc: any) => (
+                  <li key={doc.documentType} className="rounded-lg border border-rose-200/80 dark:border-rose-800/80 bg-background/80 px-3 py-2 flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-foreground">{getProviderDocLabel(doc.documentType, t)}</span>
+                        <Badge variant="outline" className="text-[10px] border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300">
+                          {getProviderDocActionStatusLabel(doc.verificationStatus, t, doc.expiryDate)}
+                        </Badge>
+                      </div>
+                      {doc.adminNote && (
+                        <p className="text-xs text-rose-700 dark:text-rose-400 italic">"{doc.adminNote}"</p>
+                      )}
+                    </div>
+                    {!locked && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                        onClick={() => onOpenSection("verification", doc.documentType)}
+                        data-testid={`button-resubmit-doc-${doc.documentType}`}
+                      >
+                        {t("provider_dashboard.reupload", "Re-upload")} →
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs text-rose-700 dark:text-rose-400">
+                {t("provider_dashboard.review_documents_and_resubmit", "Please review your profile details and documents, update any flagged items, and resubmit.")}
+              </p>
+              {!locked && (
+                <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs shrink-0" onClick={() => onOpenSection("verification")}>
+                  {t("provider_dashboard.check_documents", "Check Documents")} →
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {isExpanded && (
         <div className="border-t border-border/60 px-5 pb-5 pt-4">
           <div className="space-y-1.5">
             {items.map((item) => (
-              <div key={item.label}
-                className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${item.done ? "opacity-50" : "bg-background/70 border border-border/50 hover:border-primary/30"}`}
+              <div key={item.id}
+                className={`flex items-start gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
+                  item.done
+                    ? "opacity-50"
+                    : item.flaggedStatus
+                      ? "bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800"
+                      : "bg-background/70 border border-border/50 hover:border-primary/30"
+                }`}
                  data-testid={`strength-item-${item.id}`}>
-                <div className={`h-5 w-5 rounded-full flex items-center justify-center shrink-0 ${item.done ? "bg-emerald-500/10" : "bg-muted"}`}>
-                  {item.done ? <CheckCircle className="h-3.5 w-3.5 text-emerald-500" /> : <div className="h-2 w-2 rounded-full bg-muted-foreground/40" />}
+                <div className={`h-5 w-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                  item.done ? "bg-emerald-500/10" : item.flaggedStatus ? "bg-rose-500/10" : "bg-muted"
+                }`}>
+                  {item.done
+                    ? <CheckCircle className="h-3.5 w-3.5 text-emerald-500" />
+                    : item.flaggedStatus
+                      ? <AlertTriangle className="h-3 w-3 text-rose-600 dark:text-rose-400" />
+                      : <div className="h-2 w-2 rounded-full bg-muted-foreground/40" />}
                 </div>
-                <span className={`flex-1 ${item.done ? "line-through text-muted-foreground" : ""}`}>{item.label}</span>
-                 <span className="text-xs text-muted-foreground tabular-nums shrink-0">+{item.pts} {t("provider_dashboard.points", "pts")}</span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={item.done ? "line-through text-muted-foreground" : "font-medium"}>{item.label}</span>
+                    {item.flaggedStatus && (
+                      <Badge variant="outline" className="text-[10px] border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300">
+                        {item.flaggedStatus}
+                      </Badge>
+                    )}
+                  </div>
+                  {item.adminNote && (
+                    <p className="text-xs text-rose-700 dark:text-rose-400 mt-0.5 italic">
+                      {t("provider_dashboard.admin_note", "Admin note:")} "{item.adminNote}"
+                    </p>
+                  )}
+                </div>
+                 <span className="text-xs text-muted-foreground tabular-nums shrink-0 mt-0.5">+{item.pts} {t("provider_dashboard.points", "pts")}</span>
                 {!item.done && !locked && (
-                  <Button size="sm" variant="ghost" className="h-6 px-2 text-xs shrink-0 text-primary hover:text-primary"
-                    onClick={(e) => { e.stopPropagation(); onOpenSection(item.section); }}
+                  <Button size="sm" variant="ghost" className={`h-6 px-2 text-xs shrink-0 ${item.flaggedStatus ? "text-rose-700 hover:text-rose-800 dark:text-rose-300" : "text-primary hover:text-primary"}`}
+                    onClick={(e) => { e.stopPropagation(); onOpenSection(item.section, item.docType); }}
                     data-testid={`button-strength-fix-${item.section}`}>
-                     {t("provider_dashboard.fix", "Fix")} →
+                     {item.flaggedStatus ? `${t("provider_dashboard.reupload", "Re-upload")} →` : `${t("provider_dashboard.fix", "Fix")} →`}
                   </Button>
                 )}
               </div>
@@ -396,6 +548,10 @@ function ProfileStrength({
                     <p className="text-[10px] text-center text-muted-foreground">{t("provider_dashboard.accept_agreements", "Accept both agreements above to enable submission.")}</p>
                   )}
                 </>
+              ) : flaggedDocs.length > 0 ? (
+                <p className="text-xs text-center text-rose-700 dark:text-rose-400 font-medium">
+                  {t("provider_dashboard.reupload_before_resubmit", "Re-upload the flagged document(s) above before resubmitting for review.")}
+                </p>
               ) : (
                 <p className="text-xs text-center text-muted-foreground">
                   {t("provider_dashboard.complete_sections_to_submit", "Complete more sections to reach 60% and unlock the")} <span className="font-medium">{t("provider_dashboard.submit_review", "Submit for Review")}</span> {t("provider_dashboard.button", "button")}.
@@ -419,9 +575,14 @@ function OverviewPanel({
   provider: any;
   user: any;
   locked: boolean;
-  onNavigate: (section: ProfileSubSection) => void;
+  onNavigate: (section: ProfileSubSection, docType?: string) => void;
 }) {
   const { t } = useTranslation();
+  const { data: overviewDocs = [] } = useQuery<any[]>({
+    queryKey: ["/api/provider/documents"],
+    staleTime: 30_000,
+  });
+  const flaggedCount = getFlaggedProviderDocs(overviewDocs).length;
   const statusColors: Record<string, string> = {
     draft: "bg-muted text-muted-foreground",
     action_required: "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400",
@@ -532,23 +693,35 @@ function OverviewPanel({
       <div>
         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">{t("provider_dashboard.profile_sections", "Profile Sections")}</p>
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-          {quickSections.map((sec) => (
+          {quickSections.map((sec) => {
+            const isDocAlert = sec.id === "verification" && (flaggedCount > 0 || status === "action_required");
+            return (
             <button
               key={sec.id}
               onClick={() => onNavigate(sec.id)}
-              className="flex items-center gap-3 p-3 rounded-xl border bg-card hover:border-primary/40 hover:shadow-sm transition-all text-left group"
+              className={`flex items-center gap-3 p-3 rounded-xl border bg-card hover:shadow-sm transition-all text-left group ${
+                isDocAlert
+                  ? "border-rose-300 bg-rose-50/40 dark:border-rose-800 dark:bg-rose-950/20 hover:border-rose-400"
+                  : "hover:border-primary/40"
+              }`}
               data-testid={`button-overview-nav-${sec.id}`}
             >
               <div className={`h-9 w-9 rounded-lg flex items-center justify-center shrink-0 ${sec.color}`}>
                 <sec.icon className="h-4 w-4" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium truncate">{sec.label}</p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-sm font-medium truncate">{sec.label}</p>
+                  {flaggedCount > 0 && sec.id === "verification" && (
+                    <Badge className="h-4 px-1.5 text-[10px] bg-rose-500 text-white border-0">{flaggedCount}</Badge>
+                  )}
+                </div>
                 <p className="text-xs text-muted-foreground truncate">{sec.description}</p>
               </div>
               <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0 group-hover:text-primary transition-colors" />
             </button>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
@@ -562,16 +735,26 @@ export function ProviderProfileTab({
   activeSection: activeSectionProp,
   onSectionChange,
   openSection, // legacy compat
+  focusDocType: focusDocTypeProp,
+  onFocusDocHandled: onFocusDocHandledProp,
 }: {
   providerData: any;
   isUnderReview?: boolean;
   activeSection?: ProfileSubSection;
   onSectionChange?: (s: ProfileSubSection) => void;
   openSection?: ProfileSection;
+  focusDocType?: string | null;
+  onFocusDocHandled?: () => void;
 }) {
   const { user, refreshUser } = useAuth();
   const { t, i18n } = useTranslation();
   const { toast } = useToast();
+  const [localFocusDocType, setLocalFocusDocType] = useState<string | null>(null);
+  const activeFocusDocType = focusDocTypeProp ?? localFocusDocType;
+  const handleFocusDocHandled = () => {
+    setLocalFocusDocType(null);
+    onFocusDocHandledProp?.();
+  };
 
   const { data: providerMe } = useQuery<any>({ queryKey: QK.providerMe(), staleTime: 30_000 });
   const provider = providerMe ?? providerData;
@@ -698,9 +881,7 @@ export function ProviderProfileTab({
     education: provider?.education ?? "",
     licenseNumber: provider?.licenseNumber ?? "",
     licensingAuthority: provider?.licensingAuthority ?? "",
-    licenseExpiryDate: provider?.licenseExpiryDate
-      ? new Date(provider.licenseExpiryDate).toISOString().split("T")[0]
-      : "",
+    licenseExpiryDate: toDateInputValue(provider?.licenseExpiryDate),
   };
 
   // ── Category / Specialization state ──────────────────────────────────────
@@ -777,7 +958,12 @@ export function ProviderProfileTab({
 
   const saveProfessionalMutation = useMutation({
     mutationFn: async (data: typeof proBioData) => {
-      const payload = { ...data, yearsExperience: data.yearsExperience ? parseInt(data.yearsExperience) : 0 };
+      const normalizedExpiry = data.licenseExpiryDate ? toDateInputValue(data.licenseExpiryDate) : "";
+      const payload = {
+        ...data,
+        licenseExpiryDate: normalizedExpiry || null,
+        yearsExperience: data.yearsExperience ? parseInt(data.yearsExperience) : 0,
+      };
       const res = await apiRequest("POST", "/api/provider/setup", payload);
       return res.json();
     },
@@ -788,7 +974,7 @@ export function ProviderProfileTab({
       const credentialsChanged =
         variables.licenseNumber !== (provider?.licenseNumber ?? "") ||
         variables.licensingAuthority !== (provider?.licensingAuthority ?? "") ||
-        variables.licenseExpiryDate !== (provider?.licenseExpiryDate ?? "");
+        toDateInputValue(variables.licenseExpiryDate) !== toDateInputValue(provider?.licenseExpiryDate);
       if (credentialsChanged) {
         toast({
           title: t("provider_dashboard.professional_saved", "Professional info & credentials saved"),
@@ -813,18 +999,33 @@ export function ProviderProfileTab({
   // SECTION 3 — Workplace & Location
   // ═══════════════════════════════════════════════════════════════════════════
   const [workplaceDraft, setWorkplaceDraft] = useState<{
-    clinicName: string; primaryServiceLocation: string; city: string; country: string;
+    clinicName: string; primaryServiceLocation: string;
+    clinicAddressLine1: string; clinicAddressLine2: string; city: string;
+    state: string; clinicPostalCode: string; country: string;
+    clinicFormattedAddress: string; clinicPlaceId: string;
+    latitude: number | null; longitude: number | null;
     permanentAddressLine1: string; permanentAddressLine2: string; permanentCity: string;
     permanentStateRegion: string; permanentPostalCode: string; permanentCountry: string;
     taxId: string; invoicePrefix: string;
     maxTravelDistanceKm: string;
   } | null>(null);
 
+  const parsedProviderLat = provider?.latitude != null ? Number(provider.latitude) : NaN;
+  const parsedProviderLng = provider?.longitude != null ? Number(provider.longitude) : NaN;
+
   const workplaceData = workplaceDraft ?? {
     clinicName: provider?.clinicName ?? "",
     primaryServiceLocation: provider?.primaryServiceLocation ?? provider?.clinicFormattedAddress ?? "",
+    clinicAddressLine1: provider?.clinicAddressLine1 ?? provider?.primaryServiceLocation ?? "",
+    clinicAddressLine2: provider?.clinicAddressLine2 ?? "",
     city: provider?.city ?? (user as any)?.city ?? "",
+    state: provider?.state ?? "",
+    clinicPostalCode: provider?.clinicPostalCode ?? "",
     country: provider?.country ?? provider?.countryCode ?? user?.countryCode ?? "",
+    clinicFormattedAddress: provider?.clinicFormattedAddress ?? "",
+    clinicPlaceId: provider?.clinicPlaceId ?? "",
+    latitude: Number.isFinite(parsedProviderLat) ? parsedProviderLat : null,
+    longitude: Number.isFinite(parsedProviderLng) ? parsedProviderLng : null,
     permanentAddressLine1: provider?.permanentAddressLine1 ?? "",
     permanentAddressLine2: provider?.permanentAddressLine2 ?? "",
     permanentCity: provider?.permanentCity ?? "",
@@ -838,21 +1039,39 @@ export function ProviderProfileTab({
 
   const saveWorkplaceMutation = useMutation({
     mutationFn: async (data: typeof workplaceData) => {
+      const assembledPractice =
+        data.clinicFormattedAddress?.trim() ||
+        formatStandardAddress({
+          addressLine1: data.clinicAddressLine1,
+          addressLine2: data.clinicAddressLine2,
+          city: data.city,
+          state: data.state,
+          postalCode: data.clinicPostalCode,
+          country: data.country,
+        });
       const [setupRes, addrRes] = await Promise.all([
         apiRequest("POST", "/api/provider/setup", {
           clinicName: data.clinicName,
-          primaryServiceLocation: data.primaryServiceLocation,
-          city: data.city,
-          country: data.country,
+          primaryServiceLocation: assembledPractice || data.primaryServiceLocation,
+          clinicAddressLine1: data.clinicAddressLine1.trim() || null,
+          clinicAddressLine2: data.clinicAddressLine2.trim() || null,
+          city: data.city.trim(),
+          state: data.state.trim() || null,
+          clinicPostalCode: data.clinicPostalCode.trim() || null,
+          country: data.country.trim(),
+          clinicFormattedAddress: assembledPractice || null,
+          clinicPlaceId: data.clinicPlaceId || null,
+          latitude: data.latitude != null ? String(data.latitude) : null,
+          longitude: data.longitude != null ? String(data.longitude) : null,
           maxTravelDistanceKm: data.maxTravelDistanceKm ? parseInt(data.maxTravelDistanceKm, 10) : null,
         }),
         apiRequest("PATCH", "/api/provider/preferences", {
-          permanentAddressLine1: data.permanentAddressLine1 || null,
-          permanentAddressLine2: data.permanentAddressLine2 || null,
-          permanentCity: data.permanentCity || null,
-          permanentStateRegion: data.permanentStateRegion || null,
-          permanentPostalCode: data.permanentPostalCode || null,
-          permanentCountry: data.permanentCountry || null,
+          permanentAddressLine1: data.permanentAddressLine1.trim() || null,
+          permanentAddressLine2: data.permanentAddressLine2.trim() || null,
+          permanentCity: data.permanentCity.trim() || null,
+          permanentStateRegion: data.permanentStateRegion.trim() || null,
+          permanentPostalCode: data.permanentPostalCode.trim() || null,
+          permanentCountry: data.permanentCountry.trim() || null,
           taxId: data.taxId || null,
           invoicePrefix: data.invoicePrefix || null,
         }),
@@ -1004,13 +1223,18 @@ export function ProviderProfileTab({
   // ═══════════════════════════════════════════════════════════════════════════
   // SECTION 7 — Account Security
   // ═══════════════════════════════════════════════════════════════════════════
+  const isGoogleOnly = (user as any)?.authProvider === "google";
+
   const changePasswordMutation = useMutation({
     mutationFn: async (data: typeof passwordForm) => {
+      const payload = isGoogleOnly
+        ? { newPassword: data.newPassword }
+        : { currentPassword: data.currentPassword, newPassword: data.newPassword };
       const response = await fetch("/api/auth/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(data),
+        body: JSON.stringify(payload),
       });
       if (!response.ok) {
         const error = await response.json();
@@ -1018,9 +1242,17 @@ export function ProviderProfileTab({
       }
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
-      toast({ title: t("provider_dashboard.password_changed", "Password changed"), description: t("provider_dashboard.password_changed_desc", "Your password has been updated.") });
+      await refreshUser();
+      toast({
+        title: isGoogleOnly
+          ? t("provider_dashboard.password_set", "Password set")
+          : t("provider_dashboard.password_changed", "Password changed"),
+        description: isGoogleOnly
+          ? t("provider_dashboard.password_set_desc", "You can now sign in with Google or your email and password.")
+          : t("provider_dashboard.password_changed_desc", "Your password has been updated."),
+      });
     },
     onError: (error: any) => showErrorModal({ title: t("provider_dashboard.password_change_failed", "Couldn't change password"), description: error.message, context: "provider.changePassword" }),
   });
@@ -1643,34 +1875,62 @@ export function ProviderProfileTab({
     <div>
        <SectionHeader icon={MapPin} color="bg-emerald-500/10 text-emerald-600" title={t("provider_dashboard.workplace_location", "Workplace & Location")} description={t("provider_dashboard.workplace_location_desc", "Clinic/practice address and your permanent legal address")} />
       <div className="space-y-5">
-        <div>
-           <p className="text-sm font-semibold mb-3">{t("provider_dashboard.practice_clinic", "Practice / Clinic")}</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5 sm:col-span-2">
-               <Label htmlFor="clinicName">{t("provider_dashboard.clinic_practice_name", "Clinic / Practice Name")}</Label>
-              <Input id="clinicName" value={workplaceData.clinicName}
-                onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), clinicName: e.target.value }))}
-                 placeholder={t("provider_dashboard.clinic_name_placeholder", "e.g. HealthFirst Physiotherapy")} data-testid="input-clinic-name" />
-            </div>
-            <div className="space-y-1.5 sm:col-span-2">
-               <Label htmlFor="primaryServiceLocation">{t("provider_dashboard.practice_address", "Practice Address")}</Label>
-              <Input id="primaryServiceLocation" value={workplaceData.primaryServiceLocation}
-                onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), primaryServiceLocation: e.target.value }))}
-                 placeholder={t("provider_dashboard.street_address", "Street address")} data-testid="input-practice-address" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="workplaceCity">{t("provider_dashboard.city", "City")}</Label>
-              <Input id="workplaceCity" value={workplaceData.city}
-                onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), city: e.target.value }))}
-                 placeholder={t("provider_dashboard.city_placeholder", "Budapest")} data-testid="input-workplace-city" />
-            </div>
-            <div className="space-y-1.5">
-               <Label htmlFor="workplaceCountry">{t("provider_dashboard.country", "Country")}</Label>
-              <Input id="workplaceCountry" value={workplaceData.country}
-                onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), country: e.target.value }))}
-                 placeholder={t("provider_dashboard.country_placeholder", "Hungary")} data-testid="input-workplace-country" />
-            </div>
+        <div className="space-y-4">
+          <p className="text-sm font-semibold">{t("provider_dashboard.practice_clinic", "Practice / Clinic")}</p>
+          <div className="space-y-1.5">
+            <Label htmlFor="clinicName">{t("provider_dashboard.clinic_practice_name", "Clinic / Practice Name")}</Label>
+            <Input id="clinicName" value={workplaceData.clinicName}
+              onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), clinicName: e.target.value }))}
+              placeholder={t("provider_dashboard.clinic_name_placeholder", "e.g. HealthFirst Physiotherapy")} data-testid="input-clinic-name" />
           </div>
+          <StandardAddressFields
+            key={`clinic-addr-${provider?.id ?? "anon"}-${provider?.clinicPlaceId ?? ""}`}
+            idPrefix="clinic-addr"
+            value={{
+              addressLine1: workplaceData.clinicAddressLine1,
+              addressLine2: workplaceData.clinicAddressLine2,
+              city: workplaceData.city,
+              state: workplaceData.state,
+              postalCode: workplaceData.clinicPostalCode,
+              country: workplaceData.country,
+              latitude: workplaceData.latitude,
+              longitude: workplaceData.longitude,
+              placeId: workplaceData.clinicPlaceId || undefined,
+              formattedAddress: workplaceData.clinicFormattedAddress || undefined,
+            }}
+            onChange={(next) => {
+              const assembled = next.formattedAddress || formatStandardAddress(next);
+              setWorkplaceDraft((d) => ({
+                ...(d ?? workplaceData),
+                clinicAddressLine1: next.addressLine1,
+                clinicAddressLine2: next.addressLine2,
+                city: next.city,
+                state: next.state,
+                clinicPostalCode: next.postalCode,
+                country: next.country,
+                clinicFormattedAddress: next.formattedAddress ?? "",
+                clinicPlaceId: next.placeId ?? "",
+                primaryServiceLocation: assembled,
+                latitude: next.latitude ?? null,
+                longitude: next.longitude ?? null,
+              }));
+            }}
+            showSearch
+            showCoordsStatus
+            requiredFields={{
+              addressLine1: servicesData.serviceModes.includes("clinic_visit"),
+              city: servicesData.serviceModes.includes("clinic_visit"),
+            }}
+            testIds={{
+              search: "input-practice-address-search",
+              addressLine1: "input-practice-address",
+              addressLine2: "input-practice-address-line2",
+              city: "input-workplace-city",
+              state: "input-workplace-state",
+              postalCode: "input-workplace-postal",
+              country: "input-workplace-country",
+            }}
+          />
         </div>
 
         <Separator />
@@ -1707,44 +1967,39 @@ export function ProviderProfileTab({
         <div>
            <p className="text-sm font-semibold mb-1">{t("provider_dashboard.permanent_legal_address", "Permanent / Legal Address")}</p>
            <p className="text-xs text-muted-foreground mb-3">{t("provider_dashboard.permanent_address_desc", "Your home address for invoicing and compliance. Not shown publicly.")}</p>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-               <Label>{t("provider_dashboard.address_line_1", "Address Line 1")}</Label>
-               <Input placeholder={t("provider_dashboard.street_house_number", "Street and house number")} value={workplaceData.permanentAddressLine1}
-                onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), permanentAddressLine1: e.target.value }))}
-                data-testid="input-permanent-address-line1" />
-            </div>
-            <div className="space-y-1.5">
-               <Label>{t("provider_dashboard.address_line_2", "Address Line 2")} <span className="text-muted-foreground font-normal text-xs">({t("provider_dashboard.optional", "optional")})</span></Label>
-               <Input placeholder={t("provider_dashboard.apartment_floor_suite", "Apartment, floor, suite")} value={workplaceData.permanentAddressLine2}
-                onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), permanentAddressLine2: e.target.value }))}
-                data-testid="input-permanent-address-line2" />
-            </div>
+          <div className="space-y-4">
+            <StandardAddressFields
+              idPrefix="permanent-addr"
+              value={{
+                addressLine1: workplaceData.permanentAddressLine1,
+                addressLine2: workplaceData.permanentAddressLine2,
+                city: workplaceData.permanentCity,
+                state: workplaceData.permanentStateRegion,
+                postalCode: workplaceData.permanentPostalCode,
+                country: workplaceData.permanentCountry,
+              }}
+              onChange={(next) =>
+                setWorkplaceDraft((d) => ({
+                  ...(d ?? workplaceData),
+                  permanentAddressLine1: next.addressLine1,
+                  permanentAddressLine2: next.addressLine2,
+                  permanentCity: next.city,
+                  permanentStateRegion: next.state,
+                  permanentPostalCode: next.postalCode,
+                  permanentCountry: next.country,
+                }))
+              }
+              showSearch={false}
+              testIds={{
+                addressLine1: "input-permanent-address-line1",
+                addressLine2: "input-permanent-address-line2",
+                city: "input-permanent-city",
+                state: "input-permanent-state-region",
+                postalCode: "input-permanent-postal-code",
+                country: "input-permanent-country",
+              }}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                 <Label>{t("provider_dashboard.city", "City")}</Label>
-                 <Input placeholder={t("provider_dashboard.city_placeholder", "Budapest")} value={workplaceData.permanentCity}
-                  onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), permanentCity: e.target.value }))}
-                  data-testid="input-permanent-city" />
-              </div>
-              <div className="space-y-1.5">
-                 <Label>{t("provider_dashboard.region_state", "Region / State")}</Label>
-                 <Input placeholder={t("provider_dashboard.region_placeholder", "Pest County")} value={workplaceData.permanentStateRegion}
-                  onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), permanentStateRegion: e.target.value }))}
-                  data-testid="input-permanent-state-region" />
-              </div>
-              <div className="space-y-1.5">
-                 <Label>{t("provider_dashboard.postal_code", "Postal Code")}</Label>
-                 <Input placeholder={t("provider_dashboard.postal_code_placeholder", "1051")} value={workplaceData.permanentPostalCode}
-                  onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), permanentPostalCode: e.target.value }))}
-                  data-testid="input-permanent-postal-code" />
-              </div>
-              <div className="space-y-1.5">
-                 <Label>{t("provider_dashboard.country", "Country")}</Label>
-                 <Input placeholder={t("provider_dashboard.country_placeholder", "Hungary")} value={workplaceData.permanentCountry}
-                  onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), permanentCountry: e.target.value }))}
-                  data-testid="input-permanent-country" />
-              </div>
               <div className="space-y-1.5">
                  <Label>{t("split_invoice.provider_tax_id", "Tax ID / VAT Number")}</Label>
                  <Input placeholder={t("split_invoice.ph_tax_id", "e.g. HU12345678")} value={workplaceData.taxId}
@@ -1768,7 +2023,7 @@ export function ProviderProfileTab({
           <Button size="sm"
             onClick={() => {
               const isClinicMode = servicesData.serviceModes.includes("clinic_visit");
-              if (isClinicMode && !workplaceData.primaryServiceLocation.trim()) {
+              if (isClinicMode && !workplaceData.clinicAddressLine1.trim() && !workplaceData.primaryServiceLocation.trim()) {
                  toast({ title: t("provider_dashboard.practice_address_required", "Practice address required"), description: t("provider_dashboard.practice_address_required_desc", "You have Clinic Visit enabled — please provide a practice address."), variant: "destructive" });
                 return;
               }
@@ -1910,7 +2165,12 @@ export function ProviderProfileTab({
         <Separator />
         <SectionErrorBoundary section="kyc"><ProviderKYC /></SectionErrorBoundary>
         <Separator />
-        <SectionErrorBoundary section="documents"><ProviderDocumentsPanel /></SectionErrorBoundary>
+        <SectionErrorBoundary section="documents">
+          <ProviderDocumentsPanel
+            focusDocType={activeFocusDocType}
+            onFocusDocHandled={handleFocusDocHandled}
+          />
+        </SectionErrorBoundary>
       </div>
     </div>
   );
@@ -2110,9 +2370,16 @@ export function ProviderProfileTab({
         {/* Account Security */}
         <div className="space-y-4">
           <p className="text-sm font-semibold flex items-center gap-2"><Lock className="h-4 w-4 text-primary" />{t("provider_dashboard.account_security", "Account Security")}</p>
-          <p className="text-xs text-muted-foreground">{t("provider_dashboard.account_security_desc", "Choose a strong password of at least 8 characters.")}</p>
+          <p className="text-xs text-muted-foreground">
+            {isGoogleOnly
+              ? t("provider_dashboard.set_password_desc", "You signed up with Google. Set a password so you can also sign in with your email and password.")
+              : t("provider_dashboard.account_security_desc", "Choose a strong password of at least 8 characters.")}
+          </p>
           <form onSubmit={handlePasswordSubmit} className="space-y-3">
-            {(["currentPassword", "newPassword", "confirmPassword"] as const).map((field) => {
+            {(isGoogleOnly
+              ? (["newPassword", "confirmPassword"] as const)
+              : (["currentPassword", "newPassword", "confirmPassword"] as const)
+            ).map((field) => {
               const labels = {
                 currentPassword: t("provider_dashboard.current_password", "Current Password"),
                 newPassword: t("provider_dashboard.new_password", "New Password"),
@@ -2139,10 +2406,12 @@ export function ProviderProfileTab({
             })}
             <div className="flex justify-end pt-1">
               <Button type="submit" size="sm"
-                disabled={changePasswordMutation.isPending || !passwordForm.currentPassword || !passwordForm.newPassword}
+                disabled={changePasswordMutation.isPending || (!isGoogleOnly && !passwordForm.currentPassword) || !passwordForm.newPassword}
                 data-testid="button-change-password">
                 {changePasswordMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1" />}
-                {t("provider_dashboard.change_password", "Change Password")}
+                {isGoogleOnly
+                  ? t("provider_dashboard.set_password", "Set Password")
+                  : t("provider_dashboard.change_password", "Change Password")}
               </Button>
             </div>
           </form>
@@ -2163,7 +2432,10 @@ export function ProviderProfileTab({
           provider={provider}
           user={user}
           locked={complianceLocked}
-          onNavigate={(s) => navigate?.(s)}
+          onNavigate={(s, docType) => {
+            if (docType) setLocalFocusDocType(docType);
+            navigate?.(s);
+          }}
         />
       )}
       {activeSection === "personal" && renderPersonal()}
