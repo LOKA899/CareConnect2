@@ -161,19 +161,17 @@ function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix, categ
   const [showLang, setShowLang] = useState(false);
   const providerCategoryOptions = useMemo(() => {
     const builtInKeyByValue = new Map<string, string>(PROVIDER_CATEGORIES.map((c) => [c.value, c.key]));
-    const seen = new Set<string>();
     const opts: Array<{ value: string; label: string }> = [];
     for (const c of categories) {
-      if (c.deletedAt || !c.name) continue;
+      if (c.deletedAt || c.isActive === false || !c.name) continue;
       const key = builtInKeyByValue.get(c.name);
       opts.push({
         value: c.name,
         label: key ? t(`admin.catalog_extra.provider_categories.${key}`, c.name) : localizeCatalogCategory(t, c.slug, c.name),
       });
-      seen.add(c.name.toLowerCase());
     }
-    for (const c of PROVIDER_CATEGORIES) {
-      if (!seen.has(c.value.toLowerCase())) {
+    if (opts.length === 0) {
+      for (const c of PROVIDER_CATEGORIES) {
         opts.push({ value: c.value, label: t(`admin.catalog_extra.provider_categories.${c.key}`, c.value) });
       }
     }
@@ -707,8 +705,44 @@ export function ServiceCatalogHierarchy() {
 
   const createCat  = mkMut("POST",  "/api/admin/categories",                          () => { setAddingCat(false);  refetchCats(); });
   const updateCat  = useMutation({ mutationFn: ({ id, data }: any) => apiRequest("PATCH", `/api/admin/categories/${id}`, data).then(call), onSuccess: () => { setEditingCat(null); refetchCats(); invalidate(); }, onError: mutationError });
-  const deleteCat  = useMutation({ mutationFn: (id: string) => apiRequest("DELETE", `/api/admin/categories/${id}`).then(call), onSuccess: () => { setDeletingCat(null); refetchCats(); invalidate(); }, onError: mutationError });
-  const toggleCat  = useMutation({ mutationFn: ({ id, v }: any) => apiRequest("PATCH", `/api/admin/categories/${id}`, { isActive: v }).then(call), onSuccess: () => { refetchCats(); invalidate(); }, onError: mutationError });
+  const deleteCat  = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/admin/categories/${id}`).then(call),
+    onSuccess: () => {
+      setDeletingCat(null);
+      refetchCats();
+      invalidate();
+      toast({
+        title: t("admin.catalog.category_archived", "Category archived"),
+        description: t("admin.catalog.category_archived_desc", "You can view and restore it from Archived Categories."),
+      });
+    },
+    onError: mutationError,
+  });
+  const restoreCat = useMutation({
+    mutationFn: (id: string) => apiRequest("POST", `/api/admin/categories/${id}/restore`).then(call),
+    onSuccess: () => {
+      refetchCats();
+      invalidate();
+      toast({
+        title: t("admin.catalog.category_restored", "Category restored"),
+        description: t("admin.catalog.category_restored_desc", "The category is now active again."),
+      });
+    },
+    onError: mutationError,
+  });
+  const toggleCat  = useMutation({
+    mutationFn: ({ id, v }: any) => apiRequest("PATCH", `/api/admin/categories/${id}`, { isActive: v }).then(call),
+    onSuccess: (_data, vars) => {
+      refetchCats();
+      invalidate();
+      toast({
+        title: vars.v
+          ? t("admin.catalog.category_activated", "Category set active")
+          : t("admin.catalog.category_deactivated", "Category set inactive"),
+      });
+    },
+    onError: mutationError,
+  });
 
   const createCs   = useMutation({ mutationFn: (d: any) => apiRequest("POST",  "/api/admin/catalog-services",  d).then(call), onSuccess: () => { setAddingCsFor(null);  refetchCs(); invalidate(); }, onError: mutationError });
   const updateCs   = useMutation({ mutationFn: ({ id, data }: any) => apiRequest("PATCH", `/api/admin/catalog-services/${id}`, data).then(call), onSuccess: () => { setEditingCs(null); refetchCs(); invalidate(); }, onError: mutationError });
@@ -1086,6 +1120,32 @@ export function ServiceCatalogHierarchy() {
 
               {/* Actions */}
               <div className="flex items-center gap-2 shrink-0 mt-0.5">
+                {isArchived ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1.5"
+                    onClick={() => restoreCat.mutate(cat.id)}
+                    disabled={restoreCat.isPending}
+                    data-testid={`button-restore-cat-${cat.id}`}
+                  >
+                    {restoreCat.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                    {t("admin.catalog.make_active", "Make Active")}
+                  </Button>
+                ) : !cat.isActive ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1.5"
+                    onClick={() => toggleCat.mutate({ id: cat.id, v: true })}
+                    disabled={toggleCat.isPending}
+                    data-testid={`button-activate-cat-${cat.id}`}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {t("admin.catalog.make_active", "Make Active")}
+                  </Button>
+                ) : null}
+
                 <Button
                   size="sm"
                   variant="outline"
@@ -1111,25 +1171,37 @@ export function ServiceCatalogHierarchy() {
                     >
                       <Edit2 className="h-3.5 w-3.5 mr-2" /> {t("admin.catalog_extra.edit_category", "Edit Category")}
                     </DropdownMenuItem>
-                    {!isArchived && (
-                      <DropdownMenuItem
-                        onClick={() => toggleCat.mutate({ id: cat.id, v: !cat.isActive })}
-                        data-testid={`menu-toggle-cat-${cat.id}`}
-                      >
-                        {cat.isActive
-                          ? <><Archive className="h-3.5 w-3.5 mr-2" /> {t("admin.catalog.set_inactive", "Set Inactive")}</>
-                          : <><Check className="h-3.5 w-3.5 mr-2" /> {t("admin.catalog.set_active", "Set Active")}</>
-                        }
-                      </DropdownMenuItem>
+                    {isArchived ? (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onClick={() => restoreCat.mutate(cat.id)}
+                          data-testid={`menu-restore-cat-${cat.id}`}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 mr-2" /> {t("admin.catalog.restore_make_active", "Restore & Make Active")}
+                        </DropdownMenuItem>
+                      </>
+                    ) : (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => toggleCat.mutate({ id: cat.id, v: !cat.isActive })}
+                          data-testid={`menu-toggle-cat-${cat.id}`}
+                        >
+                          {cat.isActive
+                            ? <><Archive className="h-3.5 w-3.5 mr-2" /> {t("admin.catalog.set_inactive", "Set Inactive")}</>
+                            : <><Check className="h-3.5 w-3.5 mr-2" /> {t("admin.catalog.set_active", "Set Active")}</>
+                          }
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onClick={() => setDeletingCat(cat)}
+                          data-testid={`menu-delete-cat-${cat.id}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 mr-2" /> {t("admin.catalog.archive_category", "Archive Category")}
+                        </DropdownMenuItem>
+                      </>
                     )}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-destructive focus:text-destructive"
-                      onClick={() => setDeletingCat(cat)}
-                      data-testid={`menu-delete-cat-${cat.id}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 mr-2" /> {t("admin.catalog.archive_category", "Archive Category")}
-                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -1253,6 +1325,17 @@ export function ServiceCatalogHierarchy() {
           <Badge variant="secondary">{t("admin.catalog.sub_services", "{{count}} sub-services", { count: subs.filter(s => !s.deletedAt).length })}</Badge>
           <Button
             size="sm"
+            variant={archivedOpen ? "secondary" : "outline"}
+            onClick={() => setArchivedOpen(v => !v)}
+            data-testid="button-header-toggle-archived-cats"
+          >
+            <Archive className="h-3.5 w-3.5 mr-1.5" />
+            {archivedOpen
+              ? t("admin.catalog.hide_archived", "Hide Archived ({{count}})", { count: archivedCats.length })
+              : t("admin.catalog.show_archived", "Archived ({{count}})", { count: archivedCats.length })}
+          </Button>
+          <Button
+            size="sm"
             onClick={() => { setAddingCat(true); setEditingCat(null); }}
             disabled={addingCat}
             data-testid="button-add-category"
@@ -1274,7 +1357,7 @@ export function ServiceCatalogHierarchy() {
       )}
 
       {/* ── Empty state ── */}
-      {activeCats.length === 0 && !addingCat && archivedCats.length === 0 ? (
+      {activeCats.length === 0 && !addingCat && archivedCats.length === 0 && !archivedOpen ? (
         <div className="text-center py-16 text-muted-foreground border-2 border-dashed rounded-xl">
           <ListTree className="h-10 w-10 mx-auto mb-3 opacity-30" />
           <p className="font-medium">{t("admin.catalog.no_categories", "No categories yet")}</p>
@@ -1295,7 +1378,7 @@ export function ServiceCatalogHierarchy() {
           )}
 
           {/* ── Archived categories ── */}
-          {archivedCats.length > 0 && (
+          {(archivedOpen || archivedCats.length > 0) && (
             <div className="mt-6">
               <button
                 type="button"
@@ -1308,9 +1391,15 @@ export function ServiceCatalogHierarchy() {
                 {archivedOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               </button>
               {archivedOpen && (
-                <div className="space-y-3 opacity-70" data-testid="catalog-tree-archived">
-                  {archivedCats.map(cat => renderCategoryCard(cat, true))}
-                </div>
+                archivedCats.length > 0 ? (
+                  <div className="space-y-3" data-testid="catalog-tree-archived">
+                    {archivedCats.map(cat => renderCategoryCard(cat, true))}
+                  </div>
+                ) : (
+                  <div className="py-6 text-center text-xs text-muted-foreground border border-dashed rounded-xl" data-testid="catalog-tree-archived-empty">
+                    {t("admin.catalog.no_archived_categories", "No archived categories.")}
+                  </div>
+                )
               )}
             </div>
           )}
@@ -1321,7 +1410,11 @@ export function ServiceCatalogHierarchy() {
       <AlertDialog open={!!deletingCat} onOpenChange={open => !open && setDeletingCat(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("admin.catalog.confirm.archive_category_title", "Archive category \"{{name}}\"?", { name: deletingCat?.name })}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t("admin.catalog.confirm.archive_category_title", "Archive category \"{{name}}\"?", {
+                name: deletingCat ? localizeCatalogCategory(t, deletingCat.slug, deletingCat.name) : "",
+              })}
+            </AlertDialogTitle>
             <AlertDialogDescription>{t("admin.catalog.confirm.archive_category_desc", "This will archive the category and all its service groups. Provider services already assigned are preserved.")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

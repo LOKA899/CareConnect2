@@ -1110,6 +1110,7 @@ export const serviceRequests = pgTable("service_requests", {
   serviceName: text("service_name").notNull(),
   subServiceName: text("sub_service_name").notNull(),
   suggestedPrice: decimal("suggested_price", { precision: 10, scale: 2 }),
+  currency: text("currency").default("USD"),
   description: text("description"),
   // Provider's preferred delivery mode for the service (admin can override).
   locationMode: text("location_mode").notNull().default("both"),

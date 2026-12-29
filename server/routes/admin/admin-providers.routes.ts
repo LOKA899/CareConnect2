@@ -1193,6 +1193,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
         FROM providers p
         JOIN users u ON u.id = p.user_id
         WHERE p.pending_provider_category IS NOT NULL
+           OR p.pending_provider_subcategory IS NOT NULL
            OR p.pending_specialization IS NOT NULL
            OR p.pending_display_title IS NOT NULL
         ORDER BY p.category_change_requested_at ASC NULLS LAST
@@ -1228,7 +1229,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
       if (!canAccessCountry(req.user!, row.country_code)) {
         return res.status(403).json({ message: "Access denied: provider is in a different country." });
       }
-      if (!row.pending_provider_category && !row.pending_specialization && !row.pending_display_title) {
+      if (!row.pending_provider_category && !row.pending_provider_subcategory && !row.pending_specialization && !row.pending_display_title) {
         return res.status(400).json({ message: "This provider has no pending change request." });
       }
 
@@ -1242,6 +1243,20 @@ export function registerAdminProvidersRoutes(app: Express): void {
       if (row.pending_display_title)      approvedChanges.push({ label: "Display Title",  value: row.pending_display_title });
 
       if (decision === "approve") {
+        // Ensure target category slug exists in provider_type PG enum (best-effort)
+        const targetCategoryName = row.pending_provider_category || row.provider_category;
+        if (targetCategoryName) {
+          const slugRes = await pool.query(
+            `SELECT slug FROM categories WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL LIMIT 1`,
+            [targetCategoryName],
+          ).catch(() => ({ rows: [] as any[] }));
+          const resolvedSlug = slugRes.rows[0]?.slug;
+          if (typeof resolvedSlug === "string" && /^[a-z][a-z0-9_-]{0,62}$/.test(resolvedSlug)) {
+            await pool.query(
+              `DO $$ BEGIN ALTER TYPE provider_type ADD VALUE IF NOT EXISTS '${resolvedSlug}'; EXCEPTION WHEN others THEN NULL; END $$`,
+            ).catch(() => {});
+          }
+        }
         await pool.query(
           `UPDATE providers SET
              provider_category    = COALESCE(pending_provider_category, provider_category),

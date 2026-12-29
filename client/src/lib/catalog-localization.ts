@@ -32,11 +32,18 @@ export function localizeCatalogCategory(
   value: string | null | undefined,
   fallback = "—",
 ): string {
-  if (!value) return fallback;
-  const key = catalogCategoryKey(value);
+  if (!value && fallback === "—") return fallback;
+  const hasExplicitFallback = Boolean(fallback && fallback !== "—");
+  const displayFallback = hasExplicitFallback ? fallback : (value || "—");
+  // If an explicit name fallback was provided and doesn't match a built-in default
+  // (e.g. a custom category or a built-in category renamed by admin), show it verbatim.
+  if (hasExplicitFallback && !catalogCategoryKey(fallback)) {
+    return fallback;
+  }
+  const key = catalogCategoryKey(value) ?? (hasExplicitFallback ? catalogCategoryKey(fallback) : null);
   return key
-    ? String(t(`admin.catalog_extra.provider_categories.${key}`, { defaultValue: value }))
-    : value;
+    ? String(t(`admin.catalog_extra.provider_categories.${key}`, { defaultValue: displayFallback }))
+    : displayFallback;
 }
 
 export function catalogGroupKey(value: string | null | undefined): string {

@@ -1,4 +1,5 @@
-import { formatInCurrency } from "@/lib/currency";
+import { formatInCurrency, getCurrencySymbol } from "@/lib/currency";
+import { ZERO_DECIMAL_CURRENCIES, type CurrencyCode } from "@shared/currency";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { reportLocationModeLabel } from "@/lib/report-localization";
@@ -54,10 +55,31 @@ const LOCATION_MODE_LABELS: Record<string, string> = {
 const formatLocationMode = (v: string, t: (key: string, options?: any) => string) =>
   reportLocationModeLabel(t, v, LOCATION_MODE_LABELS[v] ?? "");
 
-const renderVal = (field: string, v: any, t: (key: string, options?: any) => string) => {
+const MONEY_FIELDS = new Set([
+  "price",
+  "home_visit_fee",
+  "clinic_fee",
+  "telemedicine_fee",
+  "emergency_fee",
+  "deposit_amount",
+]);
+
+const renderVal = (
+  field: string,
+  v: any,
+  t: (key: string, options?: any) => string,
+  currency?: string,
+) => {
   if (v == null || v === "") return "—";
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (field === "location_mode") return formatLocationMode(String(v), t);
+  if (MONEY_FIELDS.has(field)) {
+    const num = Number(v);
+    if (Number.isFinite(num)) {
+      const code = currency ?? "USD";
+      return `${formatInCurrency(num, code)} (${code})`;
+    }
+  }
   return String(v);
 };
 
@@ -112,7 +134,7 @@ function typeBadge(label: string, c: (key: string, fallback: string) => string) 
 }
 
 // ── Approve form for service-requests (needs duration/price) ──────────────────
-const DEFAULT_APPROVE = { duration: "30", finalPrice: "", bufferBefore: "0", bufferAfter: "0" };
+const DEFAULT_APPROVE = { duration: "30", finalPrice: "", currency: "USD", bufferBefore: "0", bufferAfter: "0" };
 
 export function ServicePendingChangesPanel() {
   const { toast } = useToast();
@@ -183,7 +205,13 @@ export function ServicePendingChangesPanel() {
       approveSvcMut.mutate(item.id);
     } else {
       setApproving(item);
-      setApproveForm({ duration: String(item.durationMinutes ?? 30), finalPrice: item.suggestedPrice ?? "", bufferBefore: "0", bufferAfter: "0" });
+      setApproveForm({
+        duration: String(item.durationMinutes ?? 30),
+        finalPrice: item.suggestedPrice ?? "",
+        currency: item.currency ?? "USD",
+        bufferBefore: "0",
+        bufferAfter: "0",
+      });
     }
   };
 
@@ -208,6 +236,7 @@ export function ServicePendingChangesPanel() {
       data: {
         duration: Number(approveForm.duration) || 30,
         finalPrice: approveForm.finalPrice || undefined,
+        currency: approveForm.currency || approving.currency || "USD",
         bufferBefore: Number(approveForm.bufferBefore) || 0,
         bufferAfter: Number(approveForm.bufferAfter) || 0,
       },
@@ -233,6 +262,7 @@ export function ServicePendingChangesPanel() {
       providerEmail: row.provider_email,
       providerCategory: row.provider_category,
       isNewService: isNew,
+      currency: row.currency ?? "USD",
       raw: row,
       submittedAt: row.pending_change_submitted_at || row.created_at,
     };
@@ -260,6 +290,7 @@ export function ServicePendingChangesPanel() {
       adminNotes: row.adminNotes,
       rejectionReason: row.rejectionReason,
       suggestedPrice: row.suggestedPrice,
+      currency: row.currency ?? "USD",
       durationMinutes: row.durationMinutes,
       locationMode: row.locationMode,
       submittedAt: row.createdAt,
@@ -295,7 +326,7 @@ export function ServicePendingChangesPanel() {
                   return (
                     <div key={k} className="flex items-center justify-between gap-2 border rounded px-2 py-1.5 bg-muted/30">
                       <span className="text-muted-foreground">{label}</span>
-                      <span className="font-semibold text-primary">{renderVal(k, val, t)}</span>
+                      <span className="font-semibold text-primary">{renderVal(k, val, t, item.currency)}</span>
                     </div>
                   );
                 })
@@ -303,8 +334,8 @@ export function ServicePendingChangesPanel() {
                   <div key={k} className="flex items-center justify-between gap-2 border rounded px-2 py-1.5 bg-muted/30">
                     <span className="text-muted-foreground">{SVC_FIELD_LABELS[k] ?? k}</span>
                     <span>
-                      <span className="line-through text-muted-foreground mr-2">{renderVal(k, row[k], t)}</span>
-                      <span className="font-semibold text-primary">{renderVal(k, staged[k], t)}</span>
+                      <span className="line-through text-muted-foreground mr-2">{renderVal(k, row[k], t, item.currency)}</span>
+                      <span className="font-semibold text-primary">{renderVal(k, staged[k], t, item.currency)}</span>
                     </span>
                   </div>
                 ))
@@ -317,19 +348,20 @@ export function ServicePendingChangesPanel() {
       );
     }
     // request source
+    const reqCurrency = item.currency ?? "USD";
     return (
       <div className="mt-3 border-t pt-3 space-y-2">
         <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-xs">
           {[
             { field: "category",      label: c("category", "Category"),         val: item.category },
             { field: "subServiceName",label: c("sub_service", "Sub-service"),      val: item.subServiceName },
-            { field: "suggestedPrice",label: c("suggested_price", "Suggested price"),  val: item.suggestedPrice ? formatInCurrency(Number(item.suggestedPrice), item.currency ?? "USD") : undefined },
+            { field: "suggestedPrice",label: c("suggested_price", "Suggested price"),  val: item.suggestedPrice ? `${formatInCurrency(Number(item.suggestedPrice), reqCurrency)} (${reqCurrency})` : undefined },
             { field: "duration",      label: c("duration_min", "Duration (min)"),   val: item.durationMinutes },
             { field: "location_mode", label: c("delivery_mode", "Delivery mode"),    val: item.locationMode },
           ].filter(f => f.val != null && f.val !== "").map(f => (
             <div key={f.label} className="flex items-center justify-between gap-2 border rounded px-2 py-1.5 bg-muted/30">
               <span className="text-muted-foreground">{f.label}</span>
-              <span className="font-semibold text-primary">{renderVal(f.field, f.val, t)}</span>
+              <span className="font-semibold text-primary">{renderVal(f.field, f.val, t, reqCurrency)}</span>
             </div>
           ))}
         </div>
@@ -498,11 +530,49 @@ export function ServicePendingChangesPanel() {
                 onChange={e => setApproveForm({ ...approveForm, duration: e.target.value })}
                 data-testid="input-approve-duration" />
             </div>
-            <div>
-               <label className="text-sm font-medium">{c("final_price", "Final price")}</label>
-              <Input type="number" step="0.01" value={approveForm.finalPrice}
-                onChange={e => setApproveForm({ ...approveForm, finalPrice: e.target.value })}
-                data-testid="input-approve-price" />
+            {approving?.suggestedPrice && (
+              <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">{c("provider_requested_price", "Provider requested price")}</span>
+                <span className="font-semibold">
+                  {formatInCurrency(Number(approving.suggestedPrice), approving.currency ?? "USD")} ({approving.currency ?? "USD"})
+                </span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-3">
+              <div>
+                <label className="text-sm font-medium">{c("final_price", "Final price")}</label>
+                <div className="relative">
+                  <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                    {getCurrencySymbol(approveForm.currency)}
+                  </span>
+                  <Input
+                    type="number"
+                    step={ZERO_DECIMAL_CURRENCIES.has(approveForm.currency as CurrencyCode) ? "1" : "0.01"}
+                    value={approveForm.finalPrice}
+                    onChange={e => setApproveForm({ ...approveForm, finalPrice: e.target.value })}
+                    className="ps-8"
+                    data-testid="input-approve-price"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-sm font-medium">{c("currency", "Currency")}</label>
+                <Select
+                  value={approveForm.currency}
+                  onValueChange={v => setApproveForm({ ...approveForm, currency: v })}
+                >
+                  <SelectTrigger data-testid="select-approve-currency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="USD">$ USD</SelectItem>
+                    <SelectItem value="HUF">Ft HUF</SelectItem>
+                    <SelectItem value="IRR">﷼ IRR</SelectItem>
+                    <SelectItem value="GBP">£ GBP</SelectItem>
+                    <SelectItem value="EUR">€ EUR</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/30 p-3">
                <p className="col-span-2 text-xs font-semibold text-muted-foreground uppercase tracking-wide">{c("buffer_time", "Buffer time")}</p>

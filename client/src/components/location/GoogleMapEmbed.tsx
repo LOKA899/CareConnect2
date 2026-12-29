@@ -29,6 +29,8 @@ export interface GoogleMapEmbedProps {
   showActions?: boolean;
   /** Whether to include a "Get Directions" link. */
   showDirections?: boolean;
+  /** Whether to show the fallback address box when the embedded map is unavailable. */
+  showFallbackAddress?: boolean;
   className?: string;
   "data-testid"?: string;
 }
@@ -52,6 +54,7 @@ export function GoogleMapEmbed({
   height = 240,
   showActions = true,
   showDirections = true,
+  showFallbackAddress = true,
   className,
   "data-testid": testId,
 }: GoogleMapEmbedProps) {
@@ -146,12 +149,12 @@ export function GoogleMapEmbed({
             referrerPolicy="strict-origin-when-cross-origin"
           />
         </div>
-      ) : (
+      ) : showFallbackAddress ? (
         <div className="rounded-lg border border-dashed border-border bg-muted/40 p-4 flex items-center gap-2 text-sm text-muted-foreground">
           <MapPin className="h-4 w-4 shrink-0" />
           <span>{cleanAddress || `${lat}, ${lng}`}</span>
         </div>
-      )}
+      ) : null}
 
       {showActions && (openUrl || directionsUrl) && (
         <div className="flex flex-wrap items-center gap-4 text-xs">

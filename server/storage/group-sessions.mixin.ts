@@ -1134,9 +1134,13 @@ export abstract class GroupSessionsMixin {
   async deleteCategory(id: string, opts?: { force?: boolean }): Promise<{ ok: true; soft: boolean } | { ok: false; reason: string }> {
     const cat = await this.getCategory(id);
     if (!cat) return { ok: true, soft: false };
-    const inUseSubs = await db.select({ id: subServices.id }).from(subServices).where(eq(subServices.category, cat.slug as any));
+    // category may be a PG provider_type enum in the live DB — cast both sides to text to avoid type-mismatch / invalid enum input errors.
+    const inUseSubs = await db
+      .select({ id: subServices.id })
+      .from(subServices)
+      .where(sql`${subServices.category}::text = ${cat.slug}::text`);
     const PROTECTED_TYPES = ["physician","mental_health","nutrition","rehabilitation","dental","alternative_medicine","nursing"];
-    if ((inUseSubs.length > 0 || PROTECTED_TYPES.includes(cat.slug)) && !opts?.force) {
+    if (!opts?.force || inUseSubs.length > 0 || PROTECTED_TYPES.includes(cat.slug)) {
       await db.update(categories).set({ isActive: false, deletedAt: new Date() } as any).where(eq(categories.id, id));
       return { ok: true, soft: true };
     }

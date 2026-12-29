@@ -14,7 +14,7 @@ import { useCurrency, SupportedCurrency, formatInCurrency, convertBetweenCurrenc
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import type { SubService } from "@shared/schema";
-import { roundCurrencyAmount } from "@shared/currency";
+import { roundCurrencyAmount, ZERO_DECIMAL_CURRENCIES, type CurrencyCode } from "@shared/currency";
 
 interface Props {
   open: boolean;
@@ -76,7 +76,9 @@ const PROPOSE_EMPTY = { category: "", serviceName: "", description: "", suggeste
 function ProposeServiceForm({ category, onClose }: { category?: string; onClose: () => void }) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [form, setForm] = useState({ ...PROPOSE_EMPTY, category: category ?? "" });
+  const { code: preferredCode } = useCurrency();
+  const [form, setForm] = useState({ ...PROPOSE_EMPTY, category: category ?? "", currency: (preferredCode || "USD") as SupportedCurrency });
+  const isZeroDecimal = ZERO_DECIMAL_CURRENCIES.has(form.currency as CurrencyCode);
   const { data: catalogCategories = [] } = useQuery<Array<{ slug: string; name: string; isActive?: boolean; deletedAt?: string | null }>>({
     queryKey: ["/api/categories"],
     staleTime: 60_000,
@@ -99,6 +101,7 @@ function ProposeServiceForm({ category, onClose }: { category?: string; onClose:
         serviceName: form.serviceName.trim(),
         description: form.description.trim() || undefined,
         suggestedPrice: form.suggestedPrice ? Number(form.suggestedPrice) : undefined,
+        currency: form.currency,
         locationMode: form.locationMode,
       });
       return res.json();
@@ -165,25 +168,43 @@ function ProposeServiceForm({ category, onClose }: { category?: string; onClose:
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <Label className="text-xs">{t("provider_forms.suggested_price", "Suggested price (USD, optional)")}</Label>
+            <Label className="text-xs">{t("provider_forms.currency", "Currency")}</Label>
+            <Select
+              value={form.currency}
+              onValueChange={v => setForm(f => ({ ...f, currency: v as SupportedCurrency }))}
+            >
+              <SelectTrigger className="mt-1 rounded-lg h-9 text-sm" data-testid="select-propose-currency">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="USD">$ USD</SelectItem>
+                <SelectItem value="HUF">Ft HUF</SelectItem>
+                <SelectItem value="IRR">﷼ IRR</SelectItem>
+                <SelectItem value="GBP">£ GBP</SelectItem>
+                <SelectItem value="EUR">€ EUR</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label className="text-xs">{t("provider_forms.suggested_price_short", "Suggested price (optional)")}</Label>
             <div className="relative mt-1">
-              <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">$</span>
+              <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">{getCurrencySymbol(form.currency)}</span>
               <Input
                 type="number"
-                step="0.01"
+                step={isZeroDecimal ? "1" : "0.01"}
                 min="0"
                 value={form.suggestedPrice}
                 onChange={e => setForm(f => ({ ...f, suggestedPrice: e.target.value }))}
-                placeholder="0.00"
-                className="pl-7 rounded-lg h-9 text-sm"
+                placeholder={isZeroDecimal ? "0" : "0.00"}
+                className="ps-8 rounded-lg h-9 text-sm"
                 data-testid="input-propose-price"
               />
             </div>
           </div>
           <div>
-          <Label className="text-xs">{t("provider_forms.delivery", "Delivery mode")}</Label>
+            <Label className="text-xs">{t("provider_forms.delivery", "Delivery mode")}</Label>
             <Select value={form.locationMode} onValueChange={v => setForm(f => ({ ...f, locationMode: v }))}>
               <SelectTrigger className="mt-1 rounded-lg h-9 text-sm" data-testid="select-propose-location">
                 <SelectValue />

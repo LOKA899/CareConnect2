@@ -25,9 +25,11 @@ import {
   canAccessCountry,
   listingCountryFilter,
 } from "../../middleware/country";
-import { categoriesCache, publicServicesCache } from "../../lib/cache";
+import { categoriesCache, publicServicesCache, subServicesCache } from "../../lib/cache";
 import { sendAppointmentEmail } from "../shared/helpers";
 import { notify } from "../../services/notification-dispatcher";
+import { CURRENCY_CONFIGS } from "@shared/currency";
+import { nativeCurrencyForCountry } from "../../lib/service-currency-guard";
 
 export function registerAdminContentRoutes(app: Express): void {
 
@@ -216,6 +218,7 @@ export function registerAdminContentRoutes(app: Express): void {
         b.suggestedMaxPrice ? String(b.suggestedMaxPrice) : null,
         b.requirements      ? JSON.stringify(b.requirements) : null,
       ]);
+      subServicesCache.clear();
       res.status(201).json(rows[0]);
     } catch (err: any) {
       console.error("[admin/sub-services POST]", err);
@@ -293,6 +296,7 @@ export function registerAdminContentRoutes(app: Express): void {
       `, vals);
 
       if (!rows[0]) return res.status(404).json({ message: "Sub-service not found" });
+      subServicesCache.clear();
       res.json(rows[0]);
     } catch (err: any) {
       console.error("[admin/sub-services PATCH]", err);
@@ -304,6 +308,7 @@ export function registerAdminContentRoutes(app: Express): void {
     const existing = await storage.getSubService(req.params.id);
     const force = req.query.force === "true";
     const result = await storage.deleteSubService(req.params.id, { force });
+    subServicesCache.clear();
     if ("soft" in result && result.soft) {
       return res.json({ ok: true, archived: true, message: existing ? `"${existing.name}" archived (in use). Existing data preserved.` : "Archived." });
     }
@@ -405,22 +410,32 @@ export function registerAdminContentRoutes(app: Express): void {
   });
 
   app.delete("/api/admin/categories/:id", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
-    const cat = await storage.getCategory(req.params.id);
-    if (!cat) return res.status(404).json({ message: "Category not found" });
-    const force = req.query.force === "true";
-    const result = await storage.deleteCategory(req.params.id, { force });
-    categoriesCache.clear();
-    if ("soft" in result && result.soft) {
-      return res.json({ ok: true, archived: true, message: `"${cat.name}" archived. Existing sub-services and bookings preserved.` });
+    try {
+      const cat = await storage.getCategory(req.params.id);
+      if (!cat) return res.status(404).json({ message: "Category not found" });
+      const force = req.query.force === "true";
+      const result = await storage.deleteCategory(req.params.id, { force });
+      categoriesCache.clear();
+      if ("soft" in result && result.soft) {
+        return res.json({ ok: true, archived: true, message: `"${cat.name}" archived. Existing sub-services and bookings preserved.` });
+      }
+      res.status(204).end();
+    } catch (error: any) {
+      console.error("[admin/categories DELETE]", error);
+      res.status(500).json({ message: error?.message || "Failed to delete category" });
     }
-    res.status(204).end();
   });
 
   app.post("/api/admin/categories/:id/restore", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
-    const c = await storage.restoreCategory(req.params.id);
-    if (!c) return res.status(404).json({ message: "Not found" });
-    categoriesCache.clear();
-    res.json(c);
+    try {
+      const c = await storage.restoreCategory(req.params.id);
+      if (!c) return res.status(404).json({ message: "Not found" });
+      categoriesCache.clear();
+      res.json(c);
+    } catch (error: any) {
+      console.error("[admin/categories restore POST]", error);
+      res.status(500).json({ message: error?.message || "Failed to restore category" });
+    }
   });
 
   // ── Catalog Services (admin CRUD only — public GET /api/catalog-services is in catalog.routes.ts) ──
@@ -531,13 +546,24 @@ export function registerAdminContentRoutes(app: Express): void {
         serviceName: "service_name",
         subServiceName: "sub_service_name",
         suggestedPrice: "suggested_price",
+        currency: "currency",
         description: "description",
         adminNotes: "admin_notes",
         locationMode: "location_mode",
       };
       const updates: Record<string, any> = {};
       for (const [k, col] of Object.entries(colMap)) {
-        if (req.body[k] !== undefined) updates[col] = req.body[k];
+        if (req.body[k] !== undefined) {
+          if (k === "currency") {
+            const code = String(req.body[k] ?? "").trim().toUpperCase();
+            if (!(code in CURRENCY_CONFIGS)) {
+              return res.status(400).json({ message: `Unsupported currency: ${code}` });
+            }
+            updates[col] = code;
+          } else {
+            updates[col] = req.body[k];
+          }
+        }
       }
       if (Object.keys(updates).length === 0) return res.status(400).json({ message: "No fields to update" });
       const setClauses = Object.keys(updates).map((col, i) => `${col} = $${i + 2}`).join(", ");
@@ -569,11 +595,15 @@ export function registerAdminContentRoutes(app: Express): void {
 
       const durationMins = Number(req.body?.duration) || row.duration_minutes || 30;
       const price = String(req.body?.finalPrice || row.suggested_price || "0.00");
+      const rawCurrency = String(req.body?.currency || row.currency || "").trim().toUpperCase();
+      const svcCurrency = rawCurrency in CURRENCY_CONFIGS
+        ? rawCurrency
+        : nativeCurrencyForCountry(row.pcountry);
       const bufBefore = Math.min(240, Math.max(0, Number(req.body?.bufferBefore ?? 0)));
       const bufAfter  = Math.min(240, Math.max(0, Number(req.body?.bufferAfter  ?? 0)));
 
       let subSvc = await pool.query(
-        `SELECT id FROM sub_services WHERE LOWER(name) = LOWER($1) AND category = $2 AND deleted_at IS NULL LIMIT 1`,
+        `SELECT id FROM sub_services WHERE LOWER(name) = LOWER($1) AND category::text = $2::text AND deleted_at IS NULL LIMIT 1`,
         [row.service_name, row.category]
       );
       let subServiceId: string;
@@ -591,15 +621,15 @@ export function registerAdminContentRoutes(app: Express): void {
 
       const svc = await pool.query(
         `INSERT INTO services
-           (provider_id, sub_service_id, name, description, duration, price, location_mode, buffer_before, buffer_after, is_active, country_code, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,$10,NOW(),NOW())
+           (provider_id, sub_service_id, name, description, duration, price, currency, location_mode, buffer_before, buffer_after, is_active, country_code, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true,$11,NOW(),NOW())
          RETURNING id`,
-        [row.pid, subServiceId, row.service_name, row.description ?? null, durationMins, price, row.location_mode ?? "both", bufBefore, bufAfter, row.pcountry ?? "HU"]
+        [row.pid, subServiceId, row.service_name, row.description ?? null, durationMins, price, svcCurrency, row.location_mode ?? "both", bufBefore, bufAfter, row.pcountry ?? "HU"]
       );
 
       await pool.query(
-        `UPDATE service_requests SET status='approved', reviewed_by=$1, reviewed_at=NOW(), updated_at=NOW() WHERE id=$2`,
-        [req.user!.id, req.params.id]
+        `UPDATE service_requests SET status='approved', currency=$3, reviewed_by=$1, reviewed_at=NOW(), updated_at=NOW() WHERE id=$2`,
+        [req.user!.id, req.params.id, svcCurrency]
       );
 
       await storage.createNotification({

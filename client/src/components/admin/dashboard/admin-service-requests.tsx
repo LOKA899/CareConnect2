@@ -28,6 +28,8 @@ import { useTranslation } from "react-i18next";
 import { localizeCatalogCategory } from "@/lib/catalog-localization";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizeClinicName, localizePersonName } from "@shared/display-localization";
+import { formatInCurrency, getCurrencySymbol } from "@/lib/currency";
+import { ZERO_DECIMAL_CURRENCIES, type CurrencyCode } from "@shared/currency";
 
 export function AdminServiceRequestsPanel() {
   const { t, i18n } = useTranslation();
@@ -43,12 +45,13 @@ export function AdminServiceRequestsPanel() {
     serviceName: "",
     subServiceName: "",
     suggestedPrice: "",
+    currency: "USD",
     description: "",
     adminNotes: "",
     locationMode: "both" as "both" | "clinic_only" | "home_only" | "online_only" | "clinic_online" | "home_online" | "all",
   });
   const [approving, setApproving] = useState<any>(null);
-  const [approveForm, setApproveForm] = useState({ duration: "30", finalPrice: "", bufferBefore: "0", bufferAfter: "0" });
+  const [approveForm, setApproveForm] = useState({ duration: "30", finalPrice: "", currency: "USD", bufferBefore: "0", bufferAfter: "0" });
   const [rejecting, setRejecting] = useState<any>(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [filter, setFilter] = useState<string>("pending_review");
@@ -115,6 +118,7 @@ export function AdminServiceRequestsPanel() {
       serviceName: r.serviceName ?? "",
       subServiceName: r.subServiceName ?? "",
       suggestedPrice: r.suggestedPrice ?? "",
+      currency: r.currency ?? "USD",
       description: r.description ?? "",
       adminNotes: r.adminNotes ?? "",
       locationMode: (r.locationMode ?? "both") as any,
@@ -123,7 +127,13 @@ export function AdminServiceRequestsPanel() {
 
   const openApprove = (r: any) => {
     setApproving(r);
-    setApproveForm({ duration: String(r.durationMinutes ?? 30), finalPrice: r.suggestedPrice ?? "", bufferBefore: String(r.bufferBefore ?? 0), bufferAfter: String(r.bufferAfter ?? 0) });
+    setApproveForm({
+      duration: String(r.durationMinutes ?? 30),
+      finalPrice: r.suggestedPrice ?? "",
+      currency: r.currency ?? "USD",
+      bufferBefore: String(r.bufferBefore ?? 0),
+      bufferAfter: String(r.bufferAfter ?? 0),
+    });
   };
 
   const filtered = items.filter((r: any) => filter === "all" || r.status === filter);
@@ -201,7 +211,7 @@ export function AdminServiceRequestsPanel() {
                         <div className="text-xs text-muted-foreground mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span>{localizeCatalogCategory(t, r.category, r.category || "—")}</span>
                           {r.subServiceName && <><span>·</span><span>{localizeMedicalTerm(r.subServiceName, t, i18n.language)}</span></>}
-                           {r.suggestedPrice ? <><span>·</span><span>{t("admin.service_requests.suggested", "Suggested")} ${r.suggestedPrice}</span></> : null}
+                           {r.suggestedPrice ? <><span>·</span><span>{t("admin.service_requests.suggested", "Suggested")} {formatInCurrency(Number(r.suggestedPrice), r.currency ?? "USD")} ({r.currency ?? "USD"})</span></> : null}
                           {r.locationMode ? (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
                               {({
@@ -260,9 +270,41 @@ export function AdminServiceRequestsPanel() {
                <label className="text-sm font-medium">{t("admin.service_requests.sub_service", "Sub-service")}</label>
               <Input value={editForm.subServiceName} onChange={(e) => setEditForm({ ...editForm, subServiceName: e.target.value })} data-testid="input-edit-sub-service" />
             </div>
-            <div>
-               <label className="text-sm font-medium">{t("admin.service_requests.suggested_price", "Suggested price")}</label>
-              <Input type="number" step="0.01" value={editForm.suggestedPrice} onChange={(e) => setEditForm({ ...editForm, suggestedPrice: e.target.value })} data-testid="input-edit-price" />
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-3">
+              <div>
+                <label className="text-sm font-medium">{t("admin.service_requests.suggested_price", "Suggested price")}</label>
+                <div className="relative">
+                  <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                    {getCurrencySymbol(editForm.currency)}
+                  </span>
+                  <Input
+                    type="number"
+                    step={ZERO_DECIMAL_CURRENCIES.has(editForm.currency as CurrencyCode) ? "1" : "0.01"}
+                    value={editForm.suggestedPrice}
+                    onChange={(e) => setEditForm({ ...editForm, suggestedPrice: e.target.value })}
+                    className="ps-8"
+                    data-testid="input-edit-price"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-sm font-medium">{t("admin.service_requests.currency", "Currency")}</label>
+                <Select
+                  value={editForm.currency}
+                  onValueChange={(v) => setEditForm({ ...editForm, currency: v })}
+                >
+                  <SelectTrigger data-testid="select-edit-currency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="USD">$ USD</SelectItem>
+                    <SelectItem value="HUF">Ft HUF</SelectItem>
+                    <SelectItem value="IRR">﷼ IRR</SelectItem>
+                    <SelectItem value="GBP">£ GBP</SelectItem>
+                    <SelectItem value="EUR">€ EUR</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div>
                <label className="text-sm font-medium">{t("admin.service_requests.description", "Description")}</label>
@@ -323,9 +365,49 @@ export function AdminServiceRequestsPanel() {
                <label className="text-sm font-medium">{t("admin.service_requests.duration", "Duration (minutes)")}</label>
               <Input type="number" min={5} max={480} value={approveForm.duration} onChange={(e) => setApproveForm({ ...approveForm, duration: e.target.value })} data-testid="input-approve-duration" />
             </div>
-            <div>
-               <label className="text-sm font-medium">{t("admin.service_requests.final_price", "Final price")}</label>
-              <Input type="number" step="0.01" value={approveForm.finalPrice} onChange={(e) => setApproveForm({ ...approveForm, finalPrice: e.target.value })} data-testid="input-approve-price" />
+            {approving?.suggestedPrice && (
+              <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">{t("admin.service_requests.provider_requested_price", "Provider requested price")}</span>
+                <span className="font-semibold">
+                  {formatInCurrency(Number(approving.suggestedPrice), approving.currency ?? "USD")} ({approving.currency ?? "USD"})
+                </span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-3">
+              <div>
+                <label className="text-sm font-medium">{t("admin.service_requests.final_price", "Final price")}</label>
+                <div className="relative">
+                  <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                    {getCurrencySymbol(approveForm.currency)}
+                  </span>
+                  <Input
+                    type="number"
+                    step={ZERO_DECIMAL_CURRENCIES.has(approveForm.currency as CurrencyCode) ? "1" : "0.01"}
+                    value={approveForm.finalPrice}
+                    onChange={(e) => setApproveForm({ ...approveForm, finalPrice: e.target.value })}
+                    className="ps-8"
+                    data-testid="input-approve-price"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-sm font-medium">{t("admin.service_requests.currency", "Currency")}</label>
+                <Select
+                  value={approveForm.currency}
+                  onValueChange={(v) => setApproveForm({ ...approveForm, currency: v })}
+                >
+                  <SelectTrigger data-testid="select-approve-currency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="USD">$ USD</SelectItem>
+                    <SelectItem value="HUF">Ft HUF</SelectItem>
+                    <SelectItem value="IRR">﷼ IRR</SelectItem>
+                    <SelectItem value="GBP">£ GBP</SelectItem>
+                    <SelectItem value="EUR">€ EUR</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/30 p-3">
                <p className="col-span-2 text-xs font-semibold text-muted-foreground uppercase tracking-wide">{t("admin.service_requests.buffer_time", "Buffer Time")}</p>
@@ -352,6 +434,7 @@ export function AdminServiceRequestsPanel() {
                   data: {
                     duration: Number(approveForm.duration) || 30,
                     finalPrice: approveForm.finalPrice || undefined,
+                    currency: approveForm.currency || approving.currency || "USD",
                     bufferBefore: Number(approveForm.bufferBefore) || 0,
                     bufferAfter: Number(approveForm.bufferAfter) || 0,
                   },

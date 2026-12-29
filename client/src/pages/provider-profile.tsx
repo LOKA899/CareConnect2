@@ -567,6 +567,7 @@ export default function ProviderProfile() {
                               title={t("profile.service_area", "Service Area")}
                               height={220}
                               zoom={13}
+                              showFallbackAddress={!provider.primaryServiceLocation}
                               data-testid="provider-profile-map"
                             />
                           )}
