@@ -24,7 +24,9 @@ import { VAPID_PUBLIC_KEY, isPushConfigured } from "../services/channels/push";
 import { isSmsConfigured } from "../services/channels/sms";
 import { isWhatsAppConfigured } from "../services/channels/whatsapp";
 import { isEmailConfigured } from "../services/channels/email";
-import { authenticateToken, type AuthRequest } from "../middleware/auth";
+import { authenticateToken, requireAdmin, type AuthRequest } from "../middleware/auth";
+import { loadMessagingRules, saveMessagingRules } from "../utils/messaging-rules";
+import { MESSAGING_EVENT_CATALOG } from "@shared/messaging-rules";
 
 export function registerNotificationRoutes(app: Express): void {
 
@@ -256,4 +258,50 @@ export function registerNotificationRoutes(app: Express): void {
       res.status(500).json({ message: "Failed to unsubscribe" });
     }
   });
+
+  // ── Admin SMS & WhatsApp notification rules & templates ─────────────────
+  app.get(
+    "/api/admin/messaging-rules",
+    authenticateToken,
+    requireAdmin,
+    async (_req: AuthRequest, res: Response) => {
+      try {
+        const rules = await loadMessagingRules();
+        res.json({
+          rules,
+          catalog: MESSAGING_EVENT_CATALOG,
+          capabilities: {
+            sms: isSmsConfigured(),
+            whatsapp: isWhatsAppConfigured(),
+          },
+        });
+      } catch (err: any) {
+        res.status(500).json({ message: err?.message || "Failed to load messaging rules" });
+      }
+    },
+  );
+
+  app.put(
+    "/api/admin/messaging-rules",
+    authenticateToken,
+    requireAdmin,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const saved = await saveMessagingRules(req.body);
+        if (!saved.ok) {
+          return res.status(400).json({ message: saved.message });
+        }
+        res.json({
+          rules: saved.value,
+          catalog: MESSAGING_EVENT_CATALOG,
+          capabilities: {
+            sms: isSmsConfigured(),
+            whatsapp: isWhatsAppConfigured(),
+          },
+        });
+      } catch (err: any) {
+        res.status(500).json({ message: err?.message || "Failed to save messaging rules" });
+      }
+    },
+  );
 }

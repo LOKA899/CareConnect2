@@ -26,11 +26,17 @@ import { storage } from "../storage";
 import { db, pool } from "../db";
 import { z } from "zod";
 import { eq, and, inArray } from "drizzle-orm";
+import { randomInt } from "crypto";
 import {
   reviews,
   appointments,
   walletTransactions,
+  notificationDeliveryLogs,
 } from "@shared/schema";
+import { isSmsConfigured, sendSms } from "../services/channels/sms";
+import { isWhatsAppConfigured, sendWhatsApp } from "../services/channels/whatsapp";
+import { normalizePhoneNumber } from "@shared/phone";
+import { getEventRule, loadMessagingRules, resolveMessagingText } from "../utils/messaging-rules";
 import {
   authenticateToken,
   type AuthRequest,
@@ -114,6 +120,123 @@ import { logSystemEvent } from "../middleware/monitoring";
 import { localToUTC, getProviderTimezone } from "../lib/tzUtils";
 import { getReadiness } from "../lib/readiness";
 import { normalizeLang, t } from "../services/i18n";
+
+function formatSignOffCodeSms(code: string, apptRef: string, lang: "en" | "hu" | "fa"): string {
+  const ref = apptRef ? ` (${apptRef})` : "";
+  if (lang === "fa") {
+    return `Golden Life: نوبت شما${ref} اکنون در حال انجام است. کد پایان جلسه شما: ${code}\nاین کد را در پایان جلسه برای تکمیل نوبت به ارائه‌دهنده اعلام کنید.`;
+  }
+  if (lang === "hu") {
+    return `Golden Life: Az időpontja${ref} folyamatban van. A lezáró kódja: ${code}\nA munkamenet végén adja meg ezt a kódot a szolgáltatónak a teljesítés megerősítéséhez.`;
+  }
+  return `Golden Life: Your appointment${ref} is now in progress. Your sign-off code is: ${code}. Share this code with your provider at the end of the session to complete it.`;
+}
+
+async function sendSignOffCodeSms(opts: {
+  patientId: string;
+  appointmentNumber?: string | null;
+  countryCode?: string | null;
+  signOffCode: string;
+}): Promise<void> {
+  const eventKey = "appointment.in_progress_code";
+  const adminRules = await loadMessagingRules();
+  const rule = getEventRule(adminRules, eventKey);
+  const wantSms = adminRules.smsEnabled && (rule?.smsEnabled ?? true);
+  const wantWa = adminRules.whatsappEnabled && (rule?.whatsappEnabled ?? true);
+
+  if (!wantSms && !wantWa) return;
+
+  try {
+    const patient = await storage.getUser(opts.patientId);
+    const rawPhone = (patient as any)?.mobileNumber || (patient as any)?.phone || "";
+    const countryHint = opts.countryCode || (patient as any)?.countryCode || "HU";
+    const normalizedPhone = normalizePhoneNumber(rawPhone, countryHint);
+    const lang = normalizeLang((patient as any)?.languagePreference || "en") as "en" | "hu" | "fa";
+    const fallbackText = formatSignOffCodeSms(opts.signOffCode, opts.appointmentNumber ?? "", lang);
+    const vars = {
+      signOffCode: opts.signOffCode,
+      appointmentRef: opts.appointmentNumber ?? "",
+    };
+
+    if (wantSms) {
+      if (!isSmsConfigured()) {
+        await db.insert(notificationDeliveryLogs).values({
+          userId: opts.patientId,
+          eventKey,
+          channel: "sms",
+          status: "skipped",
+          errorMessage: "TWILIO_* env vars missing",
+        }).catch(() => {});
+      } else if (!normalizedPhone) {
+        await db.insert(notificationDeliveryLogs).values({
+          userId: opts.patientId,
+          eventKey,
+          channel: "sms",
+          status: "skipped",
+          errorMessage: rawPhone ? "invalid phone format" : "no phone",
+        }).catch(() => {});
+      } else {
+        const smsBody = resolveMessagingText({
+          config: adminRules,
+          eventKey,
+          channel: "sms",
+          lang,
+          vars,
+          fallbackText,
+        });
+        const smsResult = await sendSms({ to: normalizedPhone, body: smsBody });
+        await db.insert(notificationDeliveryLogs).values({
+          userId: opts.patientId,
+          eventKey,
+          channel: "sms",
+          status: smsResult.status,
+          externalId: smsResult.externalId,
+          errorMessage: smsResult.error,
+        }).catch(() => {});
+      }
+    }
+
+    if (wantWa) {
+      if (!isWhatsAppConfigured()) {
+        await db.insert(notificationDeliveryLogs).values({
+          userId: opts.patientId,
+          eventKey,
+          channel: "whatsapp",
+          status: "skipped",
+          errorMessage: "TWILIO_WHATSAPP_FROM (or SID/TOKEN) missing",
+        }).catch(() => {});
+      } else if (!normalizedPhone) {
+        await db.insert(notificationDeliveryLogs).values({
+          userId: opts.patientId,
+          eventKey,
+          channel: "whatsapp",
+          status: "skipped",
+          errorMessage: rawPhone ? "invalid phone format" : "no phone",
+        }).catch(() => {});
+      } else {
+        const waBody = resolveMessagingText({
+          config: adminRules,
+          eventKey,
+          channel: "whatsapp",
+          lang,
+          vars,
+          fallbackText,
+        });
+        const waResult = await sendWhatsApp({ to: normalizedPhone, body: waBody });
+        await db.insert(notificationDeliveryLogs).values({
+          userId: opts.patientId,
+          eventKey,
+          channel: "whatsapp",
+          status: waResult.status,
+          externalId: waResult.externalId,
+          errorMessage: waResult.error,
+        }).catch(() => {});
+      }
+    }
+  } catch (err: any) {
+    console.error("[appt] sign-off code SMS/WhatsApp failed (non-fatal):", err?.message || err);
+  }
+}
 
 const PROVIDER_HIDDEN_FINANCIAL_FIELDS = [
   "totalAmount",
@@ -445,16 +568,40 @@ export function registerAppointmentRoutes(app: Express): void {
         hasReview = !!ex;
       } catch {}
 
-      // Attach the sign-off code for in_progress appointments.
-      // The patient needs to see their code; the provider needs to enter it.
+      // Attach the sign-off code for in_progress appointments ONLY for the member
+      // (and admins). Never expose it to the provider — the provider must obtain
+      // it from the member to prove the session took place.
       let signOffCode: string | null = null;
-      if (appointment.status === "in_progress") {
+      if (appointment.status === "in_progress" && role !== "provider") {
         try {
           const codeRow = await pool.query(
             `SELECT sign_off_code FROM appointments WHERE id = $1 LIMIT 1`,
             [appointment.id],
           );
           signOffCode = codeRow.rows[0]?.sign_off_code ?? null;
+          if (!signOffCode) {
+            const candidate = String(randomInt(1000, 10000));
+            const upd = await pool.query(
+              `UPDATE appointments SET sign_off_code = $1 WHERE id = $2 AND sign_off_code IS NULL RETURNING sign_off_code`,
+              [candidate, appointment.id],
+            );
+            if (upd.rows[0]?.sign_off_code) {
+              const generated = String(upd.rows[0].sign_off_code);
+              signOffCode = generated;
+              void sendSignOffCodeSms({
+                patientId: appointment.patientId,
+                appointmentNumber: (appointment as any).appointmentNumber ?? null,
+                countryCode: (appointment as any).countryCode ?? null,
+                signOffCode: generated,
+              });
+            } else {
+              const reread = await pool.query(
+                `SELECT sign_off_code FROM appointments WHERE id = $1 LIMIT 1`,
+                [appointment.id],
+              );
+              signOffCode = reread.rows[0]?.sign_off_code ?? null;
+            }
+          }
         } catch { /* non-fatal */ }
       }
 
@@ -2371,7 +2518,7 @@ export function registerAppointmentRoutes(app: Express): void {
       let generatedSignOffCode: string | null = null;
       if (status === "in_progress") {
         try {
-          generatedSignOffCode = String(Math.floor(1000 + Math.random() * 9000));
+          generatedSignOffCode = String(randomInt(1000, 10000));
           await pool.query(
             `UPDATE appointments SET sign_off_code = $1 WHERE id = $2`,
             [generatedSignOffCode, req.params.id],
@@ -2391,7 +2538,14 @@ export function registerAppointmentRoutes(app: Express): void {
              }),
             isRead: false,
           } as any);
-          console.log(`[appt] sign-off code ${generatedSignOffCode} generated for appointment ${req.params.id}`);
+          // Also send the sign-off code via SMS when Twilio SMS is configured.
+          void sendSignOffCodeSms({
+            patientId: appointment.patientId,
+            appointmentNumber: appointment.appointmentNumber ?? null,
+            countryCode: (appointment as any).countryCode ?? null,
+            signOffCode: generatedSignOffCode,
+          });
+          console.log(`[appt] sign-off code generated for appointment ${req.params.id}`);
         } catch (codeErr) {
           console.error("[appt] sign-off code generation failed (non-fatal):", codeErr);
         }
@@ -2593,7 +2747,13 @@ export function registerAppointmentRoutes(app: Express): void {
         }).catch(() => {});
       }
 
-      res.json({ ...appointment, invoice: invoiceResult, ...(generatedSignOffCode ? { signOffCode: generatedSignOffCode } : {}) });
+      res.json({
+        ...appointment,
+        invoice: invoiceResult,
+        ...(generatedSignOffCode && req.user?.role !== "provider"
+          ? { signOffCode: generatedSignOffCode }
+          : {}),
+      });
     } catch (error: any) {
       const cause = (error as any)?.cause;
       console.error(

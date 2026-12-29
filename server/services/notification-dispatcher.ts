@@ -39,6 +39,8 @@ import { sendSms } from "./channels/sms";
 import { sendWhatsApp } from "./channels/whatsapp";
 import { sendPush } from "./channels/push";
 import { renderEvent, type DetailRow } from "./email/templates";
+import { getEventRule, loadMessagingRules, resolveMessagingText } from "../utils/messaging-rules";
+import type { MessagingRulesConfig } from "@shared/messaging-rules";
 import {
   formatLocalizedDate,
   localizeEmailDetailLabel,
@@ -417,6 +419,7 @@ function decideChannels(
   eventKey: EventKey,
   urgent: boolean,
   forcedOverrides: Partial<ChannelDecision> = {},
+  adminRules?: MessagingRulesConfig,
 ): ChannelDecision {
   const def = DEFAULT_PER_EVENT[eventKey] || DEFAULT_PER_EVENT["system.broadcast"];
   let eventOverrides: Partial<ChannelDecision> = {};
@@ -436,11 +439,21 @@ function decideChannels(
     } catch {}
   }
 
+  const rule = adminRules ? getEventRule(adminRules, eventKey) : null;
+  const adminSmsAllowed = adminRules ? (adminRules.smsEnabled && (rule?.smsEnabled ?? def.sms)) : true;
+  const adminWaAllowed = adminRules ? (adminRules.whatsappEnabled && (rule?.whatsappEnabled ?? def.whatsapp)) : true;
+
+  // When an admin has explicitly configured an event rule, turning it ON allows
+  // opted-in users to receive it (unless the user muted that event individually),
+  // and turning it OFF always blocks it globally.
+  const smsDefault = rule ? rule.smsEnabled : def.sms;
+  const waDefault = rule ? rule.whatsappEnabled : def.whatsapp;
+
   const merged: ChannelDecision = {
     inApp: forcedOverrides.inApp ?? eventOverrides.inApp ?? def.inApp,
     email: (forcedOverrides.email ?? eventOverrides.email ?? def.email) && prefs.emailEnabled,
-    sms: (forcedOverrides.sms ?? eventOverrides.sms ?? def.sms) && prefs.smsEnabled,
-    whatsapp: (forcedOverrides.whatsapp ?? eventOverrides.whatsapp ?? def.whatsapp) && prefs.whatsappEnabled,
+    sms: adminSmsAllowed && (forcedOverrides.sms ?? eventOverrides.sms ?? smsDefault) && prefs.smsEnabled,
+    whatsapp: adminWaAllowed && (forcedOverrides.whatsapp ?? eventOverrides.whatsapp ?? waDefault) && prefs.whatsappEnabled,
     push: (forcedOverrides.push ?? eventOverrides.push ?? def.push) && prefs.pushEnabled,
   };
 
@@ -511,7 +524,8 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
   const prefs = await getOrCreatePrefs(userId);
   const lang: Lang = normalizeLang(user.languagePreference);
   opts = localizePatientDispatch(opts, user, lang);
-  const decision = decideChannels(prefs, eventKey, !!opts.urgent, opts.channelOverrides);
+  const adminRules = await loadMessagingRules();
+  const decision = decideChannels(prefs, eventKey, !!opts.urgent, opts.channelOverrides, adminRules);
 
   let anySucceeded = false;
 
@@ -572,11 +586,26 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
     }
   }
 
+  const templateVars = {
+    ...patientNotificationVars((opts.data ?? {}) as Record<string, any>, lang),
+    title: opts.title,
+    body: opts.body,
+  };
+  const defaultPlainText = `${opts.title}\n${opts.body}`;
+
   // 3. SMS
   if (decision.sms) {
     const phone = user.mobileNumber || user.phone;
     if (phone) {
-      const r = await sendSms({ to: normalizePhone(phone), body: `${opts.title}\n${opts.body}` });
+      const smsBody = resolveMessagingText({
+        config: adminRules,
+        eventKey,
+        channel: "sms",
+        lang,
+        vars: templateVars,
+        fallbackText: defaultPlainText,
+      });
+      const r = await sendSms({ to: normalizePhone(phone), body: smsBody });
       await logDelivery(userId, eventKey, "sms", r.status, r.externalId, r.error);
     } else {
       await logDelivery(userId, eventKey, "sms", "skipped", undefined, "no phone");
@@ -587,7 +616,15 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
   if (decision.whatsapp) {
     const phone = user.mobileNumber || user.phone;
     if (phone) {
-      const r = await sendWhatsApp({ to: normalizePhone(phone), body: `${opts.title}\n${opts.body}` });
+      const waBody = resolveMessagingText({
+        config: adminRules,
+        eventKey,
+        channel: "whatsapp",
+        lang,
+        vars: templateVars,
+        fallbackText: defaultPlainText,
+      });
+      const r = await sendWhatsApp({ to: normalizePhone(phone), body: waBody });
       await logDelivery(userId, eventKey, "whatsapp", r.status, r.externalId, r.error);
     } else {
       await logDelivery(userId, eventKey, "whatsapp", "skipped", undefined, "no phone");
