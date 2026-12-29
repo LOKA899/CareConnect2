@@ -35,7 +35,7 @@
  * Rate-limit violations are logged into system_events for admin visibility.
  */
 
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { pool } from "../db";
 import { PostgresRateLimitStore } from "../lib/rateLimitStore";
 

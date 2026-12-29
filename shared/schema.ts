@@ -303,6 +303,8 @@ export const categories = pgTable("categories", {
   description: text("description"),
   icon: text("icon"),
   sortOrder: integer("sort_order").default(0),
+  specializations: text("specializations").array().notNull().default(sql`'{}'::text[]`),
+  displayTitles: text("display_titles").array().notNull().default(sql`'{}'::text[]`),
   isActive: boolean("is_active").default(true),
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").defaultNow(),

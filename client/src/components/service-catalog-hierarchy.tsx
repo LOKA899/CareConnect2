@@ -85,6 +85,7 @@ function getCategoryColor(slug: string): { icon: string; bg: string; border: str
 interface Category {
   id: string; slug: string; name: string; description?: string | null;
   icon?: string | null; sortOrder?: number; isActive?: boolean; deletedAt?: string | null;
+  specializations?: string[] | null; displayTitles?: string[] | null;
 }
 interface CatalogService {
   id: string; categoryId?: string | null; name: string; description?: string | null;
@@ -140,7 +141,10 @@ const EMPTY_SUB = {
   minPrice: "", maxPrice: "", suggestedMinPrice: "", suggestedMaxPrice: "",
   requirements: { insuranceRequired: false, consentRequired: false, minAge: "", maxAge: "" },
 };
-const EMPTY_CAT = { name: "", slug: "", description: "", icon: "", sortOrder: 0 };
+const EMPTY_CAT: {
+  name: string; slug: string; description: string; icon: string; sortOrder: number;
+  specializations: string[]; displayTitles: string[];
+} = { name: "", slug: "", description: "", icon: "", sortOrder: 0, specializations: [], displayTitles: [] };
 const EMPTY_CS  = { name: "", nameEn: "", nameHu: "", nameFa: "", description: "", icon: "" };
 
 /* ────────────────────────────────────────────────────────────────── */
@@ -467,15 +471,121 @@ function CatalogServiceForm({ initial, onSave, onCancel, isSaving, testPrefix }:
   );
 }
 
+function appendUniqueTerms(existing: string[], raw: string): string[] {
+  const parts = raw.split(/[\n,]/).map(s => s.trim().replace(/\s+/g, " ")).filter(Boolean);
+  if (parts.length === 0) return existing;
+  const seen = new Set(existing.map(s => s.toLowerCase()));
+  const next = [...existing];
+  for (const part of parts) {
+    const key = part.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      next.push(part);
+    }
+  }
+  return next;
+}
+
+function StringListEditor({
+  label,
+  hint,
+  placeholder,
+  values,
+  inputValue,
+  onInputChange,
+  onChange,
+  testPrefix,
+}: {
+  label: string;
+  hint?: string;
+  placeholder: string;
+  values: string[];
+  inputValue: string;
+  onInputChange: (v: string) => void;
+  onChange: (next: string[]) => void;
+  testPrefix: string;
+}) {
+  const { t } = useTranslation();
+  const handleAdd = () => {
+    if (!inputValue.trim()) return;
+    onChange(appendUniqueTerms(values, inputValue));
+    onInputChange("");
+  };
+  return (
+    <div className="space-y-1.5">
+      <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block">
+        {label}{" "}
+        {hint && <span className="text-muted-foreground/70 normal-case font-normal">{hint}</span>}
+      </label>
+      <div className="flex gap-1.5">
+        <Input
+          value={inputValue}
+          onChange={e => onInputChange(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              handleAdd();
+            }
+          }}
+          placeholder={placeholder}
+          className="h-8 text-xs"
+          data-testid={`${testPrefix}-input`}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-8 px-2.5 text-xs shrink-0"
+          onClick={handleAdd}
+          disabled={!inputValue.trim()}
+          data-testid={`${testPrefix}-add`}
+        >
+          <Plus className="h-3 w-3 mr-1" />{t("common.add", "Add")}
+        </Button>
+      </div>
+      {values.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-0.5">
+          {values.map((item) => (
+            <Badge key={item} variant="secondary" className="text-xs font-normal gap-1 pr-1 py-0.5">
+              <span>{item}</span>
+              <button
+                type="button"
+                onClick={() => onChange(values.filter(v => v !== item))}
+                className="rounded-full hover:bg-muted-foreground/20 p-0.5"
+                aria-label={`Remove ${item}`}
+                data-testid={`${testPrefix}-remove-${item.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </Badge>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CategoryForm({ initial, onSave, onCancel, isSaving, testPrefix }: {
   initial: typeof EMPTY_CAT; onSave: (d: typeof EMPTY_CAT) => void;
   onCancel: () => void; isSaving: boolean; testPrefix: string;
 }) {
   const { t } = useTranslation();
   const [d, setD] = useState(initial);
+  const [specInput, setSpecInput] = useState("");
+  const [titleInput, setTitleInput] = useState("");
   const autoSlug = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const handleSave = () => {
+    const finalSpecializations = specInput.trim() ? appendUniqueTerms(d.specializations, specInput) : d.specializations;
+    const finalDisplayTitles = titleInput.trim() ? appendUniqueTerms(d.displayTitles, titleInput) : d.displayTitles;
+    onSave({
+      ...d,
+      name: toTitleCase(d.name),
+      specializations: finalSpecializations,
+      displayTitles: finalDisplayTitles,
+    });
+  };
   return (
-    <div className="bg-primary/5 rounded-lg border border-dashed border-primary/40 p-3 space-y-2">
+    <div className="bg-primary/5 rounded-lg border border-dashed border-primary/40 p-3 space-y-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
           <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.provider_type_name", "Provider type / category name")}</label>
@@ -505,9 +615,31 @@ function CategoryForm({ initial, onSave, onCancel, isSaving, testPrefix }: {
           <Input value={d.icon} onChange={e => setD({ ...d, icon: e.target.value })} placeholder="🩺" />
         </div>
       </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-dashed border-primary/20">
+        <StringListEditor
+          label={t("admin.catalog.form.specializations", "Specializations")}
+          hint={t("admin.catalog.form.comma_or_enter", "(press Enter or comma-separate)")}
+          placeholder={t("admin.catalog.form.specializations_placeholder", "e.g. Optometrist, Pediatric Vision Specialist")}
+          values={d.specializations}
+          inputValue={specInput}
+          onInputChange={setSpecInput}
+          onChange={specializations => setD(prev => ({ ...prev, specializations }))}
+          testPrefix={`${testPrefix}-specializations`}
+        />
+        <StringListEditor
+          label={t("admin.catalog.form.display_titles", "Display Titles")}
+          hint={t("admin.catalog.form.comma_or_enter", "(press Enter or comma-separate)")}
+          placeholder={t("admin.catalog.form.display_titles_placeholder", "e.g. Dr., Optometrist, Specialist")}
+          values={d.displayTitles}
+          inputValue={titleInput}
+          onInputChange={setTitleInput}
+          onChange={displayTitles => setD(prev => ({ ...prev, displayTitles }))}
+          testPrefix={`${testPrefix}-display-titles`}
+        />
+      </div>
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="outline" onClick={onCancel}><X className="h-3 w-3 mr-1" /> {t("admin.catalog.form.cancel", "Cancel")}</Button>
-        <Button size="sm" disabled={!d.name.trim() || !d.slug.trim() || isSaving} onClick={() => onSave({ ...d, name: toTitleCase(d.name) })} data-testid={`${testPrefix}-save`}>
+        <Button size="sm" disabled={!d.name.trim() || !d.slug.trim() || isSaving} onClick={handleSave} data-testid={`${testPrefix}-save`}>
           {isSaving ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Check className="h-3 w-3 mr-1" />} {t("admin.catalog.form.save_provider_type", "Save provider type")}
         </Button>
       </div>
@@ -551,6 +683,7 @@ export function ServiceCatalogHierarchy() {
     queryClient.invalidateQueries({ queryKey: ["/api/categories"] });
     queryClient.invalidateQueries({ queryKey: ["/api/catalog-services"] });
     queryClient.invalidateQueries({ queryKey: ["/api/sub-services"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/provider/my-categories"] });
   };
 
   /* ── Mutations ── */
@@ -892,7 +1025,15 @@ export function ServiceCatalogHierarchy() {
         {isEditing ? (
           <div className="p-4">
             <CategoryForm
-              initial={{ name: cat.name, slug: cat.slug, description: cat.description || "", icon: cat.icon || "", sortOrder: cat.sortOrder ?? 0 }}
+              initial={{
+                name: cat.name,
+                slug: cat.slug,
+                description: cat.description || "",
+                icon: cat.icon || "",
+                sortOrder: cat.sortOrder ?? 0,
+                specializations: Array.isArray(cat.specializations) ? cat.specializations : [],
+                displayTitles: Array.isArray(cat.displayTitles) ? cat.displayTitles : [],
+              }}
               onSave={d => updateCat.mutate({ id: cat.id, data: d })}
               onCancel={() => setEditingCat(null)}
               isSaving={updateCat.isPending}
@@ -924,10 +1065,22 @@ export function ServiceCatalogHierarchy() {
                 {cat.description && (
                   <p className="text-sm text-muted-foreground mt-0.5 line-clamp-1">{t(`admin_catalog_data.category_descriptions.${cat.slug}`, { defaultValue: cat.description })}</p>
                 )}
-                <div className="flex items-center gap-2 mt-1.5 text-xs text-muted-foreground">
+                <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-1.5 text-xs text-muted-foreground">
                   <span>{t("admin.catalog_extra.group_count", "{{count}} groups", { count: catCss.length })}</span>
                   <span className="text-border">•</span>
                   <span>{t("admin.catalog_extra.sub_service_count", "{{count}} sub-services", { count: totalSubs })}</span>
+                  {(cat.specializations?.length ?? 0) > 0 && (
+                    <>
+                      <span className="text-border">•</span>
+                      <span>{t("admin.catalog_extra.specialization_count", "{{count}} specializations", { count: cat.specializations!.length })}</span>
+                    </>
+                  )}
+                  {(cat.displayTitles?.length ?? 0) > 0 && (
+                    <>
+                      <span className="text-border">•</span>
+                      <span>{t("admin.catalog_extra.display_title_count", "{{count}} display titles", { count: cat.displayTitles!.length })}</span>
+                    </>
+                  )}
                 </div>
               </div>
 
