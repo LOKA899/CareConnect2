@@ -69,10 +69,14 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
+  extraHeaders?: Record<string, string>,
 ): Promise<Response> {
   const doFetch = () => fetch(url, {
     method,
-    headers: getLangHeaders(data ? { "Content-Type": "application/json" } : undefined),
+    headers: getLangHeaders({
+      ...(data ? { "Content-Type": "application/json" } : {}),
+      ...(extraHeaders || {}),
+    }),
     body: data ? JSON.stringify(data) : undefined,
     credentials: "include",
   });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -137,10 +137,6 @@ export function BookingPaymentStep({
         currency: currency || "USD",
         providerId,
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error((body as any).message || t("patient_sweep.booking_invalid_promo", "Invalid promo code"));
-      }
       return res.json();
     },
     onSuccess: (data: any) => {
@@ -164,10 +160,6 @@ export function BookingPaymentStep({
   const redeemGiftMut = useMutation({
     mutationFn: async (code: string) => {
       const res = await apiRequest("POST", "/api/gift-cards/redeem", { code: code.trim().toUpperCase() });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error((body as any).message || t("booking.wizard.gift_card_invalid", "Invalid gift card code"));
-      }
       return res.json() as Promise<{ ok: boolean; amount: number; newWalletBalance: number }>;
     },
     onSuccess: (data) => {
@@ -198,10 +190,6 @@ export function BookingPaymentStep({
     mutationFn: async (amountUSD: number) => {
       const returnPath = window.location.pathname + window.location.search;
       const res = await apiRequest("POST", "/api/wallet/topup", { amount: amountUSD, returnPath });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error((body as any).message || t("patient_sweep.booking_topup_failed", "Failed to start top-up"));
-      }
       return res.json() as Promise<{ url: string }>;
     },
     onSuccess: (data) => {
@@ -250,6 +238,11 @@ export function BookingPaymentStep({
       : fallbackMethods;
 
   const isFullyCoveredByWallet = useWalletCredit && !walletIsFrozen && effectiveWalletLocal >= totalDue && totalDue > 0;
+  useEffect(() => {
+    if (!isFullyCoveredByWallet && payMethod === "wallet") {
+      onPayMethodChange("card");
+    }
+  }, [isFullyCoveredByWallet, payMethod, onPayMethodChange]);
   const holdCritical = secsLeft > 0 && secsLeft < 60;
   const fracStep = ["HUF", "IRR", "JPY", "KRW"].includes(currency) ? 1 : 0.01;
 
