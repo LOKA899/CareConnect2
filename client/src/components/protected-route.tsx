@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl, getRoleHomePath } from "@/lib/navigation";
 import { Loader2 } from "lucide-react";
 
 interface ProtectedRouteProps {
@@ -15,13 +16,13 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
   useEffect(() => {
     if (isLoading) return;
     if (!isAuthenticated) {
-      navigate("/login");
+      navigate(buildLoginRedirectUrl(), { replace: true });
       return;
     }
     if (allowedRoles && user && !allowedRoles.includes(user.role ?? "")) {
-      navigate("/login");
+      navigate(getRoleHomePath(user.role), { replace: true });
     }
-  }, [isLoading, isAuthenticated, user, navigate]);
+  }, [isLoading, isAuthenticated, user, allowedRoles, navigate]);
 
   if (isLoading) {
     return (

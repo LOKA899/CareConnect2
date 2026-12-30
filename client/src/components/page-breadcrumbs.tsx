@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/breadcrumb";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
+import { useAuth } from "@/lib/auth";
+import { getRoleHomePath, popPreviousNonAuthRoute } from "@/lib/navigation";
 
 export interface BreadcrumbSegment {
   label: string;
@@ -27,13 +29,18 @@ interface PageBreadcrumbsProps {
 export function PageBreadcrumbs({ items, fallback = "/", className }: PageBreadcrumbsProps) {
   const [, navigate] = useLocation();
   const { t } = useTranslation();
+  const { user, isAuthenticated } = useAuth();
+
+  const resolvedFallback =
+    fallback === "/" && isAuthenticated && user ? getRoleHomePath(user.role) : fallback;
 
   const handleBack = () => {
-    if (typeof window !== "undefined" && window.history.length > 1) {
-      window.history.back();
-    } else {
-      navigate(fallback);
+    const prevRoute = popPreviousNonAuthRoute();
+    if (prevRoute) {
+      navigate(prevRoute);
+      return;
     }
+    navigate(resolvedFallback);
   };
 
   return (

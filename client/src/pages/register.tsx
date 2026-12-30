@@ -19,11 +19,12 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useAuth } from "@/lib/auth";
+import { getRoleHomePath, getSafeRedirectTarget } from "@/lib/navigation";
 import { useSiteBranding } from "@/hooks/use-site-branding";
 import { apiRequest } from "@/lib/queryClient";
 import {
   Loader2, Eye, EyeOff, ShieldCheck, Stethoscope,
-  BadgeCheck, Lock, Sparkles, CheckCircle2, FileText,
+  BadgeCheck, Lock, CheckCircle2, FileText, User,
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "react-i18next";
@@ -56,11 +57,17 @@ export default function Register() {
   const roleParam = params.get("role") as "patient" | "provider" | null;
   const refParam = params.get("ref")?.trim() || "";
 
-  const { register } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, register } = useAuth();
   const { data: branding } = useSiteBranding();
   const [authLogoFailed, setAuthLogoFailed] = useState(false);
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && user) {
+      navigate(getRoleHomePath(user.role), { replace: true });
+    }
+  }, [authLoading, isAuthenticated, user, navigate]);
 
   useEffect(() => {
     setAuthLogoFailed(false);
@@ -226,66 +233,52 @@ export default function Register() {
     }
   };
 
+  if (!authLoading && isAuthenticated && user) {
+    return null;
+  }
+
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
       <Header />
 
-      <main className="flex-1 flex items-center justify-center py-12 px-4 relative overflow-hidden">
-        <div className="absolute inset-0 animated-gradient -z-10" />
-        <motion.div
-          className="absolute top-10 left-10 w-80 h-80 bg-primary/20 rounded-full blur-3xl -z-10"
-          animate={{ scale: [1, 1.15, 1], opacity: [0.25, 0.45, 0.25] }}
-          transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
-        />
-        <motion.div
-          className="absolute bottom-20 right-20 w-72 h-72 bg-primary/15 rounded-full blur-3xl -z-10"
-          animate={{ scale: [1.1, 1, 1.1], opacity: [0.2, 0.35, 0.2] }}
-          transition={{ duration: 11, repeat: Infinity, ease: "easeInOut" }}
-        />
+      <main className="flex-1 flex items-center justify-center py-8 sm:py-12 px-4 relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-primary/[0.06] via-background to-background" />
 
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
+          transition={{ duration: 0.35, ease: "easeOut" }}
           className="w-full max-w-md"
         >
-          <Card className="backdrop-blur-sm bg-card/95 shadow-xl border-2">
-            <CardHeader className="text-center pb-4">
+          <Card className="rounded-2xl border border-border/80 bg-card shadow-sm">
+            <CardHeader className="text-center pb-4 pt-6 sm:pt-8">
               {branding?.authLogoUrl && !authLogoFailed ? (
-                <motion.img
+                <img
                   src={branding.authLogoUrl}
                   alt="Golden Life"
                   onError={() => setAuthLogoFailed(true)}
-                  className="mx-auto mb-4 h-16 max-w-[200px] w-auto object-contain"
-                  initial={{ scale: 0.9, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={{ delay: 0.15, duration: 0.25 }}
+                  className="mx-auto mb-4 h-14 max-w-[180px] w-auto object-contain"
                   data-testid="img-auth-logo"
                 />
               ) : (
-                <motion.div
-                  className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/70 shadow-lg"
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  transition={{ delay: 0.2, type: "spring", stiffness: 200 }}
-                >
-                  <Stethoscope className="h-7 w-7 text-primary-foreground" />
-                </motion.div>
+                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                  <Stethoscope className="h-6 w-6" />
+                </div>
               )}
-              <CardTitle className="text-2xl font-bold">{t("common.create_account")}</CardTitle>
+              <CardTitle className="text-2xl font-bold tracking-tight">{t("common.create_account")}</CardTitle>
               <CardDescription>{t("common.join_golden_life")}</CardDescription>
               {referrerName && (
                 <div
-                  className="mx-auto mt-3 inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary"
+                  className="mx-auto mt-3 inline-flex items-center gap-2 rounded-lg border border-primary/25 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary"
                   data-testid="badge-referred-by"
                 >
-                  <span>🎉</span>
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   <span>{t("auth.referred_by", { name: referrerName })}</span>
                 </div>
               )}
             </CardHeader>
 
-            <CardContent>
+            <CardContent className="px-6 pb-6 sm:px-8 sm:pb-8">
               <Form {...form}>
                 <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
 
@@ -296,24 +289,24 @@ export default function Register() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>{t("common.i_am_a")}</FormLabel>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-2 gap-2.5">
                           {[
-                            { value: "patient", label: t("auth.registration_role_member", "Member"), icon: "👤" },
-                            { value: "provider", label: t("auth.registration_role_provider", "Healthcare Provider"), icon: "🩺" },
+                            { value: "patient", label: t("auth.registration_role_member", "Member"), Icon: User },
+                            { value: "provider", label: t("auth.registration_role_provider", "Healthcare Provider"), Icon: Stethoscope },
                           ].map((opt) => (
                             <button
                               key={opt.value}
                               type="button"
                               onClick={() => field.onChange(opt.value)}
                               data-testid={`button-role-${opt.value}`}
-                              className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-sm font-medium transition-all ${
+                              className={`flex items-center justify-center gap-2 min-h-[44px] px-3 py-2.5 rounded-xl border text-sm font-medium transition-colors ${
                                 field.value === opt.value
-                                  ? "border-primary bg-primary/10 text-primary"
-                                  : "border-border text-muted-foreground hover:border-primary/40"
+                                  ? "border-primary bg-primary/10 text-primary shadow-sm"
+                                  : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"
                               }`}
                             >
-                              <span>{opt.icon}</span>
-                              <span>{opt.label}</span>
+                              <opt.Icon className="h-4 w-4 shrink-0" />
+                              <span className="truncate">{opt.label}</span>
                             </button>
                           ))}
                         </div>
@@ -331,7 +324,7 @@ export default function Register() {
                         <FormItem>
                           <FormLabel>{t("common.first_name")}</FormLabel>
                           <FormControl>
-                            <Input placeholder={t("auth.first_name_placeholder", "Jane")} autoFocus {...field} data-testid="input-first-name" />
+                            <Input placeholder={t("auth.first_name_placeholder", "Jane")} className="h-11 sm:h-10" {...field} data-testid="input-first-name" />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -344,7 +337,7 @@ export default function Register() {
                         <FormItem>
                           <FormLabel>{t("common.last_name")}</FormLabel>
                           <FormControl>
-                            <Input placeholder={t("auth.last_name_placeholder", "Smith")} {...field} data-testid="input-last-name" />
+                            <Input placeholder={t("auth.last_name_placeholder", "Smith")} className="h-11 sm:h-10" {...field} data-testid="input-last-name" />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -410,12 +403,12 @@ export default function Register() {
                                 autoComplete="new-password"
                                 {...field}
                                 data-testid="input-password"
-                                className="pr-10"
+                                className="h-11 sm:h-10 pe-10"
                               />
                               <button
                                 type="button" tabIndex={-1}
                                 aria-label={showPassword ? t("auth.hide_password") : t("auth.show_password")}
-                                className="absolute end-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+                                className="absolute end-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
                                 onClick={() => setShowPassword(!showPassword)}
                                 data-testid="button-toggle-password"
                               >
@@ -431,7 +424,7 @@ export default function Register() {
                                 ))}
                               </div>
                               <p className={`text-xs font-medium flex items-center gap-1 ${strengthTextColors[strength.level]}`}>
-                                {strength.level === 3 && <ShieldCheck className="h-3 w-3" />}
+                                {strength.level === 3 && <ShieldCheck className="h-3 w-3 shrink-0" />}
                                 {t("auth.password_strength")}: {t(`auth.${strength.key}`)}
                               </p>
                             </div>
@@ -457,12 +450,12 @@ export default function Register() {
                               autoComplete="new-password"
                               {...field}
                               data-testid="input-confirm-password"
-                              className="pr-10"
+                              className="h-11 sm:h-10 pe-10"
                             />
                             <button
                               type="button" tabIndex={-1}
                               aria-label={showConfirmPassword ? t("auth.hide_password") : t("auth.show_password")}
-                              className="absolute end-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+                              className="absolute end-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
                               onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                               data-testid="button-toggle-confirm-password"
                             >
@@ -475,25 +468,25 @@ export default function Register() {
                     )}
                   />
 
-                  {/* Provider: premium clinical workspace panel */}
+                  {/* Provider: calm clinical workspace panel */}
                   {selectedRole === "provider" && (
                     <motion.div
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
-                      transition={{ duration: 0.3 }}
+                      transition={{ duration: 0.25 }}
                       className="overflow-hidden"
                     >
-                      <div className="rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/8 via-primary/5 to-indigo-500/5 p-5">
-                        <div className="flex items-center gap-3 mb-4">
-                          <div className="h-10 w-10 rounded-xl bg-primary/15 flex items-center justify-center flex-shrink-0">
-                            <Sparkles className="h-5 w-5 text-primary" />
+                      <div className="rounded-xl border border-border/80 bg-muted/40 p-4 sm:p-5">
+                        <div className="flex items-center gap-3 mb-3.5">
+                          <div className="h-9 w-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                            <Stethoscope className="h-4 w-4" />
                           </div>
                           <div>
-                          <p className="text-sm font-semibold text-foreground">{t("auth.provider_workspace_title", "Verify your email to unlock your clinical workspace")}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">{t("auth.provider_workspace_description", "You'll complete your full professional profile after signing in")}</p>
+                            <p className="text-sm font-semibold text-foreground">{t("auth.provider_workspace_title", "Verify your email to unlock your clinical workspace")}</p>
+                            <p className="text-xs text-muted-foreground mt-0.5">{t("auth.provider_workspace_description", "You'll complete your full professional profile after signing in")}</p>
                           </div>
                         </div>
-                        <div className="space-y-2.5">
+                        <div className="space-y-2">
                           {[
                             { icon: BadgeCheck, text: t("auth.provider_workspace_credentials", "Set your professional credentials & license details") },
                             { icon: Lock, text: t("auth.provider_workspace_review", "Submit for compliance review — typically 1–3 business days") },
@@ -592,8 +585,8 @@ export default function Register() {
                     </div>
                   )}
 
-                  <Button type="submit" className="w-full font-semibold" disabled={isLoading} data-testid="button-register">
-                    {isLoading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />{t("auth.creating_account", "Creating account…")}</> : t("common.create_account")}
+                  <Button type="submit" className="w-full min-h-[44px] font-semibold whitespace-nowrap" disabled={isLoading} data-testid="button-register">
+                    {isLoading ? <><Loader2 className="h-4 w-4 me-2 animate-spin shrink-0" />{t("auth.creating_account", "Creating account…")}</> : t("common.create_account")}
                   </Button>
 
                   <div className="relative my-2">
@@ -659,7 +652,7 @@ export default function Register() {
                           ? t("auth.google_account_created", "Your account has been created and signed in with Google.")
                           : t("auth.login_success"),
                       });
-                      navigate(redirectTo || "/");
+                      navigate(getSafeRedirectTarget(redirectTo, selectedRole), { replace: true });
                     }}
                     onError={(message) =>
                       showErrorModal({

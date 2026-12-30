@@ -24,16 +24,25 @@ import { apiRequest } from "@/lib/queryClient";
 import { useSiteBranding } from "@/hooks/use-site-branding";
 import { Loader2, Stethoscope, Mail, ArrowLeft, CheckCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useAuth } from "@/lib/auth";
+import { getRoleHomePath } from "@/lib/navigation";
 
 type ForgotPasswordFormData = { email: string };
 
 export default function ForgotPassword() {
   const [, navigate] = useLocation();
   const { t } = useTranslation();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const { data: branding } = useSiteBranding();
   const [authLogoFailed, setAuthLogoFailed] = useState(false);
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && user) {
+      navigate(getRoleHomePath(user.role), { replace: true });
+    }
+  }, [authLoading, isAuthenticated, user, navigate]);
 
   useEffect(() => {
     setAuthLogoFailed(false);
@@ -100,7 +109,7 @@ export default function ForgotPassword() {
         title: t("public_pages.forgot_success"),
         description: t("public_pages.forgot_success_desc"),
       });
-      navigate("/login");
+      navigate("/login", { replace: true });
     } catch (error: any) {
       showErrorModal({
         title: t("public_pages.forgot_reset_error"),

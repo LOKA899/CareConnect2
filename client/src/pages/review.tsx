@@ -14,6 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { useTranslation } from "react-i18next";
 import type { AppointmentWithDetails } from "@shared/schema";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
@@ -32,7 +33,7 @@ export default function ReviewPage() {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      navigate("/login");
+      navigate(buildLoginRedirectUrl(), { replace: true });
     }
   }, [authLoading, user, navigate]);
 

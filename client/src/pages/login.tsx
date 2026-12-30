@@ -27,6 +27,7 @@ import { Loader2, Stethoscope, Eye, EyeOff, ShieldCheck, ArrowLeft, Mail, Smartp
 import { useTranslation } from "react-i18next";
 import { AccountStatusModal, type AccountStatusKind } from "@/components/account-status-modal";
 import { GoogleAuthButton } from "@/components/google-auth-button";
+import { getSafeRedirectTarget } from "@/lib/navigation";
 import { localizeErrorMessage } from "@shared/error-localization";
 import { toAsciiDigits } from "@shared/phone";
 
@@ -35,9 +36,9 @@ export default function Login() {
   const [, navigate] = useLocation();
   const searchParams = useSearch();
   const params = new URLSearchParams(searchParams);
-  const redirectUrl = params.get("redirect") || "/";
+  const rawRedirect = params.get("redirect");
 
-  const { login, resendOtp, refreshUser } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, login, resendOtp, refreshUser } = useAuth();
   const { data: branding } = useSiteBranding();
   const [authLogoFailed, setAuthLogoFailed] = useState(false);
   const { toast } = useToast();
@@ -202,7 +203,7 @@ export default function Login() {
       const result = await login(data.email, data.password);
 
       // MFA required — show challenge or forced enrollment screen
-      if (result?.mfaRequired) {
+      if (result && "mfaRequired" in result && result.mfaRequired) {
         openMfaFlow(result.mfaToken, {
           mfaMethods: result.mfaMethods,
           mfaSetupRequired: result.mfaSetupRequired,
@@ -210,8 +211,9 @@ export default function Login() {
         return;
       }
 
+      const signedInRole = result && "user" in result ? result.user?.role : user?.role;
       toast({ title: t("common.welcome_back"), description: t("auth.login_success") });
-      navigate(redirectUrl);
+      navigate(getSafeRedirectTarget(rawRedirect, signedInRole), { replace: true });
     } catch (error: any) {
       const code: string | undefined = error?.code;
       const blockedCodes = new Set([
@@ -315,7 +317,7 @@ export default function Login() {
         return;
       }
 
-      await refreshUser();
+      const refreshedUser = await refreshUser();
 
       // If this was forced enrollment, show one-time recovery codes before navigating
       if (mfaState.setupRequired && Array.isArray(data?.recoveryCodes) && data.recoveryCodes.length > 0) {
@@ -329,27 +331,33 @@ export default function Login() {
       }
 
       toast({ title: t("admin.admin_login_signed_in"), description: t("common.welcome_back") });
-      navigate(redirectUrl);
+      navigate(getSafeRedirectTarget(rawRedirect, refreshedUser?.role ?? user?.role), { replace: true });
     } catch {
       setMfaState((s) => ({ ...s, submitting: false, error: t("admin.admin_login_network_error") }));
     }
   };
 
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && user && !mfaState.required) {
+      navigate(getSafeRedirectTarget(rawRedirect, user.role), { replace: true });
+    }
+  }, [authLoading, isAuthenticated, user, mfaState.required, rawRedirect, navigate]);
+
+  if (!authLoading && isAuthenticated && user && !mfaState.required) {
+    return null;
+  }
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#09090b]">
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
       <Header />
 
-      <main className="flex-1 flex items-center justify-center py-12 px-4 relative overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 -z-10">
-          <div className="absolute top-0 right-0 w-[480px] h-[480px] bg-violet-900/10 rounded-full blur-3xl translate-x-1/3 -translate-y-1/3" />
-          <div className="absolute bottom-0 left-0 w-[560px] h-[560px] bg-violet-900/8 rounded-full blur-3xl -translate-x-1/3 translate-y-1/3" />
-          <div className="absolute top-1/2 left-1/2 w-[320px] h-[320px] bg-indigo-900/5 rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2" />
-        </div>
+      <main className="flex-1 flex items-center justify-center py-8 sm:py-12 px-4 relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-primary/[0.06] via-background to-background" />
 
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: "easeOut" }}
+          transition={{ duration: 0.35, ease: "easeOut" }}
           className="w-full max-w-md"
         >
           <AnimatePresence mode="wait">
@@ -357,24 +365,24 @@ export default function Login() {
               // ── MFA Challenge / Forced Setup Screen ─────────────────────────────
               <motion.div
                 key="mfa"
-                initial={{ opacity: 0, x: 20 }}
+                initial={{ opacity: 0, x: 16 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -20 }}
-                transition={{ duration: 0.3 }}
+                exit={{ opacity: 0, x: -16 }}
+                transition={{ duration: 0.25 }}
               >
-                <div className="bg-zinc-900/50 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-8 shadow-2xl">
+                <div className="rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-sm">
                   <div className="flex flex-col items-center mb-6">
-                    <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-500/20">
-                      <ShieldCheck className="h-7 w-7 text-white" />
+                    <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                      <ShieldCheck className="h-6 w-6" />
                     </div>
-                    <h1 className="text-2xl tracking-tight font-bold text-zinc-100 text-center">
+                    <h1 className="text-2xl tracking-tight font-bold text-foreground text-center">
                       {mfaState.recoveryCodes
                         ? t("admin_mfa.save_recovery_title", "Save your recovery codes")
                         : mfaState.setupRequired
                         ? t("admin_mfa.required_setup_title", "Set up Google Authenticator")
                         : t("admin.admin_login_two_factor")}
                     </h1>
-                    <p className="mt-1.5 text-sm text-zinc-400 text-center">
+                    <p className="mt-1.5 text-sm text-muted-foreground text-center">
                       {mfaState.recoveryCodes
                         ? t("admin_mfa.save_recovery_desc", "Each code works once if you lose your phone. Save them before continuing.")
                         : mfaState.setupRequired
@@ -393,7 +401,7 @@ export default function Login() {
                         {mfaState.recoveryCodes.map((c) => (
                           <code
                             key={c}
-                            className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-center text-xs font-mono text-amber-300"
+                            className="rounded-lg border border-border bg-muted/50 px-2 py-2 text-center text-xs font-mono text-foreground tabular-nums"
                           >
                             {c}
                           </code>
@@ -402,22 +410,22 @@ export default function Login() {
                       <Button
                         type="button"
                         variant="outline"
-                        className="w-full border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+                        className="w-full min-h-[44px] whitespace-nowrap"
                         onClick={async () => {
                           await navigator.clipboard.writeText(mfaState.recoveryCodes!.join("\n")).catch(() => null);
                           toast({ title: t("admin_mfa.codes_copied", "Recovery codes copied") });
                         }}
                       >
-                        <Copy className="me-2 h-4 w-4" />
+                        <Copy className="me-2 h-4 w-4 shrink-0" />
                         {t("admin_mfa.copy_codes", "Copy all codes")}
                       </Button>
                       <Button
                         type="button"
                         onClick={() => {
                           toast({ title: t("admin.admin_login_signed_in"), description: t("common.welcome_back") });
-                          navigate(redirectUrl);
+                          navigate(getSafeRedirectTarget(rawRedirect, user?.role), { replace: true });
                         }}
-                        className="w-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white border-0"
+                        className="w-full min-h-[44px] whitespace-nowrap"
                         data-testid="button-mfa-continue"
                       >
                         {t("admin_mfa.saved_continue", "I saved my codes — Continue")}
@@ -426,17 +434,17 @@ export default function Login() {
                   ) : (
                     <div className="space-y-4">
                       {mfaState.setupRequired && (
-                        <div className="flex flex-col items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+                        <div className="flex flex-col items-center gap-3 rounded-xl border border-border/80 bg-muted/40 p-4">
                           {mfaState.enrollLoading ? (
-                            <Loader2 className="h-6 w-6 animate-spin text-violet-400 my-10" />
+                            <Loader2 className="h-6 w-6 animate-spin text-primary my-10" />
                           ) : mfaState.enrollQr ? (
                             <>
-                              <div className="rounded-lg bg-white p-2">
+                              <div className="rounded-lg bg-white p-2 border border-border/60">
                                 <img src={mfaState.enrollQr} alt="Google Authenticator QR code" className="h-40 w-40" />
                               </div>
                               {mfaState.enrollSecret && (
                                 <div className="flex items-center gap-2 max-w-full">
-                                  <code className="text-[11px] font-mono text-zinc-300 bg-zinc-900 border border-zinc-800 px-2 py-1 rounded break-all" dir="ltr">
+                                  <code className="text-[11px] font-mono text-foreground bg-background border border-border px-2 py-1 rounded break-all" dir="ltr">
                                     {mfaState.enrollSecret}
                                   </code>
                                   <button
@@ -445,7 +453,7 @@ export default function Login() {
                                       await navigator.clipboard.writeText(mfaState.enrollSecret).catch(() => null);
                                       toast({ title: t("admin_mfa.setup_key_copied", "Setup key copied") });
                                     }}
-                                    className="text-zinc-400 hover:text-zinc-200 p-1"
+                                    className="text-muted-foreground hover:text-foreground p-1.5 min-h-[36px] min-w-[36px] inline-flex items-center justify-center"
                                     title={t("common.copy", "Copy")}
                                   >
                                     <Copy className="h-3.5 w-3.5" />
@@ -458,33 +466,33 @@ export default function Login() {
                       )}
 
                       {!mfaState.setupRequired && mfaState.methods.includes("email") && (
-                        <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-zinc-950/70 p-1 border border-zinc-800">
+                        <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-muted/50 p-1 border border-border/80">
                           {mfaState.methods.includes("totp") && (
                             <button
                               type="button"
                               onClick={() => setMfaState((s) => ({ ...s, activeMethod: "totp", code: "", error: null }))}
-                              className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
+                              className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                                 mfaState.activeMethod === "totp"
-                                  ? "bg-violet-600 text-white"
-                                  : "text-zinc-400 hover:text-zinc-200"
+                                  ? "bg-primary text-primary-foreground shadow-sm"
+                                  : "text-muted-foreground hover:text-foreground"
                               }`}
                               data-testid="tab-mfa-totp"
                             >
-                              <Smartphone className="h-3.5 w-3.5" />
+                              <Smartphone className="h-3.5 w-3.5 shrink-0" />
                               {t("admin_mfa.tab_app", "Authenticator")}
                             </button>
                           )}
                           <button
                             type="button"
                             onClick={() => setMfaState((s) => ({ ...s, activeMethod: "email", code: "", error: null }))}
-                            className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
+                            className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                               mfaState.activeMethod === "email"
-                                ? "bg-violet-600 text-white"
-                                : "text-zinc-400 hover:text-zinc-200"
+                                ? "bg-primary text-primary-foreground shadow-sm"
+                                : "text-muted-foreground hover:text-foreground"
                             }`}
                             data-testid="tab-mfa-email"
                           >
-                            <Mail className="h-3.5 w-3.5" />
+                            <Mail className="h-3.5 w-3.5 shrink-0" />
                             {t("admin_mfa.tab_email", "Email code")}
                           </button>
                         </div>
@@ -496,13 +504,13 @@ export default function Login() {
                           variant="outline"
                           onClick={handleSendMfaEmailCode}
                           disabled={mfaState.sendingEmail || mfaState.emailCooldown > 0}
-                          className="w-full border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+                          className="w-full min-h-[44px] whitespace-nowrap"
                           data-testid="button-send-mfa-email"
                         >
                           {mfaState.sendingEmail ? (
-                            <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                            <Loader2 className="me-2 h-4 w-4 animate-spin shrink-0" />
                           ) : (
-                            <Mail className="me-2 h-4 w-4" />
+                            <Mail className="me-2 h-4 w-4 shrink-0" />
                           )}
                           {mfaState.emailCooldown > 0
                             ? t("mobile_verify.resend_in", "Resend ({{sec}}s)", { sec: mfaState.emailCooldown })
@@ -513,7 +521,7 @@ export default function Login() {
                       )}
 
                       <div>
-                        <label className="text-zinc-300 text-sm font-medium block mb-1.5">
+                        <label className="text-foreground text-sm font-medium block mb-1.5">
                           {mfaState.activeMethod === "recovery"
                             ? t("admin.admin_login_recovery_code")
                             : mfaState.activeMethod === "email"
@@ -521,8 +529,9 @@ export default function Login() {
                             : t("admin.admin_login_authentication_code")}
                         </label>
                         <Input
-                          autoFocus
                           dir="ltr"
+                          inputMode={mfaState.activeMethod === "recovery" ? "text" : "numeric"}
+                          autoComplete="one-time-code"
                           data-testid="input-mfa-code"
                           value={mfaState.code}
                           onChange={(e) => {
@@ -535,10 +544,10 @@ export default function Login() {
                           onKeyDown={(e) => e.key === "Enter" && handleMfaSubmit()}
                           placeholder={mfaState.activeMethod === "recovery" ? "XXXXX-XXXXX" : "000000"}
                           maxLength={mfaState.activeMethod === "recovery" ? 11 : 6}
-                          className="bg-zinc-950 border-zinc-800 text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-violet-500/40 focus-visible:border-violet-500 rounded-lg h-12 text-center text-lg tracking-widest font-mono transition-all duration-200"
+                          className="h-12 text-center text-lg tracking-widest font-mono tabular-nums"
                         />
                         {mfaState.error && (
-                          <p className="mt-1.5 text-xs text-red-400">{mfaState.error}</p>
+                          <p className="mt-1.5 text-xs text-destructive">{mfaState.error}</p>
                         )}
                       </div>
 
@@ -546,10 +555,10 @@ export default function Login() {
                         data-testid="button-mfa-verify"
                         onClick={handleMfaSubmit}
                         disabled={mfaState.submitting || !mfaState.code.trim()}
-                        className="w-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-medium rounded-lg shadow-lg h-10 transition-all duration-200 border-0"
+                        className="w-full min-h-[44px] font-semibold whitespace-nowrap"
                       >
                         {mfaState.submitting ? (
-                          <><Loader2 className="me-2 h-4 w-4 animate-spin" /> {t("admin.admin_login_verifying")}</>
+                          <><Loader2 className="me-2 h-4 w-4 animate-spin shrink-0" /> {t("admin.admin_login_verifying")}</>
                         ) : mfaState.setupRequired ? (
                           t("admin_mfa.verify_enable", "Verify & Enable")
                         ) : (
@@ -562,9 +571,9 @@ export default function Login() {
                           type="button"
                           data-testid="button-mfa-back"
                           onClick={() => setMfaState((s) => ({ ...s, required: false, setupRequired: false, code: "", error: null }))}
-                          className="inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-300 transition-colors"
+                          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors min-h-[36px]"
                         >
-                          <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
+                          <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180 shrink-0" />
                           {t("admin.admin_login_back")}
                         </button>
                         {!mfaState.setupRequired && (
@@ -579,7 +588,7 @@ export default function Login() {
                                 error: null,
                               }))
                             }
-                            className="text-sm text-zinc-500 hover:text-zinc-300 transition-colors"
+                            className="text-sm text-muted-foreground hover:text-foreground transition-colors min-h-[36px]"
                           >
                             {mfaState.activeMethod === "recovery"
                               ? t("admin.admin_login_use_authenticator")
@@ -595,50 +604,42 @@ export default function Login() {
               // ── Standard Login Form ─────────────────────────────────────────────
               <motion.div
                 key="login"
-                initial={{ opacity: 0, x: -20 }}
+                initial={{ opacity: 0, x: -16 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 20 }}
-                transition={{ duration: 0.3 }}
+                exit={{ opacity: 0, x: 16 }}
+                transition={{ duration: 0.25 }}
               >
-                <div className="bg-zinc-900/50 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-8 shadow-2xl transition-all duration-300">
-                  <div className="flex flex-col items-center mb-8">
+                <div className="rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-sm transition-colors">
+                  <div className="flex flex-col items-center mb-6 sm:mb-7">
                     {branding?.authLogoUrl && !authLogoFailed ? (
-                      <motion.img
+                      <img
                         src={branding.authLogoUrl}
                         alt="Golden Life"
                         onError={() => setAuthLogoFailed(true)}
-                        className="mb-5 h-16 max-w-[200px] w-auto object-contain"
-                        initial={{ scale: 0.9, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ delay: 0.1, duration: 0.25 }}
+                        className="mb-4 h-14 max-w-[180px] w-auto object-contain"
                         data-testid="img-auth-logo"
                       />
                     ) : (
-                      <motion.div
-                        className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-500/20"
-                        initial={{ scale: 0 }}
-                        animate={{ scale: 1 }}
-                        transition={{ delay: 0.15, type: "spring", stiffness: 220 }}
-                      >
-                        <Stethoscope className="h-7 w-7 text-white" />
-                      </motion.div>
+                      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                        <Stethoscope className="h-6 w-6" />
+                      </div>
                     )}
-                    <h1 className="text-2xl tracking-tight font-bold text-zinc-100">
+                    <h1 className="text-2xl tracking-tight font-bold text-foreground text-center">
                       {t("common.welcome_back")}
                     </h1>
-                    <p className="mt-1.5 text-sm text-zinc-400">
+                    <p className="mt-1.5 text-sm text-muted-foreground text-center">
                       {t("auth.signin_description")}
                     </p>
                   </div>
 
                   <Form {...form}>
-                    <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+                    <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
                       <FormField
                         control={form.control}
                         name="email"
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel className="text-zinc-300 text-sm font-medium">
+                            <FormLabel className="text-sm font-medium">
                               {t("common.email")}
                             </FormLabel>
                             <FormControl>
@@ -646,13 +647,12 @@ export default function Login() {
                                 type="email"
                                 placeholder="your@email.com"
                                 autoComplete="email"
-                                autoFocus
                                 {...field}
                                 data-testid="input-email"
-                                className="bg-zinc-950 border-zinc-800 text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-violet-500/40 focus-visible:border-violet-500 rounded-lg h-10 transition-all duration-200"
+                                className="h-11 sm:h-10"
                               />
                             </FormControl>
-                            <FormMessage className="text-red-400 text-xs" />
+                            <FormMessage className="text-xs" />
                           </FormItem>
                         )}
                       />
@@ -662,7 +662,7 @@ export default function Login() {
                         name="password"
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel className="text-zinc-300 text-sm font-medium">
+                            <FormLabel className="text-sm font-medium">
                               {t("common.password")}
                             </FormLabel>
                             <FormControl>
@@ -673,13 +673,13 @@ export default function Login() {
                                   autoComplete="current-password"
                                   {...field}
                                   data-testid="input-password"
-                                  className="bg-zinc-950 border-zinc-800 text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-violet-500/40 focus-visible:border-violet-500 rounded-lg h-10 pr-10 transition-all duration-200"
+                                  className="h-11 sm:h-10 pe-10"
                                 />
                                 <button
                                   type="button"
                                   tabIndex={-1}
                                   aria-label={showPassword ? t("admin.admin_login_hide_password", "Hide password") : t("admin.admin_login_show_password", "Show password")}
-                                  className="absolute end-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-8 w-8 rounded-md text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/60 transition-colors"
+                                  className="absolute end-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
                                   onClick={() => setShowPassword(!showPassword)}
                                   data-testid="button-toggle-password"
                                 >
@@ -687,7 +687,7 @@ export default function Login() {
                                 </button>
                               </div>
                             </FormControl>
-                            <FormMessage className="text-red-400 text-xs" />
+                            <FormMessage className="text-xs" />
                           </FormItem>
                         )}
                       />
@@ -696,7 +696,7 @@ export default function Login() {
                         <Link
                           href="/forgot-password"
                           title={t("common.forgot_password")}
-                          className="text-sm text-zinc-400 hover:text-zinc-200 transition-colors duration-200"
+                          className="text-sm text-primary hover:text-primary/80 hover:underline underline-offset-2 transition-colors"
                           data-testid="link-forgot-password"
                         >
                           {t("common.forgot_password")}
@@ -707,10 +707,10 @@ export default function Login() {
                         type="submit"
                         disabled={isLoading}
                         data-testid="button-login-submit"
-                        className="w-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-medium py-2.5 px-4 rounded-lg shadow-lg shadow-indigo-500/10 hover:shadow-indigo-500/20 active:scale-[0.98] transition-all duration-200 border-0 h-10"
+                        className="w-full min-h-[44px] font-semibold whitespace-nowrap"
                       >
                         {isLoading ? (
-                          <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t("common.signing_in")}</>
+                          <><Loader2 className="me-2 h-4 w-4 animate-spin shrink-0" />{t("common.signing_in")}</>
                         ) : t("common.sign_in")}
                       </Button>
                     </form>
@@ -718,10 +718,10 @@ export default function Login() {
 
                   <div className="relative my-5">
                     <div className="absolute inset-0 flex items-center">
-                      <span className="w-full border-t border-zinc-800" />
+                      <span className="w-full border-t border-border" />
                     </div>
                     <div className="relative flex justify-center text-xs uppercase">
-                      <span className="bg-zinc-900/90 px-2.5 text-zinc-500">
+                      <span className="bg-card px-2.5 text-muted-foreground">
                         {t("auth.or_continue_with", "or")}
                       </span>
                     </div>
@@ -729,8 +729,8 @@ export default function Login() {
 
                   <GoogleAuthButton
                     mode="login"
-                    variant="dark"
-                    redirectTo={redirectUrl}
+                    variant="light"
+                    redirectTo={rawRedirect || "/"}
                     disabled={isLoading}
                     onMfaRequired={(mfaToken, meta) => openMfaFlow(mfaToken, meta)}
                     onBlockedStatus={({ code, reason }) =>
@@ -742,7 +742,7 @@ export default function Login() {
                     }
                     onSuccess={({ redirectTo }) => {
                       toast({ title: t("common.welcome_back"), description: t("auth.login_success") });
-                      navigate(redirectTo || redirectUrl);
+                      navigate(getSafeRedirectTarget(redirectTo || rawRedirect, user?.role), { replace: true });
                     }}
                     onError={(message) =>
                       showErrorModal({
@@ -753,11 +753,11 @@ export default function Login() {
                     }
                   />
 
-                  <p className="mt-6 text-center text-sm text-zinc-400">
+                  <p className="mt-6 text-center text-sm text-muted-foreground">
                     {t("common.no_account")}{" "}
                     <Link
                       href="/register"
-                      className="text-zinc-300 hover:text-zinc-100 font-medium underline underline-offset-2 decoration-zinc-600 hover:decoration-zinc-400 transition-colors duration-200"
+                      className="text-primary hover:text-primary/80 font-medium hover:underline underline-offset-2 transition-colors"
                       data-testid="link-register"
                     >
                       {t("common.sign_up")}
@@ -774,13 +774,13 @@ export default function Login() {
 
       {/* Unverified email modal */}
       <Dialog open={unverifiedModal.open} onOpenChange={(open) => setUnverifiedModal((s) => ({ ...s, open }))}>
-        <DialogContent className="sm:max-w-md bg-zinc-900 border-zinc-800">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-zinc-100">
-              <Mail className="h-5 w-5 text-amber-400" />
+            <DialogTitle className="flex items-center gap-2">
+              <Mail className="h-5 w-5 text-amber-500 shrink-0" />
               {t("admin.admin_login_verify_email")}
             </DialogTitle>
-            <DialogDescription className="text-zinc-400">
+            <DialogDescription>
               {t("admin.admin_login_unverified_desc")}
             </DialogDescription>
           </DialogHeader>
@@ -788,7 +788,7 @@ export default function Login() {
             <Button
               variant="outline"
               onClick={() => setUnverifiedModal({ open: false, email: "" })}
-              className="flex-1 border-zinc-700 text-zinc-300"
+              className="flex-1 min-h-[44px] whitespace-nowrap"
               data-testid="button-cancel-unverified"
             >
               {t("common.cancel")}
@@ -796,7 +796,7 @@ export default function Login() {
             <Button
               onClick={handleResendCode}
               disabled={resending}
-              className="flex-1 bg-violet-600 hover:bg-violet-500"
+              className="flex-1 min-h-[44px] whitespace-nowrap"
               data-testid="button-resend-verification"
             >
               {resending ? <Loader2 className="h-4 w-4 animate-spin" /> : t("admin.admin_login_resend")}

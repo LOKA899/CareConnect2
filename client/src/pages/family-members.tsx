@@ -21,6 +21,7 @@ import { Separator } from "@/components/ui/separator";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { useLocation } from "wouter";
 import { Link } from "wouter";
 import { QK } from "@/lib/query-keys";
@@ -94,7 +95,7 @@ export default function FamilyMembersPage() {
   const [deleteTarget, setDeleteTarget] = useState<FamilyMember | null>(null);
 
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) navigate("/login");
+    if (!authLoading && !isAuthenticated) navigate(buildLoginRedirectUrl(), { replace: true });
   }, [authLoading, isAuthenticated, navigate]);
 
   const { data: members = [], isLoading } = useQuery<FamilyMember[]>({

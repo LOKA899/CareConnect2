@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { QK } from "@/lib/query-keys";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
@@ -74,7 +75,7 @@ export default function MyReviewsPage() {
   const [tab, setTab] = useState<"submitted" | "pending">("submitted");
 
   useEffect(() => {
-    if (!authLoading && !user) navigate("/login");
+    if (!authLoading && !user) navigate(buildLoginRedirectUrl(), { replace: true });
   }, [authLoading, user, navigate]);
 
   const { data: submitted = [], isLoading: reviewsLoading } = useQuery<MyReview[]>({

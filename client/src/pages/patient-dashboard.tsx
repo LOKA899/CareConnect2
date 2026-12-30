@@ -187,16 +187,27 @@ export default function PatientDashboard() {
   const { toast } = useToast();
   const { format: fmtMoney, formatConverted } = useCurrency();
 
-  const [activeTab, setActiveTab] = useState<string>(() => {
+  const [activeTab, setActiveTabState] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get("tab") || "upcoming";
   });
+
+  const setActiveTab = useCallback((nextTab: string) => {
+    setActiveTabState(nextTab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("tab") !== nextTab) {
+        url.searchParams.set("tab", nextTab);
+        window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(searchString || window.location.search);
     const tab = params.get("tab");
     if (tab) {
-      setActiveTab(tab);
+      setActiveTabState(tab);
     }
   }, [searchString]);
   const { collapsed: sidebarCollapsed, toggle: toggleSidebar } = useDashboardSidebar("member");

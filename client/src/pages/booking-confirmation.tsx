@@ -49,6 +49,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl, getRoleHomePath } from "@/lib/navigation";
 import { formatDate } from "@/lib/datetime";
 import { useCurrency, formatInCurrency } from "@/lib/currency";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -186,7 +187,7 @@ export default function BookingConfirmation() {
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
-      navigate("/login");
+      navigate(buildLoginRedirectUrl(), { replace: true });
     }
   }, [authLoading, isAuthenticated, navigate]);
 
@@ -596,7 +597,7 @@ export default function BookingConfirmation() {
                   <Link href="/appointments">{t("booking_confirmation.go_to_appointments", "Go to my appointments")}</Link>
                 </Button>
                 <Button variant="outline" asChild data-testid="button-go-home">
-                  <Link href="/">{t("patient_sweep.confirmation_home", "Home")}</Link>
+                  <Link href={getRoleHomePath(user?.role)}>{t("patient_sweep.confirmation_home", "Home")}</Link>
                 </Button>
               </div>
             </CardContent>
@@ -616,7 +617,7 @@ export default function BookingConfirmation() {
   const VisitIcon = visitIcon;
 
   return (
-    <div className="min-h-screen flex flex-col bg-muted/20">
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
       <Header />
       <PageBreadcrumbs
         items={[
@@ -625,17 +626,17 @@ export default function BookingConfirmation() {
         ]}
         fallback="/providers"
       />
-      <main className="flex-1 container mx-auto px-4 py-8 max-w-4xl">
+      <main className="flex-1 container mx-auto px-4 py-6 sm:py-8 max-w-4xl">
         {/* Success header */}
         <Card
-          className="mb-6 border-emerald-200 dark:border-emerald-900 bg-gradient-to-br from-emerald-50 to-white dark:from-emerald-950/40 dark:to-background"
+          className="mb-6 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-card shadow-sm"
           data-testid="card-confirmation-success"
         >
-          <CardContent className="pt-8 pb-6 text-center">
-            <div className="mx-auto w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center mb-4">
-              <CheckCircle2 className="h-9 w-9 text-emerald-600 dark:text-emerald-400" />
+          <CardContent className="pt-7 pb-6 text-center">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-emerald-500/10 flex items-center justify-center mb-4">
+              <CheckCircle2 className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold mb-1" data-testid="text-confirmation-heading">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight mb-1.5" data-testid="text-confirmation-heading">
               {appt.status === "confirmed"
                 ? t("booking_confirmation.status_confirmed", "Booking confirmed")
                 : appt.status === "pending"
@@ -644,7 +645,7 @@ export default function BookingConfirmation() {
                     ? t("booking_confirmation.status_cancelled", "Booking cancelled")
                     : t("booking_confirmation.status_submitted", "Booking submitted")}
             </h1>
-            <p className="text-muted-foreground">
+            <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
               {appt.status === "pending"
                 ? t("booking_confirmation.pending_desc", "Your booking is awaiting provider approval. We'll let you know as soon as it's confirmed.")
                 : isCancelled
@@ -653,12 +654,12 @@ export default function BookingConfirmation() {
             </p>
 
             {/* Appointment ID — copyable */}
-            <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-background border px-4 py-2 shadow-sm">
+            <div className="mt-5 inline-flex items-center gap-2 rounded-lg bg-muted/50 border border-border/80 px-3.5 py-2">
               <span className="text-xs uppercase tracking-wide text-muted-foreground">
                 {t("booking_confirmation.appointment_id_label", "Appointment ID")}
               </span>
               <span
-                className="font-mono font-semibold text-primary text-sm"
+                className="font-mono font-semibold text-primary text-sm tabular-nums"
                 data-testid="text-appointment-number"
               >
                 {appt.appointmentNumber || appt.id.slice(0, 8).toUpperCase()}
@@ -680,12 +681,12 @@ export default function BookingConfirmation() {
             </div>
 
             {/* Notification confirmation */}
-            <div className="mt-4 flex flex-wrap justify-center gap-3 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1" data-testid="text-email-sent">
-                <Mail className="h-3.5 w-3.5" /> {t("booking_confirmation.email_sent", "Confirmation email sent")}
+            <div className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5" data-testid="text-email-sent">
+                <Mail className="h-3.5 w-3.5 shrink-0" /> {t("booking_confirmation.email_sent", "Confirmation email sent")}
               </span>
-              <span className="inline-flex items-center gap-1" data-testid="text-sms-sent">
-                <MessageSquare className="h-3.5 w-3.5" /> {t("booking_confirmation.sms_sent", "SMS notification sent if enabled")}
+              <span className="inline-flex items-center gap-1.5" data-testid="text-sms-sent">
+                <MessageSquare className="h-3.5 w-3.5 shrink-0" /> {t("booking_confirmation.sms_sent", "SMS notification sent if enabled")}
               </span>
             </div>
           </CardContent>
@@ -720,16 +721,16 @@ export default function BookingConfirmation() {
                       ? t("booking_confirmation.bank_transfer_desc", "Please complete your bank transfer before the appointment date. Use your reference number below so the provider can match your payment.")
                       : t("booking_confirmation.cash_desc", "Please bring the exact amount in cash to your appointment. Show your reference number to the provider — they'll mark it as received in the system.")}
                   </p>
-                  <div className="mt-4 grid grid-cols-2 gap-3">
-                    <div className="rounded-xl bg-white dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 p-3">
-                      <p className="text-xs text-amber-600 dark:text-amber-400 uppercase tracking-wide font-medium mb-1">{t("booking_confirmation.amount_due", "Amount due")}</p>
-                      <p className="font-bold text-amber-900 dark:text-amber-200 text-xl">{fmtAmt(total)}</p>
+                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-background/90 border border-amber-200 dark:border-amber-700 p-3">
+                      <p className="text-xs text-amber-700 dark:text-amber-400 uppercase tracking-wide font-medium mb-1">{t("booking_confirmation.amount_due", "Amount due")}</p>
+                      <p className="font-bold text-amber-900 dark:text-amber-200 text-xl tabular-nums">{fmtAmt(total)}</p>
                     </div>
-                    <div className="rounded-xl bg-white dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 p-3">
-                      <p className="text-xs text-amber-600 dark:text-amber-400 uppercase tracking-wide font-medium mb-1">{t("booking_confirmation.reference_number", "Reference number")}</p>
+                    <div className="rounded-xl bg-background/90 border border-amber-200 dark:border-amber-700 p-3">
+                      <p className="text-xs text-amber-700 dark:text-amber-400 uppercase tracking-wide font-medium mb-1">{t("booking_confirmation.reference_number", "Reference number")}</p>
                       <div className="flex items-center gap-2">
                         <p
-                          className="font-bold text-amber-900 dark:text-amber-200 text-lg font-mono tracking-wider"
+                          className="font-bold text-amber-900 dark:text-amber-200 text-lg font-mono tracking-wider tabular-nums"
                           data-testid="text-cash-reference"
                         >
                           {refNum}
@@ -742,7 +743,7 @@ export default function BookingConfirmation() {
                               setTimeout(() => setCopied(false), 1800);
                             } catch {}
                           }}
-                          className="text-amber-500 hover:text-amber-700 dark:hover:text-amber-300"
+                          className="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-200 p-1"
                           data-testid="button-copy-cash-reference"
                           aria-label={t("booking_confirmation.copy_reference", "Copy reference")}
                         >
@@ -751,7 +752,7 @@ export default function BookingConfirmation() {
                       </div>
                     </div>
                   </div>
-                  <p className="text-xs text-amber-600 dark:text-amber-500 mt-3 italic">
+                  <p className="text-xs text-amber-700 dark:text-amber-400 mt-3 italic">
                     {t("booking_confirmation.reference_tip", "Tip: Screenshot this page or note your reference number — you'll need it at the appointment.")}
                   </p>
                 </div>
@@ -761,8 +762,8 @@ export default function BookingConfirmation() {
         })()}
 
         {/* Details */}
-        <div className="grid gap-6 md:grid-cols-3">
-          <Card className="md:col-span-2" data-testid="card-appointment-details">
+        <div className="grid gap-5 sm:gap-6 md:grid-cols-3">
+          <Card className="md:col-span-2 rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-appointment-details">
             <CardHeader>
               <div className="flex items-start justify-between gap-3">
                 <CardTitle>{t("patient_sweep.confirmation_details", "Appointment details")}</CardTitle>
@@ -841,20 +842,20 @@ export default function BookingConfirmation() {
           </Card>
 
           {/* Pricing summary */}
-          <Card data-testid="card-pricing">
+          <Card className="rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-pricing">
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-2">
-              <Banknote className="h-4 w-4 text-primary" /> {t("booking_confirmation.price_breakdown", "Price breakdown")}
+                <Banknote className="h-4 w-4 text-primary shrink-0" /> {t("booking_confirmation.price_breakdown", "Price breakdown")}
               </CardTitle>
             </CardHeader>
             <CardContent className="text-sm space-y-0">
               {totalSavings > 0 && (
-                <div className="flex items-center justify-between bg-emerald-50 border border-emerald-300 rounded-lg px-4 py-3 mb-4" data-testid="banner-total-savings">
+                <div className="flex items-center justify-between bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3.5 py-2.5 mb-4" data-testid="banner-total-savings">
                   <div className="flex items-center gap-2">
-                    <span className="text-lg">🎉</span>
-                    <span className="text-emerald-800 font-semibold text-sm">{t("patient_sweep.confirmation_saved", "You saved on this booking!")}</span>
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="text-emerald-800 dark:text-emerald-300 font-semibold text-sm">{t("patient_sweep.confirmation_saved", "You saved on this booking!")}</span>
                   </div>
-                  <span className="text-emerald-700 font-bold text-base">{fmtAmt(totalSavings)}</span>
+                  <span className="text-emerald-700 dark:text-emerald-300 font-bold text-base tabular-nums">{fmtAmt(totalSavings)}</span>
                 </div>
               )}
               {priceLines.map((line, i) => {
@@ -866,11 +867,11 @@ export default function BookingConfirmation() {
                     className={`flex justify-between items-center py-2 ${i < priceLines.length - 1 ? "border-b border-border/50" : ""}`}
                     data-testid={`price-line-${i}`}
                   >
-                    <span className={`${isDiscount ? "text-emerald-600 font-medium" : "text-muted-foreground"}`}>
+                    <span className={`${isDiscount ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-muted-foreground"}`}>
                       {localizeConfirmationLine(line.label)}
                     </span>
                     <span
-                      className={`font-medium tabular-nums ${isDiscount ? "text-emerald-600" : isZero ? "text-muted-foreground" : ""}`}
+                      className={`font-medium tabular-nums ${isDiscount ? "text-emerald-600 dark:text-emerald-400" : isZero ? "text-muted-foreground" : ""}`}
                     >
                       {isDiscount
                         ? `−${fmtAmt(Math.abs(line.amount))}`
@@ -884,7 +885,7 @@ export default function BookingConfirmation() {
               <Separator className="my-3" />
               <div className="flex justify-between font-bold text-base">
                 <span>{t("patient_sweep.confirmation_total", "Total")}</span>
-                <span data-testid="price-total" className="text-primary">{fmtAmt(total)}</span>
+                <span data-testid="price-total" className="text-primary tabular-nums">{fmtAmt(total)}</span>
               </div>
               {displayPaymentStatus && (
                 <div className="pt-3">
@@ -902,49 +903,50 @@ export default function BookingConfirmation() {
         </div>
 
         {/* Calendar integration */}
-        <Card className="mt-6" data-testid="card-calendar">
+        <Card className="mt-5 sm:mt-6 rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-calendar">
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
-              <CalendarPlus className="h-4 w-4" /> {t("booking_confirmation.add_to_calendar", "Add to calendar")}
+              <CalendarPlus className="h-4 w-4 shrink-0" /> {t("booking_confirmation.add_to_calendar", "Add to calendar")}
             </CardTitle>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2">
-            <Button asChild variant="outline" data-testid="button-google-calendar">
+            <Button asChild variant="outline" className="min-h-[40px] whitespace-nowrap" data-testid="button-google-calendar">
               <a href={googleCalUrl} target="_blank" rel="noopener noreferrer">
-                <CalendarPlus className="h-4 w-4 mr-2" /> {t("booking_confirmation.google_calendar", "Google Calendar")}
+                <CalendarPlus className="h-4 w-4 me-2 shrink-0" /> {t("booking_confirmation.google_calendar", "Google Calendar")}
               </a>
             </Button>
-            <Button variant="outline" onClick={handleDownloadIcs} data-testid="button-download-ics">
-              <Download className="h-4 w-4 mr-2" /> {t("booking_confirmation.download_ics", "Download .ics")}
+            <Button variant="outline" className="min-h-[40px] whitespace-nowrap" onClick={handleDownloadIcs} data-testid="button-download-ics">
+              <Download className="h-4 w-4 me-2 shrink-0" /> {t("booking_confirmation.download_ics", "Download .ics")}
             </Button>
           </CardContent>
         </Card>
 
         {/* Actions */}
-        <Card className="mt-6" data-testid="card-actions">
+        <Card className="mt-5 sm:mt-6 rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-actions">
           <CardContent className="pt-6 flex flex-wrap gap-2">
-            <Button asChild data-testid="button-view-appointment">
+            <Button asChild className="min-h-[40px] whitespace-nowrap" data-testid="button-view-appointment">
               <Link href={`/appointments/${appt.id}`}>
-                {t("booking_confirmation.view_appointment", "View appointment")} <ArrowRight className="h-4 w-4 ms-2 rtl:rotate-180" />
+                {t("booking_confirmation.view_appointment", "View appointment")} <ArrowRight className="h-4 w-4 ms-2 rtl:rotate-180 shrink-0" />
               </Link>
             </Button>
             {canReschedule && (
               <Button
                 variant="outline"
+                className="min-h-[40px] whitespace-nowrap"
                 onClick={() => setActionTarget("reschedule")}
                 data-testid="button-reschedule"
               >
-                <RefreshCw className="h-4 w-4 mr-2" /> {t("common.reschedule", "Reschedule")}
+                <RefreshCw className="h-4 w-4 me-2 shrink-0" /> {t("common.reschedule", "Reschedule")}
               </Button>
             )}
             {canCancel && (
               <Button
                 variant="ghost"
-                className="text-destructive hover:text-destructive"
+                className="min-h-[40px] text-destructive hover:text-destructive whitespace-nowrap"
                 onClick={() => setActionTarget("cancel")}
                 data-testid="button-cancel-appointment"
               >
-                <X className="h-4 w-4 mr-2" /> {t("common.cancel", "Cancel")}
+                <X className="h-4 w-4 me-2 shrink-0" /> {t("common.cancel", "Cancel")}
               </Button>
             )}
             {!["cancelled", "rejected", "expired"].includes(String(appt.status)) && (
@@ -1102,7 +1104,7 @@ function PriceRow({
       data-testid={testId}
     >
       <span>{label}</span>
-      <span className={`font-medium ${positive ? "" : "text-foreground"}`}>{value}</span>
+      <span className={`font-medium tabular-nums ${positive ? "" : "text-foreground"}`}>{value}</span>
     </div>
   );
 }

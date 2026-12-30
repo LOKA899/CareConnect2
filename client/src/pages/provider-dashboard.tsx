@@ -1,5 +1,5 @@
 import { formatDate, formatWeekLabel, getTodayYmdInTz, localYmd } from "@/lib/datetime";
-import React, { useState, useEffect, useMemo, Suspense, lazy } from "react";
+import React, { useState, useEffect, useMemo, useCallback, Suspense, lazy } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
@@ -80,6 +80,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
+  CheckCircle2,
 } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, Tooltip } from "recharts";
 import type { AppointmentWithDetails, ProviderWithServices, ReviewWithPatient } from "@shared/schema";
@@ -435,13 +436,26 @@ export default function ProviderDashboard() {
   const searchString = useSearch();
   const { format: fmtMoney } = useCurrency();
 
-  const [activeTab, setActiveTab] = useState<string>(() => {
+  const [activeTab, setActiveTabState] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get("tab") || "overview";
   });
+  const setActiveTab = useCallback((nextTab: string) => {
+    setActiveTabState(nextTab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("tab") !== nextTab) {
+        url.searchParams.set("tab", nextTab);
+        if (nextTab !== "profile") {
+          url.searchParams.delete("section");
+        }
+        window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+      }
+    }
+  }, []);
   const [highlightApptId, setHighlightApptId] = useState<string | null>(null);
   const [profileOpenSection, setProfileOpenSection] = useState<ProfileSection | undefined>(undefined);
-  const [profileSection, setProfileSection] = useState<ProfileSubSection>(() => {
+  const [profileSection, setProfileSectionState] = useState<ProfileSubSection>(() => {
     const params = new URLSearchParams(window.location.search);
     const sec = params.get("section");
     if (sec === "personal" || sec === "professional" || sec === "workplace" || sec === "services" || sec === "verification" || sec === "settings" || sec === "overview") {
@@ -449,6 +463,19 @@ export default function ProviderDashboard() {
     }
     return "overview";
   });
+  const setProfileSection = useCallback((nextSection: ProfileSubSection) => {
+    setProfileSectionState(nextSection);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", "profile");
+      if (nextSection && nextSection !== "overview") {
+        url.searchParams.set("section", nextSection);
+      } else {
+        url.searchParams.delete("section");
+      }
+      window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+    }
+  }, []);
   const [focusDocType, setFocusDocType] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get("doc") || null;
@@ -466,10 +493,10 @@ export default function ProviderDashboard() {
     const docParam = params.get("doc");
     const topupStatus = params.get("topup");
     if (tab) {
-      setActiveTab(tab);
+      setActiveTabState(tab);
     }
     if (section === "personal" || section === "professional" || section === "workplace" || section === "services" || section === "verification" || section === "settings" || section === "overview") {
-      setProfileSection(section);
+      setProfileSectionState(section);
     }
     if (docParam) {
       setFocusDocType(docParam);
@@ -778,38 +805,125 @@ export default function ProviderDashboard() {
   }
 
   if (!isLoadingProvider && (!providerData || providerStatus === "draft") && activeTab !== "profile") {
+    const onboardingSteps: Array<{
+      key: ProfileSubSection;
+      label: string;
+      done: boolean;
+      icon: React.ElementType;
+    }> = [
+      {
+        key: "personal",
+        label: t("provider_dashboard.nav_personal_info", "Personal Info"),
+        done: Boolean(user?.firstName && user?.lastName && ((providerData as any)?.phone || (user as any)?.phone || (providerData as any)?.bio)),
+        icon: UserRound,
+      },
+      {
+        key: "professional",
+        label: t("provider_dashboard.nav_professional", "Professional"),
+        done: Boolean((providerData as any)?.specialization || (providerData as any)?.licenseNumber || (providerData as any)?.professionalTitle),
+        icon: Briefcase,
+      },
+      {
+        key: "workplace",
+        label: t("provider_dashboard.nav_workplace", "Workplace"),
+        done: Boolean((providerData as any)?.clinicName || (providerData as any)?.clinicFormattedAddress || (providerData as any)?.homeVisitEnabled),
+        icon: MapPin,
+      },
+      {
+        key: "services",
+        label: t("provider_dashboard.services", "Services"),
+        done: (providerWithServices?.services?.length ?? (providerData as any)?.servicesCount ?? 0) > 0,
+        icon: Stethoscope,
+      },
+      {
+        key: "verification",
+        label: t("provider_dashboard.nav_documents", "Documents"),
+        done: (providerDocs?.length ?? 0) > 0 && flaggedProviderDocs.length === 0,
+        icon: FileCheck,
+      },
+    ];
+    const completedCount = onboardingSteps.filter((s) => s.done).length;
+    const onboardingPct = Math.round((completedCount / onboardingSteps.length) * 100);
+    const nextPendingStep = onboardingSteps.find((s) => !s.done)?.key ?? "personal";
+
     return (
-      <div className="min-h-dvh flex flex-col">
+      <div className="min-h-dvh flex flex-col bg-background text-foreground">
         <Header />
-        <main className="flex-1 flex items-center justify-center bg-muted/30">
-          <div className="text-center p-8 bg-card rounded-xl border shadow-lg max-w-md mx-4">
-            <div className="h-16 w-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-6">
-              <Users className="h-8 w-8 text-primary" />
+        <main className="flex-1 flex items-center justify-center py-8 sm:py-12 px-4">
+          <div className="w-full max-w-lg rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-sm">
+            <div className="flex items-start gap-4 mb-5">
+              <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <ClipboardCheck className="h-6 w-6" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-muted-foreground tabular-nums">
+                  {t("provider_dashboard.onboarding_progress", "{{done}} of {{total}} steps ready", { done: completedCount, total: onboardingSteps.length })} · {onboardingPct}%
+                </p>
+                <h1 className="text-xl sm:text-2xl font-bold text-foreground tracking-tight mt-0.5">
+                  {t("provider_dashboard.complete_profile_title", "Complete Your Profile")}
+                </h1>
+                <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
+                  {t("provider_dashboard.complete_profile_desc", "To start managing appointments and services, you'll need to set up your professional profile first.")}
+                </p>
+              </div>
             </div>
-            <h1 className="text-2xl font-bold mb-3 text-foreground tracking-tight">
-              {t("provider_dashboard.complete_profile_title", "Complete Your Profile")}
-            </h1>
-            <p className="text-muted-foreground mb-8 text-balance leading-relaxed">
-              {t("provider_dashboard.complete_profile_desc", "To start managing appointments and services, you'll need to set up your professional profile first.")}
-            </p>
-            <div className="flex flex-col gap-3">
-              <Button size="lg" className="w-full font-semibold shadow-sm" onClick={() => setActiveTab("profile")} data-testid="button-setup-profile">
+
+            <Progress value={onboardingPct} className="h-2 mb-5" />
+
+            <div className="space-y-2 mb-6" data-testid="provider-onboarding-checklist">
+              {onboardingSteps.map((step) => {
+                const StepIcon = step.icon;
+                return (
+                  <button
+                    key={step.key}
+                    type="button"
+                    onClick={() => {
+                      setProfileSection(step.key);
+                      setActiveTab("profile");
+                    }}
+                    className="w-full flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/30 hover:bg-muted/60 hover:border-primary/40 px-3.5 py-2.5 min-h-[44px] text-start transition-colors"
+                    data-testid={`button-onboarding-step-${step.key}`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${step.done ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-primary/10 text-primary"}`}>
+                        {step.done ? <CheckCircle2 className="h-4 w-4" /> : <StepIcon className="h-4 w-4" />}
+                      </div>
+                      <span className={`text-sm font-medium truncate ${step.done ? "text-muted-foreground line-through decoration-muted-foreground/50" : "text-foreground"}`}>
+                        {step.label}
+                      </span>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0 rtl:rotate-180" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <Button
+                size="lg"
+                className="w-full min-h-[44px] font-semibold whitespace-nowrap"
+                onClick={() => {
+                  setProfileSection(nextPendingStep);
+                  setActiveTab("profile");
+                }}
+                data-testid="button-setup-profile"
+              >
                 {t("provider_dashboard.setup_profile_btn", "Complete My Profile")}
               </Button>
               <Button
                 size="lg"
                 variant="outline"
-                className="w-full gap-2"
+                className="w-full min-h-[44px] gap-2 whitespace-nowrap"
                 onClick={() => setConsentDialogOpen(true)}
                 disabled={submitReviewMutation.isPending}
                 data-testid="button-gate-submit-review"
               >
                 {submitReviewMutation.isPending
-                  ? <Loader2 className="h-4 w-4 animate-spin" />
-                  : <SendHorizonal className="h-4 w-4" />}
+                  ? <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                  : <SendHorizonal className="h-4 w-4 shrink-0" />}
                 {t("provider_dashboard.submit_review", "Submit for Review")}
               </Button>
-              <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => setLocation("/providers")}>
+              <Button variant="ghost" size="sm" className="w-full min-h-[40px] text-muted-foreground" onClick={() => setLocation("/providers")}>
                 {t("provider_dashboard.browse_others", "Browse Other Providers")}
               </Button>
             </div>
@@ -820,40 +934,43 @@ export default function ProviderDashboard() {
     );
   }
 
-  // ── Pending Approval: show premium verification-shield screen ────────────
+  // ── Pending Approval: calm compliance-review gate ──────────────────────
   if (!isLoadingProvider && (providerStatus === "submitted" || providerStatus === "pending_approval" || providerStatus === "pending" || providerStatus === "under_review" || providerStatus === "documents_verified") && activeTab !== "profile") {
     return (
-      <div className="min-h-dvh flex flex-col dark:bg-[#0d0f1a]">
+      <div className="min-h-dvh flex flex-col bg-background text-foreground">
         <Header />
-        <main className="flex-1 flex items-center justify-center py-16 px-4">
+        <main className="flex-1 flex items-center justify-center py-10 sm:py-16 px-4">
           <div className="max-w-lg w-full mx-auto text-center">
-            <div className="inline-flex h-24 w-24 items-center justify-center rounded-full bg-primary/10 ring-8 ring-primary/5 mb-6">
-              <Shield className="h-12 w-12 text-primary" />
+            <div className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary mb-5">
+              <Shield className="h-8 w-8" />
             </div>
-            <h1 className="text-2xl font-bold mb-3 text-foreground tracking-tight">{t("provider_dashboard.compliance_review_title", "Under Compliance Review")}</h1>
-            <p className="text-muted-foreground mb-6 leading-relaxed text-balance">
-              {t("provider_dashboard.compliance_review_desc", "Your credentials and professional materials are currently undergoing active medical compliance verification by our licensed review team. This process typically takes")} <strong>1–3 {t("provider_dashboard.business_days", "business days")}</strong>.
+            <h1 className="text-2xl font-bold mb-2.5 text-foreground tracking-tight">
+              {t("provider_dashboard.compliance_review_title", "Under Compliance Review")}
+            </h1>
+            <p className="text-sm sm:text-base text-muted-foreground mb-6 leading-relaxed text-balance">
+              {t("provider_dashboard.compliance_review_desc", "Your credentials and professional materials are currently undergoing active medical compliance verification by our licensed review team. This process typically takes")}{" "}
+              <strong className="text-foreground">1–3 {t("provider_dashboard.business_days", "business days")}</strong>.
             </p>
-            <div className="rounded-2xl border border-border bg-card p-6 text-left mb-6 shadow-sm">
+            <div className="rounded-2xl border border-border/80 bg-card p-5 sm:p-6 text-start mb-6 shadow-sm">
               <h2 className="font-semibold text-sm text-foreground mb-4">{t("provider_dashboard.what_happens_next", "What happens next?")}</h2>
               <ul className="space-y-3">
                 {[
                   t("provider_dashboard.compliance_step_1", "Our compliance team reviews your license, credentials, and bio."),
                   t("provider_dashboard.compliance_step_2", "You'll receive an email once approved (or with feedback if changes are needed)."),
-                   t("provider_dashboard.compliance_step_3", "Once approved, your profile goes live and members can start booking you."),
+                  t("provider_dashboard.compliance_step_3", "Once approved, your profile goes live and members can start booking you."),
                 ].map((step, i) => (
                   <li key={i} className="flex items-start gap-3 text-sm text-muted-foreground">
-                    <span className="mt-0.5 h-5 w-5 rounded-full bg-primary/10 text-primary text-[10px] flex items-center justify-center flex-shrink-0 font-bold">{i + 1}</span>
+                    <span className="mt-0.5 h-5 w-5 rounded-full bg-primary/10 text-primary text-[11px] flex items-center justify-center shrink-0 font-bold tabular-nums">{i + 1}</span>
                     <span>{step}</span>
                   </li>
                 ))}
               </ul>
             </div>
-            <div className="flex flex-col gap-3">
-              <Button variant="outline" onClick={() => setActiveTab("profile")} data-testid="button-edit-while-pending">
-                <Pencil className="h-4 w-4 mr-2" /> {t("provider_dashboard.edit_profile", "Edit Your Profile")}
+            <div className="flex flex-col gap-2.5">
+              <Button variant="outline" className="min-h-[44px] whitespace-nowrap" onClick={() => setActiveTab("profile")} data-testid="button-edit-while-pending">
+                <Pencil className="h-4 w-4 me-2 shrink-0" /> {t("provider_dashboard.edit_profile", "Edit Your Profile")}
               </Button>
-              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setLocation("/providers")}>
+              <Button variant="ghost" size="sm" className="min-h-[40px] text-muted-foreground" onClick={() => setLocation("/providers")}>
                 {t("provider_dashboard.browse_others", "Browse Other Providers")}
               </Button>
             </div>

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/lib/auth";
+import { getRoleHomePath } from "@/lib/navigation";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -32,7 +33,7 @@ export default function VerifyEmail() {
 
   useEffect(() => {
     if (user?.isEmailVerified) {
-      setLocation("/");
+      setLocation(getRoleHomePath(user.role), { replace: true });
     }
   }, [user, setLocation]);
 
@@ -54,7 +55,7 @@ export default function VerifyEmail() {
         title: t("common.success"),
         description: t("auth.verify_success"),
       });
-      setLocation("/login");
+      setLocation("/login", { replace: true });
     } catch (error: any) {
       showErrorModal({
         title: t("auth.verify_failed"),

@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Wallet as WalletIcon, ArrowDownCircle, ArrowUpCircle, RefreshCw, Sparkles, ShieldCheck, Gift } from "lucide-react";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
@@ -88,7 +89,7 @@ export default function WalletPage() {
   };
 
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) navigate("/login?redirect=/wallet");
+    if (!authLoading && !isAuthenticated) navigate(buildLoginRedirectUrl("/wallet"), { replace: true });
   }, [authLoading, isAuthenticated, navigate]);
 
   // Pick up Stripe success / cancel from URL after returning from checkout.
