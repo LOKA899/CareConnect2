@@ -329,28 +329,32 @@ export function registerAdminComplianceRoutes(app: Express): void {
   // ── Disputes ──────────────────────────────────────────────────────────────
   app.post("/api/disputes", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      if (req.user?.role !== "patient") return res.status(403).json({ message: "Members only" });
+      if (req.user?.role !== "patient" && !isAdminRole(req.user?.role)) {
+        return res.status(403).json({ message: "Members or admins only" });
+      }
       const schema = z.object({
         appointmentId: z.string(),
-        reason: z.string().min(5),
+        reason: z.string().min(2),
         description: z.string().optional(),
       });
       const { appointmentId, reason, description } = schema.parse(req.body);
+      const isAdmin = isAdminRole(req.user?.role);
       const apptQ = await pool.query(
-        `SELECT * FROM appointments WHERE id = $1 AND patient_id = $2`,
-        [appointmentId, req.user!.id],
+        `SELECT * FROM appointments WHERE id = $1 AND (patient_id = $2 OR $3 = true)`,
+        [appointmentId, req.user!.id, isAdmin],
       );
-      if (!apptQ.rows[0]) return res.status(404).json({ message: "Appointment not found" });
+      if (!apptQ.rows[0]) return res.status(404).json({ message: "Appointment not found or not owned by you." });
       const appt = apptQ.rows[0];
       const existQ = await pool.query(
         `SELECT id FROM disputes WHERE appointment_id = $1 AND status NOT IN ('resolved','closed')`,
         [appointmentId],
       );
-      if (existQ.rows.length > 0) return res.status(409).json({ message: "A dispute is already open for this appointment" });
+      if (existQ.rows.length > 0) return res.status(409).json({ message: "A dispute is already open for this appointment." });
+      const patientId = appt.patient_id || req.user!.id;
       const result = await pool.query(
         `INSERT INTO disputes (appointment_id, patient_id, provider_id, reason, description, country_code)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [appointmentId, req.user!.id, appt.provider_id, reason, description || null, appt.country_code || "HU"],
+        [appointmentId, patientId, appt.provider_id, reason, description || null, appt.country_code || "HU"],
       );
       fireAdminNotification(
         "dispute_opened",
@@ -367,7 +371,30 @@ export function registerAdminComplianceRoutes(app: Express): void {
       res.status(201).json(result.rows[0]);
     } catch (e: any) {
       if (e?.name === "ZodError") return res.status(400).json({ message: "Invalid input" });
-      res.status(500).json({ message: "Failed to file dispute" });
+      console.error("[post /api/disputes error]:", e);
+      res.status(500).json({ message: e?.message || "Failed to file dispute" });
+    }
+  });
+
+  app.get("/api/disputes/appointment/:appointmentId", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const { appointmentId } = req.params;
+      const isAdmin = isAdminRole(req.user?.role);
+      const q = await pool.query(
+        `SELECT d.*, a.appointment_number,
+                u.first_name AS resolved_by_first_name, u.last_name AS resolved_by_last_name
+         FROM disputes d
+         LEFT JOIN appointments a ON a.id = d.appointment_id
+         LEFT JOIN users u ON u.id = d.resolved_by_user_id
+         WHERE d.appointment_id = $1
+           AND (d.patient_id = $2 OR $3 = true OR d.provider_id IN (SELECT id FROM providers WHERE user_id = $2))
+         ORDER BY d.created_at DESC LIMIT 1`,
+        [appointmentId, req.user!.id, isAdmin]
+      );
+      res.json({ dispute: q.rows[0] ?? null });
+    } catch (err: any) {
+      console.error("[disputes/appointment error]:", err);
+      res.status(500).json({ message: "Failed to fetch appointment dispute" });
     }
   });
 
@@ -392,14 +419,18 @@ export function registerAdminComplianceRoutes(app: Express): void {
       const statusQ = req.query.status as string;
       if (statusQ) { params.push(statusQ); where += ` AND d.status = $${params.length}`; }
       const result = await pool.query(
-        `SELECT d.*, a.appointment_number,
+        `SELECT d.*, a.appointment_number, a.total_amount, a.status AS appointment_status, a.date AS appointment_date,
+                s.name AS service_name,
                 u.first_name AS patient_first_name, u.last_name AS patient_last_name, u.email AS patient_email,
-                pu.first_name AS provider_first_name, pu.last_name AS provider_last_name
+                pu.first_name AS provider_first_name, pu.last_name AS provider_last_name, p.clinic_name,
+                ru.first_name AS resolved_by_first_name, ru.last_name AS resolved_by_last_name
          FROM disputes d
          LEFT JOIN appointments a ON a.id = d.appointment_id
+         LEFT JOIN services s ON s.id = a.service_id
          LEFT JOIN users u ON u.id = d.patient_id
          LEFT JOIN providers p ON p.id = d.provider_id
          LEFT JOIN users pu ON pu.id = p.user_id
+         LEFT JOIN users ru ON ru.id = d.resolved_by_user_id
          ${where} ORDER BY d.created_at DESC`,
         params,
       );
@@ -426,7 +457,7 @@ export function registerAdminComplianceRoutes(app: Express): void {
                   COALESCE(a.total_amount, 0) AS appt_total
            FROM payments p
            JOIN appointments a ON a.id = p.appointment_id
-           WHERE p.appointment_id = $1 AND p.status = 'completed'
+           WHERE p.appointment_id = $1 AND p.status IN ('paid', 'completed')
            GROUP BY a.total_amount`,
           [dispute.appointment_id],
         );

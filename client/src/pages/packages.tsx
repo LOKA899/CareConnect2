@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { CheckCircle, Clock, Star, Zap, Shield, Percent, Gift, ShoppingBag, CalendarClock, Globe, MapPin, Wallet, CreditCard, ChevronLeft, Stethoscope, UserRound, Info } from "lucide-react";
+import { CheckCircle, Clock, Star, Zap, Shield, Percent, Gift, ShoppingBag, CalendarClock, Globe, MapPin, Wallet, CreditCard, ChevronLeft, Stethoscope, UserRound, Info, TrendingDown, Sparkles } from "lucide-react";
 import { QK } from "@/lib/query-keys";
 import { useCurrency } from "@/lib/currency";
 import type { Wallet as WalletData } from "@shared/schema";
@@ -52,14 +52,24 @@ interface UserPkgDetail {
 
 // ── Benefit display ────────────────────────────────────────────────────────────
 
+export function formatBenefitValue(raw: string | number | null | undefined): string {
+  if (raw == null) return "";
+  const str = String(raw).replace(/%/g, "").trim();
+  const num = Number(str);
+  if (!isNaN(num)) {
+    return Number.isInteger(num) ? String(num) : String(parseFloat(num.toFixed(2)));
+  }
+  return str;
+}
+
 const BENEFIT_DISPLAY: Record<string, { icon: any; labelKey: string; color: string }> = {
   service_discount_percent: {
-    icon: Percent,
+    icon: Sparkles,
     labelKey: "benefit_service_discount",
     color: "bg-blue-50 text-blue-700 border-blue-100",
   },
   platform_fee_discount: {
-    icon: Percent,
+    icon: Sparkles,
     labelKey: "benefit_platform_discount",
     color: "bg-teal-50 text-teal-700 border-teal-100",
   },
@@ -74,7 +84,7 @@ const BENEFIT_DISPLAY: Record<string, { icon: any; labelKey: string; color: stri
     color: "bg-yellow-50 text-yellow-700 border-yellow-100",
   },
   reduced_commission: {
-    icon: Percent,
+    icon: TrendingDown,
     labelKey: "benefit_reduced_commission",
     color: "bg-purple-50 text-purple-700 border-purple-100",
   },
@@ -95,10 +105,13 @@ function BenefitPill({ benefit }: { benefit: PackageBenefit }) {
   const meta = BENEFIT_DISPLAY[benefit.benefitKey];
   if (!meta) return null;
   const Icon = meta.icon;
+  const cleanVal = formatBenefitValue(benefit.benefitValue);
+  const text = t(`packages_page.${meta.labelKey}`, { value: cleanVal });
+  const cleanText = text.replace(/%%\s*/g, "% ").replace(/%\s*%/g, "%");
   return (
     <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${meta.color}`}>
       <Icon className="h-3 w-3 shrink-0" />
-      {t(`packages_page.${meta.labelKey}`, { value: benefit.benefitValue })}
+      {cleanText}
     </span>
   );
 }

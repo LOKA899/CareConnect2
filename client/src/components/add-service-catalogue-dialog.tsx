@@ -922,7 +922,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                       {["home_only", "home_online", "both", "all"].includes(locationMode) && (
                         <div className="space-y-1">
                           <Label className="text-xs flex items-center gap-1.5 text-muted-foreground">
-                            <Home className="h-3.5 w-3.5" /> {t("provider_forms.home_fee", { defaultValue: "Home Visit Fee" })}
+                            <Home className="h-3.5 w-3.5" /> {t("provider_forms.home_travel_fee", { defaultValue: "Home Visit / Travel Fee" })}
                           </Label>
                           <div className="relative">
                             <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground leading-none select-none">{inputSymbol}</span>
@@ -937,6 +937,9 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                               data-testid="input-home-visit-fee"
                             />
                           </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            {t("provider_forms.home_travel_fee_hint", { defaultValue: "Travel / call-out fee added when a member books this service at their home." })}
+                          </p>
                           {usdHint(homeVisitFee) && (
                             <p className="text-[11px] text-muted-foreground">{usdHint(homeVisitFee)}</p>
                           )}
@@ -1066,7 +1069,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                       </div>
                       {["home_only", "home_online", "both", "all"].includes(locationMode) && homeVisitFee && Number(homeVisitFee) > 0 && (
                         <div className="flex justify-between text-sm">
-                          <span className="text-muted-foreground flex items-center gap-1"><Home className="h-3 w-3" />{t("provider_forms.home_fee", "Home visit fee")}</span>
+                          <span className="text-muted-foreground flex items-center gap-1"><Home className="h-3 w-3" />{t("provider_forms.home_travel_fee", "Home Visit / Travel Fee")}</span>
                           <span className="font-medium">+{fmtInput(homeVisitFee)}</span>
                         </div>
                       )}

@@ -316,12 +316,43 @@ export default function AppointmentDetails() {
     ? Number(appt.servicePriceSnapshot)
     : Math.max(0, total - taxAmount - platformFee - visitFee + promoDiscount);
 
+function disputeReasonLabel(reason: string, t: any): string {
+  switch (reason) {
+    case "no_show":
+      return t("patient_sweep.appointment_no_show", "Provider did not show up");
+    case "wrong_service":
+      return t("patient_sweep.appointment_wrong_service", "Wrong or incomplete service");
+    case "refund_requested":
+      return t("patient_sweep.appointment_refund_requested", "Refund requested");
+    case "technical_issue":
+      return t("patient_sweep.appointment_technical_issue", "Technical issue (video call)");
+    case "other":
+      return t("patient_sweep.appointment_other", "Other");
+    default:
+      return reason;
+  }
+}
+
+  // Dispute status for this appointment
+  const { data: apptDisputeData } = useQuery<{ dispute: any | null }>({
+    queryKey: ["/api/disputes/appointment", appointmentId],
+    queryFn: () => apiRequest("GET", `/api/disputes/appointment/${appointmentId}`).then((r) => r.json()),
+    enabled: !!appointmentId && !!user,
+  });
+  const activeDispute = apptDisputeData?.dispute ?? null;
+  const hasActiveDispute = !!activeDispute;
+  const isDisputePending = activeDispute && ["open", "under_review"].includes(activeDispute.status);
+
   const canCancel =
     appt && ["pending", "approved", "confirmed"].includes(appt.status);
   const canReschedule =
     appt && ["pending", "approved", "confirmed", "rescheduled"].includes(appt.status);
   const canRebook = appt && ["completed", "cancelled", "cancelled_by_patient", "cancelled_by_provider", "expired"].includes(appt.status);
-  const canDispute = appt && user?.role === "patient" && ["completed", "cancelled", "cancelled_by_provider"].includes(appt.status);
+  const canDispute =
+    appt &&
+    (user?.role === "patient" || ["admin", "global_admin"].includes(user?.role as string)) &&
+    ["completed", "cancelled", "cancelled_by_provider"].includes(appt.status) &&
+    !hasActiveDispute;
   const isProvider = user?.role === "provider";
 
   // Patient notes (only visible to provider)
@@ -349,6 +380,8 @@ export default function AppointmentDetails() {
       setDisputeOpen(false);
       setDisputeReason("");
       setDisputeDesc("");
+      queryClient.invalidateQueries({ queryKey: ["/api/disputes/appointment", appointmentId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/disputes"] });
     },
     onError: (e: any) => toast({
       title: t("appt_details.dispute_failed", { defaultValue: "Failed to file dispute" }),
@@ -502,6 +535,86 @@ export default function AppointmentDetails() {
             />
           )}
 
+          {/* ── Dispute status banner (shown whenever a dispute exists for this appointment) ── */}
+          {activeDispute && (
+            <div
+              className={`rounded-lg border p-4 space-y-2.5 transition-all ${
+                ["resolved", "closed"].includes(activeDispute.status)
+                  ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-850 dark:bg-emerald-950/25"
+                  : "border-amber-300 bg-amber-50/80 dark:border-amber-700 dark:bg-amber-950/30"
+              }`}
+              data-testid="banner-dispute-status"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert
+                    className={`h-5 w-5 ${
+                      ["resolved", "closed"].includes(activeDispute.status)
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-amber-600 dark:text-amber-400"
+                    }`}
+                  />
+                  <span className="font-semibold text-sm">
+                    {["resolved", "closed"].includes(activeDispute.status)
+                      ? t("appt_details.dispute_resolved_title", "Dispute Resolved")
+                      : t("appt_details.dispute_in_review_title", "Dispute Filed & Under Review")}
+                  </span>
+                </div>
+                <Badge
+                  variant="outline"
+                  className={
+                    activeDispute.status === "open"
+                      ? "border-amber-400 bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300 font-medium"
+                      : activeDispute.status === "under_review"
+                      ? "border-blue-400 bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300 font-medium"
+                      : "border-emerald-400 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 font-medium"
+                  }
+                  data-testid="badge-dispute-current-status"
+                >
+                  {activeDispute.status === "open"
+                    ? t("appt_details.dispute_status_open", "Open / Pending")
+                    : activeDispute.status === "under_review"
+                    ? t("appt_details.dispute_status_under_review", "Under Review")
+                    : t("appt_details.dispute_status_resolved", "Resolved")}
+                </Badge>
+              </div>
+
+              <div className="text-xs space-y-1.5 text-muted-foreground">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-medium text-foreground">{t("patient_sweep.appointment_reason", "Reason")}:</span>
+                  <span className="text-foreground">{disputeReasonLabel(activeDispute.reason, t)}</span>
+                </div>
+                {activeDispute.description && (
+                  <div>
+                    <span className="font-medium text-foreground">{t("appt_details.details", "Details")}: </span>
+                    <span className="italic text-foreground/90">"{activeDispute.description}"</span>
+                  </div>
+                )}
+                {(activeDispute.createdAt || activeDispute.created_at) && (
+                  <div>
+                    <span className="font-medium text-foreground">{t("appt_details.filed_on", "Filed on")}: </span>
+                    <span>{formatDateTime(activeDispute.createdAt || activeDispute.created_at)}</span>
+                  </div>
+                )}
+                {activeDispute.resolution && (
+                  <div className="pt-2 border-t border-border/50 text-foreground">
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">{t("appt_details.admin_resolution", "Admin Resolution")}: </span>
+                    <span>{activeDispute.resolution}</span>
+                  </div>
+                )}
+                {(activeDispute.refund_issued || Number(activeDispute.refund_amount || 0) > 0) && (
+                  <div className="pt-1 text-emerald-700 dark:text-emerald-400 font-medium flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>
+                      {t("appt_details.refund_processed", "Refund processed")}: ${Number(activeDispute.refund_amount || 0).toFixed(2)} USD
+                      {activeDispute.refund_destination ? ` via ${activeDispute.refund_destination}` : ""}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* ── Sign-off code banner (patient-only, shown when session is in progress) ── */}
           {appt.status === "in_progress" && user?.role === "patient" && (appt as any).signOffCode && (
             <div
@@ -646,6 +759,8 @@ export default function AppointmentDetails() {
                   : t("appt_details.visit_location", "Visit location")
               }
               height={220}
+              showFallbackAddress={false}
+              showDirections={false}
               data-testid="appointment-details-map"
             />
           )}
@@ -884,6 +999,22 @@ export default function AppointmentDetails() {
                 <ShieldAlert className="h-4 w-4 me-2" />
                 {t("patient_sweep.appointment_file_dispute", { defaultValue: "File a dispute" })}
               </Button>
+            )}
+            {hasActiveDispute && (
+              <Badge
+                variant="outline"
+                className={`py-1.5 px-3 flex items-center gap-1.5 text-xs font-medium ${
+                  ["resolved", "closed"].includes(activeDispute.status)
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    : "border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                }`}
+                data-testid="badge-dispute-status-indicator"
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {["resolved", "closed"].includes(activeDispute.status)
+                  ? t("appt_details.dispute_resolved", "Dispute resolved")
+                  : t("appt_details.dispute_in_progress", "Dispute in progress")}
+              </Badge>
             )}
             {/* ── Calendar export (upcoming/confirmed/approved appts) ── */}
             {appt?.scheduledAt && ["approved","confirmed","pending"].includes(appt.status) && (

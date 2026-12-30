@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { cn } from "@/lib/utils";
 import { PanelErrorBoundary } from "@/components/global-error-boundary";
 import { useQuery } from "@tanstack/react-query";
@@ -33,10 +33,16 @@ import {
   Globe, Percent, Clock, ChevronRight, Wallet, Zap, BookOpen, MapPin, Layers,
   AlertTriangle, CreditCard, Database, Sprout, RotateCcw,
   Star, Palette, Bot,
-  PanelLeftClose, PanelLeftOpen, Menu, X,
+  PanelLeftClose, PanelLeftOpen, Menu, X, Scale, Share2,
 } from "lucide-react";
 const AdminAgentConsole = lazy(() =>
   import("@/components/admin/admin-agent-console").then((m) => ({ default: m.AdminAgentConsole })),
+);
+const AdminDisputesPanel = lazy(() =>
+  import("@/components/admin/dashboard/admin-disputes").then((m) => ({ default: m.AdminDisputesPanel })),
+);
+const AdminReferralsPanel = lazy(() =>
+  import("@/components/admin/dashboard/admin-referrals").then((m) => ({ default: m.AdminReferralsPanel })),
 );
 import { RefundManagementPanel, RefundRulesPanel } from "@/components/admin/refund-management";
 import { RevenueBillingCenter } from "@/components/admin/dashboard/revenue-billing-center";
@@ -167,7 +173,12 @@ function ProviderReviewPanel({ onSelectProvider }: { onSelectProvider: (id: stri
 type NavItem = { value: string; label: string; icon: React.ElementType; badge?: number };
 type NavGroup = { label: string; icon: React.ElementType; items: NavItem[] };
 
-function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => string, alertCount = 0): NavGroup[] {
+function buildNavGroups(
+  isGlobalAdmin: boolean,
+  t: (k: string, d?: string) => string,
+  alertCount = 0,
+  openDisputeCount = 0
+): NavGroup[] {
   return [
     {
       label: t("admin.nav_overview", "Overview"),
@@ -200,6 +211,13 @@ function buildNavGroups(isGlobalAdmin: boolean, t: (k: string, d?: string) => st
         { value: "bookings", label: t("admin.bookings", "Bookings"), icon: Calendar },
         { value: "calendar", label: t("admin.nav_calendar", "Calendar"), icon: Calendar },
         { value: "support", label: t("admin.support_tickets", "Support"), icon: MessageSquare },
+        {
+          value: "disputes",
+          label: t("admin.disputes", "Disputes"),
+          icon: Scale,
+          badge: openDisputeCount > 0 ? openDisputeCount : undefined,
+        },
+        { value: "referrals", label: t("admin.referrals", "Referrals"), icon: Share2 },
       ],
     },
     {
@@ -304,8 +322,17 @@ export default function AdminDashboard() {
   });
   const unresolvedAlerts = financialHealth?.alerts.unresolved ?? 0;
 
+  const { data: adminDisputes = [] } = useQuery<any[]>({
+    queryKey: ["/api/admin/disputes"],
+    refetchInterval: 60_000,
+  });
+  const openDisputeCount = useMemo(
+    () => adminDisputes.filter((d) => ["open", "under_review"].includes(d.status)).length,
+    [adminDisputes]
+  );
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const navGroups = buildNavGroups(isGlobalAdmin, t as any, unresolvedAlerts);
+  const navGroups = buildNavGroups(isGlobalAdmin, t as any, unresolvedAlerts, openDisputeCount);
 
   if (!isAdminRole(user?.role)) {
     return (
@@ -380,6 +407,7 @@ export default function AdminDashboard() {
           const pendingProviders = (providers ?? []).filter((p: any) => p.status === "pending");
           const criticalAlerts = financialHealth?.alerts.bySeverity.find(s => s.severity === "critical")?.count ?? 0;
           const items = [
+            { label: t("admin.open_disputes_alert", "Open patient disputes"), count: openDisputeCount, tab: "disputes", color: "amber" },
             { label: t("admin.providers_pending_verification", "Providers pending verification"), count: pendingProviders.length, tab: "providers", color: "amber" },
             { label: t("admin.critical_financial_alerts", "Critical financial alerts"), count: criticalAlerts, tab: "financial-alerts", color: "red" },
           ].filter(i => i.count > 0);
@@ -582,6 +610,14 @@ export default function AdminDashboard() {
               </PanelErrorBoundary>
             )}
 
+            {activeTab === "referrals" && (
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelSkeleton />}>
+                  <AdminReferralsPanel />
+                </Suspense>
+              </PanelErrorBoundary>
+            )}
+
             {activeTab === "staff" && (
               <PanelErrorBoundary>
                 <Suspense fallback={<PanelSkeleton />}>
@@ -705,6 +741,14 @@ export default function AdminDashboard() {
               <PanelErrorBoundary>
                 <Suspense fallback={<PanelSkeleton />}>
                   <SupportTickets />
+                </Suspense>
+              </PanelErrorBoundary>
+            )}
+
+            {activeTab === "disputes" && (
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelSkeleton />}>
+                  <AdminDisputesPanel />
                 </Suspense>
               </PanelErrorBoundary>
             )}

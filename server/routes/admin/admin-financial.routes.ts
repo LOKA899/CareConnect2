@@ -263,18 +263,14 @@ export function registerAdminFinancialRoutes(app: Express): void {
             FROM provider_earnings pe
             LEFT JOIN appointments ea ON ea.id = pe.appointment_id
             WHERE pe.provider_id = p.id
-              AND ea.payment_status = 'completed'
-              AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                    NOT IN ('cash', 'bank_transfer')
+              AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
           ), 0) AS gross_revenue,
           COALESCE((
             SELECT SUM(COALESCE(pe.platform_fee, 0))
             FROM provider_earnings pe
             LEFT JOIN appointments ea ON ea.id = pe.appointment_id
             WHERE pe.provider_id = p.id
-              AND ea.payment_status = 'completed'
-              AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                    NOT IN ('cash', 'bank_transfer')
+              AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
           ), 0) AS total_platform_fees,
           COALESCE(SUM(CASE WHEN pay.refunded_amount > 0 AND a.total_amount::numeric > 0 THEN ROUND(pay.refunded_amount::numeric, 4) ELSE 0 END), 0) AS total_refunds,
           0 AS total_promo_discount,
@@ -283,48 +279,38 @@ export function registerAdminFinancialRoutes(app: Express): void {
             FROM provider_earnings pe
             LEFT JOIN appointments ea ON ea.id = pe.appointment_id
             WHERE pe.provider_id = p.id
-              AND ea.payment_status = 'completed'
-              AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                    NOT IN ('cash', 'bank_transfer')
+              AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
           ), 0) AS net_earnings,
           COALESCE((SELECT SUM(COALESCE(pe.gross_provider_payout_usd, 0))
                     FROM provider_earnings pe
                     LEFT JOIN appointments ea ON ea.id = pe.appointment_id
-                    WHERE pe.provider_id = p.id
-                      AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                            NOT IN ('cash', 'bank_transfer')), 0) AS settlement_gross_provider_payout,
+                    WHERE pe.provider_id = p.id), 0) AS settlement_gross_provider_payout,
           COALESCE((SELECT SUM(COALESCE(pe.tax_pass_through_amount_usd, 0))
                     FROM provider_earnings pe
                     LEFT JOIN appointments ea ON ea.id = pe.appointment_id
-                    WHERE pe.provider_id = p.id
-                      AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                            NOT IN ('cash', 'bank_transfer')), 0) AS settlement_tax_pass_through,
+                    WHERE pe.provider_id = p.id), 0) AS settlement_tax_pass_through,
           0 AS settlement_cash_platform_fee,
           COALESCE((SELECT SUM(COALESCE(pe.settlement_amount_usd, 0))
                     FROM provider_earnings pe
                     LEFT JOIN appointments ea ON ea.id = pe.appointment_id
-                    WHERE pe.provider_id = p.id
-                      AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                            NOT IN ('cash', 'bank_transfer')), 0) AS settlement_final_amount,
-          COUNT(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') THEN 1 END) AS completed_appointments,
+                    WHERE pe.provider_id = p.id), 0) AS settlement_final_amount,
+          COUNT(CASE WHEN a.status = 'completed' THEN 1 END) AS completed_appointments,
           COUNT(CASE WHEN a.status IN ('cancelled', 'no_show') THEN 1 END) AS cancelled_appointments,
           COUNT(a.id) AS total_appointments,
           MAX(a.date) AS last_appointment_date,
           COALESCE((
-            SELECT SUM(COALESCE(pe.provider_net_earnings_amount_usd, 0))
+            SELECT SUM(COALESCE(pe.settlement_amount_usd, pe.provider_net_earnings_amount_usd, 0))
             FROM provider_earnings pe
             LEFT JOIN appointments ea ON ea.id = pe.appointment_id
             WHERE pe.provider_id = p.id
               AND pe.status = 'pending'
-              AND ea.payment_status = 'completed'
-              AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                    NOT IN ('cash', 'bank_transfer')
+              AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
           ), 0) AS pending_payout,
           COALESCE((SELECT COALESCE(SUM(pr2.amount::numeric), 0) FROM payout_requests pr2 WHERE pr2.provider_id = p.id AND pr2.status = 'paid'), 0) AS paid_payout
         FROM providers p
         JOIN users u ON u.id = p.user_id
         LEFT JOIN appointments a ON a.provider_id = p.id
-         LEFT JOIN payments pay ON pay.appointment_id = a.id
+        LEFT JOIN payments pay ON pay.appointment_id = a.id
         LEFT JOIN provider_wallets pw ON pw.provider_id = p.id
         WHERE ($1::text IS NULL OR p.country_code::text = $1)
         GROUP BY p.id, u.first_name, u.last_name, u.email, p.clinic_name, p.country_code, p.provider_type, pw.available_balance
@@ -375,18 +361,14 @@ export function registerAdminFinancialRoutes(app: Express): void {
                FROM provider_earnings pe
                LEFT JOIN appointments ea ON ea.id = pe.appointment_id
                WHERE pe.provider_id = $1
-                 AND ea.payment_status = 'completed'
-                 AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                       NOT IN ('cash', 'bank_transfer')
+                 AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
              ), 0)::text AS gross_revenue,
              COALESCE((
                SELECT SUM(COALESCE(pe.platform_fee, 0))
                FROM provider_earnings pe
                LEFT JOIN appointments ea ON ea.id = pe.appointment_id
                WHERE pe.provider_id = $1
-                 AND ea.payment_status = 'completed'
-                 AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                       NOT IN ('cash', 'bank_transfer')
+                 AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
              ), 0)::text AS platform_fees,
              COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.promo_discount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0)::text AS promo_discounts,
              COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.tax_amount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0)::text AS tax_collected,
@@ -396,9 +378,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
                FROM provider_earnings pe
                LEFT JOIN appointments ea ON ea.id = pe.appointment_id
                WHERE pe.provider_id = $1
-                 AND ea.payment_status = 'completed'
-                 AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                       NOT IN ('cash', 'bank_transfer')
+                 AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
              ), 0)::text AS net_earnings,
              COALESCE((
                SELECT COUNT(*)
@@ -406,9 +386,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
                LEFT JOIN appointments ea ON ea.id = pe.appointment_id
                WHERE pe.provider_id = $1
                  AND pe.status = 'pending'
-                 AND ea.payment_status = 'completed'
-                 AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                       NOT IN ('cash', 'bank_transfer')
+                 AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
              ), 0)::text AS pending_records
           FROM appointments a
            LEFT JOIN payments pay ON pay.appointment_id = a.id
@@ -422,23 +400,17 @@ export function registerAdminFinancialRoutes(app: Express): void {
             COUNT(CASE WHEN a.status = 'completed' THEN 1 END)::text AS completed,
             COUNT(CASE WHEN a.status IN ('cancelled','no_show') THEN 1 END)::text AS cancelled,
              COALESCE(SUM(CASE
-               WHEN a.payment_status = 'completed'
-                AND COALESCE(pe.payment_method, a.payment_method, 'card')
-                      NOT IN ('cash', 'bank_transfer')
+               WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed')
                THEN COALESCE(pe.total_amount, 0)
                ELSE 0
              END), 0)::text AS gross_revenue,
              COALESCE(SUM(CASE
-               WHEN a.payment_status = 'completed'
-                AND COALESCE(pe.payment_method, a.payment_method, 'card')
-                      NOT IN ('cash', 'bank_transfer')
+               WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed')
                THEN COALESCE(pe.platform_fee, 0)
                ELSE 0
              END), 0)::text AS platform_fees,
              COALESCE(SUM(CASE
-               WHEN a.payment_status = 'completed'
-                AND COALESCE(pe.payment_method, a.payment_method, 'card')
-                      NOT IN ('cash', 'bank_transfer')
+               WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed')
                THEN COALESCE(pe.provider_net_earnings_amount_usd, 0)
                ELSE 0
              END), 0)::text AS net_earnings
@@ -456,9 +428,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
             a.visit_type,
             COUNT(CASE WHEN a.status = 'completed' THEN 1 END)::text AS completed,
              COALESCE(SUM(CASE
-               WHEN a.payment_status = 'completed'
-                AND COALESCE(pe.payment_method, a.payment_method, 'card')
-                      NOT IN ('cash', 'bank_transfer')
+               WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed')
                THEN COALESCE(pe.provider_net_earnings_amount_usd, 0)
                ELSE 0
              END), 0)::text AS net_earnings
@@ -494,21 +464,19 @@ export function registerAdminFinancialRoutes(app: Express): void {
           LEFT JOIN services s ON s.id = a.service_id
           LEFT JOIN provider_earnings pe ON pe.appointment_id = a.id
           WHERE a.provider_id = $1
-            AND a.payment_status = 'completed'
-            AND COALESCE(a.payment_method, 'card') NOT IN ('cash', 'bank_transfer')
+            AND (a.payment_status IN ('completed', 'paid') OR a.status = 'completed')
+            AND pe.id IS NOT NULL
            ORDER BY a.date DESC
         `, [providerId]),
 
         // Wallet balance
         pool.query(`
-           SELECT COALESCE(SUM(COALESCE(pe.provider_net_earnings_amount_usd, 0)), 0)::text AS pending_payout
+           SELECT COALESCE(SUM(COALESCE(pe.settlement_amount_usd, pe.provider_net_earnings_amount_usd, 0)), 0)::text AS pending_payout
            FROM provider_earnings pe
            LEFT JOIN appointments a ON a.id = pe.appointment_id
            WHERE pe.provider_id = $1
              AND pe.status = 'pending'
-             AND a.payment_status = 'completed'
-             AND COALESCE(pe.payment_method, a.payment_method, 'card')
-                   NOT IN ('cash', 'bank_transfer')
+             AND (a.payment_status IN ('completed', 'paid') OR a.status = 'completed')
         `, [providerId]),
 
         // Paid payouts total
@@ -574,8 +542,27 @@ export function registerAdminFinancialRoutes(app: Express): void {
   app.post("/api/admin/financial/providers/:providerId/mark-paid", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_MANAGE), async (req: AuthRequest, res: Response) => {
     try {
       const { providerId } = req.params;
-      const { payoutRequestId, paymentReference, notes } = req.body || {};
-      if (!payoutRequestId) return res.status(400).json({ message: "payoutRequestId required" });
+      const { payoutRequestId, paymentReference, payoutReference, notes, earningIds } = req.body || {};
+
+      // If earningIds is provided (from Provider Financial Reports detail table)
+      if (Array.isArray(earningIds) && earningIds.length > 0) {
+        const ref = payoutReference || paymentReference || "Manual admin settlement";
+        const result = await pool.query(
+          `UPDATE provider_earnings
+           SET status = 'paid', paid_at = NOW(), payout_reference = $1, paid_by_user_id = $2
+           WHERE provider_id = $3 AND id = ANY($4::uuid[])
+           RETURNING id`,
+          [ref, req.user!.id, providerId, earningIds],
+        );
+        pool.query(
+          `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
+           VALUES ($1, 'earnings_marked_paid', 'provider_earnings', $2, $3, $4)`,
+          [req.user!.id, providerId, JSON.stringify({ earningIds, count: result.rowCount, reference: ref }), req.user!.countryCode ?? null]
+        ).catch(() => {});
+        return res.json({ ok: true, markedCount: result.rowCount });
+      }
+
+      if (!payoutRequestId) return res.status(400).json({ message: "payoutRequestId or earningIds required" });
       const { rows } = await pool.query(
         `SELECT pr.id, pr.provider_id, pr.status, p.country_code AS provider_country_code
          FROM payout_requests pr
@@ -596,7 +583,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
           payoutRequestId,
           "paid",
           req.user!.id,
-          { paymentReference: paymentReference || null, adminNote: notes || null },
+          { paymentReference: paymentReference || payoutReference || null, adminNote: notes || null },
         );
         await client.query("COMMIT");
       } catch (transitionError) {
@@ -608,12 +595,46 @@ export function registerAdminFinancialRoutes(app: Express): void {
       pool.query(
         `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, country_code)
          VALUES ($1, 'payout_marked_paid', 'payout_request', $2, $3, $4)`,
-        [req.user!.id, payoutRequestId, JSON.stringify({ providerId, amount: transition.amountUsd, paymentReference }), req.user!.countryCode ?? null]
+        [req.user!.id, payoutRequestId, JSON.stringify({ providerId, amount: transition.amountUsd, paymentReference: paymentReference || payoutReference }), req.user!.countryCode ?? null]
       ).catch(() => {});
       res.json({ ok: true, payout: transition.row, changed: transition.changed });
     } catch (err: any) {
       console.error("mark-paid error:", err);
       res.status(500).json({ message: "Failed to mark paid" });
+    }
+  });
+
+  app.get("/api/admin/financial/providers/:providerId/export-csv", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const { providerId } = req.params;
+      const { rows } = await pool.query(`
+        SELECT
+          a.appointment_number,
+          a.date AS appointment_date,
+          COALESCE(a.visit_type, 'online') AS visit_type,
+          s.name AS service_name,
+          COALESCE(pe.total_amount::text, COALESCE(a.final_total_usd, a.total_amount)::text) AS gross_revenue_usd,
+          COALESCE(pe.platform_fee::text, '0') AS platform_fee_usd,
+          COALESCE(pe.provider_net_earnings_amount_usd::text, '0') AS net_earnings_usd,
+          COALESCE(pe.status, 'pending') AS payout_status,
+          pe.paid_at,
+          pe.payout_reference
+        FROM appointments a
+        LEFT JOIN services s ON s.id = a.service_id
+        LEFT JOIN provider_earnings pe ON pe.appointment_id = a.id
+        WHERE a.provider_id = $1
+          AND (a.payment_status IN ('completed', 'paid') OR a.status = 'completed')
+          AND pe.id IS NOT NULL
+        ORDER BY a.date DESC
+      `, [providerId]);
+
+      const csv = toCsv(rows, ["appointment_number", "appointment_date", "visit_type", "service_name", "gross_revenue_usd", "platform_fee_usd", "net_earnings_usd", "payout_status", "paid_at", "payout_reference"]);
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", `attachment; filename=provider-${providerId}-earnings.csv`);
+      res.send("# All amounts in USD (canonical currency)\n" + csv);
+    } catch (err) {
+      console.error("provider-export-csv error:", err);
+      res.status(500).json({ message: "Failed to export provider CSV" });
     }
   });
 
@@ -626,10 +647,10 @@ export function registerAdminFinancialRoutes(app: Express): void {
           p.id AS provider_id,
           COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), p.clinic_name, 'Unknown') AS provider_name,
           p.country_code,
-          SUM(CASE WHEN a.payment_status = 'completed' THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END) AS gross_revenue,
-          SUM(CASE WHEN a.payment_status = 'completed' AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END) AS platform_fees,
-          SUM(CASE WHEN a.payment_status = 'completed' AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END) AS total_refunds,
-          COUNT(CASE WHEN a.payment_status = 'completed' THEN 1 END) AS completed_appointments
+          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END) AS gross_revenue,
+          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END) AS platform_fees,
+          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END) AS total_refunds,
+          COUNT(CASE WHEN a.status = 'completed' THEN 1 END) AS completed_appointments
         FROM providers p
         JOIN users u ON u.id = p.user_id
         LEFT JOIN appointments a ON a.provider_id = p.id
@@ -2080,14 +2101,14 @@ export function registerAdminFinancialRoutes(app: Express): void {
       const { rows } = await pool.query(`
         SELECT
           a.country_code::text                                              AS country_code,
-          COUNT(CASE WHEN a.payment_status = 'completed' THEN 1 END)       AS completed_count,
+          COUNT(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN 1 END)       AS completed_count,
           COUNT(a.id)                                                       AS total_count,
-          COALESCE(SUM(CASE WHEN a.payment_status = 'completed' THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END), 0) AS gross_usd,
-          COALESCE(SUM(CASE WHEN a.payment_status = 'completed' AND a.total_amount::numeric > 0
+          COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END), 0) AS gross_usd,
+          COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0
             THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric
               * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4)
             ELSE 0 END), 0) AS fees_usd,
-          COALESCE(SUM(CASE WHEN a.payment_status = 'completed' AND a.total_amount::numeric > 0
+          COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0
             THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric
               * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4)
             ELSE 0 END), 0) AS refunds_usd
@@ -2381,11 +2402,11 @@ export function registerAdminFinancialRoutes(app: Express): void {
              TO_CHAR(DATE_TRUNC('month', a.created_at), 'YYYY-MM') AS month,
              a.country_code::text                                   AS country_code,
              COUNT(*)                                               AS total_appointments,
-             COUNT(CASE WHEN a.payment_status = 'completed' THEN 1 END)  AS completed_count,
+             COUNT(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN 1 END)  AS completed_count,
              COUNT(CASE WHEN a.status IN ('cancelled','no_show') THEN 1 END) AS cancelled_count,
-             COALESCE(SUM(CASE WHEN a.payment_status = 'completed' THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END), 0) AS gross_usd,
-             COALESCE(SUM(CASE WHEN a.payment_status = 'completed' AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS fees_usd,
-             COALESCE(SUM(CASE WHEN a.payment_status = 'completed' AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS refunds_usd
+             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END), 0) AS gross_usd,
+             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS fees_usd,
+             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS refunds_usd
            FROM appointments a
            WHERE a.created_at >= DATE_TRUNC('month', NOW() - ($1::int || ' months')::interval)
              ${countryFilter}

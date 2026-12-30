@@ -117,6 +117,40 @@ export const REFERRAL_REFERRED_REWARD = Number(
 export const REFERRAL_REWARD_CURRENCY =
   process.env.REFERRAL_REWARD_CURRENCY || "USD";
 
+export async function getReferralConfig(): Promise<{
+  enabled: boolean;
+  referrerReward: number;
+  referredReward: number;
+  rewardCurrency: string;
+}> {
+  try {
+    const q = await pool.query(
+      `SELECT key, value FROM platform_settings WHERE category = 'referrals'`
+    );
+    const map = new Map(q.rows.map((r: any) => [r.key, r.value]));
+    return {
+      enabled: map.has("referral_program_enabled")
+        ? map.get("referral_program_enabled") === "true"
+        : true,
+      referrerReward: Number(
+        map.get("referral_referrer_reward") ?? REFERRAL_REFERRER_REWARD
+      ),
+      referredReward: Number(
+        map.get("referral_referred_reward") ?? REFERRAL_REFERRED_REWARD
+      ),
+      rewardCurrency:
+        map.get("referral_reward_currency") || REFERRAL_REWARD_CURRENCY,
+    };
+  } catch {
+    return {
+      enabled: true,
+      referrerReward: REFERRAL_REFERRER_REWARD,
+      referredReward: REFERRAL_REFERRED_REWARD,
+      rewardCurrency: REFERRAL_REWARD_CURRENCY,
+    };
+  }
+}
+
 /**
  * Promote a pending referral to "qualified" when the referred patient
  * finishes their first paid appointment, and credit both wallets.
@@ -126,21 +160,24 @@ export async function maybeQualifyReferralForAppointment(
   appt: any
 ): Promise<void> {
   if (!appt?.patientId || !appt?.id) return;
+  const cfg = await getReferralConfig();
+  if (!cfg.enabled) return;
+
   const referral = await storage.getReferralByReferredUser(appt.patientId);
   if (!referral || referral.status !== "pending") return;
 
   const updated = await storage.qualifyReferral(appt.patientId, {
     appointmentId: appt.id,
-    rewardAmount: REFERRAL_REFERRER_REWARD,
-    rewardCurrency: REFERRAL_REWARD_CURRENCY,
+    rewardAmount: cfg.referrerReward,
+    rewardCurrency: cfg.rewardCurrency,
   });
   if (!updated || updated.status !== "qualified") return;
 
   const tasks: Promise<any>[] = [];
-  if (REFERRAL_REFERRER_REWARD > 0) {
+  if (cfg.referrerReward > 0) {
     tasks.push(
       storage
-        .topUpWallet(referral.referrerUserId, REFERRAL_REFERRER_REWARD, {
+        .topUpWallet(referral.referrerUserId, cfg.referrerReward, {
           description: "Referral reward — friend completed first appointment",
           referenceType: "referral",
           referenceId: referral.id,
@@ -156,20 +193,20 @@ export async function maybeQualifyReferralForAppointment(
           userId: referral.referrerUserId,
           type: "wallet",
           title: "Referral reward earned",
-          message: `Your friend just completed their first appointment! ${formatLocal(REFERRAL_REFERRER_REWARD, REFERRAL_REWARD_CURRENCY)} has been credited to your wallet.`,
+          message: `Your friend just completed their first appointment! ${formatLocal(cfg.referrerReward, cfg.rewardCurrency)} has been credited to your wallet.`,
           data: JSON.stringify({
             _eventKey: "referral.reward_earned",
-            formattedAmount: formatLocal(REFERRAL_REFERRER_REWARD, REFERRAL_REWARD_CURRENCY),
+            formattedAmount: formatLocal(cfg.referrerReward, cfg.rewardCurrency),
           }),
           isRead: false,
         } as any)
         .catch(() => {})
     );
   }
-  if (REFERRAL_REFERRED_REWARD > 0) {
+  if (cfg.referredReward > 0) {
     tasks.push(
       storage
-        .topUpWallet(appt.patientId, REFERRAL_REFERRED_REWARD, {
+        .topUpWallet(appt.patientId, cfg.referredReward, {
           description: "Welcome bonus — referred by a friend",
           referenceType: "referral",
           referenceId: referral.id,
@@ -185,10 +222,10 @@ export async function maybeQualifyReferralForAppointment(
           userId: appt.patientId,
           type: "wallet",
           title: "Welcome bonus credited",
-          message: `Thanks for joining! ${formatLocal(REFERRAL_REFERRED_REWARD, REFERRAL_REWARD_CURRENCY)} has been credited to your wallet as a referral bonus.`,
+          message: `Thanks for joining! ${formatLocal(cfg.referredReward, cfg.rewardCurrency)} has been credited to your wallet as a referral bonus.`,
           data: JSON.stringify({
             _eventKey: "referral.welcome_bonus",
-            formattedAmount: formatLocal(REFERRAL_REFERRED_REWARD, REFERRAL_REWARD_CURRENCY),
+            formattedAmount: formatLocal(cfg.referredReward, cfg.rewardCurrency),
           }),
           isRead: false,
         } as any)
@@ -205,16 +242,16 @@ export async function maybeQualifyReferralForAppointment(
       referralId: referral.id,
       referrerUserId: referral.referrerUserId,
       appointmentId: appt.id,
-      referrerReward: REFERRAL_REFERRER_REWARD,
-      referredReward: REFERRAL_REFERRED_REWARD,
-      currency: REFERRAL_REWARD_CURRENCY,
+      referrerReward: cfg.referrerReward,
+      referredReward: cfg.referredReward,
+      currency: cfg.rewardCurrency,
     },
   }).catch(() => {});
 
   fireAdminNotification(
     "referral_qualified",
     "Referral converted",
-    `A referred patient completed their first appointment. Referrer credited ${REFERRAL_REWARD_CURRENCY} ${REFERRAL_REFERRER_REWARD}, referred patient credited ${REFERRAL_REWARD_CURRENCY} ${REFERRAL_REFERRED_REWARD}.`,
+    `A referred patient completed their first appointment. Referrer credited ${cfg.rewardCurrency} ${cfg.referrerReward}, referred patient credited ${cfg.rewardCurrency} ${cfg.referredReward}.`,
     {
       severity: "info",
       metadata: {

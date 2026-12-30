@@ -284,7 +284,7 @@ function Router() {
           </Route>
           <Route path="/packages" component={PackagesPage} />
           <Route path="/membership">
-            <ProtectedRoute allowedRoles={["patient"]}><MembershipDashboard /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={["patient", "provider"]}><MembershipDashboard /></ProtectedRoute>
           </Route>
           <Route path="/messages">
             <ProtectedRoute><Messages /></ProtectedRoute>

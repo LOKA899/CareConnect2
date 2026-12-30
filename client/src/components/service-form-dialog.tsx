@@ -1078,8 +1078,9 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                   <Label className="text-xs">{t("provider_forms.home_fee", "Home visit fee")} ({inputSymbol})</Label>
+                   <Label className="text-xs">{t("provider_forms.home_travel_fee", "Home visit / Travel fee")} ({inputSymbol})</Label>
                   <Input type="number" step={inputStep} value={homeVisitFee} onChange={(e) => setHomeVisitFee(e.target.value)} data-testid="input-home-visit-fee" />
+                  <p className="text-[10px] text-muted-foreground mt-0.5">{t("provider_forms.home_travel_fee_hint", "Travel / call-out fee added when members book a home visit.")}</p>
                   {usdHint(homeVisitFee) && <p className="text-[10px] text-muted-foreground mt-0.5">{usdHint(homeVisitFee)}</p>}
                 </div>
                 <div>
