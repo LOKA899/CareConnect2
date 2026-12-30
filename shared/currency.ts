@@ -8,21 +8,106 @@
 
 export type CurrencyCode = "USD" | "HUF" | "IRR" | "GBP" | "EUR" | "JPY" | "KRW";
 
+export const SUPPORTED_CURRENCY_CODES = [
+  "USD",
+  "HUF",
+  "IRR",
+  "GBP",
+  "EUR",
+  "JPY",
+  "KRW",
+] as const satisfies readonly CurrencyCode[];
+
 export const ZERO_DECIMAL_CURRENCIES = new Set<CurrencyCode>(["HUF", "IRR", "JPY", "KRW"]);
 
 export const CURRENCY_CONFIGS: Record<CurrencyCode, {
   locale: string;
   symbol: string;
   fractionDigits: number;
+  name: string;
+  flag: string;
 }> = {
-  USD: { locale: "en-US", symbol: "$", fractionDigits: 2 },
-  HUF: { locale: "hu-HU", symbol: "Ft", fractionDigits: 0 },
-  IRR: { locale: "fa-IR", symbol: "﷼", fractionDigits: 0 },
-  GBP: { locale: "en-GB", symbol: "£", fractionDigits: 2 },
-  EUR: { locale: "de-DE", symbol: "€", fractionDigits: 2 },
-  JPY: { locale: "ja-JP", symbol: "¥", fractionDigits: 0 },
-  KRW: { locale: "ko-KR", symbol: "₩", fractionDigits: 0 },
+  USD: { locale: "en-US", symbol: "$", fractionDigits: 2, name: "US Dollar", flag: "🇺🇸" },
+  HUF: { locale: "hu-HU", symbol: "Ft", fractionDigits: 0, name: "Hungarian Forint", flag: "🇭🇺" },
+  IRR: { locale: "fa-IR", symbol: "﷼", fractionDigits: 0, name: "Iranian Rial", flag: "🇮🇷" },
+  GBP: { locale: "en-GB", symbol: "£", fractionDigits: 2, name: "British Pound", flag: "🇬🇧" },
+  EUR: { locale: "de-DE", symbol: "€", fractionDigits: 2, name: "Euro", flag: "🇪🇺" },
+  JPY: { locale: "ja-JP", symbol: "¥", fractionDigits: 0, name: "Japanese Yen", flag: "🇯🇵" },
+  KRW: { locale: "ko-KR", symbol: "₩", fractionDigits: 0, name: "South Korean Won", flag: "🇰🇷" },
 };
+
+export interface MarketCurrencyDefaults {
+  currency: CurrencyCode;
+  priceFilterMax: number;
+  priceFilterStep: number;
+  walletPresets: readonly number[];
+}
+
+export const MARKET_DEFAULTS_BY_CURRENCY: Record<CurrencyCode, MarketCurrencyDefaults> = {
+  USD: { currency: "USD", priceFilterMax: 500, priceFilterStep: 10, walletPresets: [5, 10, 25, 50] },
+  HUF: { currency: "HUF", priceFilterMax: 150_000, priceFilterStep: 2_500, walletPresets: [2_000, 5_000, 10_000, 25_000] },
+  IRR: { currency: "IRR", priceFilterMax: 25_000_000, priceFilterStep: 500_000, walletPresets: [500_000, 1_000_000, 2_500_000, 5_000_000] },
+  GBP: { currency: "GBP", priceFilterMax: 400, priceFilterStep: 10, walletPresets: [5, 10, 25, 50] },
+  EUR: { currency: "EUR", priceFilterMax: 500, priceFilterStep: 10, walletPresets: [5, 10, 25, 50] },
+  JPY: { currency: "JPY", priceFilterMax: 75_000, priceFilterStep: 1_000, walletPresets: [1_000, 2_000, 5_000, 10_000] },
+  KRW: { currency: "KRW", priceFilterMax: 700_000, priceFilterStep: 10_000, walletPresets: [10_000, 25_000, 50_000, 100_000] },
+};
+
+export function nativeCurrencyForCountry(countryCode: string | null | undefined): CurrencyCode {
+  const c = String(countryCode ?? "").trim().toUpperCase();
+  if (c === "HU") return "HUF";
+  if (c === "IR") return "IRR";
+  return "USD";
+}
+
+function niceRoundCurrencyValue(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  const exp = Math.floor(Math.log10(raw));
+  const mag = 10 ** exp;
+  const frac = raw / mag;
+  const nice = frac <= 1.2 ? 1 : frac <= 2.4 ? 2 : frac <= 3.5 ? 2.5 : frac <= 7.5 ? 5 : 10;
+  return nice * mag;
+}
+
+export function getMarketDefaults(currencyCode: string | null | undefined): MarketCurrencyDefaults {
+  return MARKET_DEFAULTS_BY_CURRENCY[normalizeCurrencyCode(currencyCode)];
+}
+
+/**
+ * Compute human-rounded price filter bounds and wallet top-up presets anchored
+ * to USD baselines ($500 slider max, ~$10 step, [$5, $10, $25, $50] presets)
+ * using the active live exchange rate. Prevents stale static presets from
+ * becoming unusable when a currency moves significantly (e.g. IRR).
+ */
+export function getMarketDefaultsForRate(
+  currencyCode: string | null | undefined,
+  rateFromUSD: number | null | undefined,
+): MarketCurrencyDefaults {
+  const code = normalizeCurrencyCode(currencyCode);
+  const base = MARKET_DEFAULTS_BY_CURRENCY[code];
+  const rate = Number(rateFromUSD ?? 0);
+  if (!Number.isFinite(rate) || rate <= 0) return base;
+  if (code === "USD" || code === "EUR" || code === "GBP") return base;
+
+  const priceFilterMax = niceRoundCurrencyValue(500 * rate);
+  const priceFilterStep = Math.max(1, niceRoundCurrencyValue(priceFilterMax / 50));
+  const rawPresets = [5, 10, 25, 50].map((usd) => niceRoundCurrencyValue(usd * rate));
+  // Ensure strictly increasing presets
+  const walletPresets: number[] = [];
+  for (const p of rawPresets) {
+    if (walletPresets.length === 0 || p > walletPresets[walletPresets.length - 1]) {
+      walletPresets.push(p);
+    } else {
+      walletPresets.push(niceRoundCurrencyValue(walletPresets[walletPresets.length - 1] * 2));
+    }
+  }
+  return {
+    currency: code,
+    priceFilterMax,
+    priceFilterStep,
+    walletPresets,
+  };
+}
 
 /** Development/fallback rates used only when live rates are unavailable. */
 export const DEFAULT_EXCHANGE_RATES: Record<CurrencyCode, number> = {

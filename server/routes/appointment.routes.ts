@@ -70,6 +70,7 @@ import {
   isStripeConfigured,
   createCheckoutSession,
 } from "../stripe";
+import { getAppUrl } from "../lib/google-oauth";
 import {
   canTransition,
   isTerminalStatus,
@@ -1280,7 +1281,7 @@ export function registerAppointmentRoutes(app: Express): void {
               service: effectiveSvc,
               subService: subRecord,
               visitType: (visitType || "clinic") as "online" | "home" | "clinic",
-              sessions: 1,
+              sessions: Math.max(1, 1 + additionalSlots.length),
               membershipDiscount: membershipDiscountInput,
               discount: null,
               currency: bookingCurrency,
@@ -1364,7 +1365,7 @@ export function registerAppointmentRoutes(app: Express): void {
             emergencyFee: effectiveSvc.emergencyFee,
           } : null,
           visitType: (visitType || "clinic") as "online" | "home" | "clinic",
-          sessions: 1,
+          sessions: Math.max(1, 1 + additionalSlots.length),
           discount: promoDiscountInput,
           membershipDiscount: membershipDiscountInput,
            // Tax is resolved exclusively by the canonical tax engine.
@@ -1820,7 +1821,7 @@ export function registerAppointmentRoutes(app: Express): void {
       // P-FINAL Rule 2: fee is in bookingCurrency (e.g., HUF); _feeUSD is its USD
       // equivalent computed by the engine for payment processing (Stripe, wallet).
       const _bookingFeeUSD = _feeUSD;
-      const _bookingExchangeRate = parseFloat((1 / _bookingRateVal).toFixed(6));
+      const _bookingExchangeRate = parseFloat((1 / _bookingRateVal).toFixed(12));
       const isOfflinePaymentMethod = ["cash", "bank_transfer"].includes(selectedPaymentMethod);
 
       // Create the one canonical payment aggregate. Funding sources are
@@ -1851,8 +1852,11 @@ export function registerAppointmentRoutes(app: Express): void {
           );
           const gc = gcRes.rows[0];
           if (gc && gc.is_active && Number(gc.balance) > 0 && (!gc.expires_at || new Date(gc.expires_at) > new Date())) {
-            const gcAmountLocal = Math.min(Number(gc.balance), Number(fee));
-            const gcAmountUSD = toUSDSync(gcAmountLocal, _bookingSrcCurrency, _bookingRates);
+            const gcCurrency = String(gc.currency || "USD").toUpperCase();
+            const gcBalanceUsd = gcCurrency === "USD"
+              ? Number(gc.balance)
+              : toUSDSync(Number(gc.balance), gcCurrency, _bookingRates);
+            const gcAmountUSD = Math.min(gcBalanceUsd, Number(_feeUSD || 0));
             if (gcAmountUSD > 0) {
               // Top up wallet with GC credit, then debit in the normal wallet block
               await storage.topUpWallet(userId, gcAmountUSD, {
@@ -1861,10 +1865,13 @@ export function registerAppointmentRoutes(app: Express): void {
                 referenceId: gc.id,
                 idempotencyKey: `gc:${gc.id}:appt:${appointment.id}`,
               });
-              const newBalance = Math.max(0, Number(gc.balance) - gcAmountLocal);
+              const deductInGcCurrency = gcCurrency === "USD"
+                ? gcAmountUSD
+                : fromUSDSync(gcAmountUSD, gcCurrency, _bookingRates);
+              const newBalance = Math.max(0, Number(gc.balance) - deductInGcCurrency);
               await pool.query(
                 `UPDATE gift_cards SET balance = $1, is_active = $2, redeemed_by_user_id = COALESCE(redeemed_by_user_id, $3), redeemed_at = COALESCE(redeemed_at, NOW()) WHERE id = $4`,
-                [newBalance.toFixed(2), newBalance <= 0 ? false : true, userId, gc.id],
+                [newBalance.toFixed(2), newBalance > 0.009, userId, gc.id],
               );
             }
           }
@@ -2005,9 +2012,7 @@ export function registerAppointmentRoutes(app: Express): void {
       }
       if (!walletPaid && remainderDue > 0 && wantsCard && isStripeConfigured()) {
         try {
-          const origin =
-            (req.headers.origin as string) ||
-            `${req.protocol}://${req.get("host")}`;
+          const origin = getAppUrl(req);
           const providerWithUser = await storage.getProviderWithUser(providerId);
           const providerName = providerWithUser
             ? `${providerWithUser.user.firstName} ${providerWithUser.user.lastName}`

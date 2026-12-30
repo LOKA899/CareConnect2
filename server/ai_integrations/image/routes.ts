@@ -1,5 +1,6 @@
 import type { Express, Response } from "express";
 import OpenAI from "openai";
+import { z } from "zod";
 import { authenticateToken, type AuthRequest } from "../../middleware/auth";
 
 import { resolveOpenAIConfig } from "../../lib/openai-config";
@@ -21,17 +22,21 @@ export function registerImageRoutes(app: Express): void {
         return res.status(503).json({ error: "Image generation is not configured. Please set up the OpenAI integration." });
       }
 
-      const { prompt, size = "1024x1024" } = req.body;
+      const parsed = z.object({
+        prompt: z.string().trim().min(1, "Prompt is required").max(2000),
+        size: z.enum(["1024x1024", "512x512", "256x256"]).optional().default("1024x1024"),
+      }).safeParse(req.body);
 
-      if (!prompt) {
-        return res.status(400).json({ error: "Prompt is required" });
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid image generation request" });
       }
+      const { prompt, size } = parsed.data;
 
       const response = await openai.images.generate({
         model: "gpt-image-1",
         prompt,
         n: 1,
-        size: size as "1024x1024" | "512x512" | "256x256",
+        size,
       });
 
       const imageData = response.data?.[0];

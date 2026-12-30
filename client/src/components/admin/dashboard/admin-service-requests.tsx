@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Loader2, RefreshCw, ClipboardList } from "lucide-react";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { nativeCurrencyForCountry } from "@/lib/currency";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useTranslation } from "react-i18next";
 import { localizeCatalogCategory } from "@/lib/catalog-localization";
@@ -112,13 +113,14 @@ export function AdminServiceRequestsPanel() {
   });
 
   const openEdit = (r: any) => {
+    const fallbackCcy = nativeCurrencyForCountry(r.provider?.countryCode ?? r.countryCode ?? r.providerCountryCode);
     setEditing(r);
     setEditForm({
       category: r.category ?? "",
       serviceName: r.serviceName ?? "",
       subServiceName: r.subServiceName ?? "",
       suggestedPrice: r.suggestedPrice ?? "",
-      currency: r.currency ?? "USD",
+      currency: r.currency || fallbackCcy,
       description: r.description ?? "",
       adminNotes: r.adminNotes ?? "",
       locationMode: (r.locationMode ?? "both") as any,
@@ -126,11 +128,12 @@ export function AdminServiceRequestsPanel() {
   };
 
   const openApprove = (r: any) => {
+    const fallbackCcy = nativeCurrencyForCountry(r.provider?.countryCode ?? r.countryCode ?? r.providerCountryCode);
     setApproving(r);
     setApproveForm({
       duration: String(r.durationMinutes ?? 30),
       finalPrice: r.suggestedPrice ?? "",
-      currency: r.currency ?? "USD",
+      currency: r.currency || fallbackCcy,
       bufferBefore: String(r.bufferBefore ?? 0),
       bufferAfter: String(r.bufferAfter ?? 0),
     });

@@ -13,6 +13,7 @@
  */
 
 import type { Express, Response } from "express";
+import { z } from "zod";
 import { storage } from "../storage";
 import { insertFamilyMemberSchema } from "@shared/schema";
 import { authenticateToken, type AuthRequest } from "../middleware/auth";
@@ -122,10 +123,15 @@ export function registerFamilyRoutes(app: Express): void {
       if (!fm || fm.primaryUserId !== req.user!.id) {
         return res.status(404).json({ message: "Family member not found" });
       }
-      const { consentType, isAccepted, consentVersion } = req.body;
-      if (!consentType || typeof isAccepted !== "boolean") {
+      const consentParsed = z.object({
+        consentType: z.string().trim().min(1).max(64),
+        isAccepted: z.boolean(),
+        consentVersion: z.string().trim().min(1).max(32).optional(),
+      }).safeParse(req.body ?? {});
+      if (!consentParsed.success) {
         return res.status(400).json({ message: "consentType and isAccepted required" });
       }
+      const { consentType, isAccepted, consentVersion } = consentParsed.data;
       const consent = await storage.addFamilyMemberConsent(req.user!.id, req.params.id, {
         consentType,
         isAccepted,

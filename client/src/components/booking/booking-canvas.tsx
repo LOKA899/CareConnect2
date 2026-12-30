@@ -261,19 +261,21 @@ function localizeBookingLine(label: string, t: BookingTranslate): string {
   return trimmed;
 }
 
+function computeRemainingSecs(target: Date | null): number {
+  if (!target) return 0;
+  const ms = target.getTime();
+  if (!Number.isFinite(ms)) return 0;
+  return Math.max(0, Math.ceil((ms - Date.now()) / 1000));
+}
+
 function useCountdown(target: Date | null): number {
-  const [secsLeft, setSecsLeft] = useState(0);
+  const [, setTick] = useState(0);
   useEffect(() => {
     if (!target) return;
-    const tick = () => {
-      const diff = Math.max(0, Math.floor((target.getTime() - Date.now()) / 1000));
-      setSecsLeft(diff);
-    };
-    tick();
-    const id = setInterval(tick, 1000);
+    const id = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(id);
   }, [target]);
-  return secsLeft;
+  return computeRemainingSecs(target);
 }
 
 function formatCountdown(secs: number): string {

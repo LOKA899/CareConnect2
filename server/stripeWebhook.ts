@@ -160,21 +160,25 @@ export async function handleStripeWebhook(req: Request, res: Response) {
   const signature = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
   const webhookSecret = getWebhookSecret();
 
+  if (!webhookSecret) {
+    logWebhook({ vendor: "stripe", eventType: "unknown", status: "failed", error: "STRIPE_WEBHOOK_SECRET not configured" });
+    return res.status(503).json({ error: "Stripe webhook secret not configured" });
+  }
+  if (!signature) {
+    _metrics.failed++;
+    _metrics.lastFailureAt = new Date().toISOString();
+    _metrics.lastFailureType = "missing_signature";
+    logWebhook({ vendor: "stripe", eventType: "unknown", status: "failed", error: "Missing stripe-signature header" });
+    return res.status(400).json({ error: "Missing stripe-signature header" });
+  }
+
   let event: Stripe.Event;
   try {
-    if (webhookSecret && signature) {
-      event = stripe.webhooks.constructEvent(
-        req.body as Buffer,
-        signature,
-        webhookSecret,
-      );
-    } else {
-      console.warn(
-        "[stripe webhook] STRIPE_WEBHOOK_SECRET not set — skipping signature verification (DEV ONLY)",
-      );
-      const raw = (req.body as Buffer).toString("utf8");
-      event = JSON.parse(raw) as Stripe.Event;
-    }
+    event = stripe.webhooks.constructEvent(
+      req.body as Buffer,
+      signature,
+      webhookSecret,
+    );
   } catch (err: any) {
     _metrics.failed++;
     _metrics.lastFailureAt = new Date().toISOString();

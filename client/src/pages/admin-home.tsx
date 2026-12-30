@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isAdminRole } from "@/lib/roles";
-import { formatInCurrency } from "@/lib/currency";
+import { formatInCurrency, formatDualUsdWithNative, nativeCurrencyForCountry } from "@/lib/currency";
 import { formatTime } from "@/lib/datetime";
 import { useTranslation } from "react-i18next";
 import { reportAuditActionLabel, reportRoleLabel, reportStatusLabel } from "@/lib/report-localization";
@@ -322,7 +322,7 @@ function useOperationalMessage(data: HomeSummary | undefined): string {
     if (data.compliance.expiringCredentials > 0)
       msgs.push(t("admin.admin_home_expiry_count", `${data.compliance.expiringCredentials} provider credential(s) expire within 30 days.`, { count: data.compliance.expiringCredentials }));
     if (data.financial.revenueToday > 0)
-      msgs.push(t("admin.admin_home_revenue_message", `Today's revenue: ${formatInCurrency(data.financial.revenueToday, "USD")}.`, { amount: formatInCurrency(data.financial.revenueToday, "USD") }));
+      msgs.push(t("admin.admin_home_revenue_message", `Today's revenue: ${formatInCurrency(data.financial.revenueToday, "USD")} USD.`, { amount: `${formatInCurrency(data.financial.revenueToday, "USD")} USD` }));
     if (data.appointments.totalToday > 0)
       msgs.push(t("admin.admin_home_appointments_count", `${data.appointments.totalToday} appointment(s) scheduled today.`, { count: data.appointments.totalToday }));
     if (data.scheduler.failingJobs > 0)
@@ -404,7 +404,7 @@ export default function AdminHome() {
     if (d.appointments.completedToday > d.appointments.cancelledToday && d.appointments.totalToday > 0)
       ins.push(t("admin.admin_home_insight_completion"));
     if (d.financial.revenueToday > 0) {
-      ins.push(t("admin.admin_home_insight_revenue", { amount: formatInCurrency(d.financial.revenueToday, "USD") }));
+      ins.push(t("admin.admin_home_insight_revenue", { amount: `${formatInCurrency(d.financial.revenueToday, "USD")} USD` }));
     }
     if (d.platform.newUsersToday > 0) {
       ins.push(t("admin.admin_home_insight_new_users", { count: d.platform.newUsersToday }));
@@ -819,7 +819,12 @@ export default function AdminHome() {
                   <div className="grid grid-cols-2 gap-2.5">
                     <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/50">
                        <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">{t("admin.admin_home_revenue_today")}</p>
-                      <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">{formatInCurrency(d.financial.revenueToday, "USD")}</p>
+                      <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">{formatInCurrency(d.financial.revenueToday, "USD")} <span className="text-xs font-medium text-muted-foreground">USD</span></p>
+                      {user?.countryCode && nativeCurrencyForCountry(user.countryCode) !== "USD" && (
+                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                          ≈ {formatDualUsdWithNative(d.financial.revenueToday, nativeCurrencyForCountry(user.countryCode)).native}
+                        </p>
+                      )}
                     </div>
                     <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900/50">
                        <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">{t("admin.admin_home_pending_payouts")}</p>

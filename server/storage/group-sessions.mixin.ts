@@ -1445,9 +1445,8 @@ export abstract class GroupSessionsMixin {
     activeProviders: number;
   }> {
     // ── Single SQL path — no in-memory table scans ────────────────────────────
-    // Revenue figures use COALESCE(final_total_usd, total_amount) for USD
-    // normalisation.  total_amount is booking currency (HUF/IRR/USD); using it
-    // raw would inflate figures for non-USD providers.
+    // Revenue figures use safe USD normalisation (final_total_usd, verbatim USD
+    // rows, or total_amount / exchange_rate_used — never raw HUF/IRR total_amount).
     // We use payment_status='completed' consistently for ALL revenue metrics.
     // Country filter uses the same parameterised cast pattern as admin routes.
     const cc = countryCode ?? null;
@@ -1488,23 +1487,48 @@ export abstract class GroupSessionsMixin {
         revenue_last_month: string; paid_count: string;
       }>(
         `SELECT
-           -- All revenue figures use final_total_usd (USD-normalised) with
-           -- total_amount as a fallback for older rows that pre-date the column.
-           COALESCE(SUM(COALESCE(final_total_usd, total_amount)::numeric), 0) AS total_revenue,
+           -- All revenue figures use final_total_usd (USD-normalised), falling back
+           -- to locked exchange_rate_used conversion (or USD verbatim), never raw HUF/IRR.
+           COALESCE(SUM(CASE
+             WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+             WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+             WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+             ELSE 0
+           END), 0) AS total_revenue,
            -- Platform fee is stored in booking currency; normalise to USD via
            -- the same pro-rata ratio used in every other admin analytics query.
            COALESCE(SUM(
              CASE WHEN total_amount::numeric > 0
                THEN ROUND(COALESCE(platform_fee_amount::numeric, 0)
                           / total_amount::numeric
-                          * COALESCE(final_total_usd, total_amount)::numeric, 4)
+                          * (CASE
+                              WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+                              WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+                              WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+                              ELSE 0
+                            END), 4)
                ELSE 0 END
            ), 0) AS platform_fees,
-           COALESCE(SUM(COALESCE(final_total_usd, total_amount)::numeric)
+           COALESCE(SUM(CASE
+             WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+             WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+             WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+             ELSE 0
+           END)
              FILTER (WHERE date::date = CURRENT_DATE), 0) AS revenue_today,
-           COALESCE(SUM(COALESCE(final_total_usd, total_amount)::numeric)
+           COALESCE(SUM(CASE
+             WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+             WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+             WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+             ELSE 0
+           END)
              FILTER (WHERE created_at >= DATE_TRUNC('month', NOW())), 0) AS revenue_this_month,
-           COALESCE(SUM(COALESCE(final_total_usd, total_amount)::numeric)
+           COALESCE(SUM(CASE
+             WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+             WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+             WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+             ELSE 0
+           END)
              FILTER (WHERE created_at >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
                       AND created_at <  DATE_TRUNC('month', NOW())), 0) AS revenue_last_month,
            COUNT(*) AS paid_count
@@ -1528,7 +1552,12 @@ export abstract class GroupSessionsMixin {
          rev AS (
            SELECT
              DATE_TRUNC('month', created_at) AS month_start,
-             COALESCE(SUM(COALESCE(final_total_usd, total_amount)::numeric), 0) AS revenue
+             COALESCE(SUM(CASE
+               WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+               WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+               WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+               ELSE 0
+             END), 0) AS revenue
            FROM appointments
            WHERE payment_status = 'completed'
              AND created_at >= DATE_TRUNC('month', NOW()) - INTERVAL '11 months'

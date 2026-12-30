@@ -1,6 +1,11 @@
 import { formatDate } from "@/lib/datetime";
 import { useState, useMemo, useEffect } from "react";
-import { useAdminCurrency, useCurrency, formatInCurrency, getCurrencySymbol } from "@/lib/currency";
+import {
+  useAdminCurrency,
+  formatInCurrency,
+  getCurrencySymbol,
+  formatNativeWithUsd,
+} from "@/lib/currency";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -59,6 +64,11 @@ interface UserPurchase {
   package_name: string;
   user_name: string;
   email: string;
+  currency?: string | null;
+  amount_usd?: string | number | null;
+  exchange_rate_used?: string | number | null;
+  resolved_currency?: string | null;
+  resolved_amount_usd?: string | number | null;
 }
 
 // ── Benefit config ─────────────────────────────────────────────────────────────
@@ -182,7 +192,6 @@ function PackageFormDialog({
   const { toast } = useToast();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { code: adminSelectedCurrency } = useCurrency();
 
   const [form, setForm] = useState<PackageFormData>(() =>
     initial
@@ -199,7 +208,7 @@ function PackageFormDialog({
           sortOrder: initial.sortOrder,
           benefits: initial.benefits.map(b => ({ ...b })),
         }
-      : { ...DEFAULT_FORM, currency: adminSelectedCurrency || "USD" },
+      : { ...DEFAULT_FORM, currency: "USD" },
   );
 
   useEffect(() => {
@@ -221,15 +230,22 @@ function PackageFormDialog({
       } else {
         setForm({
           ...DEFAULT_FORM,
-          currency: adminSelectedCurrency || "USD",
+          currency: "USD",
         });
       }
     }
-  }, [open, initial, adminSelectedCurrency]);
+  }, [open, initial]);
   const [loading, setLoading] = useState(false);
 
   function setField<K extends keyof PackageFormData>(k: K, v: PackageFormData[K]) {
-    setForm(p => ({ ...p, [k]: v }));
+    setForm(p => {
+      if (k === "countryCode") {
+        const nextCc = String(v || "").toUpperCase();
+        const derivedCurrency = nextCc === "IR" ? "IRR" : nextCc === "HU" ? "HUF" : "USD";
+        return { ...p, countryCode: nextCc, currency: initial ? p.currency : derivedCurrency };
+      }
+      return { ...p, [k]: v };
+    });
   }
 
   function addBenefit() {
@@ -782,6 +798,31 @@ export default function PackageManagement() {
             <CardHeader>
               <CardTitle className="text-base">{c("user_purchases", "User purchases")}</CardTitle>
               <CardDescription>{c("purchases_desc", "All package purchases and their current status.")}</CardDescription>
+              {purchasesData?.purchases && purchasesData.purchases.length > 0 && (() => {
+                const byCurrency = new Map<string, { local: number; usd: number; count: number }>();
+                for (const p of purchasesData.purchases) {
+                  const ccy = (p.resolved_currency || p.currency || "USD").toUpperCase();
+                  const localAmt = Number(p.price_paid || 0);
+                  const usdAmt = Number(p.resolved_amount_usd ?? p.amount_usd ?? (ccy === "USD" ? localAmt : 0));
+                  const prev = byCurrency.get(ccy) ?? { local: 0, usd: 0, count: 0 };
+                  byCurrency.set(ccy, { local: prev.local + localAmt, usd: prev.usd + usdAmt, count: prev.count + 1 });
+                }
+                const entries = Array.from(byCurrency.entries());
+                return (
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    {entries.map(([ccy, totals]) => (
+                      <Badge key={ccy} variant="outline" className="gap-1.5 font-normal py-1 px-2.5 text-xs">
+                        <span className="font-mono font-semibold">{ccy}</span>
+                        <span className="tabular-nums font-medium">{formatInCurrency(totals.local, ccy)}</span>
+                        {ccy !== "USD" && totals.usd > 0 && (
+                          <span className="text-muted-foreground tabular-nums">(≈ {formatInCurrency(totals.usd, "USD")})</span>
+                        )}
+                        <span className="text-muted-foreground">· {totals.count}</span>
+                      </Badge>
+                    ))}
+                  </div>
+                );
+              })()}
             </CardHeader>
             <CardContent className="p-0">
               <div className="overflow-x-auto">
@@ -799,21 +840,44 @@ export default function PackageManagement() {
                   <TableBody>
                     {!purchasesData && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">{c("loading", "Loading…")}</TableCell></TableRow>}
                     {purchasesData?.purchases.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">{c("no_purchases", "No purchases yet.")}</TableCell></TableRow>}
-                    {purchasesData?.purchases.map(p => (
-                      <TableRow key={p.id} data-testid={`row-purchase-${p.id}`}>
-                        <TableCell>
-                          <div>
-                            <p className="text-sm font-medium">{p.user_name}</p>
-                            <p className="text-xs text-muted-foreground">{p.email}</p>
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-sm font-medium">{p.package_name}</TableCell>
-                        <TableCell className="text-sm tabular-nums">{Number(p.price_paid) === 0 ? c("free", "Free") : formatInCurrency(p.price_paid, (p as any).currency || "USD")}</TableCell>
-                        <TableCell>{statusBadge(p.status)}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{fmtDate(p.purchased_at)}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{fmtDate(p.expires_at)}</TableCell>
-                      </TableRow>
-                    ))}
+                    {purchasesData?.purchases.map(p => {
+                      const ccy = p.resolved_currency || p.currency || "USD";
+                      const rawNative = Number((p as any).total_amount ?? 0);
+                      const usdAmt = Number(p.resolved_amount_usd ?? p.amount_usd ?? p.price_paid ?? 0);
+                      const hasNative = ccy !== "USD" && Number.isFinite(rawNative) && rawNative > 0;
+                      const dual = hasNative
+                        ? formatNativeWithUsd(rawNative, ccy, usdAmt > 0 ? usdAmt : null, p.exchange_rate_used)
+                        : { primary: formatInCurrency(usdAmt, "USD"), usd: null, rateLabel: null };
+                      const isFree = usdAmt === 0 && rawNative === 0;
+                      return (
+                        <TableRow key={p.id} data-testid={`row-purchase-${p.id}`}>
+                          <TableCell>
+                            <div>
+                              <p className="text-sm font-medium">{p.user_name}</p>
+                              <p className="text-xs text-muted-foreground">{p.email}</p>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-sm font-medium">{p.package_name}</TableCell>
+                          <TableCell className="text-sm tabular-nums">
+                            {isFree ? (
+                              c("free", "Free")
+                            ) : (
+                              <div>
+                                <div className="font-medium">{dual.primary}</div>
+                                {dual.usd && (
+                                  <div className="text-[11px] text-muted-foreground">
+                                    ≈ {dual.usd} {dual.rateLabel ?? ""}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell>{statusBadge(p.status)}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{fmtDate(p.purchased_at)}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{fmtDate(p.expires_at)}</TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>

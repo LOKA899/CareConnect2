@@ -200,8 +200,8 @@ export const QK = {
   myReviews: () => ["/api/reviews/mine"] as const,
   providerPublicCredentials: (id: string) => ["/api/providers", id, "credentials"] as const,
   providerMyCategories: () => ["/api/provider/my-categories"] as const,
-  providerSearch: (type: string, q: string, location: string, verifiedOnly: boolean, minRating: number, homeVisit: boolean, online: boolean, priceMin: number, priceMax: number, page: number) =>
-    ["/api/providers", type, q, location, verifiedOnly, minRating, homeVisit, online, priceMin, priceMax, page] as const,
+  providerSearch: (type: string, q: string, location: string, verifiedOnly: boolean, minRating: number, homeVisit: boolean, online: boolean, priceMin: number, priceMax: number, page: number, priceCurrency?: string) =>
+    ["/api/providers", type, q, location, verifiedOnly, minRating, homeVisit, online, priceMin, priceMax, page, priceCurrency ?? ""] as const,
   adminWalletById: (id: string) => ["/api/admin/wallets", id] as const,
   adminWalletTransactions: (id: string) => ["/api/admin/wallets", id, "transactions"] as const,
   adminBookingsByUser: (id: string) => ["/api/admin/bookings", id] as const,

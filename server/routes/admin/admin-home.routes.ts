@@ -102,7 +102,12 @@ export function registerAdminHomeRoutes(app: Express): void {
             (SELECT COUNT(*) FROM appointments
               WHERE payment_status = 'failed'
               AND created_at > NOW() - INTERVAL '7 days' ${ccClause}) AS failed_payments,
-            (SELECT COALESCE(SUM(COALESCE(final_total_usd, total_amount)::numeric), 0) FROM appointments
+            (SELECT COALESCE(SUM(CASE
+                WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+                WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+                WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+                ELSE 0
+              END), 0) FROM appointments
               WHERE start_at::date = CURRENT_DATE AND payment_status = 'completed' ${ccClause}) AS revenue_today
         `);
 

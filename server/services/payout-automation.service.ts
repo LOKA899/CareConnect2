@@ -19,6 +19,8 @@ import { transferToConnectedAccount } from "./stripe-connect.service";
 import { applyPendingCashFeeDeductions, linkCashFeeDeductionsToPayout } from "../lib/provider-settlement";
 import { transitionProviderPayout } from "../lib/provider-payout-lifecycle";
 import { getActiveVerifiedBankAccount } from "../lib/provider-bank-account";
+import { getRates, fromUSDSync } from "./currency";
+import { nativeCurrencyForCountry, currencyFractionDigits, roundCurrencyAmount } from "@shared/currency";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -235,20 +237,33 @@ export async function runBatchPayout(
         continue;
       }
 
+      const rates = await getRates();
+      const countryCode = lockedWallet.rows[0].country_code ?? "HU";
+      const localCurrency = nativeCurrencyForCountry(countryCode);
+      const exchangeRate = rates[localCurrency] ?? 1;
+      const localAmount = roundCurrencyAmount(
+        fromUSDSync(requestedAmount, localCurrency, rates),
+        localCurrency,
+      );
+
       const { rows: reqRows } = await client.query<{ id: string }>(
         `INSERT INTO payout_requests
-           (provider_id, amount, currency, status, notes, payment_method, payout_batch_id,
+           (provider_id, amount, currency, display_currency, display_amount, exchange_rate_used,
+            status, notes, payment_method, payout_batch_id,
              gross_amount_usd, cash_platform_fee_deduction_usd,
              cash_platform_tax_deduction_usd, cash_commission_deduction_usd,
              settlement_amount_usd)
-          VALUES ($1, $2, 'USD', 'approved', $3, $4, $5, $6, $7, $8, $9, $2)
+          VALUES ($1, $2, 'USD', $10, $11, $12, 'approved', $3, $4, $5, $6, $7, $8, $9, $2)
          RETURNING id`,
         [provider.providerId, requestedAmount, `Automated batch payout ${batchId}`,
          provider.stripeAccountId ? "stripe_connect" : "manual", batchId,
           requestedAmount + appliedCashFeeUsd,
           appliedCashFeeUsd,
           cashFeeApplication.platformTaxUsd,
-          cashFeeApplication.commissionUsd],
+          cashFeeApplication.commissionUsd,
+          localCurrency,
+          localAmount.toFixed(currencyFractionDigits(localCurrency)),
+          exchangeRate.toFixed(12)],
       );
       payoutRequestId = reqRows[0].id;
       await linkCashFeeDeductionsToPayout(client, cashFeeApplication.earningIds, payoutRequestId);

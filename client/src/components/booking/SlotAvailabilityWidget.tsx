@@ -46,21 +46,22 @@ interface SlotAvailabilityWidgetProps {
   currency?: string;
 }
 
+function formatRemainingCountdown(expiresAt: Date | null): string {
+  if (!expiresAt) return "";
+  const diff = Math.max(0, expiresAt.getTime() - Date.now());
+  const mins = Math.floor(diff / 60_000);
+  const secs = Math.floor((diff % 60_000) / 1_000);
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
 function useCountdown(expiresAt: Date | null): string {
-  const [remaining, setRemaining] = useState("");
+  const [, setTick] = useState(0);
   useEffect(() => {
-    if (!expiresAt) { setRemaining(""); return; }
-    function tick() {
-      const diff = Math.max(0, expiresAt!.getTime() - Date.now());
-      const mins = Math.floor(diff / 60_000);
-      const secs = Math.floor((diff % 60_000) / 1_000);
-      setRemaining(`${mins}:${String(secs).padStart(2, "0")}`);
-    }
-    tick();
-    const id = setInterval(tick, 1_000);
+    if (!expiresAt) return;
+    const id = setInterval(() => setTick((n) => n + 1), 1_000);
     return () => clearInterval(id);
   }, [expiresAt]);
-  return remaining;
+  return formatRemainingCountdown(expiresAt);
 }
 
 function useNow(intervalMs = 30_000): Date {

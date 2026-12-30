@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
+import { useAdminCurrency, resolveBookingCurrency, formatNativeWithUsd } from "@/lib/currency";
 import { formatDate, formatTime, formatDateTime } from "@/lib/datetime";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizePersonName, localizeDisplayName } from "@shared/display-localization";
@@ -96,7 +96,20 @@ function BookingDetailDialog({ booking, open, onClose }: { booking: any; open: b
            <p><span className="text-muted-foreground">{t("admin.calendar.provider")}:</span> {provName ? localizeDisplayName(provName, i18n.language) : "—"}</p>
            <p><span className="text-muted-foreground">{t("admin.calendar.date")}:</span> {formatDateTime(booking.scheduledAt || booking.date)}</p>
            {booking.visitType && <p><span className="text-muted-foreground">{t("admin.calendar.visit_type")}:</span> {t(`provider_dashboard.type_${booking.visitType}`, { defaultValue: booking.visitType })}</p>}
-           {(booking.finalTotalUsd ?? booking.totalAmount) && <p><span className="text-muted-foreground">{t("admin.calendar.amount_usd")}:</span> {fmtMoney(Number(booking.finalTotalUsd ?? booking.totalAmount))}</p>}
+           {booking.totalAmount != null && (() => {
+             const cur = resolveBookingCurrency(booking);
+             const dual = formatNativeWithUsd(booking.totalAmount, cur, booking.finalTotalUsd, booking.exchangeRateUsed);
+             return (
+               <p>
+                 <span className="text-muted-foreground">{t("admin.calendar.amount", "Amount")}:</span>{" "}
+                 <span className="font-medium">{dual.primary}</span>
+                 {dual.usd && <span className="text-xs text-muted-foreground ms-1">(≈ {dual.usd} USD{dual.rateLabel ? ` ${dual.rateLabel}` : ""})</span>}
+               </p>
+             );
+           })()}
+           {booking.totalAmount == null && booking.finalTotalUsd != null && (
+             <p><span className="text-muted-foreground">{t("admin.calendar.amount_usd")}:</span> {fmtMoney(Number(booking.finalTotalUsd))}</p>
+           )}
            {booking.appointmentNumber && <p><span className="text-muted-foreground">{t("admin.calendar.ref")}:</span> {booking.appointmentNumber}</p>}
         </div>
       </DialogContent>

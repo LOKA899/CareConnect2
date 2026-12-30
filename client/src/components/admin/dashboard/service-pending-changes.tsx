@@ -1,4 +1,4 @@
-import { formatInCurrency, getCurrencySymbol } from "@/lib/currency";
+import { formatInCurrency, getCurrencySymbol, nativeCurrencyForCountry } from "@/lib/currency";
 import { ZERO_DECIMAL_CURRENCIES, type CurrencyCode } from "@shared/currency";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -204,11 +204,12 @@ export function ServicePendingChangesPanel() {
     if (item.source === "service") {
       approveSvcMut.mutate(item.id);
     } else {
+      const fallbackCcy = nativeCurrencyForCountry(item.raw?.provider?.countryCode ?? item.raw?.provider_country_code ?? item.raw?.country_code);
       setApproving(item);
       setApproveForm({
         duration: String(item.durationMinutes ?? 30),
         finalPrice: item.suggestedPrice ?? "",
-        currency: item.currency ?? "USD",
+        currency: item.currency || fallbackCcy,
         bufferBefore: "0",
         bufferAfter: "0",
       });
@@ -236,7 +237,7 @@ export function ServicePendingChangesPanel() {
       data: {
         duration: Number(approveForm.duration) || 30,
         finalPrice: approveForm.finalPrice || undefined,
-        currency: approveForm.currency || approving.currency || "USD",
+        currency: approveForm.currency || approving.currency || nativeCurrencyForCountry(approving.raw?.provider?.countryCode ?? approving.raw?.provider_country_code ?? approving.raw?.country_code),
         bufferBefore: Number(approveForm.bufferBefore) || 0,
         bufferAfter: Number(approveForm.bufferAfter) || 0,
       },
@@ -262,7 +263,7 @@ export function ServicePendingChangesPanel() {
       providerEmail: row.provider_email,
       providerCategory: row.provider_category,
       isNewService: isNew,
-      currency: row.currency ?? "USD",
+      currency: row.currency || nativeCurrencyForCountry(row.provider_country_code ?? row.country_code),
       raw: row,
       submittedAt: row.pending_change_submitted_at || row.created_at,
     };
@@ -290,7 +291,7 @@ export function ServicePendingChangesPanel() {
       adminNotes: row.adminNotes,
       rejectionReason: row.rejectionReason,
       suggestedPrice: row.suggestedPrice,
-      currency: row.currency ?? "USD",
+      currency: row.currency || nativeCurrencyForCountry(row.provider?.countryCode ?? row.countryCode),
       durationMinutes: row.durationMinutes,
       locationMode: row.locationMode,
       submittedAt: row.createdAt,

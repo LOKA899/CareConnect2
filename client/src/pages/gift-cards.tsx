@@ -15,23 +15,32 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Gift, CreditCard, Wallet, CheckCircle2, Loader2 } from "lucide-react";
-import { useCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency } from "@/lib/currency";
+import { currencyFractionDigits, roundCurrencyAmount } from "@shared/currency";
 import { useTranslation } from "react-i18next";
 
 export default function GiftCardsPage() {
   const { t } = useTranslation();
   const { isAuthenticated } = useAuth();
   const { toast } = useToast();
-  const { format: fmtMoney, code: currencyCode } = useCurrency();
+  const { format: fmtMoney, formatConverted, code: currencyCode, rateFromUSD } = useCurrency();
+  const fractionDigits = currencyFractionDigits(currencyCode);
 
-  const [amount, setAmount] = useState("50");
+  const PRESET_AMOUNTS_USD = [25, 50, 100, 200];
+  const usdToLocal = (usd: number) =>
+    currencyCode === "USD" ? usd : roundCurrencyAmount(usd * (rateFromUSD || 1), currencyCode);
+  const localToUsd = (localVal: number) => {
+    if (currencyCode === "USD") return roundCurrencyAmount(localVal, "USD");
+    const rate = rateFromUSD > 0 ? rateFromUSD : 1;
+    return roundCurrencyAmount(localVal / rate, "USD");
+  };
+
+  const [amount, setAmount] = useState(() => String(usdToLocal(50)));
   const [recipientEmail, setRecipientEmail] = useState("");
   const [redeemCode, setRedeemCode] = useState("");
   const [checkCode, setCheckCode] = useState("");
   const [checkedCard, setCheckedCard] = useState<any>(null);
   const [checkLoading, setCheckLoading] = useState(false);
-
-  const PRESET_AMOUNTS = [25, 50, 100, 200];
 
   const { data: myCards = [], isLoading: cardsLoading } = useQuery<any[]>({
     queryKey: QK.giftCards(),
@@ -46,7 +55,7 @@ export default function GiftCardsPage() {
         description: t("patient_ui.gift_cards.code_label", "Code: {{code}}", { code: data.code }),
       });
       queryClient.invalidateQueries({ queryKey: QK.giftCards() });
-      setAmount("50");
+      setAmount(String(usdToLocal(50)));
       setRecipientEmail("");
     },
     onError: (e: any) => toast({ title: t("patient_ui.gift_cards.purchase_failed", "Purchase failed"), description: e?.message, variant: "destructive" }),
@@ -99,33 +108,41 @@ export default function GiftCardsPage() {
             <div className="space-y-2">
               <Label>{t("patient_ui.gift_cards.amount", "Amount")}</Label>
               <div className="flex gap-2 flex-wrap">
-                {PRESET_AMOUNTS.map(a => (
-                  <button
-                    key={a}
-                    type="button"
-                    onClick={() => setAmount(String(a))}
-                    data-testid={`button-amount-preset-${a}`}
-                    className={`px-4 py-1.5 rounded-lg text-sm font-medium border-2 transition-all ${amount === String(a) ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"}`}
-                  >
-                    {fmtMoney(a)}
-                  </button>
-                ))}
+                {PRESET_AMOUNTS_USD.map(usdAmt => {
+                  const localAmt = usdToLocal(usdAmt);
+                  return (
+                    <button
+                      key={usdAmt}
+                      type="button"
+                      onClick={() => setAmount(String(localAmt))}
+                      data-testid={`button-amount-preset-${usdAmt}`}
+                      className={`px-4 py-1.5 rounded-lg text-sm font-medium border-2 transition-all ${Number(amount) === localAmt ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"}`}
+                    >
+                      {formatInCurrency(localAmt, currencyCode)}
+                    </button>
+                  );
+                })}
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground font-mono">{t("patient_sweep.gift_card_currency", "USD")}</span>
+                <span className="text-sm text-muted-foreground font-mono">{currencyCode}</span>
                 <Input
                   type="number"
-                  min={1}
-                  max={1000}
+                  min={currencyCode === "USD" ? 1 : usdToLocal(1)}
+                  max={currencyCode === "USD" ? 1000 : usdToLocal(1000)}
+                  step={fractionDigits > 0 ? "0.01" : "1"}
                   value={amount}
                   onChange={e => setAmount(e.target.value)}
-                  placeholder={t("patient_ui.gift_cards.custom_amount", "Custom USD amount")}
+                  placeholder={t("patient_ui.gift_cards.custom_amount_ccy", "Custom {{currency}} amount", { currency: currencyCode })}
                   data-testid="input-gift-card-amount"
                   className="flex-1"
                 />
               </div>
               {currencyCode !== "USD" && Number(amount) > 0 && (
-                <p className="text-xs text-muted-foreground">{t("patient_ui.gift_cards.approx_in_currency", "≈ {{amount}} in your currency", { amount: fmtMoney(Number(amount)) })}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t("patient_ui.gift_cards.settled_usd_hint", "Charged & stored as {{amount}} USD", {
+                    amount: formatInCurrency(localToUsd(Number(amount)), "USD"),
+                  })}
+                </p>
               )}
             </div>
             <div className="space-y-2">
@@ -140,8 +157,8 @@ export default function GiftCardsPage() {
               <p className="text-xs text-muted-foreground">{t("patient_ui.gift_cards.email_help", "We will send the code to this email address.")}</p>
             </div>
             <Button
-              disabled={!amount || Number(amount) < 1 || purchaseMut.isPending || !isAuthenticated}
-              onClick={() => purchaseMut.mutate({ amount: Number(amount), recipientEmail: recipientEmail || undefined })}
+              disabled={!amount || localToUsd(Number(amount)) < 1 || localToUsd(Number(amount)) > 1000 || purchaseMut.isPending || !isAuthenticated}
+              onClick={() => purchaseMut.mutate({ amount: localToUsd(Number(amount)), recipientEmail: recipientEmail || undefined })}
               className="w-full"
               data-testid="button-purchase-gift-card"
             >
@@ -205,7 +222,7 @@ export default function GiftCardsPage() {
                   <span className="text-sm font-medium">{t("patient_ui.gift_cards.valid", "Valid gift card")}</span>
                   {!checkedCard.is_active && <Badge variant="destructive">{t("patient_ui.gift_cards.used", "Used")}</Badge>}
                 </div>
-                <p className="text-sm">{t("patient_ui.gift_cards.balance", "Balance")}: <strong>{fmtMoney(Number(checkedCard.balance))}</strong></p>
+                <p className="text-sm">{t("patient_ui.gift_cards.balance", "Balance")}: <strong>{formatConverted(Number(checkedCard.balance), checkedCard.currency || "USD")}</strong></p>
                 {checkedCard.expires_at && (
                   <p className="text-xs text-muted-foreground">{t("patient_ui.gift_cards.expires", "Expires")}: {formatDate(checkedCard.expires_at)}</p>
                 )}
@@ -234,7 +251,7 @@ export default function GiftCardsPage() {
                         <p className="text-xs text-muted-foreground">{c.recipient_email ? `${t("patient_ui.gift_cards.to", "To:")} ${c.recipient_email}` : t("patient_ui.gift_cards.personal", "Personal")}</p>
                       </div>
                       <div className="text-right space-y-0.5">
-                        <p className="text-sm font-semibold">{fmtMoney(Number(c.balance))}</p>
+                        <p className="text-sm font-semibold">{formatConverted(Number(c.balance), c.currency || "USD")}</p>
                         <Badge variant={c.is_active ? "default" : "secondary"}>{c.is_active ? t("patient_ui.gift_cards.active", "Active") : t("patient_ui.gift_cards.used", "Used")}</Badge>
                       </div>
                     </div>

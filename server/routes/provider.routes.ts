@@ -24,6 +24,7 @@ import {
   insertGroupSessionSchema,
   insertProviderTimeOffSchema,
   insertServicePackageSchema,
+  safeUrlOrPathSchema,
   services,
   practitioners,
   servicePractitioners,
@@ -54,6 +55,11 @@ import {
 import { dispatchNotification } from "../services/notification-dispatcher";
 import { trackEvent } from "../services/analyticsTracker";
 import { getRates, fromUSDSync, toUSDSync, formatSync } from "../services/currency";
+import {
+  SUPPORTED_CURRENCY_CODES,
+  CURRENCY_CONFIGS,
+  roundCurrencyAmount,
+} from "@shared/currency";
 import { otpLimiter } from "../middleware/rateLimiter";
 import { sendMobileOtp, confirmMobileOtp, type MobileOtpChannel } from "../services/mobile-otp.service";
 import {
@@ -88,7 +94,6 @@ import { checkConflict, getBufferSettings, BLOCKING_STATUSES } from "../conflict
 import multer from "multer";
 import { notify } from "../services/notification-dispatcher";
 import { assertNativeCurrency, nativeCurrencyForCountry, ServiceCurrencyError } from "../lib/service-currency-guard";
-import { CURRENCY_CONFIGS } from "@shared/currency";
 import { normalizeScheduleModality } from "../lib/visitType";
 import {
   PROVIDER_BANK_FIELDS,
@@ -96,6 +101,138 @@ import {
   normalizeBankInput,
   maskAccountValue,
 } from "../lib/provider-bank-account";
+
+const decimalOrNumberOpt = z.preprocess((v) => {
+  if (v === null || v === undefined || v === "") return v;
+  if (typeof v === "number") return Number.isFinite(v) ? String(v) : undefined;
+  return v;
+}, z.string().trim().max(32).nullable().optional());
+
+const intLikeOpt = (min: number, max: number) => z.preprocess((v) => {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "string") {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.trunc(n) : v;
+  }
+  return v;
+}, z.number().int().min(min).max(max).nullable().optional());
+
+const safeUrlFieldOpt = safeUrlOrPathSchema.nullable().optional();
+
+const providerSetupBodySchema = z.object({
+  providerType: z.string().trim().max(80).optional(),
+  type: z.string().trim().max(80).optional(),
+  professionalTitle: z.string().trim().max(160).nullable().optional(),
+  specialization: z.string().trim().max(160).nullable().optional(),
+  providerCategory: z.string().trim().max(160).nullable().optional(),
+  providerSubcategory: z.string().trim().max(160).nullable().optional(),
+  secondarySpecialties: z.array(z.string().trim().max(120)).max(30).optional(),
+  bio: z.string().max(8000).nullable().optional(),
+  yearsExperience: intLikeOpt(0, 100),
+  education: z.string().max(2000).nullable().optional(),
+  certifications: z.array(z.string().trim().max(200)).max(50).optional(),
+  languages: z.array(z.string().trim().max(80)).max(30).optional(),
+  licenseNumber: z.string().trim().max(120).nullable().optional(),
+  licensingAuthority: z.string().trim().max(200).nullable().optional(),
+  licenseExpiryDate: z.union([z.string().max(64), z.date(), z.null()]).optional(),
+  licenseDocumentUrl: safeUrlFieldOpt,
+  nationalProviderId: z.string().trim().max(120).nullable().optional(),
+  qualifications: z.string().max(2000).nullable().optional(),
+  availableDays: z.array(z.string().trim().max(32)).max(14).optional(),
+  availableTimeSlots: z.array(z.string().trim().max(32)).max(96).optional(),
+  workingHoursStart: z.string().trim().max(16).nullable().optional(),
+  workingHoursEnd: z.string().trim().max(16).nullable().optional(),
+  maxPatientsPerDay: intLikeOpt(1, 500),
+  primaryServiceLocation: z.string().trim().max(500).nullable().optional(),
+  city: z.string().trim().max(120).nullable().optional(),
+  state: z.string().trim().max(120).nullable().optional(),
+  country: z.string().trim().max(120).nullable().optional(),
+  serviceRadiusKm: intLikeOpt(0, 1000),
+  multipleServiceAreas: z.boolean().optional(),
+  googleMapsLocation: safeUrlFieldOpt,
+  consultationFee: decimalOrNumberOpt,
+  homeVisitFee: decimalOrNumberOpt,
+  telemedicineFee: decimalOrNumberOpt,
+  emergencyCareFee: decimalOrNumberOpt,
+  insuranceAccepted: z.array(z.string().trim().max(120)).max(50).optional(),
+  paymentMethods: z.array(z.string().trim().max(60)).max(20).optional(),
+  malpracticeCoverage: z.string().trim().max(255).nullable().optional(),
+  twoFactorEnabled: z.boolean().optional(),
+  preferredContactMethod: z.string().trim().max(60).nullable().optional(),
+  providerAgreementAccepted: z.boolean().optional(),
+  dataProcessingAgreementAccepted: z.boolean().optional(),
+  telemedicineAgreementAccepted: z.boolean().optional(),
+  codeOfConductAccepted: z.boolean().optional(),
+  affiliatedHospital: z.string().trim().max(200).nullable().optional(),
+  onCallAvailability: z.boolean().optional(),
+  emergencyContact: z.string().trim().max(200).nullable().optional(),
+  bookingsEnabled: z.boolean().optional(),
+  bankName: z.string().trim().max(160).nullable().optional(),
+  accountHolder: z.string().trim().max(160).nullable().optional(),
+  paymentRail: z.string().trim().max(40).nullable().optional(),
+  routingNumber: z.string().trim().max(64).nullable().optional(),
+  ibanNumber: z.string().trim().max(64).nullable().optional(),
+  swiftCode: z.string().trim().max(32).nullable().optional(),
+  accountNumber: z.string().trim().max(64).nullable().optional(),
+  latitude: decimalOrNumberOpt,
+  longitude: decimalOrNumberOpt,
+  clinicAddressLine1: z.string().trim().max(300).nullable().optional(),
+  clinicAddressLine2: z.string().trim().max(300).nullable().optional(),
+  clinicPostalCode: z.string().trim().max(40).nullable().optional(),
+  clinicFormattedAddress: z.string().trim().max(500).nullable().optional(),
+  clinicPlaceId: z.string().trim().max(255).nullable().optional(),
+  homeVisitEnabled: z.boolean().optional(),
+  maxTravelDistanceKm: intLikeOpt(0, 1000),
+  gallery: z.array(safeUrlOrPathSchema).max(30).optional(),
+  accountType: z.enum(["individual", "clinic"]).optional(),
+  clinicName: z.string().trim().max(200).nullable().optional(),
+  clinicRegistrationNumber: z.string().trim().max(120).nullable().optional(),
+  contactPersonName: z.string().trim().max(160).nullable().optional(),
+  businessAddress: z.string().trim().max(400).nullable().optional(),
+  permanentAddressLine1: z.string().trim().max(300).nullable().optional(),
+  permanentAddressLine2: z.string().trim().max(300).nullable().optional(),
+  permanentCity: z.string().trim().max(120).nullable().optional(),
+  permanentStateRegion: z.string().trim().max(120).nullable().optional(),
+  permanentPostalCode: z.string().trim().max(40).nullable().optional(),
+  permanentCountry: z.string().trim().max(120).nullable().optional(),
+  taxId: z.string().trim().max(120).nullable().optional(),
+  invoicePrefix: z.string().trim().max(32).nullable().optional(),
+  supportEmail: z.union([z.literal(""), z.string().trim().email().max(254)]).nullable().optional(),
+  supportPhone: z.string().trim().max(40).nullable().optional(),
+  serviceModes: z.array(z.string().trim().max(40)).max(10).optional(),
+  displayTitle: z.string().trim().max(160).nullable().optional(),
+  primaryTitle: z.string().trim().max(160).nullable().optional(),
+  secondaryTitles: z.array(z.string().trim().max(160)).max(20).optional(),
+  cancellationPolicyHours: intLikeOpt(0, 720),
+  cancellationFeePercent: decimalOrNumberOpt,
+  minimumNoticeMinutes: intLikeOpt(0, 10080),
+  maximumBookingDays: intLikeOpt(1, 730),
+  timezone: z.string().trim().max(100).optional(),
+}).strip();
+
+const setupPractitionerEntrySchema = z.object({
+  name: z.string().trim().max(160).optional(),
+  title: z.string().trim().max(160).nullable().optional(),
+  specialization: z.string().trim().max(160).nullable().optional(),
+  bio: z.string().max(4000).nullable().optional(),
+  photoUrl: safeUrlFieldOpt,
+  yearsExperience: intLikeOpt(0, 100),
+  experience: intLikeOpt(0, 100),
+  languages: z.array(z.string().trim().max(80)).max(30).optional(),
+}).strip();
+
+const practitionerPatchSchema = z.object({
+  name: z.string().trim().min(1).max(160).optional(),
+  title: z.string().trim().max(160).nullable().optional(),
+  specialization: z.string().trim().max(160).optional(),
+  bio: z.string().max(4000).nullable().optional(),
+  photoUrl: safeUrlFieldOpt,
+  yearsExperience: intLikeOpt(0, 100),
+  languages: z.array(z.string().trim().max(80)).max(30).optional(),
+  isActive: z.boolean().optional(),
+  status: z.enum(["pending", "approved", "rejected", "active", "inactive"]).optional(),
+  isVerified: z.boolean().optional(),
+}).strip();
 
 // ── Slot regeneration helper (Part 1: Instant forward-sync) ──────────────────
 // After a provider saves a schedule template, this runs fire-and-forget to
@@ -248,16 +385,21 @@ export function registerProviderRoutes(app: Express): void {
 
   app.post("/api/providers/:providerId/practitioners", authenticateToken, async (req: AuthRequest, res) => {
     try {
-      // Ownership check: only the provider that owns this account, or an admin, can add practitioners.
+      // Ownership check: only the provider that owns this account, or a country-authorized admin, can add practitioners.
       const provider = await storage.getProvider(req.params.providerId);
       if (!provider) return res.status(404).json({ message: "Provider not found" });
-      if (!isAdminRole(req.user?.role) && provider.userId !== req.user?.id) {
+      if (isAdminRole(req.user?.role)) {
+        if (!canAccessCountry(req.user!, (provider as any).countryCode)) {
+          return res.status(403).json({ message: "Cross-country access denied" });
+        }
+      } else if (provider.userId !== req.user?.id) {
         return res.status(403).json({ message: "You can only manage your own provider's practitioners" });
       }
-      const practitioner = await storage.createPractitioner({
+      const parsed = insertPractitionerSchema.parse({
         ...req.body,
-        providerId: req.params.providerId
+        providerId: req.params.providerId,
       });
+      const practitioner = await storage.createPractitioner(parsed);
       res.status(201).json(practitioner);
     } catch (error) {
       res.status(400).json({ message: "Invalid practitioner data" });
@@ -273,11 +415,24 @@ export function registerProviderRoutes(app: Express): void {
     }
   });
 
-  app.get("/api/providers/:id/with-fees", async (req: Request, res: Response) => {
+  app.get("/api/providers/:id/with-fees", optionalAuth, async (req: AuthRequest, res: Response) => {
     try {
       const provider = await storage.getProviderWithServices(req.params.id);
       if (!provider) return res.status(404).json({ message: "Provider not found" });
-      
+
+      const provCountry = (provider as any).countryCode as CountryCode | undefined;
+      if (req.user) {
+        if (!canAccessCountry(req.user, provCountry)) {
+          return res.status(404).json({ message: "Provider not found" });
+        }
+      } else {
+        const q = typeof req.query.country === "string" ? req.query.country.toUpperCase() : "HU";
+        const want = isCountryCode(q) ? q : "HU";
+        if (provCountry && provCountry !== want) {
+          return res.status(404).json({ message: "Provider not found" });
+        }
+      }
+
       const subServices = await storage.getAllSubServices();
       const enrichedServices = provider.services.map(service => {
         const providerType = (provider as any).providerType;
@@ -288,8 +443,9 @@ export function registerProviderRoutes(app: Express): void {
         };
       });
 
+      const safeProvider = sanitizeProviderWithUser(provider);
       res.json({
-        ...provider,
+        ...safeProvider,
         services: enrichedServices
       });
     } catch (error) {
@@ -329,9 +485,15 @@ export function registerProviderRoutes(app: Express): void {
         fsModule.writeFileSync(pathModule.join(uploadsDir, filename), req.file.buffer);
         return res.json({ url: `/uploads/avatars/${filename}` });
       }
-      // Legacy base64 fallback (dev only)
-      const { image } = req.body;
-      if (!image) return res.status(400).json({ message: "No image provided" });
+      // Legacy base64 fallback — allow safe raster image data URIs only
+      const { image } = req.body ?? {};
+      if (
+        typeof image !== "string" ||
+        image.length > 7_000_000 ||
+        !/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(image)
+      ) {
+        return res.status(400).json({ message: "Valid image file or base64 raster data URI required" });
+      }
       res.json({ url: image });
     } catch (error: any) {
       res.status(500).json({ message: error?.message || "Upload failed" });
@@ -349,8 +511,13 @@ export function registerProviderRoutes(app: Express): void {
       const minRating = Math.max(0, Math.min(5, Number(req.query.minRating ?? "0") || 0));
       const homeVisit = req.query.homeVisit === "true" || req.query.homeVisit === "1";
       const online = req.query.online === "true" || req.query.online === "1";
-      const priceMin = Number.isFinite(Number(req.query.priceMin)) ? Math.max(0, Number(req.query.priceMin)) : undefined;
-      const priceMax = Number.isFinite(Number(req.query.priceMax)) ? Math.max(0, Number(req.query.priceMax)) : undefined;
+      const rawPriceMin = req.query.priceMin !== undefined && String(req.query.priceMin).trim() !== "" && Number.isFinite(Number(req.query.priceMin))
+        ? Math.max(0, Number(req.query.priceMin))
+        : undefined;
+      const rawPriceMax = req.query.priceMax !== undefined && String(req.query.priceMax).trim() !== "" && Number.isFinite(Number(req.query.priceMax))
+        ? Math.max(0, Number(req.query.priceMax))
+        : undefined;
+      const priceCurrency = typeof req.query.priceCurrency === "string" ? req.query.priceCurrency.trim().toUpperCase() : "";
       const subServiceId = typeof req.query.subServiceId === "string" ? req.query.subServiceId.trim() : "";
 
       // Pagination params: page is 1-indexed; default page size is 12
@@ -369,13 +536,62 @@ export function registerProviderRoutes(app: Express): void {
         countryFilter = isCountryCode(qc) ? qc : "HU";
       }
 
+      // Convert priceMin / priceMax from caller display currency to the target
+      // country's native service currency when scoped to one country, or to USD
+      // bounds across all currencies when searching globally (countryFilter === null).
+      let priceMin = rawPriceMin;
+      let priceMax = rawPriceMax;
+      let priceBoundsByCurrency: Record<string, { min?: number; max?: number }> | undefined;
+      if ((priceMin != null || priceMax != null) && priceCurrency) {
+        const rates = await getRates();
+        if (countryFilter) {
+          const nativeCur = nativeCurrencyForCountry(countryFilter);
+          if (priceCurrency !== nativeCur && (SUPPORTED_CURRENCY_CODES as readonly string[]).includes(priceCurrency)) {
+            if (priceMin != null && priceMin > 0) {
+              const usd = priceCurrency === "USD" ? priceMin : toUSDSync(priceMin, priceCurrency, rates);
+              priceMin = roundCurrencyAmount(nativeCur === "USD" ? usd : fromUSDSync(usd, nativeCur, rates), nativeCur);
+            }
+            if (priceMax != null) {
+              const usd = priceCurrency === "USD" ? priceMax : toUSDSync(priceMax, priceCurrency, rates);
+              priceMax = roundCurrencyAmount(nativeCur === "USD" ? usd : fromUSDSync(usd, nativeCur, rates), nativeCur);
+            }
+          }
+        } else if ((SUPPORTED_CURRENCY_CODES as readonly string[]).includes(priceCurrency)) {
+          const minUsd = priceMin != null && priceMin > 0
+            ? (priceCurrency === "USD" ? priceMin : toUSDSync(priceMin, priceCurrency, rates))
+            : undefined;
+          const maxUsd = priceMax != null
+            ? (priceCurrency === "USD" ? priceMax : toUSDSync(priceMax, priceCurrency, rates))
+            : undefined;
+          priceBoundsByCurrency = {};
+          for (const cur of SUPPORTED_CURRENCY_CODES) {
+            priceBoundsByCurrency[cur] = {
+              min: minUsd != null ? roundCurrencyAmount(cur === "USD" ? minUsd : fromUSDSync(minUsd, cur, rates), cur) : undefined,
+              max: maxUsd != null ? roundCurrencyAmount(cur === "USD" ? maxUsd : fromUSDSync(maxUsd, cur, rates), cur) : undefined,
+            };
+          }
+        }
+      }
+
       // If filtering by sub-service, find all providers who offer it
       if (subServiceId) {
         const svcWhere = countryFilter
           ? and(eq(services.subServiceId, subServiceId), eq(services.isActive, true), eq(services.countryCode, countryFilter))
           : and(eq(services.subServiceId, subServiceId), eq(services.isActive, true));
         const svcRows = await db.select().from(services).where(svcWhere);
-        const providerIds = [...new Set(svcRows.map((s: any) => s.providerId))];
+        const matchingSvcRows = svcRows.filter((s: any) => {
+          if (priceMin == null && priceMax == null) return true;
+          const price = Number(s.price ?? 0);
+          if (!Number.isFinite(price)) return false;
+          const svcCur = String(s.currency || nativeCurrencyForCountry(s.countryCode)).toUpperCase();
+          const b = priceBoundsByCurrency?.[svcCur];
+          const minBound = b ? b.min : priceMin;
+          const maxBound = b ? b.max : priceMax;
+          if (minBound != null && price < minBound) return false;
+          if (maxBound != null && price > maxBound) return false;
+          return true;
+        });
+        const providerIds = [...new Set(matchingSvcRows.map((s: any) => s.providerId))];
         if (providerIds.length === 0) return res.json({ providers: [], total: 0, page, limit: pageSize, totalPages: 0 });
         const allProviders = await storage.getAllProviders({ countryCode: countryFilter });
         const filtered = allProviders.filter(p => providerIds.includes(p.id) && (["approved","active"].includes((p as any).status)));
@@ -393,7 +609,7 @@ export function registerProviderRoutes(app: Express): void {
 
       // ── Cache key (country-isolated) ────────────────────────────────────────
       const cacheKey = useSearch
-         ? `search:${countryFilter}:${q}:${type}:${city}:${verifiedOnly}:${minRating}:${homeVisit}:${online}:${priceMin}:${priceMax}:${page}:${pageSize}`
+         ? `search:${countryFilter}:${q}:${type}:${city}:${verifiedOnly}:${minRating}:${homeVisit}:${online}:${priceMin}:${priceMax}:${priceCurrency}:${page}:${pageSize}`
         : `list:${countryFilter}:${page}:${pageSize}`;
 
       // Try in-process cache first (search cache for queries, list cache for unfiltered)
@@ -411,7 +627,7 @@ export function registerProviderRoutes(app: Express): void {
       if (useSearch) {
         const { rows, total: t } = await storage.searchProviders({
            q: q || undefined, type: type || undefined, city: city || undefined,
-            verifiedOnly, minRating, homeVisit, online, priceMin, priceMax, countryCode: countryFilter,
+            verifiedOnly, minRating, homeVisit, online, priceMin, priceMax, priceBoundsByCurrency, countryCode: countryFilter,
           approvedOnly: true,
           limit: pageSize, offset,
         });
@@ -795,8 +1011,15 @@ export function registerProviderRoutes(app: Express): void {
       const existing = await storage.getGroupSession(req.params.id);
       if (!existing) return res.status(404).json({ message: "Not found" });
       if (existing.providerId !== provider.id) return res.status(403).json({ message: "Forbidden" });
-      const { providerId: _p, countryCode: _c, status: _s, id: _i, createdAt: _ca, updatedAt: _ua, ...rest } = req.body || {};
-      const updated = await storage.updateGroupSession(req.params.id, rest);
+      const groupSessionPatchSchema = insertGroupSessionSchema
+        .omit({ providerId: true, countryCode: true })
+        .partial()
+        .strip();
+      const parsedPatch = groupSessionPatchSchema.safeParse(req.body || {});
+      if (!parsedPatch.success) {
+        return res.status(400).json({ message: parsedPatch.error.errors[0]?.message || "Invalid group session update payload" });
+      }
+      const updated = await storage.updateGroupSession(req.params.id, parsedPatch.data);
       res.json(updated);
     } catch (e: any) {
       res.status(400).json({ message: e?.message || "Failed to update session" });
@@ -886,7 +1109,7 @@ export function registerProviderRoutes(app: Express): void {
       const provider = await storage.getProviderByUserId(userId);
       if (!provider) return res.status(404).json({ message: "Provider profile not found" });
 
-      const ALLOWED_CURRENCIES = ["USD", "HUF", "IRR", "GBP", "EUR"] as const;
+      const ALLOWED_CURRENCIES = SUPPORTED_CURRENCY_CODES;
       type AllowedCurrency = (typeof ALLOWED_CURRENCIES)[number];
 
       // Fields that go onto the providers table
@@ -1276,9 +1499,11 @@ export function registerProviderRoutes(app: Express): void {
           [pid],
         );
         // 3. Monthly trend — last 12 months (completed + cancelled + no_show)
-        monthRows = await _ac.query<{ month: string; revenue: string; bookings: string; cancellations: string; no_shows: string }>(
+        monthRows = await _ac.query<{ month: string; revenue: string; revenue_local: string; local_count: string; bookings: string; cancellations: string; no_shows: string }>(
            `SELECT TO_CHAR(DATE_TRUNC('month', date::date), 'YYYY-MM') AS month,
                   COALESCE(SUM(pe.provider_net_earnings_amount_usd::numeric) FILTER (WHERE a.status = 'completed'), 0) AS revenue,
+                  COALESCE(SUM(pe.provider_net_earnings_amount_local::numeric) FILTER (WHERE a.status = 'completed'), 0) AS revenue_local,
+                  COUNT(*) FILTER (WHERE a.status = 'completed' AND pe.provider_net_earnings_amount_local IS NOT NULL) AS local_count,
                   COUNT(*) FILTER (WHERE a.status = 'completed') AS bookings,
                   COUNT(*) FILTER (WHERE a.status IN ('cancelled','cancelled_by_patient','cancelled_by_provider','rejected','expired')) AS cancellations,
                   COUNT(*) FILTER (WHERE a.status = 'no_show') AS no_shows
@@ -1350,9 +1575,12 @@ export function registerProviderRoutes(app: Express): void {
       const avgRating = totalReviews > 0 ? Number((ratingSum / totalReviews).toFixed(2)) : 0;
 
       // Monthly trend
+      const nativeCurrency = nativeCurrencyForCountry(provider.countryCode) || "USD";
+      const hasLocalRevenue = monthRows.rows.some((r: any) => Number(r.local_count ?? 0) > 0);
       const monthlyTrend = monthRows.rows.map((r: any) => ({
         month: r.month,
         revenue: Number(r.revenue),
+        revenueLocal: Number(r.local_count ?? 0) > 0 ? Number(r.revenue_local) : null,
         bookings: Number(r.bookings),
         cancellations: Number(r.cancellations),
         noShows: Number(r.no_shows),
@@ -1380,6 +1608,8 @@ export function registerProviderRoutes(app: Express): void {
 
       res.json({
         canonical_currency: "USD",
+        native_currency: nativeCurrency,
+        has_local_revenue: hasLocalRevenue,
         serviceBreakdown,
         ratingDistribution: { dist: ratingDist, total: totalReviews, avg: avgRating },
         monthlyTrend,
@@ -1485,18 +1715,22 @@ export function registerProviderRoutes(app: Express): void {
           }
         }
       }
-      const bufParse = updateServiceSchema.safeParse(req.body);
+      const serviceSchema = isAdminRole(req.user?.role)
+        ? updateServiceSchema
+        : updateServiceSchema.omit({ providerId: true, countryCode: true });
+      const bufParse = serviceSchema.safeParse(req.body);
       if (!bufParse.success) {
         return res.status(400).json({ message: bufParse.error.errors[0]?.message || "Invalid payload" });
       }
+      const safeServicePatch = bufParse.data;
       // Guard: reject USD-labelled prices and USD-scale amounts for this provider's country.
-      if (req.body?.price !== undefined || req.body?.currency !== undefined) {
+      if (safeServicePatch.price !== undefined || safeServicePatch.currency !== undefined) {
         const guardProvider = isAdminRole(req.user?.role)
           ? await storage.getProvider((svc as any).providerId)
           : await storage.getProviderByUserId(req.user!.id);
         const guardCountry = (guardProvider as any)?.countryCode;
         try {
-          assertNativeCurrency(req.body?.currency, req.body?.price, guardCountry);
+          assertNativeCurrency(safeServicePatch.currency, safeServicePatch.price, guardCountry);
         } catch (e) {
           if (e instanceof ServiceCurrencyError) {
             return res.status(422).json({ message: e.message });
@@ -1504,7 +1738,7 @@ export function registerProviderRoutes(app: Express): void {
           throw e;
         }
       }
-      const service = await storage.updateService(req.params.id, req.body, { changedBy: req.user?.id });
+      const service = await storage.updateService(req.params.id, safeServicePatch, { changedBy: req.user?.id });
       res.json(service);
     } catch (error) {
       res.status(400).json({ message: "Failed to update service" });
@@ -1671,20 +1905,34 @@ export function registerProviderRoutes(app: Express): void {
       const prac = existing[0];
       const isAdmin = isAdminRole(req.user?.role);
 
-      // Status changes (approve / reject) are admin-only.
-      if ("status" in req.body && !isAdmin) {
+      // Status/verification changes are admin-only.
+      if (("status" in (req.body || {}) || "isVerified" in (req.body || {})) && !isAdmin) {
         return res.status(403).json({ message: "Only admins can change practitioner status" });
       }
 
-      // Non-admins can only update practitioners belonging to their own provider.
-      if (!isAdmin) {
+      if (isAdmin) {
+        const ownerProv = await storage.getProvider(prac.providerId);
+        if (ownerProv && !canAccessCountry(req.user!, (ownerProv as any).countryCode)) {
+          return res.status(403).json({ message: "Access denied for this country" });
+        }
+      } else {
         const ownProvider = await storage.getProviderByUserId(req.user!.id);
         if (!ownProvider || prac.providerId !== ownProvider.id) {
           return res.status(403).json({ message: "You can only manage your own provider's practitioners" });
         }
       }
 
-      const practitioner = await storage.updatePractitioner(req.params.id, req.body);
+      const pracParse = practitionerPatchSchema.safeParse(req.body || {});
+      if (!pracParse.success) {
+        return res.status(400).json({ message: pracParse.error.errors[0]?.message || "Invalid practitioner payload" });
+      }
+      const patchData = { ...pracParse.data };
+      if (!isAdmin) {
+        delete patchData.status;
+        delete patchData.isVerified;
+      }
+
+      const practitioner = await storage.updatePractitioner(req.params.id, patchData as any);
       res.json(practitioner);
     } catch (error) {
       res.status(400).json({ message: "Failed to update practitioner" });
@@ -2166,9 +2414,18 @@ export function registerProviderRoutes(app: Express): void {
         return res.status(404).json({ message: "Provider profile not found. Complete the setup form first." });
       }
 
-      // Merge existing row + submitted body for validation — allows partial submissions
-      // that build on already-saved draft data.
-      const merged = { ...provider, ...req.body };
+      // Validate and whitelist submitted fields before merging with existing row.
+      const submitPatchParse = providerSetupBodySchema.safeParse(req.body ?? {});
+      if (!submitPatchParse.success) {
+        return res.status(400).json({
+          message: submitPatchParse.error.errors[0]?.message || "Invalid profile submission fields",
+        });
+      }
+      const safePatchInput: Record<string, any> = { ...submitPatchParse.data };
+      for (const f of PROVIDER_BANK_FIELDS) delete safePatchInput[f];
+      delete safePatchInput.timezone;
+      delete safePatchInput.type;
+      const merged = { ...provider, ...safePatchInput };
 
       const submitSchema = z.object({
         providerCategory: z.string().min(1, "Provider category is required — select one in Profile → Professional Info"),
@@ -2319,16 +2576,7 @@ export function registerProviderRoutes(app: Express): void {
           : makeValid(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
       };
 
-      const {
-        createdAt: _createdAt,
-        updatedAt: _updatedAt,
-        submittedAt: _submittedAt,
-        lastResubmittedAt: _lastResubmittedAt,
-        approvedAt: _approvedAt,
-        verifiedAt: _verifiedAt,
-        expiredAt: _expiredAt,
-        ...bodyData
-      } = req.body ?? {};
+      const bodyData: Record<string, any> = { ...safePatchInput };
       if (bodyData.licenseExpiryDate !== undefined) {
         const parsedExpiry = parseUtcNoonDate(bodyData.licenseExpiryDate);
         if (parsedExpiry === "invalid") {
@@ -2434,7 +2682,28 @@ export function registerProviderRoutes(app: Express): void {
 
   app.post("/api/provider/setup", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const { practitioners, ...providerData } = req.body;
+      const rawBody = (req.body && typeof req.body === "object" && !Array.isArray(req.body)) ? req.body : null;
+      if (!rawBody) {
+        return res.status(400).json({ message: "Invalid request payload" });
+      }
+      const { practitioners: rawPractitioners, ...rawProviderInput } = rawBody;
+      const setupParse = providerSetupBodySchema.safeParse(rawProviderInput);
+      if (!setupParse.success) {
+        return res.status(400).json({
+          message: setupParse.error.errors[0]?.message || "Invalid provider profile data",
+        });
+      }
+      let practitioners: Array<z.infer<typeof setupPractitionerEntrySchema>> | undefined;
+      if (rawPractitioners !== undefined) {
+        const pracArrayParse = z.array(setupPractitionerEntrySchema).max(50).safeParse(rawPractitioners);
+        if (!pracArrayParse.success) {
+          return res.status(400).json({
+            message: pracArrayParse.error.errors[0]?.message || "Invalid practitioner entry",
+          });
+        }
+        practitioners = pracArrayParse.data;
+      }
+      const providerData: Record<string, any> = { ...setupParse.data };
       const userId = req.user!.id;
 
       // The form sends `type` for provider classification but the DB column is
@@ -3342,18 +3611,27 @@ export function registerProviderRoutes(app: Express): void {
       if (!existing || existing.providerId !== provider.id) {
         return res.status(404).json({ message: "Package not found" });
       }
-      const { serviceIds, providerId: _ignored, ...rest } = req.body as { serviceIds?: string[]; providerId?: string; [k: string]: any };
+      const pkgUpdateSchema = insertServicePackageSchema.omit({ providerId: true }).partial().strip();
+      const rawPkg = (req.body && typeof req.body === "object") ? req.body : {};
+      const { serviceIds, ...rest } = rawPkg as { serviceIds?: unknown; [k: string]: any };
+      const pkgParse = pkgUpdateSchema.safeParse(rest);
+      if (!pkgParse.success) {
+        return res.status(400).json({ message: pkgParse.error.errors[0]?.message || "Invalid package data" });
+      }
+      let validatedServiceIds: string[] | undefined;
       if (serviceIds !== undefined) {
-        if (!Array.isArray(serviceIds) || serviceIds.length < 2) {
-          return res.status(400).json({ message: "A package must include at least 2 services" });
+        const idsParse = z.array(z.string().min(1).max(128)).min(2, "A package must include at least 2 services").max(50).safeParse(serviceIds);
+        if (!idsParse.success) {
+          return res.status(400).json({ message: idsParse.error.errors[0]?.message || "A package must include at least 2 services" });
         }
         const providerServices = await storage.getServicesByProvider(provider.id);
         const ownedIds = new Set(providerServices.map(s => s.id));
-        if (!serviceIds.every(id => ownedIds.has(id))) {
+        if (!idsParse.data.every(id => ownedIds.has(id))) {
           return res.status(400).json({ message: "All services must belong to your account" });
         }
+        validatedServiceIds = idsParse.data;
       }
-      const updated = await storage.updateServicePackage(req.params.id, rest, serviceIds);
+      const updated = await storage.updateServicePackage(req.params.id, pkgParse.data, validatedServiceIds);
       res.json(updated);
     } catch (error: any) {
       console.error("Error updating package:", error);

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { formatDate as fmtDate } from "@/lib/datetime";
-import { useCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency } from "@/lib/currency";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
@@ -94,7 +94,7 @@ function formatMonthLabel(m: string) {
 export function ProviderWalletPanel() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const { format: fmt } = useCurrency();
+  const { formatConverted, code } = useCurrency();
   const [showAll, setShowAll] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
 
@@ -164,6 +164,10 @@ export function ProviderWalletPanel() {
   }));
 
   const displayedLedger = showAll ? ledger : ledger.slice(0, 10);
+
+  const walletCurrency = wallet?.currency || "USD";
+  const fmt = (val: number | string | null | undefined, rowCur?: string | null) =>
+    formatConverted(val, rowCur || walletCurrency);
 
   return (
     <div className="space-y-6" data-testid="provider-wallet-panel">
@@ -251,7 +255,11 @@ export function ProviderWalletPanel() {
                 {fmt(available)}
               </p>
             )}
-            <p className="text-xs text-muted-foreground mt-1">{t("provider_wallet.ready_to_withdraw", "Ready to withdraw")}</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {code !== walletCurrency && !walletLoading
+                ? `${formatInCurrency(available, walletCurrency)} (${walletCurrency}) · ${t("provider_wallet.ready_to_withdraw", "Ready to withdraw")}`
+                : t("provider_wallet.ready_to_withdraw", "Ready to withdraw")}
+            </p>
           </CardContent>
         </Card>
 
@@ -404,10 +412,10 @@ export function ProviderWalletPanel() {
                                   : (entry.description ?? "—")}
                               </td>
                               <td className={`px-4 py-2.5 text-right font-medium tabular-nums text-sm ${amt >= 0 ? "text-emerald-600" : "text-red-600"}`}>
-                                {amt >= 0 ? "+" : ""}{fmt(amt)}
+                                {amt >= 0 ? "+" : ""}{fmt(amt, (entry as any).currency)}
                               </td>
                               <td className="px-4 py-2.5 text-right text-xs text-muted-foreground hidden md:table-cell">
-                                {entry.balanceAfter != null ? fmt(Number(entry.balanceAfter)) : "—"}
+                                {entry.balanceAfter != null ? fmt(Number(entry.balanceAfter), (entry as any).currency) : "—"}
                               </td>
                             </tr>
                           );

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useAdminCurrency } from "@/lib/currency";
+import { useAdminCurrency, nativeCurrencyForCountry, formatDualUsdWithNative, formatInCurrency, convertUsdToCurrency } from "@/lib/currency";
 import { useTranslation } from "react-i18next";
 
 type SettlementRow = {
@@ -45,6 +45,18 @@ export function CashFeeSettlementsPanel() {
   const exportUrl = `/api/admin/cash-fee-settlements/export${queryString ? `?${queryString}` : ""}`;
   const totalFee = rows.reduce((sum, row) => sum + Number(row.cash_platform_fee_deduction_usd || 0), 0);
   const appliedFee = rows.reduce((sum, row) => sum + Number(row.cash_platform_fee_applied_usd || 0), 0);
+  const byCurrency = Array.from(
+    rows.reduce((map, row) => {
+      const ccy = nativeCurrencyForCountry(row.country_code);
+      const prev = map.get(ccy) ?? { dueUsd: 0, appliedUsd: 0, count: 0 };
+      map.set(ccy, {
+        dueUsd: prev.dueUsd + Number(row.cash_platform_fee_deduction_usd || 0),
+        appliedUsd: prev.appliedUsd + Number(row.cash_platform_fee_applied_usd || 0),
+        count: prev.count + 1,
+      });
+      return map;
+    }, new Map<string, { dueUsd: number; appliedUsd: number; count: number }>()).entries()
+  );
 
   return (
     <Card data-testid="card-cash-fee-settlements">
@@ -67,10 +79,21 @@ export function CashFeeSettlementsPanel() {
         </div>
       </CardHeader>
       <CardContent>
-        <div className="flex gap-5 text-sm mb-4">
+        <div className="flex flex-wrap items-center gap-4 text-sm mb-4">
           <span>{t("admin.fee_due")}: <strong>{format(totalFee)}</strong></span>
           <span>{t("admin.applied")}: <strong className="text-emerald-700">{format(appliedFee)}</strong></span>
           <span>{t("admin.rows")}: <strong>{rows.length}</strong></span>
+          {byCurrency.filter(([ccy]) => ccy !== "USD").map(([ccy, totals]) => (
+            <Badge key={ccy} variant="outline" className="text-xs font-normal gap-1.5 py-0.5 px-2">
+              <span className="font-mono font-semibold">{ccy}</span>
+              <span className="tabular-nums">
+                {t("admin.fee_due")}: {formatInCurrency(convertUsdToCurrency(totals.dueUsd, ccy), ccy)}
+              </span>
+              <span className="text-muted-foreground tabular-nums">
+                · {t("admin.applied")}: {formatInCurrency(convertUsdToCurrency(totals.appliedUsd, ccy), ccy)}
+              </span>
+            </Badge>
+          ))}
         </div>
         {isLoading ? <div className="h-32 rounded-lg bg-muted animate-pulse" /> : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground py-8 text-center">{t("admin.cash_fee_empty")}</p>
@@ -78,18 +101,37 @@ export function CashFeeSettlementsPanel() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="border-b text-left text-muted-foreground"><th className="p-2">{t("admin.provider")}</th><th className="p-2">{t("admin.appointment")}</th><th className="p-2">{t("admin.method")}</th><th className="p-2 text-right">{t("admin.service")}</th><th className="p-2 text-right">{t("admin.tax_passed_through")}</th><th className="p-2 text-right">{t("admin.fee")}</th><th className="p-2 text-right">{t("admin.final_settlement")}</th><th className="p-2">{t("admin.status")}</th></tr></thead>
-              <tbody>{rows.map((row) => (
-                <tr key={row.id} className="border-b last:border-0">
-                  <td className="p-2"><div className="font-medium">{row.provider_name}</div><div className="text-xs text-muted-foreground">{row.country_code}</div></td>
-                   <td className="p-2">{row.appointment_number || row.id.slice(0, 8)}<div className="text-xs text-muted-foreground">{row.appointment_date || "—"}</div></td>
-                   <td className="p-2 capitalize">{row.payment_method === "bank_transfer" ? t("admin.bank_transfer") : t("admin.cash")}</td>
-                  <td className="p-2 text-right">{format(Number(row.service_earnings_usd || 0))}</td>
-                  <td className="p-2 text-right text-emerald-700">{format(Number(row.tax_pass_through_usd || 0))}</td>
-                  <td className="p-2 text-right text-amber-700">{format(Number(row.cash_platform_fee_deduction_usd || 0))}</td>
-                  <td className="p-2 text-right font-medium">{format(Number(row.final_settlement_usd || 0))}</td>
-                   <td className="p-2"><Badge variant={row.deduction_status === "applied" ? "secondary" : "outline"}>{row.deduction_status === "applied" ? t("admin.applied") : t("status.pending")}</Badge></td>
-                </tr>
-              ))}</tbody>
+              <tbody>{rows.map((row) => {
+                const ccy = nativeCurrencyForCountry(row.country_code);
+                const svcDual = formatDualUsdWithNative(row.service_earnings_usd, ccy);
+                const taxDual = formatDualUsdWithNative(row.tax_pass_through_usd, ccy);
+                const feeDual = formatDualUsdWithNative(row.cash_platform_fee_deduction_usd, ccy);
+                const finalDual = formatDualUsdWithNative(row.final_settlement_usd, ccy);
+                return (
+                  <tr key={row.id} className="border-b last:border-0">
+                    <td className="p-2"><div className="font-medium">{row.provider_name}</div><div className="text-xs text-muted-foreground">{row.country_code} ({ccy})</div></td>
+                     <td className="p-2">{row.appointment_number || row.id.slice(0, 8)}<div className="text-xs text-muted-foreground">{row.appointment_date || "—"}</div></td>
+                     <td className="p-2 capitalize">{row.payment_method === "bank_transfer" ? t("admin.bank_transfer") : t("admin.cash")}</td>
+                    <td className="p-2 text-right tabular-nums">
+                      <div>{format(Number(row.service_earnings_usd || 0))}</div>
+                      {svcDual.native && <div className="text-[10px] text-muted-foreground">≈ {svcDual.native}</div>}
+                    </td>
+                    <td className="p-2 text-right text-emerald-700 tabular-nums">
+                      <div>{format(Number(row.tax_pass_through_usd || 0))}</div>
+                      {taxDual.native && <div className="text-[10px] text-muted-foreground">≈ {taxDual.native}</div>}
+                    </td>
+                    <td className="p-2 text-right text-amber-700 tabular-nums">
+                      <div>{format(Number(row.cash_platform_fee_deduction_usd || 0))}</div>
+                      {feeDual.native && <div className="text-[10px] text-muted-foreground">≈ {feeDual.native}</div>}
+                    </td>
+                    <td className="p-2 text-right font-medium tabular-nums">
+                      <div>{format(Number(row.final_settlement_usd || 0))}</div>
+                      {finalDual.native && <div className="text-[10px] font-normal text-muted-foreground">≈ {finalDual.native}</div>}
+                    </td>
+                     <td className="p-2"><Badge variant={row.deduction_status === "applied" ? "secondary" : "outline"}>{row.deduction_status === "applied" ? t("admin.applied") : t("status.pending")}</Badge></td>
+                  </tr>
+                );
+              })}</tbody>
             </table>
           </div>
         )}

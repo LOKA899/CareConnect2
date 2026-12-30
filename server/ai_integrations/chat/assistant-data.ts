@@ -1,6 +1,6 @@
 import { pool } from "../../db";
 import { getRates, fromUSDSync, toUSDSync } from "../../services/currency";
-import { roundCurrencyAmount } from "@shared/currency";
+import { roundCurrencyAmount, currencyFractionDigits } from "@shared/currency";
 import type { AssistantLang } from "./free-assistant";
 
 export interface AssistantUserContext {
@@ -64,12 +64,12 @@ export function formatMoney(
   const rounded = roundCurrencyAmount(n, cur);
   const locale = getNumberLocale(lang);
   try {
-    const isZeroDecimal = cur === "HUF" || cur === "IRR" || cur === "JPY";
+    const fractionDigits = currencyFractionDigits(cur);
     return new Intl.NumberFormat(locale, {
       style: "currency",
       currency: cur,
-      minimumFractionDigits: isZeroDecimal ? 0 : 2,
-      maximumFractionDigits: isZeroDecimal ? 0 : 2,
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits,
     }).format(rounded);
   } catch {
     return `${rounded.toLocaleString(locale)} ${cur}`;

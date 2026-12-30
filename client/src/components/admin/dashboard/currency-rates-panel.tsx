@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
+import { CURRENCY_CONFIGS, type CurrencyCode } from "@shared/currency";
 
 interface CurrencyRate {
   code: string;
@@ -25,22 +26,6 @@ interface CurrencyRate {
 interface RatesResponse {
   currencies: CurrencyRate[];
 }
-
-const CURRENCY_FLAGS: Record<string, string> = {
-  USD: "🇺🇸",
-  HUF: "🇭🇺",
-  IRR: "🇮🇷",
-  GBP: "🇬🇧",
-  EUR: "🇪🇺",
-};
-
-const CURRENCY_NAMES: Record<string, string> = {
-  USD: "US Dollar",
-  HUF: "Hungarian Forint",
-  IRR: "Iranian Rial",
-  GBP: "British Pound",
-  EUR: "Euro",
-};
 
 function formatRelativeTime(isoString: string | null, labels: { never: string; justNow: string; minutesAgo: (n: number) => string; hoursAgo: (n: number) => string; daysAgo: (n: number) => string }): string {
   if (!isoString) return labels.never;
@@ -182,10 +167,10 @@ export function CurrencyRatesPanel() {
 
                   <CardHeader className="pb-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-2xl">{CURRENCY_FLAGS[rate.code] ?? "💱"}</span>
+                      <span className="text-2xl">{CURRENCY_CONFIGS[rate.code as CurrencyCode]?.flag ?? "💱"}</span>
                       <div>
                         <CardTitle className="text-base">{rate.code}</CardTitle>
-                         <CardDescription className="text-xs">{t(`admin.config.currency_${rate.code}`, CURRENCY_NAMES[rate.code] ?? rate.code)}</CardDescription>
+                         <CardDescription className="text-xs">{t(`admin.config.currency_${rate.code}`, CURRENCY_CONFIGS[rate.code as CurrencyCode]?.name ?? rate.code)}</CardDescription>
                       </div>
                     </div>
                   </CardHeader>

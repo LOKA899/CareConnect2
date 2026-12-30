@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useCurrency } from "@/lib/currency";
+import { useCurrency, getLiveRate } from "@/lib/currency";
 import { useQuery } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
 import { Link } from "wouter";
@@ -137,8 +137,13 @@ export default function Services() {
         if (b.service.providerCount !== a.service.providerCount) {
           return b.service.providerCount - a.service.providerCount;
         }
-        const pa = a.service.startingPrice ?? Number.MAX_SAFE_INTEGER;
-        const pb = b.service.startingPrice ?? Number.MAX_SAFE_INTEGER;
+        const toUsd = (p: number | null, ccy?: string | null) => {
+          if (p == null) return Number.MAX_SAFE_INTEGER;
+          const rate = getLiveRate((ccy || "USD").toUpperCase());
+          return rate > 0 ? p / rate : p;
+        };
+        const pa = toUsd(a.service.startingPrice, a.service.startingPriceCurrency);
+        const pb = toUsd(b.service.startingPrice, b.service.startingPriceCurrency);
         return pa - pb;
       });
       list = sorted;

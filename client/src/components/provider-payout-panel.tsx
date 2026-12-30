@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Banknote, ArrowDownToLine, Clock, CheckCircle2, XCircle, AlertCircle, Wallet, TrendingUp, History } from "lucide-react";
-import { useCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency, convertUsdToCurrency, formatNativeWithUsd } from "@/lib/currency";
 import { useTranslation } from "react-i18next";
 
 interface VerifiedBankSummary {
@@ -22,6 +22,7 @@ interface VerifiedBankSummary {
   bankName: string;
   accountHolder: string;
   paymentRail: string;
+  payoutCurrency?: string;
   accountNumberMasked: string;
   ibanMasked: string | null;
 }
@@ -51,6 +52,9 @@ interface PayoutRequest {
   id: string;
   amount: string;
   currency: string;
+  display_amount?: string | null;
+  display_currency?: string | null;
+  exchange_rate_used?: string | null;
   method: string;
   bank_name: string | null;
   account_holder: string | null;
@@ -92,7 +96,7 @@ function statusIcon(status: string) {
 export function ProviderPayoutPanel() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const { format: fmt, convert, code } = useCurrency();
+  const { format: fmt, nativeCountryCurrency } = useCurrency();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("bank_transfer");
@@ -152,6 +156,8 @@ export function ProviderPayoutPanel() {
   const bankVerified = summary?.bankVerification?.isVerified === true;
   const bankStatus = summary?.bankVerification?.status ?? "missing";
   const activeBank = summary?.bankVerification?.activeAccount ?? null;
+  const payoutCurrency = activeBank?.payoutCurrency || nativeCountryCurrency || "USD";
+  const availablePayoutMax = convertUsdToCurrency(available, payoutCurrency);
 
   function handleSubmit() {
     if (!bankVerified) {
@@ -164,9 +170,8 @@ export function ProviderPayoutPanel() {
     }
     const n = parseFloat(amount);
     if (isNaN(n) || n <= 0) { toast({ title: t("provider_dashboard.enter_valid_amount", "Enter a valid amount"), variant: "destructive" }); return; }
-    const availableLocal = convert(available);
-    if (n > availableLocal + 0.5) { toast({ title: t("provider_dashboard.amount_exceeds_balance", "Amount exceeds available balance"), variant: "destructive" }); return; }
-    createMutation.mutate({ amount: n, currency: code, method, bankName, accountHolder, accountNumberMasked, notes });
+    if (n > availablePayoutMax + 0.5) { toast({ title: t("provider_dashboard.amount_exceeds_balance", "Amount exceeds available balance"), variant: "destructive" }); return; }
+    createMutation.mutate({ amount: n, currency: payoutCurrency, method, bankName, accountHolder, accountNumberMasked, notes });
   }
 
   return (
@@ -306,7 +311,16 @@ export function ProviderPayoutPanel() {
                   <div className="mt-0.5">{statusIcon(r.status)}</div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-sm">{fmt(Number(r.amount))}</span>
+                      <span className="font-semibold text-sm">
+                        {r.display_amount != null && r.display_currency
+                          ? formatInCurrency(Number(r.display_amount), r.display_currency)
+                          : fmt(Number(r.amount))}
+                      </span>
+                      {r.display_currency && r.display_currency !== "USD" && (
+                        <span className="text-xs text-muted-foreground">
+                          (≈ {formatInCurrency(Number(r.amount), "USD")})
+                        </span>
+                      )}
                        {statusBadge(r.status, t)}
                        <span className="text-xs text-muted-foreground">{payoutMethodLabel(r.method, t)}</span>
                     </div>
@@ -349,24 +363,34 @@ export function ProviderPayoutPanel() {
           <DialogHeader>
            <DialogTitle>{t("provider_dashboard.request_withdrawal", "Request Withdrawal")}</DialogTitle>
             <DialogDescription>
-               {t("provider_dashboard.available_balance_enter", "Available balance:")} <strong>{fmt(available)}</strong>. {t("provider_dashboard.enter_payment_details", "Enter the amount and payment details below.")}
+               {t("provider_dashboard.available_balance_enter", "Available balance:")} <strong>{formatInCurrency(availablePayoutMax, payoutCurrency)}</strong>
+               {payoutCurrency !== "USD" ? ` (${formatInCurrency(available, "USD")} USD)` : ""}.{" "}
+               {t("provider_dashboard.enter_payment_details", "Enter the amount and payment details below.")}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
-               <Label htmlFor="payout-amount">{t("provider_dashboard.amount_required", "Amount *")}</Label>
+               <Label htmlFor="payout-amount">
+                 {t("provider_dashboard.amount_required", "Amount *")} ({payoutCurrency})
+               </Label>
               <Input
                 id="payout-amount"
                 type="number"
                 min="1"
-                max={convert(available)}
+                max={availablePayoutMax}
                 step="1"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder={`Max ${formatCount(Math.floor(convert(available)))}`}
+                placeholder={`Max ${formatCount(Math.floor(availablePayoutMax))} ${payoutCurrency}`}
                 data-testid="input-payout-amount"
               />
-               <p className="text-xs text-muted-foreground">{t("provider_dashboard.available", "Available:")} {fmt(available)}</p>
+               <p className="text-xs text-muted-foreground">
+                 {t("provider_dashboard.available", "Available:")} {formatInCurrency(availablePayoutMax, payoutCurrency)}
+                 {payoutCurrency !== "USD" && Number(amount) > 0 && (() => {
+                   const usdHint = formatNativeWithUsd(Number(amount), payoutCurrency).usd;
+                   return usdHint ? ` · ≈ ${usdHint} USD` : "";
+                 })()}
+               </p>
             </div>
             <div className="space-y-1.5">
                <Label>{t("provider_dashboard.payment_method_required", "Payment Method *")}</Label>

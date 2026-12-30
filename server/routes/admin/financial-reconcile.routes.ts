@@ -94,7 +94,16 @@ export function registerFinancialReconcileRoutes(app: Express): void {
              pe.provider_net_earnings_amount_usd::text AS stored_earning,
              ROUND(
                COALESCE(a.provider_net_earnings_snapshot::numeric, 0)
-               * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1),
+               * COALESCE(
+                   NULLIF(pe.exchange_rate_used::numeric, 0),
+                   CASE WHEN a.final_total_usd IS NOT NULL AND a.final_total_usd::numeric > 0 AND a.total_amount IS NOT NULL AND a.total_amount::numeric > 0
+                     THEN a.final_total_usd::numeric / a.total_amount::numeric
+                     ELSE NULL END,
+                   CASE WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0
+                     THEN 1.0 / a.exchange_rate_used::numeric
+                     ELSE NULL END,
+                   CASE WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, 'USD')) = 'USD' THEN 1 ELSE 0 END
+                 ),
                2
              )::text AS canonical_net_usd,
              pe.status,

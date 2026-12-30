@@ -41,6 +41,7 @@ interface AdminBankAccount {
   bank_name: string;
   account_holder: string;
   payment_rail: string;
+  payout_currency?: string | null;
   routing_number: string | null;
   iban_number: string | null;
   swift_code: string | null;
@@ -286,6 +287,11 @@ export function AdminBankAccountsPanel() {
                         {acc.country_code && (
                           <Badge variant="outline" className="text-[10px] px-1.5 py-0">
                             {acc.country_code}
+                          </Badge>
+                        )}
+                        {acc.payout_currency && (
+                          <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-mono">
+                            {acc.payout_currency}
                           </Badge>
                         )}
                         {statusBadge(acc.status, acc.is_verified)}

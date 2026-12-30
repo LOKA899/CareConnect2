@@ -600,7 +600,7 @@ export const appointments = pgTable("appointments", {
   // Currency display snapshot: what the patient saw at booking time.
   displayCurrency: text("display_currency"),
   displayAmount: decimal("display_amount", { precision: 14, scale: 2 }),
-  exchangeRateUsed: decimal("exchange_rate_used", { precision: 16, scale: 6 }),
+  exchangeRateUsed: decimal("exchange_rate_used", { precision: 20, scale: 12 }),
   // ── Authoritative UTC scheduling timestamps (TZ Hardening Sprint) ──────────
   // provider_timezone: IANA timezone of the provider at booking time (e.g. "Europe/Budapest")
   // start_at / end_at: absolute UTC instants — single source of truth for all time logic
@@ -702,7 +702,7 @@ export const providerEarnings = pgTable("provider_earnings", {
   // Currency display snapshot: stored in USD, display columns show local equivalent.
   displayCurrency: text("display_currency"),
   displayAmount: decimal("display_amount", { precision: 14, scale: 2 }),
-  exchangeRateUsed: decimal("exchange_rate_used", { precision: 16, scale: 6 }),
+  exchangeRateUsed: decimal("exchange_rate_used", { precision: 20, scale: 12 }),
   createdAt: timestamp("created_at").defaultNow(),
 }, (t) => [
   index("idx_provider_earnings_provider_id").on(t.providerId),
@@ -758,7 +758,7 @@ export const payments = pgTable("payments", {
   // Currency display snapshot: what the patient saw at payment time.
   displayCurrency: text("display_currency"),
   displayAmount: decimal("display_amount", { precision: 14, scale: 2 }),
-  exchangeRateUsed: decimal("exchange_rate_used", { precision: 16, scale: 6 }),
+  exchangeRateUsed: decimal("exchange_rate_used", { precision: 20, scale: 12 }),
   // Multi-country tenancy: copied from appointment on insert.
   countryCode: countryCodeEnum("country_code").notNull().default("HU"),
   createdAt: timestamp("created_at").defaultNow(),
@@ -1497,7 +1497,7 @@ export const walletTransactions = pgTable("wallet_transactions", {
   createdAt: timestamp("created_at").defaultNow(),
   // USD canonical amount and rate used for conversion (amount col is always USD).
   amountUsd: decimal("amount_usd", { precision: 14, scale: 4 }),
-  exchangeRateUsed: decimal("exchange_rate_used", { precision: 16, scale: 6 }),
+  exchangeRateUsed: decimal("exchange_rate_used", { precision: 20, scale: 12 }),
 });
 
 // Wallet top-ups are funding the wallet, not paying for an appointment.
@@ -2082,6 +2082,9 @@ export const userPackages = pgTable("user_packages", {
   taxAmount:            decimal("tax_amount", { precision: 10, scale: 2 }).notNull().default("0.00"),
   taxRate:              decimal("tax_rate", { precision: 5, scale: 2 }).notNull().default("0.00"),
   totalAmount:          decimal("total_amount", { precision: 10, scale: 2 }).notNull().default("0.00"),
+  currency:             text("currency").default("USD"),
+  amountUsd:            decimal("amount_usd", { precision: 14, scale: 2 }),
+  exchangeRateUsed:     decimal("exchange_rate_used", { precision: 20, scale: 12 }),
   pricingBreakdown:     jsonb("pricing_breakdown"),
   taxEngineVersion:     text("tax_engine_version"),
   taxCalculatedAt:      timestamp("tax_calculated_at", { withTimezone: true }),
@@ -2111,14 +2114,29 @@ export const membershipBenefitUsage = pgTable("membership_benefit_usage", {
 
 export const insertMembershipBenefitUsageSchema = createInsertSchema(membershipBenefitUsage).omit({ id: true, createdAt: true });
 
+export const safeUrlOrPathSchema = z.string().trim().max(2048).refine(
+  (val) => {
+    if (!val) return true;
+    if (/[\r\n\0]/.test(val)) return false;
+    if (val.startsWith("/") && !val.startsWith("//")) return true;
+    try {
+      const u = new URL(val);
+      return u.protocol === "http:" || u.protocol === "https:";
+    } catch {
+      return false;
+    }
+  },
+  { message: "URL must use http://, https://, or a relative path" },
+);
+
 export const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(6),
+  email: z.string().trim().email().max(254),
+  password: z.string().min(6).max(128),
 });
 
 export const registerSchema = insertUserSchema.extend({
-  password: z.string().min(6),
-  confirmPassword: z.string().min(6),
+  password: z.string().min(6).max(128),
+  confirmPassword: z.string().min(6).max(128),
 }).refine((data) => data.password === data.confirmPassword, {
   message: "Passwords don't match",
   path: ["confirmPassword"],
@@ -2309,7 +2327,7 @@ export const payoutRequests = pgTable("payout_requests", {
   currency: text("currency").notNull().default("USD"),
   displayCurrency: text("display_currency"),
   displayAmount: decimal("display_amount", { precision: 14, scale: 2 }),
-  exchangeRateUsed: decimal("exchange_rate_used", { precision: 16, scale: 6 }),
+  exchangeRateUsed: decimal("exchange_rate_used", { precision: 20, scale: 12 }),
   method: text("method").notNull().default("bank_transfer"), // bank_transfer | manual | future_gateway
   bankName: text("bank_name"),
   accountHolder: text("account_holder"),
@@ -2418,7 +2436,7 @@ export const providerLedger = pgTable("provider_ledger", {
   // Canonical USD storage + display audit trail.
   currency: text("currency").default("USD"),
   amountUsd: decimal("amount_usd", { precision: 14, scale: 4 }),
-  exchangeRateUsed: decimal("exchange_rate_used", { precision: 16, scale: 6 }),
+  exchangeRateUsed: decimal("exchange_rate_used", { precision: 20, scale: 12 }),
 }, (t) => [
   index("idx_provider_ledger_provider_id").on(t.providerId),
   index("idx_provider_ledger_created_at").on(t.createdAt),

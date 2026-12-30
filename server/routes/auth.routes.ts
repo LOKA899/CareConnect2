@@ -25,12 +25,14 @@
  */
 
 import type { Express, Request, Response } from "express";
+import { randomInt } from "node:crypto";
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { storage } from "../storage";
 import { pool } from "../db";
+import { SUPPORTED_CURRENCY_CODES } from "@shared/currency";
 import { authLimiter, otpLimiter } from "../middleware/rateLimiter";
 import { validatePasswordStrength } from "../lib/password-policy";
 import {
@@ -127,16 +129,15 @@ function buildAuthEmail(kind: "verify" | "reset" | "verified", lang: Lang, code?
 
 // ── Zod schema for registration — backend-enforced minimum ────────────────
 const registerSchema = z.object({
-  firstName: z.string().min(2, "First name must be at least 2 characters"),
-  lastName: z.string().min(2, "Last name must be at least 2 characters"),
-  email: z.string().trim().email("Invalid email address"),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+  firstName: z.string().trim().min(2, "First name must be at least 2 characters").max(100),
+  lastName: z.string().trim().min(2, "Last name must be at least 2 characters").max(100),
+  email: z.string().trim().email("Invalid email address").max(254),
+  password: z.string().min(6, "Password must be at least 6 characters").max(128),
   role: z.enum(["patient", "provider"]).optional().default("patient"),
   countryCode: z.enum(["HU", "IR"]).optional(),
-  // pass-through fields — not validated strictly but forwarded to storage
-  phone: z.string().optional(),
-  referralCode: z.string().optional(),
-  language: z.string().max(10).optional(),
+  phone: z.string().trim().max(40).optional(),
+  referralCode: z.string().trim().max(32).optional(),
+  language: z.string().trim().max(10).optional(),
   legalAcceptances: z
     .array(
       z.object({
@@ -147,7 +148,7 @@ const registerSchema = z.object({
     )
     .max(30)
     .optional(),
-});
+}).strip();
 
 export function registerAuthRoutes(app: Express): void {
 
@@ -361,11 +362,15 @@ export function registerAuthRoutes(app: Express): void {
   // ── POST /api/auth/login ────────────────────────────────────────────────
   app.post("/api/auth/login", authLimiter, async (req: Request, res: Response) => {
     try {
-      const { email: rawEmail, password } = req.body ?? {};
-      if (typeof rawEmail !== "string" || typeof password !== "string" || !rawEmail.trim() || !password) {
+      const loginBody = z.object({
+        email: z.string().trim().email("Valid email is required").max(254),
+        password: z.string().min(1, "Password is required").max(128),
+      }).safeParse(req.body ?? {});
+      if (!loginBody.success) {
         return res.status(400).json({ message: "Email and password are required" });
       }
-      const email = rawEmail.trim().toLowerCase();
+      const email = loginBody.data.email.toLowerCase();
+      const password = loginBody.data.password;
       const clientIp = (req.ip ?? req.socket?.remoteAddress ?? "unknown").replace(/^::ffff:/, "");
 
       // Section B — brute-force lockout check (before any DB user lookup)
@@ -576,8 +581,12 @@ export function registerAuthRoutes(app: Express): void {
   // ── POST /api/auth/verify-email ─────────────────────────────────────────
   app.post("/api/auth/verify-email", otpLimiter, async (req: Request, res: Response) => {
     try {
-      const { userId, otp } = req.body;
-      if (!userId || !otp) return res.status(400).json({ message: "Missing data" });
+      const verifyParsed = z.object({
+        userId: z.string().trim().min(1).max(128),
+        otp: z.string().trim().min(1).max(32),
+      }).safeParse(req.body ?? {});
+      if (!verifyParsed.success) return res.status(400).json({ message: "Missing data" });
+      const { userId, otp } = verifyParsed.data;
 
       const user = await storage.getUser(userId);
       if (!user) return res.status(404).json({ message: "User not found" });
@@ -645,11 +654,13 @@ export function registerAuthRoutes(app: Express): void {
   // ── POST /api/auth/lookup-pending ───────────────────────────────────────
   app.post("/api/auth/lookup-pending", otpLimiter, async (req: Request, res: Response) => {
     try {
-      const { email } = req.body;
-      if (!email || typeof email !== "string") {
+      const lookupParsed = z.object({
+        email: z.string().trim().email().max(254),
+      }).safeParse(req.body ?? {});
+      if (!lookupParsed.success) {
         return res.status(400).json({ message: "Email required" });
       }
-      const user = await storage.getUserByEmail(email.toLowerCase().trim());
+      const user = await storage.getUserByEmail(lookupParsed.data.email.toLowerCase());
       if (!user || user.isEmailVerified) {
         return res.status(404).json({ message: "No pending verification found for this email." });
       }
@@ -662,8 +673,11 @@ export function registerAuthRoutes(app: Express): void {
   // ── POST /api/auth/resend-email-otp ────────────────────────────────────
   app.post("/api/auth/resend-email-otp", otpLimiter, async (req: Request, res: Response) => {
     try {
-      const { userId } = req.body;
-      if (!userId) return res.status(400).json({ message: "User ID required" });
+      const resendParsed = z.object({
+        userId: z.string().trim().min(1).max(128),
+      }).safeParse(req.body ?? {});
+      if (!resendParsed.success) return res.status(400).json({ message: "User ID required" });
+      const { userId } = resendParsed.data;
 
       const user = await storage.getUser(userId);
       if (!user) return res.status(404).json({ message: "User not found" });
@@ -704,7 +718,7 @@ export function registerAuthRoutes(app: Express): void {
   app.post("/api/auth/reset-password", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       const { currentPassword, newPassword } = req.body ?? {};
-      if (typeof newPassword !== "string" || !newPassword) {
+      if (typeof newPassword !== "string" || !newPassword || newPassword.length > 128) {
         return res.status(400).json({ message: "New password is required" });
       }
 
@@ -759,7 +773,7 @@ export function registerAuthRoutes(app: Express): void {
   app.post("/api/auth/forgot-password", authLimiter, async (req: Request, res: Response) => {
     try {
       const rawEmail = req.body?.email;
-      const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+      const email = typeof rawEmail === "string" && rawEmail.trim().length <= 254 ? rawEmail.trim().toLowerCase() : "";
       if (!email) {
         return res.json({ message: "If an account exists with this email, you will receive a reset link." });
       }
@@ -769,7 +783,7 @@ export function registerAuthRoutes(app: Express): void {
         return res.json({ message: "If an account exists with this email, you will receive a reset link." });
       }
 
-      const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
+      const resetCode = randomInt(100000, 1000000).toString();
       const resetHash = hashOtp(resetCode);
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
 
@@ -806,12 +820,17 @@ export function registerAuthRoutes(app: Express): void {
   });
 
   // ── POST /api/auth/complete-reset-password ──────────────────────────────
-  app.post("/api/auth/complete-reset-password", async (req: Request, res: Response) => {
+  app.post("/api/auth/complete-reset-password", otpLimiter, async (req: Request, res: Response) => {
     try {
-      const { email: rawEmail, code, newPassword } = req.body ?? {};
-      if (typeof rawEmail !== "string" || typeof code !== "string" || typeof newPassword !== "string" || !rawEmail.trim() || !code.trim() || !newPassword) {
+      const resetParsed = z.object({
+        email: z.string().trim().email().max(254),
+        code: z.string().trim().min(1).max(32),
+        newPassword: z.string().min(1).max(128),
+      }).safeParse(req.body ?? {});
+      if (!resetParsed.success) {
         return res.status(400).json({ message: "Missing required fields" });
       }
+      const { email: rawEmail, code, newPassword } = resetParsed.data;
 
       const pwCheck = validatePasswordStrength(newPassword);
       if (!pwCheck.valid) {
@@ -820,7 +839,7 @@ export function registerAuthRoutes(app: Express): void {
 
       const email = rawEmail.trim().toLowerCase();
       const user = await storage.getUserByEmail(email);
-      if (!user) return res.status(404).json({ message: "User not found" });
+      if (!user) return res.status(400).json({ message: "Invalid or expired reset code" });
 
       if (!user.emailOtpExpiresAt || new Date(user.emailOtpExpiresAt) < new Date()) {
         return res.status(400).json({ message: "Reset code expired" });
@@ -866,41 +885,74 @@ export function registerAuthRoutes(app: Express): void {
   // ── PATCH /api/auth/profile ─────────────────────────────────────────────
   app.patch("/api/auth/profile", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const allowedFields = [
-        "firstName", "lastName", "phone", "mobileNumber",
-        "address", "addressLine2", "city", "state", "zipCode", "country",
-        "placeId", "formattedAddress", "savedLatitude", "savedLongitude",
-        "avatarUrl", "gallery",
-        "gender", "dateOfBirth", "preferredPronouns", "occupation", "maritalStatus",
-        "socialNumber",
-        "emergencyContactName", "emergencyContactPhone", "emergencyContactRelation",
-        "bloodGroup", "heightCm", "weightKg",
-        "knownAllergies", "medicalConditions", "currentMedications", "pastSurgeries",
-        "insuranceProvider", "insurancePolicyNumber", "primaryCarePhysician",
-        "languagePreference",
-        "preferredCurrency",
-        "timezone",
-        "countryCode",
-      ] as const;
+      const optShortStr = (max = 200) => z.string().trim().max(max).nullable().optional();
+      const optCoord = z.preprocess((v) => (v === "" ? null : v), z.coerce.number().finite().min(-180).max(180).nullable().optional());
+      const profileSchema = z.object({
+        firstName: z.string().trim().min(1).max(100).optional(),
+        lastName: z.string().trim().min(1).max(100).optional(),
+        phone: optShortStr(40),
+        mobileNumber: optShortStr(40),
+        address: optShortStr(300),
+        addressLine2: optShortStr(300),
+        city: optShortStr(120),
+        state: optShortStr(120),
+        zipCode: optShortStr(40),
+        country: optShortStr(120),
+        placeId: optShortStr(255),
+        formattedAddress: optShortStr(500),
+        savedLatitude: optCoord,
+        savedLongitude: optCoord,
+        avatarUrl: z.string().max(500000).nullable().optional(),
+        gallery: z.array(z.string().max(500000)).max(20).optional(),
+        gender: optShortStr(40),
+        dateOfBirth: z.union([z.string().max(64), z.date(), z.null()]).optional(),
+        preferredPronouns: optShortStr(60),
+        occupation: optShortStr(120),
+        maritalStatus: optShortStr(40),
+        socialNumber: optShortStr(64),
+        emergencyContactName: optShortStr(120),
+        emergencyContactPhone: optShortStr(40),
+        emergencyContactRelation: optShortStr(80),
+        bloodGroup: optShortStr(16),
+        heightCm: z.union([z.null(), z.literal(""), z.coerce.number().finite().min(20).max(300)]).optional(),
+        weightKg: z.union([z.null(), z.literal(""), z.string().trim().max(16), z.coerce.number().finite().min(1).max(500)]).optional(),
+        knownAllergies: z.string().max(2000).nullable().optional(),
+        medicalConditions: z.string().max(2000).nullable().optional(),
+        currentMedications: z.string().max(2000).nullable().optional(),
+        pastSurgeries: z.string().max(2000).nullable().optional(),
+        insuranceProvider: optShortStr(200),
+        insurancePolicyNumber: optShortStr(120),
+        primaryCarePhysician: optShortStr(160),
+        languagePreference: z.enum(["en", "hu", "fa", ""]).nullable().optional(),
+        preferredCurrency: z.string().trim().max(10).nullable().optional(),
+        timezone: optShortStr(100),
+        countryCode: z.string().trim().max(10).optional(),
+      }).strip();
+
+      const profileParsed = profileSchema.safeParse(req.body ?? {});
+      if (!profileParsed.success) {
+        return res.status(400).json({ message: profileParsed.error.errors[0]?.message || "Invalid profile fields" });
+      }
+      const parsedBody = profileParsed.data;
 
       let currentUser: any = undefined;
       const needsCurrentUser =
-        req.body.countryCode !== undefined ||
-        req.body.phone !== undefined ||
-        req.body.mobileNumber !== undefined;
+        parsedBody.countryCode !== undefined ||
+        parsedBody.phone !== undefined ||
+        parsedBody.mobileNumber !== undefined;
       if (needsCurrentUser) {
         currentUser = await storage.getUser(req.user!.id);
       }
 
-      if (req.body.countryCode !== undefined) {
+      if (parsedBody.countryCode !== undefined) {
         if (isAdminRole(req.user!.role)) {
           return res.status(403).json({ message: "Admins cannot change their own country" });
         }
-        if (!isCountryCode(req.body.countryCode)) {
+        if (!isCountryCode(parsedBody.countryCode)) {
           return res.status(400).json({ message: "Invalid country" });
         }
         const currentCountry = (currentUser as any)?.countryCode as CountryCode | undefined;
-        if (currentCountry && req.body.countryCode !== currentCountry) {
+        if (currentCountry && parsedBody.countryCode !== currentCountry) {
           const [appts, invs, prov] = await Promise.all([
             storage.getAppointmentsByPatient(req.user!.id).catch(() => []),
             storage.getInvoicesByPatient(req.user!.id).catch(() => []),
@@ -916,15 +968,31 @@ export function registerAuthRoutes(app: Express): void {
         }
       }
 
-      const updateData: any = {};
-      for (const field of allowedFields) {
-        if (req.body[field] !== undefined) {
-          updateData[field] = req.body[field];
+      const isSafeProfileImageUrl = (raw: unknown): boolean => {
+        if (raw === null || raw === "") return true;
+        if (typeof raw !== "string") return false;
+        if (/^\/uploads\/avatars\/[a-zA-Z0-9._-]+$/.test(raw)) return true;
+        if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw)) return true;
+        try {
+          const u = new URL(raw);
+          return u.protocol === "https:";
+        } catch {
+          return false;
+        }
+      };
+
+      const updateData: any = { ...parsedBody };
+      if (updateData.avatarUrl !== undefined && !isSafeProfileImageUrl(updateData.avatarUrl)) {
+        return res.status(400).json({ message: "Invalid avatar URL" });
+      }
+      if (updateData.gallery !== undefined) {
+        if (!Array.isArray(updateData.gallery) || updateData.gallery.some((u: unknown) => !isSafeProfileImageUrl(u))) {
+          return res.status(400).json({ message: "Invalid gallery image URL" });
         }
       }
 
       const effectiveCountry: CountryCode =
-        (req.body.countryCode as CountryCode) ||
+        (parsedBody.countryCode as CountryCode) ||
         (currentUser?.countryCode as CountryCode) ||
         (req.user!.countryCode as CountryCode) ||
         "HU";
@@ -973,7 +1041,11 @@ export function registerAuthRoutes(app: Express): void {
       }
 
       if (typeof updateData.dateOfBirth === "string" && updateData.dateOfBirth) {
-        updateData.dateOfBirth = new Date(updateData.dateOfBirth);
+        const dob = new Date(updateData.dateOfBirth);
+        if (Number.isNaN(dob.getTime())) {
+          return res.status(400).json({ message: "Invalid date of birth" });
+        }
+        updateData.dateOfBirth = dob;
       } else if (updateData.dateOfBirth === "") {
         updateData.dateOfBirth = null;
       }
@@ -983,9 +1055,19 @@ export function registerAuthRoutes(app: Express): void {
       } else if (updateData.heightCm === "") {
         updateData.heightCm = null;
       }
-      if (updateData.weightKg === "") updateData.weightKg = null;
+      if (updateData.weightKg === "") {
+        updateData.weightKg = null;
+      } else if (typeof updateData.weightKg === "number") {
+        updateData.weightKg = String(updateData.weightKg);
+      }
+      if (updateData.languagePreference === "") {
+        updateData.languagePreference = "en";
+      }
 
-      const ALLOWED_CURRENCIES = ["USD", "HUF", "IRR", "GBP", "EUR"] as const;
+      const ALLOWED_CURRENCIES = SUPPORTED_CURRENCY_CODES;
+      if (typeof updateData.preferredCurrency === "string" && updateData.preferredCurrency.trim() !== "") {
+        updateData.preferredCurrency = updateData.preferredCurrency.trim().toUpperCase();
+      }
       if (
         updateData.preferredCurrency !== undefined &&
         updateData.preferredCurrency !== null &&
@@ -1119,8 +1201,12 @@ export function registerAuthRoutes(app: Express): void {
     }
   });
 
-  // ── DEV-ONLY: get token without rate limit (never active in production) ──
-  if (process.env.NODE_ENV !== "production") {
+  // ── DEV-ONLY: get token without rate limit (requires explicit opt-in in local dev) ──
+  const devAuthRoutesEnabled =
+    process.env.NODE_ENV === "development" &&
+    process.env.ENABLE_DEV_AUTH_ROUTES === "true";
+
+  if (devAuthRoutesEnabled) {
     app.post("/api/dev/get-token", async (req: Request, res: Response) => {
       const { email, password } = req.body;
       if (!email || !password) return res.status(400).json({ message: "email + password required" });
@@ -1143,8 +1229,8 @@ export function registerAuthRoutes(app: Express): void {
     });
   }
 
-  // ── DEV-ONLY: insert provider document by URL (never active in production) ─
-  if (process.env.NODE_ENV !== "production") {
+  // ── DEV-ONLY: insert provider document by URL (requires explicit opt-in in local dev) ─
+  if (devAuthRoutesEnabled) {
     app.post("/api/dev/insert-document", async (req: Request, res: Response) => {
       const { userId, documentType, documentUrl, fileName } = req.body;
       if (!userId || !documentType || !documentUrl)
@@ -1182,8 +1268,8 @@ export function registerAuthRoutes(app: Express): void {
     });
   }
 
-  // ── DEV-ONLY: force verify email (never active in production) ────────────
-  if (process.env.NODE_ENV !== "production") {
+  // ── DEV-ONLY: force verify email (requires explicit opt-in in local dev) ────────────
+  if (devAuthRoutesEnabled) {
     app.post("/api/dev/force-verify", async (req: Request, res: Response) => {
       const { userId } = req.body;
       if (!userId) return res.status(400).json({ message: "userId required" });

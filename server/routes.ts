@@ -63,12 +63,9 @@ export async function registerRoutes(
   app.get("/health", async (_req, res) => {
     const start = Date.now();
     let dbStatus = "ok";
-    let dbLatencyMs: number | null = null;
     try {
       const { pool: healthPool } = await import("./db");
-      const t0 = Date.now();
       await healthPool.query("SELECT 1");
-      dbLatencyMs = Date.now() - t0;
     } catch {
       dbStatus = "error";
     }
@@ -79,15 +76,8 @@ export async function registerRoutes(
     res.status(code).json({
       status,
       db: dbStatus,
-      readiness: readiness.status,
       ready,
-      migrationsStartedAt: readiness.migrationsStartedAt,
-      migrationsCompletedAt: readiness.migrationsCompletedAt,
-      readinessError: readiness.error,
-      dbLatencyMs,
       uptime: Math.floor(process.uptime()),
-      version: process.env.npm_package_version || "1.0.0",
-      environment: process.env.NODE_ENV || "development",
       responseTimeMs: Date.now() - start,
     });
   });

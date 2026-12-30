@@ -6,22 +6,28 @@
  */
 
 import type { Express, Request, Response } from "express";
+import { z } from "zod";
+import { SUPPORTED_CURRENCY_CODES } from "@shared/currency";
 import { pool } from "../db";
 import { storage } from "../storage";
 import {
   authenticateToken,
   optionalAuth,
   requireAdmin,
+  requireGlobalAdmin,
   AuthRequest,
 } from "../middleware/auth";
 import { fromUSDSync, getRates, toUSDSync } from "../services/currency";
 import { roundBookingAmount } from "../lib/math";
 import { getReferralConfig } from "./shared/helpers";
+import { publicApiLimiter } from "../middleware/rateLimiter";
+import { canAccessCountry, listingCountryFilter } from "../middleware/country";
+import { getAppUrl } from "../lib/google-oauth";
 
 export function registerCommunityRoutes(app: Express): void {
 
   // ── Promo code validation (used by booking page) ──────────────────────────
-  app.post("/api/promo-codes/validate", optionalAuth, async (req: AuthRequest, res: Response) => {
+  app.post("/api/promo-codes/validate", publicApiLimiter, optionalAuth, async (req: AuthRequest, res: Response) => {
     try {
       const { code, amount, currency, providerId } = req.body as {
         code?: string;
@@ -100,9 +106,7 @@ export function registerCommunityRoutes(app: Express): void {
       const totalEarned = referrals
         .filter(r => r.status === "qualified")
         .reduce((sum, r) => sum + Number(r.rewardAmount || 0), 0);
-      const proto = (req.headers["x-forwarded-proto"] as string) || req.protocol || "https";
-      const host = req.headers["x-forwarded-host"] || req.headers.host;
-      const shareUrl = `${proto}://${host}/register?ref=${encodeURIComponent(code)}`;
+      const shareUrl = `${getAppUrl(req)}/register?ref=${encodeURIComponent(code)}`;
       const cfg = await getReferralConfig();
       res.json({
         code,
@@ -156,7 +160,15 @@ export function registerCommunityRoutes(app: Express): void {
   // ── Admin: referral leaderboard ───────────────────────────────────────────
   app.get("/api/admin/referrals/leaderboard", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const limit = Math.min(Number(req.query.limit || 25), 100);
+      const limit = Math.max(1, Math.min(Number(req.query.limit || 25) || 25, 100));
+      const countryFilter = listingCountryFilter(req.user!, req.query as any);
+      const params: unknown[] = [];
+      let where = "";
+      if (countryFilter) {
+        params.push(countryFilter);
+        where = `WHERE u.country_code = $${params.length}`;
+      }
+      params.push(limit);
       const q = await pool.query(`
         SELECT
           r.referrer_user_id AS user_id,
@@ -170,10 +182,11 @@ export function registerCommunityRoutes(app: Express): void {
           COALESCE(MAX(r.reward_currency), 'USD') AS currency
         FROM referrals r
         JOIN users u ON u.id = r.referrer_user_id
+        ${where}
         GROUP BY r.referrer_user_id, u.first_name, u.last_name, u.email, u.referral_code
         ORDER BY qualified_count DESC, total_credits DESC, pending_count DESC
-        LIMIT $1
-      `, [limit]);
+        LIMIT $${params.length}
+      `, params);
       res.json(q.rows.map((r: any) => ({
         userId: r.user_id,
         firstName: r.first_name,
@@ -192,7 +205,7 @@ export function registerCommunityRoutes(app: Express): void {
   });
 
   // ── Public referral code lookup (for registration page) ──────────────────
-  app.get("/api/referrals/lookup/:code", async (req: Request, res: Response) => {
+  app.get("/api/referrals/lookup/:code", publicApiLimiter, async (req: Request, res: Response) => {
     try {
       const user = await storage.getUserByReferralCode(req.params.code);
       if (!user) return res.status(404).json({ message: "Code not found" });
@@ -208,15 +221,24 @@ export function registerCommunityRoutes(app: Express): void {
   // ── Admin: referral program statistics ────────────────────────────────────
   app.get("/api/admin/referrals/stats", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      const countryFilter = listingCountryFilter(req.user!, req.query as any);
+      const params: unknown[] = [];
+      let where = "";
+      if (countryFilter) {
+        params.push(countryFilter);
+        where = `WHERE u.country_code = $1`;
+      }
       const statsQ = await pool.query(`
         SELECT
           COUNT(*)::int AS total_referrals,
-          COUNT(*) FILTER (WHERE status = 'qualified')::int AS qualified_referrals,
-          COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_referrals,
-          COALESCE(SUM(reward_amount) FILTER (WHERE status = 'qualified'), 0)::float AS total_rewards_paid,
-          COUNT(DISTINCT referrer_user_id)::int AS active_referrers
-        FROM referrals
-      `);
+          COUNT(*) FILTER (WHERE r.status = 'qualified')::int AS qualified_referrals,
+          COUNT(*) FILTER (WHERE r.status = 'pending')::int AS pending_referrals,
+          COALESCE(SUM(r.reward_amount) FILTER (WHERE r.status = 'qualified'), 0)::float AS total_rewards_paid,
+          COUNT(DISTINCT r.referrer_user_id)::int AS active_referrers
+        FROM referrals r
+        LEFT JOIN users u ON u.id = r.referrer_user_id
+        ${where}
+      `, params);
       const row = statsQ.rows[0] || {};
       const total = row.total_referrals || 0;
       const qualified = row.qualified_referrals || 0;
@@ -239,8 +261,14 @@ export function registerCommunityRoutes(app: Express): void {
   app.get("/api/admin/referrals", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const { status, q } = req.query as { status?: string; q?: string };
+      const countryFilter = listingCountryFilter(req.user!, req.query as any);
       const params: any[] = [];
       let where = "WHERE 1=1";
+
+      if (countryFilter) {
+        params.push(countryFilter);
+        where += ` AND (u1.country_code = $${params.length} OR u2.country_code = $${params.length})`;
+      }
 
       if (status && status !== "all") {
         params.push(status);
@@ -297,15 +325,27 @@ export function registerCommunityRoutes(app: Express): void {
     }
   });
 
-  app.patch("/api/admin/referrals/settings", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.patch("/api/admin/referrals/settings", authenticateToken, requireGlobalAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const { enabled, referrerReward, referredReward, rewardCurrency } = req.body;
+      const parsed = z.object({
+        enabled: z.boolean().optional(),
+        referrerReward: z.coerce.number().finite().min(0).max(1000).optional(),
+        referredReward: z.coerce.number().finite().min(0).max(1000).optional(),
+        rewardCurrency: z.enum(SUPPORTED_CURRENCY_CODES).optional(),
+      }).safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid referral settings", errors: parsed.error.errors });
+      }
+      const { enabled, referrerReward, referredReward, rewardCurrency } = parsed.data;
       const updates = [
-        { key: "referral_program_enabled", value: String(enabled ?? true) },
-        { key: "referral_referrer_reward", value: String(referrerReward ?? 5) },
-        { key: "referral_referred_reward", value: String(referredReward ?? 5) },
-        { key: "referral_reward_currency", value: String(rewardCurrency || "USD") },
+        ...(enabled !== undefined ? [{ key: "referral_program_enabled", value: String(enabled) }] : []),
+        ...(referrerReward !== undefined ? [{ key: "referral_referrer_reward", value: String(referrerReward) }] : []),
+        ...(referredReward !== undefined ? [{ key: "referral_referred_reward", value: String(referredReward) }] : []),
+        ...(rewardCurrency !== undefined ? [{ key: "referral_reward_currency", value: String(rewardCurrency) }] : []),
       ];
+      if (!updates.length) {
+        return res.status(400).json({ message: "No valid settings provided" });
+      }
 
       for (const item of updates) {
         await pool.query(`
@@ -326,9 +366,18 @@ export function registerCommunityRoutes(app: Express): void {
   app.post("/api/admin/referrals/:id/qualify", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const { id } = req.params;
-      const refQ = await pool.query(`SELECT * FROM referrals WHERE id = $1`, [id]);
+      const refQ = await pool.query(
+        `SELECT r.*, u1.country_code AS referrer_country
+           FROM referrals r
+           LEFT JOIN users u1 ON u1.id = r.referrer_user_id
+          WHERE r.id = $1`,
+        [id],
+      );
       const referral = refQ.rows[0];
       if (!referral) return res.status(404).json({ message: "Referral record not found" });
+      if (!canAccessCountry(req.user!, referral.referrer_country)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       if (referral.status === "qualified") return res.status(400).json({ message: "Referral is already qualified" });
 
       const settingsQ = await pool.query(`SELECT key, value FROM platform_settings WHERE category = 'referrals'`);

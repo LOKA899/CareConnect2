@@ -328,7 +328,22 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
   const roundInv = (v: number) => roundCurrencyAmount(v, invoiceCurrency);
   const _snapshotDisplayAmt = (booking as any).displayAmount || (booking as any).display_amount;
   const _snapshotRate = (booking as any).exchangeRateUsed || (booking as any).exchange_rate_used;
-  const _exchangeRate = _snapshotRate ? Number(_snapshotRate) : 1;
+  const _snapshotUsdTotal = Number((booking as any).finalTotalUsd ?? (booking as any).final_total_usd ?? 0);
+  const _snapshotLocalTotal = Number(_snapshotDisplayAmt ?? booking.totalAmount ?? 0);
+  const _localPerUsd = (() => {
+    if (invoiceCurrency === "USD") return 1;
+    if (Number.isFinite(_snapshotUsdTotal) && _snapshotUsdTotal > 0 && Number.isFinite(_snapshotLocalTotal) && _snapshotLocalTotal > 0) {
+      return _snapshotLocalTotal / _snapshotUsdTotal;
+    }
+    const raw = Number(_snapshotRate ?? 0);
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    // Guard against inverse USD-per-local rates (e.g. 0.00274 for HUF or 0.000000488 for IRR)
+    if (["HUF", "IRR", "JPY", "KRW"].includes(String(invoiceCurrency).toUpperCase()) && raw < 1) {
+      return 1 / raw;
+    }
+    return raw;
+  })();
+  const _exchangeRate = _localPerUsd > 0 ? _localPerUsd : 1;
 
   // Compute component amounts strictly from the immutable booking-time snapshot.
   const checkoutTotal = _snapshotDisplayAmt
@@ -519,13 +534,23 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
   // 3. Create GOLDENLIFE → PROVIDER B2B Commission Invoice (when provider earnings record a platform commission)
   let commissionInvoice: any = null;
   try {
-    const { rows: earnRows } = await pool.query<{ platform_fee: string | null }>(
-      `SELECT platform_fee FROM provider_earnings WHERE appointment_id = $1 LIMIT 1`,
+    const { rows: earnRows } = await pool.query<{ platform_fee: string | null; exchange_rate_used: string | null }>(
+      `SELECT platform_fee, exchange_rate_used FROM provider_earnings WHERE appointment_id = $1 LIMIT 1`,
       [booking.id],
     );
     const rawCommissionUSD = Number(earnRows[0]?.platform_fee ?? 0);
+    const earnRateRaw = Number(earnRows[0]?.exchange_rate_used ?? 0);
+    let commLocalPerUsd = _localPerUsd;
+    if (commLocalPerUsd <= 0 && invoiceCurrency !== "USD" && earnRateRaw > 0) {
+      commLocalPerUsd = earnRateRaw < 1 ? 1 / earnRateRaw : earnRateRaw;
+    }
+    if (commLocalPerUsd <= 0 && invoiceCurrency !== "USD") {
+      const { getRates } = await import("../services/currency");
+      const liveRates = await getRates().catch(() => ({} as Record<string, number>));
+      commLocalPerUsd = Number(liveRates[invoiceCurrency] ?? 1) || 1;
+    }
     const commissionDisplay = rawCommissionUSD > 0
-      ? Number(roundInv(rawCommissionUSD * _exchangeRate))
+      ? Number(roundInv(rawCommissionUSD * (invoiceCurrency === "USD" ? 1 : commLocalPerUsd)))
       : 0;
     if (commissionDisplay > 0) {
       const apptRef = String(resolvedAppointmentNumber || booking.id.slice(0, 6)).toUpperCase();

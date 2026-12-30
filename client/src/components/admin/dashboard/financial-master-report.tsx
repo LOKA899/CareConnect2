@@ -1,6 +1,11 @@
 import { useState, useCallback, useMemo, useRef, type ElementType, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
+import {
+  useAdminCurrency,
+  formatInCurrency,
+  resolveBookingCurrency,
+  formatDualUsdWithNative,
+} from "@/lib/currency";
 import { formatCount } from "@/lib/format-utils";
 import { useTranslation } from "react-i18next";
 import { formatDate, formatDateTime } from "@/lib/datetime";
@@ -51,6 +56,7 @@ interface MasterRow {
   booking_note: string | null;
   // Financial — booking currency
   total_amount: string;
+  booking_currency?: string | null;
   display_currency: string | null;
   display_amount: string | null;
   exchange_rate_used: string | null;
@@ -126,6 +132,12 @@ interface Summary {
   taxesCollected: number;
   promoDiscounts: number;
   pendingPayouts: number;
+  currencyBreakdown?: Array<{
+    currency: string;
+    bookingCount: number;
+    grossLocal: number;
+    grossUsd: number;
+  }>;
 }
 
 interface PagedResponse {
@@ -273,29 +285,48 @@ function SummaryCards({ summary, fmt }: { summary: Summary; fmt: (n: number) => 
   ];
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
-      {cards.map((c) => {
-        const Icon = c.icon;
-        return (
-          <div
-            key={c.id}
-            data-testid={`card-master-${c.id}`}
-            className="relative overflow-hidden rounded-xl p-4 text-white shadow-md"
-          >
-            <div className={`absolute inset-0 bg-gradient-to-br ${c.color}`} />
-            <div className="relative z-10">
-              <div className="flex items-center justify-between mb-1">
-                <p className="text-xs font-medium text-white/80 leading-tight">{c.label}</p>
-                <Icon className="h-3.5 w-3.5 text-white/60 shrink-0" />
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+        {cards.map((c) => {
+          const Icon = c.icon;
+          return (
+            <div
+              key={c.id}
+              data-testid={`card-master-${c.id}`}
+              className="relative overflow-hidden rounded-xl p-4 text-white shadow-md"
+            >
+              <div className={`absolute inset-0 bg-gradient-to-br ${c.color}`} />
+              <div className="relative z-10">
+                <div className="flex items-center justify-between mb-1">
+                  <p className="text-xs font-medium text-white/80 leading-tight">{c.label}</p>
+                  <Icon className="h-3.5 w-3.5 text-white/60 shrink-0" />
+                </div>
+                <p className={`font-bold tabular-nums ${c.isCount ? "text-2xl" : "text-lg leading-tight"}`}>
+                  {c.value}
+                </p>
+                {c.note && <p className="text-[9px] text-white/50 mt-0.5">{c.note} normalized</p>}
               </div>
-              <p className={`font-bold tabular-nums ${c.isCount ? "text-2xl" : "text-lg leading-tight"}`}>
-                {c.value}
-              </p>
-              {c.note && <p className="text-[9px] text-white/50 mt-0.5">{c.note} normalized</p>}
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
+      {summary.currencyBreakdown && summary.currencyBreakdown.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs">
+          <span className="font-semibold text-muted-foreground me-1">
+            {r("per_currency_native_totals", "Native currency totals")}:
+          </span>
+          {summary.currencyBreakdown.map((item) => (
+            <Badge key={item.currency} variant="outline" className="gap-1.5 font-normal py-1 px-2.5">
+              <span className="font-mono font-semibold">{item.currency}</span>
+              <span className="tabular-nums font-medium">{formatInCurrency(item.grossLocal, item.currency)}</span>
+              {item.currency !== "USD" && (
+                <span className="text-muted-foreground tabular-nums">(≈ {fmt(item.grossUsd)})</span>
+              )}
+              <span className="text-muted-foreground">· {item.bookingCount}</span>
+            </Badge>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -370,9 +401,11 @@ function InvestigationDrawer({
     return reportStatusLabel(t, raw);
   };
   if (!row) return null;
-  const cur = row.display_currency ?? "USD";
+  const cur = resolveBookingCurrency(row);
+  const rateNum = n(row.exchange_rate_used);
+  const explicitRate = rateNum > 0 ? rateNum : null;
   const fmtLocal = (v: number) => fmtBooking(v, cur);
-  const usdNorm = n(row.final_total_usd ?? row.total_amount);
+  const usdNorm = row.final_total_usd != null ? n(row.final_total_usd) : (cur === "USD" ? n(row.total_amount) : null);
 
   const Section = ({ title, icon: Icon, children }: { title: string; icon?: ElementType; children: ReactNode }) => (
     <div className="space-y-2">
@@ -462,7 +495,7 @@ function InvestigationDrawer({
             } />
              <Row label={r("normalized_usd", "Normalized (USD)")} value={
               <span className="text-muted-foreground text-xs">
-                {cur !== "USD" ? fmt(usdNorm) : "—"}
+                {cur !== "USD" && usdNorm != null ? fmt(usdNorm) : "—"}
               </span>
             } />
             <Row label={r("platform_fee", "Platform Fee")} value={fmtLocal(n(row.platform_fee_amount))} />
@@ -494,24 +527,72 @@ function InvestigationDrawer({
           <Section title={`F · ${r("payment", "Payment")}`} icon={Banknote}>
             <Row label={r("payment_id", "Payment ID")} value={row.payment_id} />
             <Row label={r("method", "Method")} value={enumLabel(row.payment_method ?? row.appt_payment_method)} />
-            <Row label={r("amount_usd", "Amount (USD)")} value={row.payment_amount ? fmt(n(row.payment_amount)) : null} />
+            <Row label={r("amount_usd", "Amount (USD)")} value={
+              row.payment_amount ? (() => {
+                const dual = formatDualUsdWithNative(row.payment_amount, cur, explicitRate);
+                return (
+                  <span>
+                    {fmt(n(row.payment_amount))}
+                    {dual.native && <span className="text-xs text-muted-foreground ms-1.5">(≈ {dual.native})</span>}
+                  </span>
+                );
+              })() : null
+            } />
             <Row label={r("status", "Status")} value={<StatusBadge value={row.payment_record_status} />} />
             <Row label={r("stripe_intent", "Stripe Intent")} value={
               row.stripe_payment_id
                 ? <span className="font-mono text-xs">{row.stripe_payment_id}</span>
                 : null
             } />
-            <Row label={r("refunded_usd", "Refunded (USD)")} value={n(row.payment_refunded_amount) > 0 ? fmt(n(row.payment_refunded_amount)) : "—"} />
+            <Row label={r("refunded_usd", "Refunded (USD)")} value={
+              n(row.payment_refunded_amount) > 0 ? (() => {
+                const dual = formatDualUsdWithNative(row.payment_refunded_amount, cur, explicitRate);
+                return (
+                  <span>
+                    {fmt(n(row.payment_refunded_amount))}
+                    {dual.native && <span className="text-xs text-muted-foreground ms-1.5">(≈ {dual.native})</span>}
+                  </span>
+                );
+              })() : "—"
+            } />
           </Section>
 
           {/* Section G — Payout */}
           <Section title={`G · ${r("payout", "Payout")}`} icon={Wallet}>
             <Row label={r("earning_id", "Earning ID")} value={row.earning_id} />
-            <Row label={r("provider_net_earnings_usd", "Provider Net Earnings (USD)")} value={row.provider_net_earnings_usd ? fmt(n(row.provider_net_earnings_usd)) : null} />
+            <Row label={r("provider_net_earnings_usd", "Provider Net Earnings (USD)")} value={
+              row.provider_net_earnings_usd ? (() => {
+                const dual = formatDualUsdWithNative(row.provider_net_earnings_usd, cur, explicitRate);
+                return (
+                  <span>
+                    {fmt(n(row.provider_net_earnings_usd))}
+                    {dual.native && <span className="text-xs text-muted-foreground ms-1.5">(≈ {dual.native})</span>}
+                  </span>
+                );
+              })() : null
+            } />
              <Row label={r("provider_side_commission_usd", "Provider-side Commission (USD)")} value={
-               row.provider_commission_usd != null ? fmt(n(row.provider_commission_usd)) : null
+               row.provider_commission_usd != null ? (() => {
+                 const dual = formatDualUsdWithNative(row.provider_commission_usd, cur, explicitRate);
+                 return (
+                   <span>
+                     {fmt(n(row.provider_commission_usd))}
+                     {dual.native && <span className="text-xs text-muted-foreground ms-1.5">(≈ {dual.native})</span>}
+                   </span>
+                 );
+               })() : null
              } />
-            <Row label={r("platform_fee_usd", "Platform Fee (USD)")} value={row.earning_platform_fee ? fmt(n(row.earning_platform_fee)) : null} />
+            <Row label={r("platform_fee_usd", "Platform Fee (USD)")} value={
+              row.earning_platform_fee ? (() => {
+                const dual = formatDualUsdWithNative(row.earning_platform_fee, cur, explicitRate);
+                return (
+                  <span>
+                    {fmt(n(row.earning_platform_fee))}
+                    {dual.native && <span className="text-xs text-muted-foreground ms-1.5">(≈ {dual.native})</span>}
+                  </span>
+                );
+              })() : null
+            } />
             <Row label={r("earnings_status", "Earnings Status")} value={<StatusBadge value={row.earning_status} />} />
             <Row label={r("payout_reference", "Payout Reference")} value={row.payout_reference} />
             <Row label={r("paid_at", "Paid At")} value={fmtDateTime(row.earning_paid_at)} />
@@ -550,9 +631,9 @@ function ExpandedRow({ row, fmt }: { row: MasterRow; fmt: (n: number) => string 
     }
     return reportStatusLabel(t, raw);
   };
-  const cur = row.display_currency ?? "USD";
+  const cur = resolveBookingCurrency(row);
   const fmtLocal = (v: number) => fmtBooking(v, cur);
-  const usdNorm = n(row.final_total_usd ?? row.total_amount);
+  const usdNorm = row.final_total_usd != null ? n(row.final_total_usd) : (cur === "USD" ? n(row.total_amount) : null);
 
   return (
     <tr>
@@ -572,9 +653,9 @@ function ExpandedRow({ row, fmt }: { row: MasterRow; fmt: (n: number) => string 
               <div className="flex justify-between text-green-600"><span>{r("promo", "Promo")} ({row.promo_code})</span><span>−{fmtLocal(n(row.promo_discount))}</span></div>
             )}
             <div className="flex justify-between font-semibold border-t mt-1 pt-1"><span>{r("total", "Total")}</span><span>{fmtLocal(n(row.total_amount))}</span></div>
-            {cur !== "USD" && (
+            {cur !== "USD" && usdNorm != null && (
               <div className="flex justify-between text-xs text-muted-foreground border-t pt-1">
-                <span>≈ {r("usd", "USD")}</span><span>{fmt(usdNorm)}</span>
+                <span>≈ {r("usd", "USD")} {row.exchange_rate_used ? `(@ ${row.exchange_rate_used})` : ""}</span><span>{fmt(usdNorm)}</span>
               </div>
             )}
           </div>
@@ -1122,9 +1203,17 @@ export function FinancialMasterReport() {
                   </tr>
                 ) : rows.map((row) => {
                   const isExpanded = expandedId === row.id;
-                  const cur = row.display_currency ?? "USD";
-                  const usdNorm = n(row.final_total_usd ?? row.total_amount);
+                  const cur = resolveBookingCurrency(row);
+                  const rateNum = n(row.exchange_rate_used);
+                  const explicitRate = rateNum > 0 ? rateNum : null;
+                  const usdNorm = row.final_total_usd != null
+                    ? n(row.final_total_usd)
+                    : (cur !== "USD" && explicitRate ? n(row.total_amount) / explicitRate : (cur === "USD" ? n(row.total_amount) : null));
+                  const platformFeeUsd = row.earning_platform_fee != null
+                    ? n(row.earning_platform_fee)
+                    : (cur !== "USD" && explicitRate ? n(row.platform_fee_amount) / explicitRate : (cur === "USD" ? n(row.platform_fee_amount) : 0));
                   const netEarning = n(row.provider_net_earnings_usd ?? 0);
+                  const earningDual = netEarning > 0 ? formatDualUsdWithNative(netEarning, cur, explicitRate) : null;
                   const payMethod = row.payment_method ?? row.appt_payment_method;
 
                   return (
@@ -1195,7 +1284,7 @@ export function FinancialMasterReport() {
                           <td className="px-3 py-2.5 text-right tabular-nums font-semibold whitespace-nowrap">
                             {/* Booking amount in booking currency — NOT USD */}
                             {fmtBooking(n(row.total_amount), cur)}
-                            {cur !== "USD" && (
+                            {cur !== "USD" && usdNorm != null && (
                               <div className="text-[10px] text-muted-foreground">≈ {fmt(usdNorm)}</div>
                             )}
                             {n(row.promo_discount) > 0 && (
@@ -1217,8 +1306,7 @@ export function FinancialMasterReport() {
                          )}
                         {visibleCols.has("net") && (
                           <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground whitespace-nowrap">
-                            {/* Net = usdNorm - platformFee (platform_fee_amount is booking currency) */}
-                            {fmt(usdNorm - n(row.platform_fee_amount))}
+                            {usdNorm != null ? fmt(Math.max(0, usdNorm - platformFeeUsd)) : <span className="text-muted-foreground">—</span>}
                             {n(row.refund_amount) > 0 && (
                               <div className="text-xs text-rose-600">−{fmtBooking(n(row.refund_amount), cur)}</div>
                             )}
@@ -1226,8 +1314,15 @@ export function FinancialMasterReport() {
                         )}
                         {visibleCols.has("earning") && (
                           <td className="px-3 py-2.5 text-right tabular-nums text-green-700 dark:text-green-400 whitespace-nowrap">
-                            {/* Canonical provider net earnings in USD */}
-                            {netEarning > 0 ? fmt(netEarning) : <span className="text-muted-foreground">—</span>}
+                            {/* Canonical provider net earnings in USD + locked native */}
+                            {netEarning > 0 ? (
+                              <>
+                                {fmt(netEarning)}
+                                {earningDual?.native && (
+                                  <div className="text-[10px] text-muted-foreground">≈ {earningDual.native}</div>
+                                )}
+                              </>
+                            ) : <span className="text-muted-foreground">—</span>}
                             {row.earning_status && (
                               <div className="mt-0.5"><StatusBadge value={row.earning_status} /></div>
                             )}

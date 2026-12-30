@@ -9,7 +9,7 @@
  *  - Admin notifications (fireAdminNotification)
  */
 
-import { createHash } from "crypto";
+import { createHash, randomInt } from "crypto";
 import { Resend } from "resend";
 import { storage } from "../../storage";
 import { pool } from "../../db";
@@ -103,7 +103,7 @@ export async function sendAppointmentEmail(opts: {
 export const hashOtp   = (otp: string) => createHash("sha256").update(otp).digest("hex");
 export const hashToken = (raw: string) => createHash("sha256").update(raw).digest("hex");
 export const generateOtp = () =>
-  Math.floor(100000 + Math.random() * 900000).toString();
+  randomInt(100000, 1000000).toString();
 
 export const OTP_COOLDOWN = 60 * 1000; // 60 s — also enforced DB-side
 

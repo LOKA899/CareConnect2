@@ -3479,6 +3479,7 @@ async function seedRbacRoles(): Promise<void> {
         status TEXT NOT NULL DEFAULT 'pending',
         is_verified BOOLEAN NOT NULL DEFAULT FALSE,
         country_code TEXT NOT NULL DEFAULT 'HU',
+        payout_currency TEXT NOT NULL DEFAULT 'HUF',
         submitted_by_user_id VARCHAR REFERENCES users(id),
         submitted_at TIMESTAMP DEFAULT NOW(),
         reviewed_by_user_id VARCHAR REFERENCES users(id),
@@ -3528,6 +3529,16 @@ async function seedRbacRoles(): Promise<void> {
       AND NOT EXISTS (
         SELECT 1 FROM provider_bank_accounts pba WHERE pba.provider_id = p.id
       )
+    `);
+    await pool.query(`ALTER TABLE provider_bank_accounts ADD COLUMN IF NOT EXISTS payout_currency TEXT`);
+    await pool.query(`
+      UPDATE provider_bank_accounts
+      SET payout_currency = CASE
+        WHEN UPPER(COALESCE(country_code, 'HU')) = 'IR' THEN 'IRR'
+        WHEN UPPER(COALESCE(country_code, 'HU')) = 'HU' THEN 'HUF'
+        ELSE 'USD'
+      END
+      WHERE payout_currency IS NULL OR TRIM(payout_currency) = ''
     `);
     console.log('[db] providers banking columns + provider_bank_accounts table ready');
   } catch (err: any) { console.warn('[db] providers banking columns:', err.message); }
@@ -3688,10 +3699,100 @@ export async function runBookingPricingSnapshotMigration(): Promise<void> {
       ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(10,2) DEFAULT 0,
       ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2) DEFAULT 0,
       ADD COLUMN IF NOT EXISTS total_amount NUMERIC(10,2) DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'USD',
+      ADD COLUMN IF NOT EXISTS amount_usd NUMERIC(14,2),
+      ADD COLUMN IF NOT EXISTS exchange_rate_used NUMERIC(20,12),
       ADD COLUMN IF NOT EXISTS pricing_breakdown JSONB,
       ADD COLUMN IF NOT EXISTS tax_engine_version TEXT,
       ADD COLUMN IF NOT EXISTS tax_calculated_at TIMESTAMPTZ
   `);
+  // Widen exchange_rate_used precision to NUMERIC(20,12) so inverse high-unit FX rates (e.g. IRR ~1/2,050,000) never truncate to 0.000000
+  for (const tbl of [
+    "appointments",
+    "provider_earnings",
+    "payments",
+    "wallet_transactions",
+    "user_packages",
+    "payout_requests",
+    "provider_ledger",
+  ]) {
+    await pool.query(`
+      DO $$ BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = '${tbl}' AND column_name = 'exchange_rate_used'
+        ) THEN
+          ALTER TABLE "${tbl}" ALTER COLUMN exchange_rate_used TYPE NUMERIC(20,12);
+        END IF;
+      END $$;
+    `).catch(() => {});
+  }
+  // Safe test-data backfill for historical user_packages and payout_requests rows lacking FX snapshots using live rates
+  const { getRates } = await import("./services/currency");
+  const liveRates = await getRates().catch(() => ({} as Record<string, number>));
+  const rateFor = (code: string) => {
+    const r = Number(liveRates[code]);
+    return Number.isFinite(r) && r > 0 ? r : 1;
+  };
+  await pool.query(
+    `UPDATE user_packages up
+     SET currency = COALESCE(NULLIF(TRIM(up.currency), ''), NULLIF(TRIM(p.currency), ''), 'USD'),
+         amount_usd = COALESCE(up.amount_usd, up.price_paid),
+         exchange_rate_used = COALESCE(
+           up.exchange_rate_used,
+           CASE UPPER(COALESCE(NULLIF(TRIM(up.currency), ''), NULLIF(TRIM(p.currency), ''), 'USD'))
+             WHEN 'HUF' THEN $1::numeric
+             WHEN 'IRR' THEN $2::numeric
+             WHEN 'EUR' THEN $3::numeric
+             WHEN 'GBP' THEN $4::numeric
+             WHEN 'JPY' THEN $5::numeric
+             WHEN 'KRW' THEN $6::numeric
+             ELSE 1.000000000000::numeric
+           END
+         )
+     FROM packages p
+     WHERE up.package_id = p.id
+       AND (up.currency IS NULL OR up.amount_usd IS NULL OR up.exchange_rate_used IS NULL)`,
+    [rateFor("HUF"), rateFor("IRR"), rateFor("EUR"), rateFor("GBP"), rateFor("JPY"), rateFor("KRW")],
+  ).catch(() => {});
+  await pool.query(
+    `UPDATE payout_requests pr
+     SET display_currency = COALESCE(
+           NULLIF(TRIM(pr.display_currency), ''),
+           CASE UPPER(COALESCE(p.country_code::text, 'HU'))
+             WHEN 'IR' THEN 'IRR'
+             WHEN 'HU' THEN 'HUF'
+             ELSE 'USD'
+           END
+         ),
+         exchange_rate_used = COALESCE(
+           pr.exchange_rate_used,
+           CASE UPPER(COALESCE(p.country_code::text, 'HU'))
+             WHEN 'IR' THEN $1::numeric
+             WHEN 'HU' THEN $2::numeric
+             ELSE 1.000000000000::numeric
+           END
+         ),
+         display_amount = COALESCE(
+           pr.display_amount,
+           ROUND(
+             pr.amount::numeric * CASE UPPER(COALESCE(p.country_code::text, 'HU'))
+               WHEN 'IR' THEN $1::numeric
+               WHEN 'HU' THEN $2::numeric
+               ELSE 1.0::numeric
+             END,
+             CASE UPPER(COALESCE(p.country_code::text, 'HU'))
+               WHEN 'IR' THEN 0
+               WHEN 'HU' THEN 0
+               ELSE 2
+             END
+           )
+         )
+     FROM providers p
+     WHERE pr.provider_id = p.id
+       AND (pr.display_currency IS NULL OR pr.display_amount IS NULL OR pr.exchange_rate_used IS NULL)`,
+    [rateFor("IRR"), rateFor("HUF")],
+  ).catch(() => {});
   await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS pricing_engine_version TEXT`);
   await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS tax_engine_version TEXT`);
   await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS pricing_calculated_at TIMESTAMPTZ`);

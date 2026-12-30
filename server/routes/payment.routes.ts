@@ -8,22 +8,26 @@ import type { Express, Request, Response } from "express";
 import { storage } from "../storage";
 import { pool } from "../db";
 import { z } from "zod";
+import { randomInt } from "crypto";
 import {
   authenticateToken,
   AuthRequest,
+  requireAdmin,
+  requireGlobalAdmin,
 } from "../middleware/auth";
 import { giftCardLimiter } from "../middleware/rateLimiter";
 import { sendAppointmentEmail } from "./shared/helpers";
-import { formatLocal } from "../services/currency";
+import { formatLocal, getRates, convertLocalToUSD } from "../services/currency";
 import { round2 } from "../lib/math";
-import { roundCurrencyAmount } from "@shared/currency";
+import { SUPPORTED_CURRENCY_CODES, roundCurrencyAmount } from "@shared/currency";
 import { localizeInvoiceMedicalTerm, normalizeLang, t } from "../services/i18n";
-import { canAccessCountry, isAdminRole, isCountryCode } from "../middleware/country";
+import { canAccessCountry, isAdminRole, isCountryCode, listingCountryFilter } from "../middleware/country";
+import { requirePermission, PERMISSIONS } from "../middleware/rbac";
 
 function generateGiftCardCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   return Array.from({ length: 16 }, (_, i) =>
-    (i > 0 && i % 4 === 0 ? "-" : "") + chars[Math.floor(Math.random() * chars.length)]
+    (i > 0 && i % 4 === 0 ? "-" : "") + chars[randomInt(0, chars.length)]
   ).join("");
 }
 
@@ -33,11 +37,19 @@ export function registerPaymentRoutes(app: Express): void {
   app.post("/api/gift-cards/purchase", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       const schema = z.object({
-        amount: z.number().positive().max(1000),
-        recipientEmail: z.string().email().optional(),
-        currency: z.string().default("USD"),
+        amount: z.number().positive().max(100000000),
+        recipientEmail: z.string().trim().email().max(254).optional(),
+        currency: z.enum(SUPPORTED_CURRENCY_CODES).default("USD"),
       });
       const { amount, recipientEmail, currency } = schema.parse(req.body);
+      const rates = currency === "USD" ? null : await getRates();
+      const walletDebitUsd = currency === "USD"
+        ? round2(amount)
+        : convertLocalToUSD(amount, currency, rates!);
+      if (!Number.isFinite(walletDebitUsd) || walletDebitUsd <= 0 || walletDebitUsd > 1000) {
+        return res.status(400).json({ message: "Gift card amount must be between $0.01 and $1,000 USD equivalent" });
+      }
+      const cardAmount = roundCurrencyAmount(amount, currency);
       const code = generateGiftCardCode();
       const expiresAt = new Date();
       expiresAt.setFullYear(expiresAt.getFullYear() + 1);
@@ -58,10 +70,10 @@ export function registerPaymentRoutes(app: Express): void {
           [req.user!.id],
         );
         const wallet = walletResult.rows[0];
-        if (!wallet || wallet.currency !== "USD" || Number(wallet.balance) < amount) {
+        if (!wallet || wallet.currency !== "USD" || Number(wallet.balance) < walletDebitUsd) {
           throw Object.assign(new Error("Insufficient wallet balance"), { statusCode: 400 });
         }
-        const nextBalance = round2(Number(wallet.balance) - amount).toFixed(2);
+        const nextBalance = round2(Number(wallet.balance) - walletDebitUsd).toFixed(2);
         await client.query(
           `UPDATE wallets SET balance = $1, updated_at = NOW() WHERE id = $2`,
           [nextBalance, wallet.id],
@@ -72,14 +84,14 @@ export function registerPaymentRoutes(app: Express): void {
               description, reference_type, reference_id, idempotency_key)
            VALUES ($1, $2, 'debit', 'completed', $3, $4, 'USD', $5, 'gift_card', $6, $7)`,
           [
-            wallet.id, req.user!.id, (-round2(amount)).toFixed(2), nextBalance,
+            wallet.id, req.user!.id, (-walletDebitUsd).toFixed(2), nextBalance,
             `Gift card purchase — ${code}`, code, `gift-card:${code}:purchase`,
           ],
         );
         result = await client.query(
           `INSERT INTO gift_cards (code, purchaser_user_id, recipient_email, initial_amount, balance, currency, expires_at)
            VALUES ($1, $2, $3, $4, $4, $5, $6) RETURNING *`,
-          [code, req.user!.id, recipientEmail || null, amount, currency, expiresAt],
+          [code, req.user!.id, recipientEmail || null, cardAmount, currency, expiresAt],
         );
         await client.query("COMMIT");
       } catch (txErr) {
@@ -137,10 +149,14 @@ export function registerPaymentRoutes(app: Express): void {
   });
 
   app.post("/api/gift-cards/redeem", authenticateToken, async (req: AuthRequest, res: Response) => {
+    const parsed = z.object({
+      code: z.string().trim().min(1, "code is required").max(64),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "code is required" });
+    const { code } = parsed.data;
+
     const client = await pool.connect();
     try {
-      const { code } = req.body;
-      if (!code) return res.status(400).json({ message: "code is required" });
 
       await client.query("BEGIN");
       const result = await client.query(
@@ -174,7 +190,14 @@ export function registerPaymentRoutes(app: Express): void {
         throw Object.assign(new Error("This gift card has expired"), { statusCode: 400 });
       }
 
-      const amount = Number(card.balance);
+      const rawCardBalance = Number(card.balance);
+      const cardCurrency = String(card.currency || "USD").toUpperCase();
+      const amount = cardCurrency === "USD"
+        ? round2(rawCardBalance)
+        : convertLocalToUSD(rawCardBalance, cardCurrency, await getRates());
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw Object.assign(new Error("Gift card balance could not be converted"), { statusCode: 400 });
+      }
       await client.query(
         `INSERT INTO wallets (user_id, balance, currency)
          VALUES ($1, '0.00', 'USD')
@@ -214,7 +237,13 @@ export function registerPaymentRoutes(app: Express): void {
         throw Object.assign(new Error("This gift card has already been used"), { statusCode: 400 });
       }
       await client.query("COMMIT");
-      res.json({ ok: true, amount, newWalletBalance: Number(nextBalance) });
+      res.json({
+        ok: true,
+        amount,
+        originalAmount: rawCardBalance,
+        originalCurrency: cardCurrency,
+        newWalletBalance: Number(nextBalance),
+      });
     } catch (e: any) {
       await client.query("ROLLBACK").catch(() => {});
       console.error("[gift-card/redeem]", e?.message);
@@ -225,76 +254,122 @@ export function registerPaymentRoutes(app: Express): void {
   });
 
   // ── Admin: Gift Card Management ───────────────────────────────────────────
-  app.get("/api/admin/gift-cards", authenticateToken, async (req: AuthRequest, res: Response) => {
-    if (!req.user || !["admin", "global_admin", "country_admin"].includes(req.user.role)) {
-      return res.status(403).json({ message: "Forbidden" });
-    }
-    try {
-      const { rows } = await pool.query(
-        `SELECT gc.*, u.email AS purchaser_email, r.email AS redeemer_email
-           FROM gift_cards gc
-           LEFT JOIN users u ON u.id = gc.purchaser_user_id
-           LEFT JOIN users r ON r.id = gc.redeemed_by_user_id
-          ORDER BY gc.created_at DESC
-          LIMIT 200`,
-      );
-      res.json(rows);
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
-  });
+  app.get(
+    "/api/admin/gift-cards",
+    authenticateToken,
+    requireAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_VIEW),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const countryFilter = listingCountryFilter(req.user!, req.query as any);
+        const params: unknown[] = [];
+        const where = countryFilter ? (params.push(countryFilter), "WHERE u.country_code = $1") : "";
+        const { rows } = await pool.query(
+          `SELECT gc.*, u.email AS purchaser_email, r.email AS redeemer_email
+             FROM gift_cards gc
+             LEFT JOIN users u ON u.id = gc.purchaser_user_id
+             LEFT JOIN users r ON r.id = gc.redeemed_by_user_id
+            ${where}
+            ORDER BY gc.created_at DESC
+            LIMIT 200`,
+          params,
+        );
+        res.json(rows);
+      } catch (e: any) { res.status(500).json({ message: e.message }); }
+    },
+  );
 
-  app.post("/api/admin/gift-cards/:id/deactivate", authenticateToken, async (req: AuthRequest, res: Response) => {
-    if (!req.user || !["admin", "global_admin", "country_admin"].includes(req.user.role)) {
-      return res.status(403).json({ message: "Forbidden" });
-    }
-    try {
-      const { rows } = await pool.query(
-        `UPDATE gift_cards SET is_active = false WHERE id = $1 RETURNING *`,
-        [req.params.id],
-      );
-      if (!rows[0]) return res.status(404).json({ message: "Gift card not found" });
-      res.json(rows[0]);
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
-  });
+  app.post(
+    "/api/admin/gift-cards/:id/deactivate",
+    authenticateToken,
+    requireAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const checkQ = await pool.query(
+          `SELECT gc.id, u.country_code
+             FROM gift_cards gc
+             LEFT JOIN users u ON u.id = gc.purchaser_user_id
+            WHERE gc.id = $1 LIMIT 1`,
+          [req.params.id],
+        );
+        if (!checkQ.rows[0]) return res.status(404).json({ message: "Gift card not found" });
+        if (!canAccessCountry(req.user!, checkQ.rows[0].country_code)) {
+          return res.status(403).json({ message: "Cross-country access denied" });
+        }
+        const { rows } = await pool.query(
+          `UPDATE gift_cards SET is_active = false WHERE id = $1 RETURNING *`,
+          [req.params.id],
+        );
+        res.json(rows[0]);
+      } catch (e: any) { res.status(500).json({ message: e.message }); }
+    },
+  );
 
-  app.post("/api/admin/gift-cards/:id/extend", authenticateToken, async (req: AuthRequest, res: Response) => {
-    if (!req.user || !["admin", "global_admin", "country_admin"].includes(req.user.role)) {
-      return res.status(403).json({ message: "Forbidden" });
-    }
-    try {
-      const { days } = req.body;
-      const extendDays = Math.max(1, Math.min(730, Number(days) || 30));
-      const { rows } = await pool.query(
-        `UPDATE gift_cards
-            SET expires_at = COALESCE(expires_at, NOW()) + ($1 || ' days')::interval,
-                is_active   = true
-          WHERE id = $2 RETURNING *`,
-        [extendDays, req.params.id],
-      );
-      if (!rows[0]) return res.status(404).json({ message: "Gift card not found" });
-      res.json(rows[0]);
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
-  });
+  app.post(
+    "/api/admin/gift-cards/:id/extend",
+    authenticateToken,
+    requireAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const checkQ = await pool.query(
+          `SELECT gc.id, u.country_code
+             FROM gift_cards gc
+             LEFT JOIN users u ON u.id = gc.purchaser_user_id
+            WHERE gc.id = $1 LIMIT 1`,
+          [req.params.id],
+        );
+        if (!checkQ.rows[0]) return res.status(404).json({ message: "Gift card not found" });
+        if (!canAccessCountry(req.user!, checkQ.rows[0].country_code)) {
+          return res.status(403).json({ message: "Cross-country access denied" });
+        }
+        const parsed = z.object({
+          days: z.coerce.number().int().min(1).max(730).optional().default(30),
+        }).safeParse(req.body ?? {});
+        if (!parsed.success) return res.status(400).json({ message: "Invalid extension days" });
+        const extendDays = parsed.data.days;
+        const { rows } = await pool.query(
+          `UPDATE gift_cards
+              SET expires_at = COALESCE(expires_at, NOW()) + ($1 || ' days')::interval,
+                  is_active   = true
+            WHERE id = $2 RETURNING *`,
+          [extendDays, req.params.id],
+        );
+        res.json(rows[0]);
+      } catch (e: any) { res.status(500).json({ message: e.message }); }
+    },
+  );
 
-  app.post("/api/admin/gift-cards/issue", authenticateToken, async (req: AuthRequest, res: Response) => {
-    if (!req.user || !["admin", "global_admin"].includes(req.user.role)) {
-      return res.status(403).json({ message: "Forbidden" });
-    }
-    try {
-      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      const code = Array.from({ length: 16 }, (_, i) =>
-        (i > 0 && i % 4 === 0 ? "-" : "") + chars[Math.floor(Math.random() * chars.length)],
-      ).join("");
-      const { amount, recipientEmail, currency, daysValid } = req.body;
-      const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() + Math.max(1, Number(daysValid) || 365));
-      const { rows } = await pool.query(
-        `INSERT INTO gift_cards (code, purchaser_user_id, recipient_email, initial_amount, balance, currency, expires_at)
-         VALUES ($1, $2, $3, $4, $4, $5, $6) RETURNING *`,
-        [code, req.user.id, recipientEmail || null, Number(amount) || 0, currency || "USD", expiresAt],
-      );
-      res.status(201).json(rows[0]);
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
-  });
+  app.post(
+    "/api/admin/gift-cards/issue",
+    authenticateToken,
+    requireGlobalAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const parsed = z.object({
+          amount: z.coerce.number().positive().max(10000),
+          recipientEmail: z.string().email().optional().or(z.literal("")),
+          currency: z.enum(SUPPORTED_CURRENCY_CODES).optional().default("USD"),
+          daysValid: z.coerce.number().int().min(1).max(730).optional().default(365),
+        }).safeParse(req.body ?? {});
+        if (!parsed.success) {
+          return res.status(400).json({ message: "Invalid gift card payload", errors: parsed.error.errors });
+        }
+        const { amount, recipientEmail, currency, daysValid } = parsed.data;
+        const code = generateGiftCardCode();
+        const expiresAt = new Date();
+        expiresAt.setDate(expiresAt.getDate() + daysValid);
+        const { rows } = await pool.query(
+          `INSERT INTO gift_cards (code, purchaser_user_id, recipient_email, initial_amount, balance, currency, expires_at)
+           VALUES ($1, $2, $3, $4, $4, $5, $6) RETURNING *`,
+          [code, req.user!.id, recipientEmail || null, round2(amount), currency, expiresAt],
+        );
+        res.status(201).json(rows[0]);
+      } catch (e: any) { res.status(500).json({ message: e.message }); }
+    },
+  );
 
   // ── Invoices ──────────────────────────────────────────────────────────────
   app.get("/api/invoices/me", authenticateToken, async (req: AuthRequest, res: Response) => {

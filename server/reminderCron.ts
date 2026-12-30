@@ -858,22 +858,32 @@ async function sendProviderSummaries(window: "week" | "month"): Promise<number> 
         const claimed = await claimNotificationKey(dedupKey, ttlDays, "notification");
         if (!claimed) continue;
 
-        const stats = await pool.query<{ completed: string; revenue: string }>(
+        const providerCurrency = row.country_code === "IR" ? "IRR" : row.country_code === "HU" ? "HUF" : "USD";
+        const stats = await pool.query<{ completed: string; revenue_usd: string; revenue_native: string; mismatch_count: string }>(
           `SELECT COUNT(*) FILTER (WHERE status = 'completed') AS completed,
-                  COALESCE(SUM(total_amount::numeric) FILTER (WHERE status = 'completed'), 0) AS revenue
+                  COALESCE(SUM(CASE
+                    WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+                    WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+                    WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+                    ELSE 0
+                  END) FILTER (WHERE status = 'completed'), 0) AS revenue_usd,
+                  COALESCE(SUM(total_amount::numeric) FILTER (WHERE status = 'completed' AND UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text = 'IR' THEN 'IRR' WHEN country_code::text = 'HU' THEN 'HUF' ELSE 'USD' END)) = $2), 0) AS revenue_native,
+                  COUNT(*) FILTER (WHERE status = 'completed' AND UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text = 'IR' THEN 'IRR' WHEN country_code::text = 'HU' THEN 'HUF' ELSE 'USD' END)) <> $2) AS mismatch_count
            FROM appointments
            WHERE provider_id = $1 AND date::date >= CURRENT_DATE - INTERVAL '${intervalSql}'`,
-          [row.id],
+          [row.id, providerCurrency],
         );
-        const s = stats.rows[0] ?? { completed: "0", revenue: "0" };
+        const s = stats.rows[0] ?? { completed: "0", revenue_usd: "0", revenue_native: "0", mismatch_count: "0" };
         const completed = Number(s.completed);
-        const revenue = Number(s.revenue);
-        const providerCurrency = row.country_code === "IR" ? "IRR" : row.country_code === "HU" ? "HUF" : "USD";
+        const hasMismatch = Number(s.mismatch_count) > 0;
+        const revenueText = hasMismatch
+          ? formatLocal(Number(s.revenue_usd), "USD")
+          : formatLocal(Number(s.revenue_native), providerCurrency);
         await storage.createUserNotification({
           userId: row.user_id,
           type: "system",
           title,
-          message: `${windowLabel.charAt(0).toUpperCase() + windowLabel.slice(1)}: ${completed} appointment${completed !== 1 ? "s" : ""} completed, revenue ${formatLocal(revenue, providerCurrency)}. Open your Insights tab to see full details.`,
+          message: `${windowLabel.charAt(0).toUpperCase() + windowLabel.slice(1)}: ${completed} appointment${completed !== 1 ? "s" : ""} completed, revenue ${revenueText}. Open your Insights tab to see full details.`,
           isRead: false,
         } as any);
         sent++;

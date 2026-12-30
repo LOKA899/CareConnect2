@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Pool, PoolClient } from "pg";
+import { SUPPORTED_CURRENCY_CODES, nativeCurrencyForCountry, normalizeCurrencyCode } from "@shared/currency";
 
 export const BANK_PAYMENT_RAILS = ["ach", "sepa", "iban", "swift", "other"] as const;
 export type BankPaymentRail = (typeof BANK_PAYMENT_RAILS)[number];
@@ -8,6 +9,7 @@ export const PROVIDER_BANK_FIELDS = [
   "bankName",
   "accountHolder",
   "paymentRail",
+  "payoutCurrency",
   "routingNumber",
   "ibanNumber",
   "swiftCode",
@@ -18,6 +20,7 @@ export const bankAccountInputSchema = z.object({
   bankName: z.string().trim().min(2, "Bank name is required").max(160),
   accountHolder: z.string().trim().min(2, "Account holder name is required").max(160),
   paymentRail: z.enum(BANK_PAYMENT_RAILS).default("iban"),
+  payoutCurrency: z.enum(SUPPORTED_CURRENCY_CODES).optional(),
   routingNumber: z.string().trim().max(40).optional().nullable(),
   ibanNumber: z.string().trim().max(40).optional().nullable(),
   swiftCode: z.string().trim().max(20).optional().nullable(),
@@ -67,6 +70,7 @@ export type ValidatedBankAccountInput = {
   bankName: string;
   accountHolder: string;
   paymentRail: BankPaymentRail;
+  payoutCurrency?: string;
   routingNumber: string | null;
   ibanNumber: string | null;
   swiftCode: string | null;
@@ -81,6 +85,7 @@ export function normalizeBankInput(parsed: z.infer<typeof bankAccountInputSchema
     bankName: parsed.bankName.trim(),
     accountHolder: parsed.accountHolder.trim(),
     paymentRail: parsed.paymentRail,
+    payoutCurrency: parsed.payoutCurrency ? normalizeCurrencyCode(parsed.payoutCurrency) : undefined,
     routingNumber: cleanRouting || null,
     ibanNumber: cleanIban || null,
     swiftCode: cleanSwift || null,
@@ -108,6 +113,7 @@ export interface ProviderBankAccountRow {
   status: string;
   is_verified: boolean;
   country_code: string;
+  payout_currency?: string | null;
   submitted_by_user_id: string | null;
   submitted_at: string | Date | null;
   reviewed_by_user_id: string | null;
@@ -122,6 +128,7 @@ export interface BankAccountSummary {
   bankName: string;
   accountHolder: string;
   paymentRail: string;
+  payoutCurrency: string;
   accountNumberMasked: string;
   ibanMasked: string | null;
   routingNumber: string | null;
@@ -140,6 +147,7 @@ export function toBankSummary(row: ProviderBankAccountRow | null | undefined): B
     bankName: row.bank_name,
     accountHolder: row.account_holder,
     paymentRail: row.payment_rail,
+    payoutCurrency: row.payout_currency || nativeCurrencyForCountry(row.country_code),
     accountNumberMasked: maskAccountValue(row.account_number),
     ibanMasked: row.iban_number ? maskAccountValue(row.iban_number) : null,
     routingNumber: row.routing_number || null,

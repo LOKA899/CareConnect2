@@ -10,15 +10,31 @@
 
 import type { Express, Response } from "express";
 import express from "express";
+import path from "path";
+import { z } from "zod";
 import { storage } from "../storage";
 import { isTerminalStatus } from "../lib/appointmentStatus";
 import {
   authenticateToken,
   AuthRequest,
 } from "../middleware/auth";
-import { isAdminRole } from "../middleware/country";
+import { isAdminRole, canAccessCountry } from "../middleware/country";
 import { authLimiter, publicApiLimiter } from "../middleware/rateLimiter";
 import { saveChatUpload } from "../services/uploads";
+
+const CHAT_UPLOADS_DIR = path.resolve(process.cwd(), "uploads", "chat");
+
+function isSafeChatMediaUrl(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === "") return true;
+  if (typeof raw !== "string" || raw.length > 2048) return false;
+  if (/^\/uploads\/chat\/[a-zA-Z0-9._-]+$/.test(raw)) return true;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 import {
   getVideoJoinPayload,
   getOrCreateVideoSession,
@@ -78,9 +94,22 @@ export function registerCommunicationRoutes(app: Express): void {
   // fallback and also broadcasts the saved message to WS subscribers.
   app.post("/api/chat/messages", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const { conversationId, content, attachmentUrl, attachmentType, attachmentName, voiceNoteUrl, voiceDurationSec } = req.body || {};
-      if (!conversationId) return res.status(400).json({ message: "conversationId required" });
-      if (!content && !attachmentUrl && !voiceNoteUrl) return res.status(400).json({ message: "content or attachment required" });
+      const chatMsgSchema = z.object({
+        conversationId: z.string().trim().min(1, "conversationId required").max(128),
+        content: z.string().max(5000).optional(),
+        attachmentUrl: z.string().trim().max(2048).nullable().optional(),
+        attachmentType: z.string().trim().max(64).nullable().optional(),
+        attachmentName: z.string().trim().max(255).nullable().optional(),
+        voiceNoteUrl: z.string().trim().max(2048).nullable().optional(),
+        voiceDurationSec: z.coerce.number().int().min(0).max(3600).nullable().optional(),
+      });
+      const parsed = chatMsgSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid message payload" });
+      }
+      const { conversationId, content, attachmentUrl, attachmentType, attachmentName, voiceNoteUrl, voiceDurationSec } = parsed.data;
+      const trimmedContent = typeof content === "string" ? content.trim() : "";
+      if (!trimmedContent && !attachmentUrl && !voiceNoteUrl) return res.status(400).json({ message: "content or attachment required" });
 
       // Verify user is a participant — direct query (avoids loading all conversations)
       const [conv] = await db.select().from(realtimeConversations).where(eq(realtimeConversations.id, conversationId));
@@ -102,15 +131,20 @@ export function registerCommunicationRoutes(app: Express): void {
         return res.status(423).json({ message: "This conversation has ended.", code: "CONVERSATION_LOCKED" });
       }
 
+      if (!isSafeChatMediaUrl(attachmentUrl) || !isSafeChatMediaUrl(voiceNoteUrl)) {
+        return res.status(400).json({ message: "Invalid attachment URL" });
+      }
+
+      const safeAttachmentName = attachmentName ? attachmentName.replace(/[\r\n\0\/\\]/g, "_") : null;
       const newMessage = await storage.createRealtimeMessage({
         conversationId,
         senderId: req.user!.id,
-        content: content || (voiceNoteUrl ? "[voice note]" : attachmentUrl ? "[attachment]" : ""),
-        attachmentUrl,
-        attachmentType,
-        attachmentName,
-        voiceNoteUrl,
-        voiceDurationSec,
+        content: trimmedContent || (voiceNoteUrl ? "[voice note]" : attachmentUrl ? "[attachment]" : ""),
+        attachmentUrl: attachmentUrl || null,
+        attachmentType: attachmentType || null,
+        attachmentName: safeAttachmentName,
+        voiceNoteUrl: voiceNoteUrl || null,
+        voiceDurationSec: voiceDurationSec ?? null,
       } as any);
 
       // Broadcast to both participants via WS
@@ -128,8 +162,11 @@ export function registerCommunicationRoutes(app: Express): void {
   // ── PATCH /api/chat/messages/:id — edit a sent message ──────────────────
   app.patch("/api/chat/messages/:id", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const { content } = req.body || {};
-      if (!content?.trim()) return res.status(400).json({ message: "content required" });
+      const parsed = z.object({
+        content: z.string().trim().min(1, "content required").max(5000),
+      }).safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message || "content required" });
+      const cleanContent = parsed.data.content;
 
       // Verify message exists and caller is the original sender
       const [msg] = await db.select().from(realtimeMessages).where(eq(realtimeMessages.id, req.params.id));
@@ -144,7 +181,7 @@ export function registerCommunicationRoutes(app: Express): void {
       }
 
       // Persist audit trail + update message
-      const updated = await storage.editRealtimeMessage(req.params.id, content.trim(), req.user!.id);
+      const updated = await storage.editRealtimeMessage(req.params.id, cleanContent, req.user!.id);
 
       // Broadcast edit to both participants via WS
       const editEvt = { type: "message_edited", data: updated };
@@ -179,8 +216,11 @@ export function registerCommunicationRoutes(app: Express): void {
 
   app.post("/api/chat/conversations", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const { participantId } = req.body;
-      if (!participantId) return res.status(400).json({ message: "participantId required" });
+      const parsed = z.object({
+        participantId: z.string().trim().min(1).max(128),
+      }).safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ message: "participantId required" });
+      const { participantId } = parsed.data;
       if (!await canUseDirectPatientProviderChat(req.user!.id, participantId)) {
         return res.status(403).json({
           message: "You need an upcoming or ongoing appointment with this provider to start a chat.",
@@ -197,8 +237,12 @@ export function registerCommunicationRoutes(app: Express): void {
   // ── Start a conversation (patient↔provider, *↔admin) ─────────────────────
   app.post("/api/chat/start", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const { participantId, appointmentId } = req.body || {};
-      if (!participantId) return res.status(400).json({ message: "participantId required" });
+      const parsed = z.object({
+        participantId: z.string().trim().min(1).max(128),
+        appointmentId: z.string().trim().min(1).max(128).optional(),
+      }).safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ message: "participantId required" });
+      const { participantId, appointmentId } = parsed.data;
       if (participantId === req.user!.id) return res.status(400).json({ message: "Cannot chat with yourself" });
       if (!await canUseDirectPatientProviderChat(req.user!.id, participantId)) {
         return res.status(403).json({
@@ -336,7 +380,7 @@ export function registerCommunicationRoutes(app: Express): void {
   app.get("/api/chat/online-status", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       const idsParam = (req.query.ids as string) || "";
-      const ids = idsParam.split(",").map(s => s.trim()).filter(Boolean);
+      const ids = idsParam.split(",").map(s => s.trim()).filter(Boolean).slice(0, 100);
       const out: Record<string, boolean> = {};
       for (const id of ids) out[id] = isUserOnline(id);
       res.json(out);
@@ -382,6 +426,54 @@ export function registerCommunicationRoutes(app: Express): void {
       await storage.toggleConversationFlag(req.params.id, req.user!.id, "pin", !!req.body?.pinned);
       res.json({ ok: true });
     } catch { res.status(500).json({ message: "Failed" }); }
+  });
+
+  // ── Authenticated, participant-authorized chat attachment download ────────
+  app.get("/uploads/chat/:filename", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const filename = String(req.params.filename || "");
+      if (!/^[a-zA-Z0-9._-]+$/.test(filename) || filename.includes("..")) {
+        return res.status(400).json({ message: "Invalid filename" });
+      }
+      const resolved = path.resolve(CHAT_UPLOADS_DIR, filename);
+      if (!resolved.startsWith(CHAT_UPLOADS_DIR + path.sep)) {
+        return res.status(400).json({ message: "Invalid file path" });
+      }
+      const relativeUrl = `/uploads/chat/${filename}`;
+      const { rows } = await pool.query<{
+        p1: string; p2: string; p1_country: string | null; p2_country: string | null;
+      }>(
+        `SELECT c.participant1_id AS p1, c.participant2_id AS p2,
+                u1.country_code::text AS p1_country, u2.country_code::text AS p2_country
+           FROM realtime_messages m
+           JOIN realtime_conversations c ON c.id = m.conversation_id
+           LEFT JOIN users u1 ON u1.id = c.participant1_id
+           LEFT JOIN users u2 ON u2.id = c.participant2_id
+          WHERE m.attachment_url = $1 OR m.voice_note_url = $1
+          LIMIT 1`,
+        [relativeUrl],
+      );
+      if (!rows[0]) {
+        return res.status(404).json({ message: "Attachment not found" });
+      }
+      const { p1, p2, p1_country, p2_country } = rows[0];
+      const isParticipant = req.user!.id === p1 || req.user!.id === p2;
+      const isAuthorizedAdmin =
+        isAdminRole(req.user!.role) &&
+        (canAccessCountry(req.user!, p1_country as any) || canAccessCountry(req.user!, p2_country as any));
+      if (!isParticipant && !isAuthorizedAdmin) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, no-store, no-cache, must-revalidate, max-age=0");
+      return res.sendFile(resolved, (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).json({ message: "Attachment not found" });
+        }
+      });
+    } catch {
+      return res.status(500).json({ message: "Failed to load attachment" });
+    }
   });
 
   // ── File uploads (attachments + voice notes) ──────────────────────────────
@@ -739,10 +831,17 @@ export function registerCommunicationRoutes(app: Express): void {
         [provUser?.user?.firstName, provUser?.user?.lastName].filter(Boolean).join(" ").trim() ||
         "Healthcare Provider";
 
+      const guestJoinParsed = z.object({
+        password: z.string().max(128).optional().default(""),
+        displayName: z.string().trim().max(80).optional().default(""),
+      }).safeParse(req.body ?? {});
+      if (!guestJoinParsed.success) {
+        return res.status(400).json({ message: guestJoinParsed.error.errors[0]?.message || "Invalid guest join payload" });
+      }
       const result = await verifyGuestPasscodeAndBuildPayload({
         session,
-        password: String(req.body?.password || ""),
-        displayName: String(req.body?.displayName || ""),
+        password: guestJoinParsed.data.password,
+        displayName: guestJoinParsed.data.displayName,
         providerName,
       });
       if (!result.ok) {

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { useAdminCurrency } from "@/lib/currency";
+import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
 import { useTranslation } from "react-i18next";
 import { formatDate } from "@/lib/datetime";
 import { reportPaymentMethodLabel, reportStatusLabel } from "@/lib/report-localization";
@@ -50,6 +50,13 @@ type ReportSummary = {
   adminFeeUsd: number;
   totalTaxesUsd: number;
   totalPlatformEarningsUsd: number;
+  currencyBreakdown?: Array<{
+    currency: string;
+    bookingCount: number;
+    bookingAmountLocal: number;
+    platformEarningsUsd: number;
+    taxesUsd: number;
+  }>;
 };
 
 type ReportResponse = {
@@ -222,6 +229,23 @@ export function PlatformRevenueReport() {
         })}
       </div>
 
+      {summary?.currencyBreakdown && summary.currencyBreakdown.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs">
+          <span className="font-semibold text-muted-foreground me-1">
+            {t("native_currency_breakdown", "Native volume & platform earnings by currency")}:
+          </span>
+          {summary.currencyBreakdown.map(item => (
+            <Badge key={item.currency} variant="outline" className="gap-1.5 font-normal py-1 px-2.5">
+              <span className="font-mono font-semibold">{item.currency}</span>
+              <span className="tabular-nums font-medium">{formatInCurrency(item.bookingAmountLocal, item.currency)}</span>
+              <span className="text-muted-foreground tabular-nums">
+                · {t("income_short", "Income")} {format(item.platformEarningsUsd)} · {t("taxes_short", "Tax")} {format(item.taxesUsd)} ({item.bookingCount})
+              </span>
+            </Badge>
+          ))}
+        </div>
+      )}
+
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
@@ -354,7 +378,9 @@ export function PlatformRevenueReport() {
                     <tr key={row.id} className="border-b last:border-0 hover:bg-muted/20">
                       <td className="p-3 whitespace-nowrap">
                         <div className="font-medium">{row.appointment_number || row.id.slice(0, 8)}</div>
-                        <div className="text-xs text-muted-foreground">{dateLabel(row.created_at)} · {row.booking_currency}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {dateLabel(row.created_at)} · {formatInCurrency(amount(row.booking_amount), row.booking_currency || "USD")} ({row.booking_currency})
+                        </div>
                       </td>
                       <td className="p-3 min-w-[150px]">
                         <div className="font-medium">{row.provider_name || "—"}</div>

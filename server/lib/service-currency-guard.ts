@@ -8,23 +8,15 @@
  * It throws a ServiceCurrencyError that routes should map to HTTP 422.
  */
 
+import { nativeCurrencyForCountry } from "@shared/currency";
+
+export { nativeCurrencyForCountry };
+
 export class ServiceCurrencyError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ServiceCurrencyError";
   }
-}
-
-/**
- * Derive the required native currency for a given country code.
- * Mirrors server/middleware/country.ts:countryCurrency() exactly.
- */
-export function nativeCurrencyForCountry(
-  countryCode: string | null | undefined,
-): string {
-  if (countryCode === "HU") return "HUF";
-  if (countryCode === "IR") return "IRR";
-  return "USD";
 }
 
 /**

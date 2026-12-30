@@ -18,7 +18,7 @@ import {
   authenticateToken,
   AuthRequest,
 } from "../middleware/auth";
-import { isAdminRole } from "../middleware/country";
+import { isAdminRole, canAccessCountry } from "../middleware/country";
 import {
   insertHealthMetricSchema,
   insertMedicationSchema,
@@ -47,11 +47,39 @@ interface PdfDoc extends NodeJS.ReadableStream {
   y: number;
 }
 
+async function canAccessPatientClinicalRecords(
+  req: AuthRequest,
+  patientId: string,
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  if (!req.user) return { ok: false, status: 401, message: "Authentication required" };
+  if (req.user.id === patientId) return { ok: true };
+  if (isAdminRole(req.user.role)) {
+    const target = await storage.getUser(patientId);
+    if (!target) return { ok: false, status: 404, message: "Member not found" };
+    if (!canAccessCountry(req.user, (target as any).countryCode)) {
+      return { ok: false, status: 403, message: "Cross-country access denied" };
+    }
+    return { ok: true };
+  }
+  if (req.user.role === "provider") {
+    const provider = await storage.getProviderByUserId(req.user.id);
+    if (!provider) return { ok: false, status: 403, message: "Provider profile not found" };
+    const { rows } = await pool.query(
+      `SELECT id FROM appointments WHERE provider_id = $1 AND patient_id = $2 LIMIT 1`,
+      [provider.id, patientId],
+    );
+    if (rows.length > 0) return { ok: true };
+  }
+  return { ok: false, status: 403, message: "Access denied" };
+}
+
 export function registerCareRoutes(app: Express): void {
 
   // ── Prescriptions ─────────────────────────────────────────────────────────
   app.get("/api/prescriptions/patient/:id", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      const access = await canAccessPatientClinicalRecords(req, req.params.id);
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
       const prescriptions = await storage.getPrescriptionsByPatient(req.params.id);
       res.json(prescriptions);
     } catch (error) {
@@ -226,14 +254,23 @@ export function registerCareRoutes(app: Express): void {
       if (req.user?.role !== "provider" && !isAdminRole(req.user?.role)) {
         return res.status(403).json({ message: "Forbidden" });
       }
+      if (isAdminRole(req.user?.role)) {
+        const access = await canAccessPatientClinicalRecords(req, req.params.patientId);
+        if (!access.ok) return res.status(access.status).json({ message: access.message });
+        const { rows } = await pool.query(
+          `SELECT p.* FROM prescriptions p WHERE p.patient_id = $1 ORDER BY p.issued_at DESC`,
+          [req.params.patientId],
+        );
+        return res.json(rows);
+      }
       const provider = await storage.getProviderByUserId(req.user!.id);
-      if (!provider && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Provider profile not found" });
+      if (!provider) return res.status(403).json({ message: "Provider profile not found" });
 
       const { rows } = await pool.query(
         `SELECT p.* FROM prescriptions p
          WHERE p.patient_id = $1 AND p.provider_id = $2
          ORDER BY p.issued_at DESC`,
-        [req.params.patientId, provider?.id],
+        [req.params.patientId, provider.id],
       );
       return res.json(rows);
     } catch (error) {
@@ -293,16 +330,8 @@ export function registerCareRoutes(app: Express): void {
       if (req.user?.role !== "provider" && !isAdminRole(req.user?.role)) {
         return res.status(403).json({ message: "Forbidden" });
       }
-      const provider = await storage.getProviderByUserId(req.user!.id);
-      if (!provider && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Provider profile not found" });
-
-      const { rows: apptCheck } = await pool.query(
-        `SELECT id FROM appointments WHERE provider_id = $1 AND patient_id = $2 LIMIT 1`,
-        [provider?.id, req.params.patientId],
-      );
-      if (apptCheck.length === 0 && !isAdminRole(req.user?.role)) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      const access = await canAccessPatientClinicalRecords(req, req.params.patientId);
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
       const history = await storage.getMedicalHistoryByPatient(req.params.patientId);
       return res.json(history);
     } catch (error) {
@@ -397,6 +426,8 @@ export function registerCareRoutes(app: Express): void {
   // ── Medical History ───────────────────────────────────────────────────────
   app.get("/api/medical-history/patient/:id", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      const access = await canAccessPatientClinicalRecords(req, req.params.id);
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
       const history = await storage.getMedicalHistoryByPatient(req.params.id);
       res.json(history);
     } catch (error) {
@@ -517,15 +548,8 @@ export function registerCareRoutes(app: Express): void {
   app.get("/api/provider/patients/:patientId/soap-notes", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "provider" && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Forbidden" });
-      const provider = await storage.getProviderByUserId(req.user!.id);
-      if (!provider && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Provider profile not found" });
-
-      // Verify relationship
-      const { rows: check } = await pool.query(
-        `SELECT id FROM appointments WHERE provider_id = $1 AND patient_id = $2 LIMIT 1`,
-        [provider?.id, req.params.patientId],
-      );
-      if (check.length === 0 && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Access denied" });
+      const access = await canAccessPatientClinicalRecords(req, req.params.patientId);
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
 
       const { rows } = await pool.query(
         `SELECT sn.*, u.first_name || ' ' || u.last_name AS provider_name
@@ -689,14 +713,8 @@ export function registerCareRoutes(app: Express): void {
   app.get("/api/provider/patients/:patientId/diagnoses", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "provider" && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Forbidden" });
-      const provider = await storage.getProviderByUserId(req.user!.id);
-      if (!provider && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Provider profile not found" });
-
-      const { rows: check } = await pool.query(
-        `SELECT id FROM appointments WHERE provider_id=$1 AND patient_id=$2 LIMIT 1`,
-        [provider?.id, req.params.patientId],
-      );
-      if (check.length === 0 && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Access denied" });
+      const access = await canAccessPatientClinicalRecords(req, req.params.patientId);
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
 
       const { rows } = await pool.query(
         `SELECT d.*, p.clinic_name AS provider_name
@@ -827,14 +845,8 @@ export function registerCareRoutes(app: Express): void {
   app.get("/api/provider/patients/:patientId/treatment-plans", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "provider" && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Forbidden" });
-      const provider = await storage.getProviderByUserId(req.user!.id);
-      if (!provider && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Provider profile not found" });
-
-      const { rows: check } = await pool.query(
-        `SELECT id FROM appointments WHERE provider_id=$1 AND patient_id=$2 LIMIT 1`,
-        [provider?.id, req.params.patientId],
-      );
-      if (check.length === 0 && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Access denied" });
+      const access = await canAccessPatientClinicalRecords(req, req.params.patientId);
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
 
       const { rows: plans } = await pool.query(
         `SELECT tp.*, (SELECT json_agg(t ORDER BY t.created_at ASC) FROM treatment_tasks t WHERE t.plan_id = tp.id) AS tasks
@@ -1368,14 +1380,8 @@ export function registerCareRoutes(app: Express): void {
   app.get("/api/provider/patients/:patientId/attachments", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "provider" && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Forbidden" });
-      const provider = await storage.getProviderByUserId(req.user!.id);
-      if (!provider && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Provider profile not found" });
-
-      const { rows: check } = await pool.query(
-        `SELECT id FROM appointments WHERE provider_id=$1 AND patient_id=$2 LIMIT 1`,
-        [provider?.id, req.params.patientId],
-      );
-      if (check.length === 0 && !isAdminRole(req.user?.role)) return res.status(403).json({ message: "Access denied" });
+      const access = await canAccessPatientClinicalRecords(req, req.params.patientId);
+      if (!access.ok) return res.status(access.status).json({ message: access.message });
 
       const { rows } = await pool.query(
         `SELECT ca.*, u.first_name || ' ' || u.last_name AS uploaded_by_name
@@ -1405,7 +1411,7 @@ export function registerCareRoutes(app: Express): void {
         appointmentId: z.string().optional(),
         category: z.enum(["general", "lab_result", "imaging", "report", "prescription_scan", "referral"]).default("general"),
         title: z.string().min(1).max(500),
-        fileUrl: z.string().url().min(1),
+        fileUrl: z.string().url().min(1).refine((u) => u.startsWith("https://"), "Attachment URL must use HTTPS"),
         fileType: z.string().max(100).optional(),
         fileSize: z.number().int().positive().optional(),
         notes: z.string().max(2000).optional(),

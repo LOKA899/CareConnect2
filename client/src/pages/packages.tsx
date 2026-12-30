@@ -155,15 +155,16 @@ function PackageCard({
   owned: boolean;
   walletBalanceUSD?: number;
 }) {
-  const { format: fmtMoney } = useCurrency();
+  const { format: fmtMoney, formatConverted } = useCurrency();
   const { t } = useTranslation();
   const price = Number(pkg.price);
+  const pkgCurrency = pkg.currency || "USD";
   const isFree = price === 0;
 
-  // Package prices are stored in USD (canonical storage currency).
-  // Wallet balance is also in USD — compare directly.
+  // Wallet balance is stored in USD; convert package price only if needed before comparing.
+  const { convertFrom } = useCurrency();
   const hasKnownBalance = walletBalanceUSD !== undefined;
-  const insufficientFunds = hasKnownBalance && walletBalanceUSD < price;
+  const insufficientFunds = hasKnownBalance && walletBalanceUSD < (pkgCurrency === "USD" ? price : convertFrom(price, pkgCurrency));
 
   return (
     <Card className={`relative flex flex-col ${owned ? "ring-2 ring-green-400" : ""}`} data-testid={`card-pkg-${pkg.id}`}>
@@ -199,7 +200,7 @@ function PackageCard({
         {/* Price & buy */}
         <div className="mt-auto pt-3 border-t space-y-2">
           <p className="text-2xl font-bold tabular-nums">
-            {isFree ? <span className="text-green-600">{t("patient_sweep.packages_free", "Free")}</span> : fmtMoney(price)}
+            {isFree ? <span className="text-green-600">{t("patient_sweep.packages_free", "Free")}</span> : formatConverted(price, pkgCurrency)}
           </p>
           {!owned && (
             <div className="flex gap-2 flex-wrap">
@@ -317,7 +318,7 @@ export default function PackagesPage() {
     }
   }, []);
 
-  const { format: fmtMoney } = useCurrency();
+  const { format: fmtMoney, formatConverted } = useCurrency();
 
   const { data: availablePackages = [], isLoading: loadingPkgs } = useQuery<PkgData[]>({
     queryKey: QK.packages(),
@@ -506,7 +507,7 @@ export default function PackagesPage() {
                     {t("packages_page.confirm_desc_for")}{" "}
                     {Number(confirmPurchase.pkg.price) === 0
                       ? t("packages_page.free")
-                      : fmtMoney(Number(confirmPurchase.pkg.price))
+                      : formatConverted(Number(confirmPurchase.pkg.price), confirmPurchase.pkg.currency || "USD")
                     }{" "}
                     {t("packages_page.confirm_desc_via")}{" "}
                     {confirmPurchase.method === "wallet"

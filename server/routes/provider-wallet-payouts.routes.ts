@@ -87,6 +87,7 @@ import { notify } from "../services/notification-dispatcher";
 import { applyPendingCashFeeDeductions, linkCashFeeDeductionsToPayout } from "../lib/provider-settlement";
 import { transitionProviderPayout } from "../lib/provider-payout-lifecycle";
 import { creditProviderWalletTopup } from "../services/provider-wallet-topup.service";
+import { getAppUrl, sanitizeInternalRedirect } from "../lib/google-oauth";
 import {
   bankAccountInputSchema,
   normalizeBankInput,
@@ -234,10 +235,10 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
           a.visit_type,
           s.name                    AS service_name,
           CONCAT(u.first_name, ' ', u.last_name) AS patient_name,
-          COALESCE(pe.provider_gross_earnings_amount_local, pe.display_amount,
-                   pe.provider_gross_earnings_amount_usd, pe.gross_provider_payout_usd) AS provider_gross_earnings_local,
+          COALESCE(pe.provider_gross_earnings_amount_local, pe.display_amount) AS provider_gross_earnings_local,
           a.commission_amount AS provider_commission_local,
-          COALESCE(pe.provider_net_earnings_amount_local, pe.provider_net_earnings_amount_usd) AS provider_net_earnings_local,
+          pe.provider_net_earnings_amount_local AS provider_net_earnings_local,
+          COALESCE(pe.provider_net_earnings_amount_usd, 0) AS provider_net_earnings_usd,
            COALESCE(pe.cash_platform_fee_deduction_usd, 0)
              + COALESCE(pe.cash_platform_tax_deduction_usd, 0)
              + COALESCE(pe.cash_commission_deduction_usd, 0) AS provider_settlement_deduction_usd,
@@ -253,7 +254,16 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
              - COALESCE(pe.cash_commission_reversed_usd, 0)) AS provider_net_settlement_deduction_usd,
           pe.settlement_amount_usd AS settlement_amount_usd,
            COALESCE(pay.payment_method, pe.payment_method, a.payment_method, 'card') AS payment_method,
-          COALESCE(pe.display_currency, 'USD') AS currency,
+          COALESCE(a.booking_currency, pe.display_currency, a.display_currency, CASE COALESCE(a.country_code::text, '') WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END) AS currency,
+          CASE
+            WHEN pe.exchange_rate_used IS NOT NULL AND pe.exchange_rate_used::numeric > 0
+              THEN ROUND(1.0 / pe.exchange_rate_used::numeric, 6)
+            WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0
+              THEN ROUND(a.exchange_rate_used::numeric, 6)
+            WHEN a.final_total_usd IS NOT NULL AND a.final_total_usd::numeric > 0 AND a.total_amount IS NOT NULL AND a.total_amount::numeric > 0
+              THEN ROUND(a.total_amount::numeric / a.final_total_usd::numeric, 6)
+            ELSE NULL
+          END AS exchange_rate_used,
           pe.status,
           pe.paid_at,
           a.refund_status,
@@ -284,20 +294,23 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
       const headerMap: Record<"en" | "hu" | "fa", string[]> = {
         en: [
           "Date","Appointment #","Appointment Date","Time","Visit Type","Service",
-          "Member","Provider Gross Earnings","Provider Commission","Provider Net Earnings",
-          "Provider Settlement Deduction","Settlement Amount","Payment Method","Currency","Status","Paid On",
+          "Member","Provider Gross Earnings (Local)","Provider Commission (Local)","Provider Net Earnings (Local)",
+          "Currency","Locked FX Rate","Provider Net Earnings (USD)",
+          "Provider Settlement Deduction (USD)","Settlement Amount (USD)","Payment Method","Status","Paid On",
           "Refund Status","Payment Status",
         ],
         hu: [
           "Dátum","Időpont #","Időpont dátuma","Idő","Látogatás típusa","Szolgáltatás",
-          "Tag","Szolgáltató bruttó bevétele","Szolgáltatói jutalék","Szolgáltató nettó bevétele",
-          "Elszámolási levonás","Elszámolt összeg","Fizetési mód","Pénznem","Állapot","Kifizetve",
+          "Tag","Szolgáltató bruttó bevétele (Helyi)","Szolgáltatói jutalék (Helyi)","Szolgáltató nettó bevétele (Helyi)",
+          "Pénznem","Rögzített árfolyam","Szolgáltató nettó bevétele (USD)",
+          "Elszámolási levonás (USD)","Elszámolt összeg (USD)","Fizetési mód","Állapot","Kifizetve",
           "Visszatérítés állapota","Fizetés állapota",
         ],
         fa: [
           "تاریخ","شماره نوبت","تاریخ نوبت","ساعت","نوع ویزیت","خدمت",
-          "عضو","درآمد ناخالص ارائه‌دهنده","کمیسیون ارائه‌دهنده","درآمد خالص ارائه‌دهنده",
-          "کسر تسویه ارائه‌دهنده","مبلغ تسویه","روش پرداخت","واحد پول","وضعیت","تاریخ پرداخت",
+          "عضو","درآمد ناخالص ارائه‌دهنده (محلی)","کمیسیون ارائه‌دهنده (محلی)","درآمد خالص ارائه‌دهنده (محلی)",
+          "واحد پول","نرخ ارز ثبت‌شده","درآمد خالص ارائه‌دهنده (USD)",
+          "کسر تسویه ارائه‌دهنده (USD)","مبلغ تسویه (USD)","روش پرداخت","وضعیت","تاریخ پرداخت",
           "وضعیت بازپرداخت","وضعیت پرداخت",
         ],
       };
@@ -337,13 +350,15 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
         locVal(r.visit_type, visitTypeLabels),
         r.service_name ? (localizeSharedMedicalTerm(r.service_name, lang) ?? r.service_name) : "",
         r.patient_name?.trim() ? localizePersonName(r.patient_name.trim(), lang) : "",
-        r.provider_gross_earnings_local ?? r.provider_gross_earnings_usd ?? "0",
-        r.provider_commission_local ?? "0",
-        r.provider_net_earnings_local ?? r.provider_net_earnings_usd ?? "0",
+        r.provider_gross_earnings_local ?? "",
+        r.provider_commission_local ?? "",
+        r.provider_net_earnings_local ?? "",
+        r.currency ?? "USD",
+        r.exchange_rate_used ?? "",
+        r.provider_net_earnings_usd ?? "0",
         r.provider_settlement_deduction_usd ?? "0",
         r.settlement_amount_usd ?? "0",
         r.payment_method ?? "",
-        r.currency ?? "USD",
         locVal(r.status, statusLabels),
         r.paid_at ? new Date(r.paid_at).toISOString().slice(0,10) : "",
         locVal(r.refund_status, statusLabels),
@@ -501,15 +516,16 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
       );
       const isChangeRequest = activeCheck.rows.length > 0;
       const countryCode = provider.countryCode || req.user.countryCode || "HU";
+      const resolvedPayoutCurrency = clean.payoutCurrency || countryCurrency(countryCode as CountryCode | undefined);
 
       const insertRes = await client.query(
         `INSERT INTO provider_bank_accounts (
-           provider_id, bank_name, account_holder, payment_rail,
+           provider_id, bank_name, account_holder, payment_rail, payout_currency,
            routing_number, iban_number, swift_code, account_number,
            status, is_verified, country_code, submitted_by_user_id, submitted_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', FALSE, $9, $10, NOW())
-         RETURNING id, bank_name, account_holder, payment_rail, routing_number,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', FALSE, $10, $11, NOW())
+         RETURNING id, bank_name, account_holder, payment_rail, payout_currency, routing_number,
                    iban_number, swift_code, account_number, status, is_verified,
                    country_code, submitted_at, created_at`,
         [
@@ -517,6 +533,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
           clean.bankName,
           clean.accountHolder,
           clean.paymentRail,
+          resolvedPayoutCurrency,
           clean.routingNumber,
           clean.ibanNumber,
           clean.swiftCode,
@@ -604,23 +621,27 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
     // Convert to USD before entering the transaction — getRates() is a cache lookup,
     // not a DB write, so it is safe to call outside the serialised block.
     const _prRates = await getRates();
-    const _prLocalCurrency = countryCurrency(provider.countryCode as CountryCode | undefined);
+    const _prActiveBank = await getActiveVerifiedBankAccount(pool, provider.id);
+    const _prLocalCurrency = _prActiveBank?.payout_currency || countryCurrency(provider.countryCode as CountryCode | undefined);
+    const _prCountryCurrency = countryCurrency(provider.countryCode as CountryCode | undefined);
     const _prInputCurrency = typeof requestedCurrency === "string" && requestedCurrency.trim()
       ? requestedCurrency.trim().toUpperCase()
       : _prLocalCurrency;
-    if (_prInputCurrency !== "USD" && _prInputCurrency !== _prLocalCurrency) {
+    const _prAllowedCurrencies = new Set(["USD", _prLocalCurrency, _prCountryCurrency]);
+    if (!_prAllowedCurrencies.has(_prInputCurrency)) {
       return res.status(400).json({ message: `Unsupported payout currency. Use ${_prLocalCurrency} or USD.` });
     }
+    const _prDisplayCurrency = _prInputCurrency === "USD" ? _prLocalCurrency : _prInputCurrency;
     const _prLocalAmount = _prInputCurrency === "USD"
-      ? roundBookingAmount(fromUSDSync(rawAmount, _prLocalCurrency, _prRates), _prLocalCurrency)
-      : roundBookingAmount(rawAmount, _prLocalCurrency);
+      ? roundBookingAmount(fromUSDSync(rawAmount, _prDisplayCurrency, _prRates), _prDisplayCurrency)
+      : roundBookingAmount(rawAmount, _prDisplayCurrency);
     const _prAmtUSD = _prInputCurrency === "USD"
       ? round2(rawAmount)
-      : round2(toUSDSync(_prLocalAmount, _prLocalCurrency, _prRates));
+      : round2(toUSDSync(_prLocalAmount, _prDisplayCurrency, _prRates));
     if (!Number.isFinite(_prAmtUSD) || _prAmtUSD <= 0) {
       return res.status(400).json({ message: "Requested amount is too small after currency conversion." });
     }
-    const _prRate = _prRates[_prLocalCurrency] ?? 1;
+    const _prRate = _prRates[_prDisplayCurrency] ?? 1;
 
     const client = await pool.connect();
     try {
@@ -712,9 +733,9 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
         payoutAccountMasked || null,
         notes || null,
         "USD",
-        _prLocalCurrency,
-         _prLocalAmount.toFixed(currencyFractionDigits(_prLocalCurrency)),
-        _prRate.toFixed(6),
+        _prDisplayCurrency,
+         _prLocalAmount.toFixed(currencyFractionDigits(_prDisplayCurrency)),
+        _prRate.toFixed(12),
          (_prHoldUSD + cashFeeApplication.totalAppliedUsd).toFixed(2),
          cashFeeApplication.taxPassThroughUsd.toFixed(2),
          cashFeeApplication.totalAppliedUsd.toFixed(2),
@@ -844,14 +865,11 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
       if (!user) return res.status(404).json({ message: "User not found" });
       const wallet = await storage.getOrCreateProviderWallet(provider.id);
 
-      const origin = (req.headers.origin as string) || `${req.protocol}://${req.get("host")}`;
-      const rawReturnPath = typeof req.body?.returnPath === "string"
-        ? req.body.returnPath
-        : "/provider/dashboard?tab=payouts";
-      const returnPath = rawReturnPath.startsWith("/") && !rawReturnPath.startsWith("//")
-        ? rawReturnPath
-        : "/provider/dashboard?tab=payouts";
-      const cleanReturnPath = returnPath.replace(/[?&]topup=[^&]*/g, "").replace(/\?$/, "");
+      const origin = getAppUrl(req);
+      const returnPath = sanitizeInternalRedirect(
+        typeof req.body?.returnPath === "string" ? req.body.returnPath : "/provider/dashboard?tab=payouts",
+      );
+      const cleanReturnPath = returnPath.replace(/[?&]topup=[^&]*/g, "").replace(/\?$/, "") || "/provider/dashboard";
       const separator = cleanReturnPath.includes("?") ? "&" : "?";
 
       const session = await createCheckoutSession({

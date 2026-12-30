@@ -13,7 +13,20 @@ import { uploadChatFile, isCloudinaryConfigured } from "./cloudinary";
 
 const LOCAL_ROOT = path.resolve(process.cwd(), "uploads", "chat");
 const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
-const ALLOWED_PREFIXES = ["image/", "audio/", "application/pdf"];
+const MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/jpg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "audio/webm": ".webm",
+  "audio/mpeg": ".mp3",
+  "audio/mp3": ".mp3",
+  "audio/wav": ".wav",
+  "audio/ogg": ".ogg",
+  "audio/mp4": ".m4a",
+  "application/pdf": ".pdf",
+};
 
 export interface SavedFile {
   url: string;
@@ -30,44 +43,36 @@ export async function saveChatUpload(
   if (buffer.byteLength > MAX_BYTES) {
     throw new Error(`File too large (max ${MAX_BYTES / 1024 / 1024} MB)`);
   }
-  if (!ALLOWED_PREFIXES.some((p) => mimetype === p || mimetype.startsWith(p))) {
+  const normalizedMime = String(mimetype || "").split(";")[0].trim().toLowerCase();
+  const safeExt = MIME_TO_EXT[normalizedMime];
+  if (!safeExt) {
     throw new Error(`File type not allowed: ${mimetype}`);
   }
+  const safeDisplayName = path.basename(String(originalName || "upload")).replace(/[\r\n\0]/g, "").slice(0, 180) || `upload${safeExt}`;
 
   if (isCloudinaryConfigured()) {
-    const result = await uploadChatFile(buffer, originalName, mimetype);
+    const result = await uploadChatFile(buffer, safeDisplayName, normalizedMime);
     return {
       url: result.url,
-      filename: originalName,
-      mimetype,
+      filename: safeDisplayName,
+      mimetype: normalizedMime,
       size: result.bytes,
     };
   }
 
-  // Fallback: local disk (dev only)
+  // Fallback: local disk (dev / non-Cloudinary deployments)
   await fs.mkdir(LOCAL_ROOT, { recursive: true });
-  const ext = path.extname(originalName) || mimeToExt(mimetype);
-  const safeBase = crypto.randomBytes(8).toString("hex");
-  const filename = `${Date.now()}-${safeBase}${ext}`;
-  const full = path.join(LOCAL_ROOT, filename);
+  const safeBase = crypto.randomBytes(12).toString("hex");
+  const filename = `${Date.now()}-${safeBase}${safeExt}`;
+  const full = path.resolve(LOCAL_ROOT, filename);
+  if (!full.startsWith(LOCAL_ROOT + path.sep)) {
+    throw new Error("Invalid upload destination");
+  }
   await fs.writeFile(full, buffer);
   return {
     url: `/uploads/chat/${filename}`,
-    filename: originalName,
-    mimetype,
+    filename: safeDisplayName,
+    mimetype: normalizedMime,
     size: buffer.byteLength,
   };
-}
-
-function mimeToExt(m: string) {
-  if (m === "image/jpeg") return ".jpg";
-  if (m === "image/png") return ".png";
-  if (m === "image/webp") return ".webp";
-  if (m === "image/gif") return ".gif";
-  if (m === "audio/webm") return ".webm";
-  if (m === "audio/mpeg") return ".mp3";
-  if (m === "audio/wav") return ".wav";
-  if (m === "audio/ogg") return ".ogg";
-  if (m === "application/pdf") return ".pdf";
-  return "";
 }

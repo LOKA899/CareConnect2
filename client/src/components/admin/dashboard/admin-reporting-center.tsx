@@ -561,13 +561,13 @@ const EXPORTS = [
     label: "Financial Overview",
     description: "All completed appointments with revenue breakdown",
     endpoint: "/api/admin/financial/export-csv",
-    currency: "USD",
+    currency: "Native + USD",
   },
   {
     label: "Appointments",
     description: "Full appointment list with member, provider, and service details",
     endpoint: "/api/admin/export/appointments.csv",
-    currency: "USD",
+    currency: "Native + USD",
   },
   {
     label: "Users / Members",
@@ -579,19 +579,19 @@ const EXPORTS = [
     label: "Revenue",
     description: "Revenue breakdown with tax and payment details",
     endpoint: "/api/admin/export/revenue.csv",
-    currency: "USD",
+    currency: "Native + USD",
   },
   {
     label: "Payouts",
     description: "Provider payout requests and payment status",
     endpoint: "/api/admin/export/payouts.csv",
-    currency: "USD",
+    currency: "Native + USD",
   },
   {
     label: "Master Report",
     description: "Forensic-grade ledger with full booking and payment lifecycle",
     endpoint: "/api/admin/financial/master-report/export/csv",
-    currency: "USD",
+    currency: "Native + USD",
   },
 ];
 

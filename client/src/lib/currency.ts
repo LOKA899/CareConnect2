@@ -6,9 +6,13 @@ import {
   formatCurrencyMinorUnits,
   CURRENCY_CONFIGS,
   DEFAULT_EXCHANGE_RATES,
+  getMarketDefaultsForRate,
+  SUPPORTED_CURRENCY_CODES,
+  nativeCurrencyForCountry,
   normalizeCurrencyCode,
   roundCurrencyAmount,
   type CurrencyCode,
+  type MarketCurrencyDefaults,
 } from "@shared/currency";
 
 export type SupportedCurrency = CurrencyCode;
@@ -26,42 +30,42 @@ const CURRENCY_BY_LANG: Record<string, CurrencyConfig> = {
     code: "USD",
     locale: "en-US",
     symbol: "$",
-    rateFromUSD: 1,
+    rateFromUSD: DEFAULT_EXCHANGE_RATES.USD,
     fractionDigits: 2,
   },
   hu: {
     code: "HUF",
     locale: "hu-HU",
     symbol: "Ft",
-    rateFromUSD: 365,
+    rateFromUSD: DEFAULT_EXCHANGE_RATES.HUF,
     fractionDigits: 0,
   },
   fa: {
     code: "IRR",
     locale: "fa-IR",
     symbol: "﷼",
-    rateFromUSD: 42000,
+    rateFromUSD: DEFAULT_EXCHANGE_RATES.IRR,
     fractionDigits: 0,
   },
   gb: {
     code: "GBP",
     locale: "en-GB",
     symbol: "£",
-    rateFromUSD: 0.79,
+    rateFromUSD: DEFAULT_EXCHANGE_RATES.GBP,
     fractionDigits: 2,
   },
   de: {
     code: "EUR",
     locale: "de-DE",
     symbol: "€",
-    rateFromUSD: 0.92,
+    rateFromUSD: DEFAULT_EXCHANGE_RATES.EUR,
     fractionDigits: 2,
   },
   fr: {
     code: "EUR",
     locale: "fr-FR",
     symbol: "€",
-    rateFromUSD: 0.92,
+    rateFromUSD: DEFAULT_EXCHANGE_RATES.EUR,
     fractionDigits: 2,
   },
 };
@@ -88,6 +92,19 @@ function getRateFromUSD(cfg: CurrencyConfig): number {
     return _liveRates[cfg.code];
   }
   return cfg.rateFromUSD;
+}
+
+export function getLiveRate(code: string | null | undefined): number {
+  const normalized = normalizeCurrencyCode(code);
+  if (_liveRates && _liveRates[normalized] && _liveRates[normalized] > 0) {
+    return _liveRates[normalized];
+  }
+  return DEFAULT_EXCHANGE_RATES[normalized] ?? 1;
+}
+
+export function getDynamicMarketDefaults(code: string | null | undefined): MarketCurrencyDefaults {
+  const normalized = normalizeCurrencyCode(code);
+  return getMarketDefaultsForRate(normalized, getLiveRate(normalized));
 }
 
 // ── Currency preference change event bus ──────────────────────────────────────
@@ -279,8 +296,12 @@ export function useCurrency() {
     symbol: config.symbol,
     locale: config.locale,
     language: lang,
+    rateFromUSD: getRateFromUSD(config),
+    nativeCountryCurrency: nativeCurrencyForCountry(userCountry),
     hasExplicitPreference: Boolean(resolveByCode(overrideCode)),
     format: (amountInUSD: number | string | null | undefined) => formatWith(config, amountInUSD),
+    formatNative: (amount: number | string | null | undefined, currencyCode: SupportedCurrency | string) =>
+      formatInCurrency(amount, currencyCode),
     formatConverted,
     convert: (amountInUSD: number | string | null | undefined) => {
       const numeric = Number(amountInUSD ?? 0);
@@ -333,7 +354,7 @@ export function convertBetweenCurrencies(
   return roundCurrencyAmount(inUSD * toRate, toCode);
 }
 
-export const SUPPORTED_CURRENCIES: SupportedCurrency[] = ["USD", "HUF", "IRR", "GBP", "EUR", "JPY", "KRW"];
+export const SUPPORTED_CURRENCIES: SupportedCurrency[] = [...SUPPORTED_CURRENCY_CODES];
 
 
 /**
@@ -347,6 +368,15 @@ export const SUPPORTED_CURRENCIES: SupportedCurrency[] = ["USD", "HUF", "IRR", "
  */
 export function useAdminCurrency() {
   useLiveRates();
+  const [, setVersion] = useState(0);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onChange = () => setVersion((v) => v + 1);
+    window.addEventListener(CURRENCY_CHANGE_EVENT, onChange);
+    return () => {
+      window.removeEventListener(CURRENCY_CHANGE_EVENT, onChange);
+    };
+  }, []);
   const usdConfig = CURRENCY_BY_LANG.en;
   return {
     config: usdConfig,
@@ -381,6 +411,84 @@ export function formatInCurrency(
   return formatCurrencyAmount(safe, cfg.code);
 }
 
+export function resolveBookingCurrency(row: {
+  booking_currency?: string | null;
+  bookingCurrency?: string | null;
+  display_currency?: string | null;
+  displayCurrency?: string | null;
+  currency?: string | null;
+  country_code?: string | null;
+  countryCode?: string | null;
+  provider_country?: string | null;
+} | null | undefined): CurrencyCode {
+  const raw =
+    row?.booking_currency ||
+    row?.bookingCurrency ||
+    row?.display_currency ||
+    row?.displayCurrency ||
+    row?.currency;
+  if (raw) return normalizeCurrencyCode(raw);
+  return nativeCurrencyForCountry(row?.country_code || row?.countryCode || row?.provider_country);
+}
+
+export function convertUsdToCurrency(
+  amountUsd: number | string | null | undefined,
+  targetCurrency: string | null | undefined,
+  explicitRate?: number | string | null,
+): number {
+  const usd = Number(amountUsd ?? 0);
+  const safeUsd = Number.isFinite(usd) ? usd : 0;
+  const target = normalizeCurrencyCode(targetCurrency || "USD");
+  if (target === "USD") return roundCurrencyAmount(safeUsd, "USD");
+  const rateNum = Number(explicitRate ?? 0);
+  if (Number.isFinite(rateNum) && rateNum > 0) {
+    return roundCurrencyAmount(safeUsd * rateNum, target);
+  }
+  return convertBetweenCurrencies(safeUsd, "USD", target);
+}
+
+export function formatDualUsdWithNative(
+  amountUsd: number | string | null | undefined,
+  targetCurrency: string | null | undefined,
+  explicitRate?: number | string | null,
+): { usd: string; native: string | null; currency: CurrencyCode } {
+  const usdStr = formatInCurrency(amountUsd ?? 0, "USD");
+  const target = normalizeCurrencyCode(targetCurrency || "USD");
+  if (target === "USD") return { usd: usdStr, native: null, currency: "USD" };
+  const nativeAmt = convertUsdToCurrency(amountUsd, target, explicitRate);
+  return { usd: usdStr, native: formatInCurrency(nativeAmt, target), currency: target };
+}
+
+export function formatNativeWithUsd(
+  amountLocal: number | string | null | undefined,
+  localCurrency: string | null | undefined,
+  amountUsd?: number | string | null,
+  explicitRate?: number | string | null,
+): { primary: string; usd: string | null; rateLabel: string | null; currency: CurrencyCode } {
+  const ccy = normalizeCurrencyCode(localCurrency || "USD");
+  const localNum = Number(amountLocal ?? 0);
+  const safeLocal = Number.isFinite(localNum) ? localNum : 0;
+  const primary = formatInCurrency(safeLocal, ccy);
+  if (ccy === "USD") {
+    return { primary, usd: null, rateLabel: null, currency: "USD" };
+  }
+  const usdOverride = amountUsd != null && amountUsd !== "" ? Number(amountUsd) : NaN;
+  const rateNum = Number(explicitRate ?? 0);
+  const usdVal = Number.isFinite(usdOverride)
+    ? usdOverride
+    : (Number.isFinite(rateNum) && rateNum > 0
+      ? safeLocal / rateNum
+      : convertBetweenCurrencies(safeLocal, ccy, "USD"));
+  return {
+    primary,
+    usd: formatInCurrency(usdVal, "USD"),
+    rateLabel: Number.isFinite(rateNum) && rateNum > 0 ? `@ ${rateNum}` : null,
+    currency: ccy,
+  };
+}
+
+export { nativeCurrencyForCountry, normalizeCurrencyCode };
+
 /**
  * Internal helper: format a USD-stored amount in the provider's local display
  * currency. Uses formatWith (multiplies by the USD→local exchange rate) so
@@ -404,17 +512,7 @@ export type ProviderPriceDisplay =
   | { kind: "free" }
   | { kind: "contact" };
 
-/**
- * PRICE-DRIFT-FIX: derive native currency from country code.
- * Services are now stored in native currency (not USD), so display should
- * never multiply by an exchange rate.
- */
-function nativeCurrencyForCountry(countryCode: string | null | undefined): string {
-  const c = (countryCode ?? "").toUpperCase();
-  if (c === "HU") return "HUF";
-  if (c === "IR") return "IRR";
-  return "USD";
-}
+// nativeCurrencyForCountry is imported from @shared/currency
 
 /**
  * Derive the "Starting at" price for a provider detail/sidebar widget.
@@ -452,7 +550,9 @@ export function getProviderDisplayPrice(
       if (Number.isFinite(p) && p < minPrice) {
         minPrice = p;
         // Prefer the per-row currency if present; fall back to country-derived.
-        minCurrency = s.currency ?? nativeCurrencyForCountry(countryCode);
+        minCurrency = s.currency
+          ? normalizeCurrencyCode(s.currency)
+          : nativeCurrencyForCountry(countryCode);
       }
     }
 

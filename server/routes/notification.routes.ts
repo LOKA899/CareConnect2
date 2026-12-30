@@ -16,6 +16,7 @@
  */
 
 import type { Express, Response } from "express";
+import { z } from "zod";
 import { storage } from "../storage";
 import { db, pool } from "../db";
 import { userNotifications } from "@shared/schema";
@@ -194,16 +195,35 @@ export function registerNotificationRoutes(app: Express): void {
   // notification-preferences patch so the defunct column is never written.
   app.patch("/api/notification-preferences", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const allowed = [
-        "emailEnabled", "smsEnabled", "whatsappEnabled", "pushEnabled", "inAppEnabled",
-        "eventOverrides", "quietHoursStart", "quietHoursEnd", "emailDigest",
-      ];
-      const patch: Record<string, any> = {};
-      for (const k of allowed) if (req.body[k] !== undefined) patch[k] = req.body[k];
+      const hhmmRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+      const prefsSchema = z.object({
+        emailEnabled: z.boolean().optional(),
+        smsEnabled: z.boolean().optional(),
+        whatsappEnabled: z.boolean().optional(),
+        pushEnabled: z.boolean().optional(),
+        inAppEnabled: z.boolean().optional(),
+        eventOverrides: z.union([
+          z.string().max(10000),
+          z.record(z.string().max(80), z.record(z.string().max(32), z.boolean())),
+        ]).nullable().optional(),
+        quietHoursStart: z.union([z.literal(""), z.string().trim().regex(hhmmRegex, "Use HH:MM format")]).nullable().optional(),
+        quietHoursEnd: z.union([z.literal(""), z.string().trim().regex(hhmmRegex, "Use HH:MM format")]).nullable().optional(),
+        emailDigest: z.enum(["off", "daily", "weekly", "immediate", "none"]).optional(),
+        language: z.enum(["en", "hu", "fa"]).optional(),
+      }).strip();
+      const parsed = prefsSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid notification preferences" });
+      }
+      const { language, ...rest } = parsed.data;
+      const patch: Record<string, any> = { ...rest };
+      if (patch.eventOverrides && typeof patch.eventOverrides === "object") {
+        patch.eventOverrides = JSON.stringify(patch.eventOverrides);
+      }
 
       // Forward language preference to the single authority: users.language_preference
-      if (req.body.language !== undefined) {
-        await storage.updateUser(req.user!.id, { languagePreference: req.body.language });
+      if (language !== undefined) {
+        await storage.updateUser(req.user!.id, { languagePreference: language });
       }
 
       const updated = await storage.upsertNotificationPreferences(req.user!.id, patch);

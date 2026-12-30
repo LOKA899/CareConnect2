@@ -30,9 +30,10 @@ export function renderEvent(opts: {
         `<p dir="${dir}" style="margin:6px 0;direction:${dir};text-align:${align};font-family:${fontStack};line-height:1.7;"><strong>${escapeHtml(d.label)}:</strong> <bdi style="unicode-bidi:embed;">${escapeHtml(d.value)}</bdi></p>`,
     )
     .join("");
+  const safeCtaUrl = opts.cta?.url ? sanitizeEmailCtaUrl(opts.cta.url) : null;
   const cta = opts.cta
-    ? opts.cta.url
-      ? `<p dir="${dir}" style="margin:20px 0;direction:${dir};text-align:${align};"><a href="${escapeHtml(opts.cta.url)}" style="display:inline-block;background:#0f766e;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-family:${fontStack};">${escapeHtml(opts.cta.label)}</a></p>`
+    ? safeCtaUrl
+      ? `<p dir="${dir}" style="margin:20px 0;direction:${dir};text-align:${align};"><a href="${escapeHtml(safeCtaUrl)}" style="display:inline-block;background:#0f766e;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-family:${fontStack};">${escapeHtml(opts.cta.label)}</a></p>`
       : `<p dir="${dir}" style="margin:20px 0;direction:${dir};text-align:${align};font-family:${fontStack};line-height:1.7;">${escapeHtml(opts.cta.label)}</p>`
     : "";
   const notes = (opts.notes || [])
@@ -81,4 +82,19 @@ function escapeHtml(s: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function sanitizeEmailCtaUrl(rawUrl: string): string | null {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return null;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

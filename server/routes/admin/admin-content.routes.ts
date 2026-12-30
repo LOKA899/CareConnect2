@@ -14,6 +14,11 @@ import {
   insertSubServiceSchema,
   insertCategorySchema,
   insertCatalogServiceSchema,
+  insertServicePractitionerSchema,
+  insertFaqSchema,
+  insertAnnouncementSchema,
+  ticketStatusEnum,
+  ticketPriorityEnum,
 } from "@shared/schema";
 import {
   authenticateToken,
@@ -384,7 +389,7 @@ export function registerAdminContentRoutes(app: Express): void {
 
   app.patch("/api/admin/categories/:id", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const updates: Record<string, any> = { ...req.body };
+      const updates: Record<string, any> = { ...(req.body && typeof req.body === "object" ? req.body : {}) };
       if (typeof updates.slug === "string" && updates.slug.trim()) {
         const slug = normalizeProviderTypeSlug(updates.slug);
         if (!slug || !/^[a-z][a-z0-9_-]{0,62}$/.test(slug)) {
@@ -399,7 +404,11 @@ export function registerAdminContentRoutes(app: Express): void {
       if (updates.displayTitles !== undefined) {
         updates.displayTitles = normalizeStringList(updates.displayTitles);
       }
-      const updated = await storage.updateCategory(req.params.id, updates);
+      const parsedUpdates = insertCategorySchema.partial().strip().safeParse(updates);
+      if (!parsedUpdates.success) {
+        return res.status(400).json({ message: parsedUpdates.error.errors[0]?.message || "Invalid category update data" });
+      }
+      const updated = await storage.updateCategory(req.params.id, parsedUpdates.data);
       if (!updated) return res.status(404).json({ message: "Category not found" });
       categoriesCache.clear();
       res.json(updated);
@@ -456,7 +465,11 @@ export function registerAdminContentRoutes(app: Express): void {
   });
 
   app.patch("/api/admin/catalog-services/:id", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
-    const cs = await storage.updateCatalogService(req.params.id, req.body);
+    const parsed = insertCatalogServiceSchema.partial().strip().safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid catalog service update payload" });
+    }
+    const cs = await storage.updateCatalogService(req.params.id, parsed.data);
     if (!cs) return res.status(404).json({ message: "Not found" });
     publicServicesCache.clear();
     res.json(cs);
@@ -471,10 +484,14 @@ export function registerAdminContentRoutes(app: Express): void {
   // ── Admin: add practitioner to service ───────────────────────────────────
   app.post("/api/admin/services/:serviceId/practitioners", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const sp = await storage.addPractitionerToService({
-        ...req.body,
+      const parsed = insertServicePractitionerSchema.strip().safeParse({
+        ...(req.body && typeof req.body === "object" ? req.body : {}),
         serviceId: req.params.serviceId,
       });
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid practitioner assignment payload" });
+      }
+      const sp = await storage.addPractitionerToService(parsed.data);
       res.status(201).json(sp);
     } catch (error) {
       res.status(400).json({ message: "Failed to add practitioner to service" });
@@ -720,7 +737,11 @@ export function registerAdminContentRoutes(app: Express): void {
 
   app.post("/api/admin/faqs", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const faq = await storage.createFaq(req.body);
+      const parsed = insertFaqSchema.strip().safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid FAQ data" });
+      }
+      const faq = await storage.createFaq(parsed.data);
       res.status(201).json(faq);
     } catch (error) {
       res.status(500).json({ message: "Failed to create FAQ" });
@@ -749,7 +770,14 @@ export function registerAdminContentRoutes(app: Express): void {
 
   app.post("/api/admin/announcements", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const announcement = await storage.createAnnouncement(req.body);
+      const parsed = insertAnnouncementSchema.strip().safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid announcement data" });
+      }
+      if ((parsed.data as any).countryCode && !canAccessCountry(req.user!, (parsed.data as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const announcement = await storage.createAnnouncement(parsed.data);
       res.status(201).json(announcement);
     } catch (error) {
       res.status(500).json({ message: "Failed to create announcement" });
@@ -845,7 +873,21 @@ export function registerAdminContentRoutes(app: Express): void {
           return res.status(403).json({ message: "Cross-country access denied" });
         }
       }
-      const ticket = await storage.updateSupportTicket(req.params.id, req.body);
+      const ticketPatchSchema = z.object({
+        status: z.enum(ticketStatusEnum.enumValues).optional(),
+        priority: z.enum(ticketPriorityEnum.enumValues).optional(),
+        assignedTo: z.string().trim().min(1).max(128).nullable().optional(),
+        category: z.string().trim().min(1).max(100).optional(),
+        subject: z.string().trim().min(1).max(300).optional(),
+      }).strip();
+      const parsedPatch = ticketPatchSchema.safeParse(req.body || {});
+      if (!parsedPatch.success) {
+        return res.status(400).json({ message: parsedPatch.error.errors[0]?.message || "Invalid support ticket update" });
+      }
+      if (Object.keys(parsedPatch.data).length === 0) {
+        return res.status(400).json({ message: "No valid update fields supplied" });
+      }
+      const ticket = await storage.updateSupportTicket(req.params.id, parsedPatch.data);
       res.json(ticket);
     } catch (error) {
       res.status(500).json({ message: "Failed to update ticket" });
@@ -862,12 +904,19 @@ export function registerAdminContentRoutes(app: Express): void {
           return res.status(403).json({ message: "Cross-country access denied" });
         }
       }
-      if (!req.body?.message) return res.status(400).json({ message: "Message required" });
-      const isInternal = !!req.body.isInternal;
+      const msgSchema = z.object({
+        message: z.string().trim().min(1, "Message required").max(10000),
+        isInternal: z.boolean().optional().default(false),
+      });
+      const parsedMsg = msgSchema.safeParse(req.body || {});
+      if (!parsedMsg.success) {
+        return res.status(400).json({ message: parsedMsg.error.errors[0]?.message || "Message required" });
+      }
+      const { message: cleanMessage, isInternal } = parsedMsg.data;
       const message = await storage.createTicketMessage({
         ticketId: req.params.id,
         userId: req.user!.id,
-        message: req.body.message,
+        message: cleanMessage,
         isInternal,
       });
       if (!isInternal && ticket.status === "open") {

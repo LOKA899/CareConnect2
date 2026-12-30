@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { formatDate } from "@/lib/datetime";
-import { formatInCurrency } from "@/lib/currency";
+import { formatInCurrency, resolveBookingCurrency } from "@/lib/currency";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -77,11 +77,7 @@ type OverdueInvoiceRow = {
 };
 
 function resolveCurrency(inv: { currency?: string; countryCode?: string; country_code?: string }) {
-  if (inv.currency && inv.currency.trim()) return inv.currency.trim().toUpperCase();
-  const cc = (inv.countryCode || inv.country_code || "").toUpperCase();
-  if (cc === "IR") return "IRR";
-  if (cc === "HU") return "HUF";
-  return "USD";
+  return resolveBookingCurrency(inv);
 }
 
 function statusDotClass(status?: string): string {
