@@ -6,24 +6,13 @@ import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
 import {
   Search,
-  Users,
   ArrowRight,
-  Tag,
-  Activity,
   Stethoscope,
-  UserRound,
   Sparkles,
   X,
   Clock,
-  HeartHandshake,
   ShieldCheck,
-  Video,
   Home,
-  Building2,
-  Brain,
-  Apple,
-  Smile,
-  Leaf,
 } from "lucide-react";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
@@ -32,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { cn } from "@/lib/utils";
+import { CATEGORY_ICON, CATEGORY_SURFACE, DEFAULT_CATEGORY_SURFACE } from "@/lib/category-theme";
 
 type SubItem = {
   id: string;
@@ -55,56 +45,7 @@ type CatItem = {
   subServices: SubItem[];
 };
 
-const CATEGORY_ICON: Record<string, any> = {
-  physician: Stethoscope,
-  mental_health: Brain,
-  nutrition: Apple,
-  rehabilitation: Activity,
-  dental: Smile,
-  alternative_medicine: Leaf,
-  nursing: HeartHandshake,
-};
 
-const CATEGORY_SURFACE: Record<
-  string,
-  { iconBg: string; activeBorder: string; subtleBg: string }
-> = {
-  physician: {
-    iconBg: "bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300",
-    activeBorder: "border-sky-500 ring-1 ring-sky-500/20 bg-sky-50/60 dark:bg-sky-950/30",
-    subtleBg: "from-sky-500/10 via-transparent to-transparent",
-  },
-  mental_health: {
-    iconBg: "bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300",
-    activeBorder: "border-violet-500 ring-1 ring-violet-500/20 bg-violet-50/60 dark:bg-violet-950/30",
-    subtleBg: "from-violet-500/10 via-transparent to-transparent",
-  },
-  nutrition: {
-    iconBg: "bg-lime-100 text-lime-700 dark:bg-lime-950/60 dark:text-lime-300",
-    activeBorder: "border-lime-600 ring-1 ring-lime-600/20 bg-lime-50/60 dark:bg-lime-950/30",
-    subtleBg: "from-lime-500/10 via-transparent to-transparent",
-  },
-  rehabilitation: {
-    iconBg: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300",
-    activeBorder: "border-emerald-500 ring-1 ring-emerald-500/20 bg-emerald-50/60 dark:bg-emerald-950/30",
-    subtleBg: "from-emerald-500/10 via-transparent to-transparent",
-  },
-  dental: {
-    iconBg: "bg-cyan-100 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300",
-    activeBorder: "border-cyan-500 ring-1 ring-cyan-500/20 bg-cyan-50/60 dark:bg-cyan-950/30",
-    subtleBg: "from-cyan-500/10 via-transparent to-transparent",
-  },
-  alternative_medicine: {
-    iconBg: "bg-teal-100 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300",
-    activeBorder: "border-teal-500 ring-1 ring-teal-500/20 bg-teal-50/60 dark:bg-teal-950/30",
-    subtleBg: "from-teal-500/10 via-transparent to-transparent",
-  },
-  nursing: {
-    iconBg: "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300",
-    activeBorder: "border-rose-500 ring-1 ring-rose-500/20 bg-rose-50/60 dark:bg-rose-950/30",
-    subtleBg: "from-rose-500/10 via-transparent to-transparent",
-  },
-};
 
 const PAGE_BATCH_SIZE = 9;
 
@@ -366,12 +307,8 @@ export default function Services() {
                   </button>
 
                   {data.map((cat) => {
-                    const Icon = CATEGORY_ICON[cat.slug] || Tag;
-                    const theme = CATEGORY_SURFACE[cat.slug] || {
-                      iconBg: "bg-primary/10 text-primary",
-                      activeBorder: "border-primary ring-1 ring-primary/20 bg-primary/[0.04]",
-                      subtleBg: "from-primary/10 via-transparent to-transparent",
-                    };
+                    const Icon = CATEGORY_ICON[cat.slug] || Stethoscope;
+                    const theme = CATEGORY_SURFACE[cat.slug] || DEFAULT_CATEGORY_SURFACE;
                     const active = selectedSlug === cat.slug;
 
                     return (

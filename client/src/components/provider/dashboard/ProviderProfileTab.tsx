@@ -629,49 +629,51 @@ function OverviewPanel({
     <div className="space-y-5">
       {/* Profile header card */}
       <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
-        <div className="bg-gradient-to-br from-primary/10 via-primary/5 to-transparent px-6 pt-6 pb-4">
-          <div className="flex items-start gap-4">
-            <div className="relative shrink-0">
-              <AvatarSM
-                src={(user as any)?.avatarUrl}
-                name={`${user?.firstName ?? ""} ${user?.lastName ?? ""}`.trim()}
-                className="h-16 w-16 text-xl border-2 border-background shadow-sm"
-              />
-              {provider?.isVerified && (
-                <div className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full bg-emerald-500 border-2 border-background flex items-center justify-center">
-                  <CheckCircle className="h-2.5 w-2.5 text-white" />
-                </div>
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg font-bold truncate">
-                  {user?.firstName} {user?.lastName}
-                </h2>
-                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${statusColors[status] ?? statusColors.draft}`}>
-                  {statusLabels[status] ?? status}
-                </span>
+        <div className="bg-gradient-to-br from-primary/10 via-primary/5 to-transparent px-4 sm:px-6 pt-5 sm:pt-6 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-start gap-4">
+            <div className="flex items-start gap-4 flex-1 min-w-0">
+              <div className="relative shrink-0">
+                <AvatarSM
+                  src={(user as any)?.avatarUrl}
+                  name={`${user?.firstName ?? ""} ${user?.lastName ?? ""}`.trim()}
+                  className="h-14 w-14 sm:h-16 sm:w-16 text-xl border-2 border-background shadow-sm"
+                />
+                {provider?.isVerified && (
+                  <div className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full bg-emerald-500 border-2 border-background flex items-center justify-center">
+                    <CheckCircle className="h-2.5 w-2.5 text-white" />
+                  </div>
+                )}
               </div>
-              <p className="text-sm text-muted-foreground mt-0.5">{user?.email}</p>
-              {(provider?.displayTitle || provider?.providerCategory) ? (
-                <p className="text-xs text-primary mt-1 font-medium">
-                  {[
-                    provider?.displayTitle ? localizeMedicalTerm(provider.displayTitle, t, i18n.language) : null,
-                    provider?.providerSubcategory
-                      ? localizeCatalogGroup(t, provider.providerSubcategory)
-                      : provider?.providerCategory
-                        ? localizeCatalogCategory(t, provider.providerCategory, provider.providerCategory)
-                        : null,
-                  ].filter(Boolean).join(" · ")}
-                </p>
-              ) : null}
-              {provider?.city && (
-                <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
-                  <MapPin className="h-3 w-3" />{provider.city}
-                </p>
-              )}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-lg font-bold truncate">
+                    {user?.firstName} {user?.lastName}
+                  </h2>
+                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${statusColors[status] ?? statusColors.draft}`}>
+                    {statusLabels[status] ?? status}
+                  </span>
+                </div>
+                <p className="text-sm text-muted-foreground mt-0.5 truncate">{user?.email}</p>
+                {(provider?.displayTitle || provider?.providerCategory) ? (
+                  <p className="text-xs text-primary mt-1 font-medium">
+                    {[
+                      provider?.displayTitle ? localizeMedicalTerm(provider.displayTitle, t, i18n.language) : null,
+                      provider?.providerSubcategory
+                        ? localizeCatalogGroup(t, provider.providerSubcategory)
+                        : provider?.providerCategory
+                          ? localizeCatalogCategory(t, provider.providerCategory, provider.providerCategory)
+                          : null,
+                    ].filter(Boolean).join(" · ")}
+                  </p>
+                ) : null}
+                {provider?.city && (
+                  <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
+                    <MapPin className="h-3 w-3" />{provider.city}
+                  </p>
+                )}
+              </div>
             </div>
-            <Button size="sm" variant="outline" className="shrink-0 gap-1.5 text-xs" onClick={() => onNavigate("personal")} data-testid="button-overview-edit-profile">
+            <Button size="sm" variant="outline" className="shrink-0 self-start gap-1.5 text-xs min-h-[36px]" onClick={() => onNavigate("personal")} data-testid="button-overview-edit-profile">
                <Edit className="h-3.5 w-3.5" />{t("provider_dashboard.edit", "Edit")}
             </Button>
           </div>
@@ -700,7 +702,7 @@ function OverviewPanel({
       {/* Quick section navigation */}
       <div>
         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">{t("provider_dashboard.profile_sections", "Profile Sections")}</p>
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
           {quickSections.map((sec) => {
             const isDocAlert = sec.id === "verification" && (flaggedCount > 0 || status === "action_required");
             return (

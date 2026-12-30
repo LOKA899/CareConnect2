@@ -1,4 +1,4 @@
-import { formatDate } from "@/lib/datetime";
+import { formatDate, getTodayYmdInTz, localYmd, parseAppointmentDateTime } from "@/lib/datetime";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -120,7 +120,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
   const [pendingCompleteId, setPendingCompleteId] = useState<string | null>(null);
   const [pinValue, setPinValue] = useState("");
   const [pinError, setPinError] = useState("");
-  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(() => localYmd());
   const [calendarView, setCalendarView] = useState<"day" | "week" | "month">("day");
   const calendarLocale = i18n.language.startsWith("hu")
     ? hu
@@ -284,8 +284,10 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
   });
 
   const allAppts = appointments || [];
-  const userTz = (user as any)?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: userTz }).format(new Date());
+  const userTz = (user as any)?.timezone || (() => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return "UTC"; }
+  })();
+  const todayStr = getTodayYmdInTz(userTz);
 
   const actionableStatuses = new Set(["pending", "approved", "confirmed", "rescheduled", "reschedule_requested", "reschedule_proposed"]);
   const terminalStatuses = new Set(["completed", "cancelled", "cancelled_by_patient", "cancelled_by_provider", "rejected", "expired", "no_show"]);
@@ -357,7 +359,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `appointments-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `appointments-${localYmd()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -396,20 +398,21 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
     const isInProgress = appointment.status === "in_progress";
     // Row left-border accent: communicates status + urgency at a glance
     const rowAccentClass = isInProgress
-      ? "border-l-[3px] border-l-blue-400 dark:border-l-blue-500"
+      ? "border-s-[3px] border-s-blue-400 dark:border-s-blue-500"
       : appointment.status === "completed"
-        ? "border-l-[3px] border-l-muted-foreground/30"
+        ? "border-s-[3px] border-s-muted-foreground/30"
         : isFinal
-          ? "border-l-[3px] border-l-destructive/50"
+          ? "border-s-[3px] border-s-destructive/50"
           : (() => {
               try {
-                const ms = new Date(`${appointment.date}T${appointment.startTime}:00`).getTime() - Date.now();
+                const dt = parseAppointmentDateTime(appointment.date, appointment.startTime);
+                const ms = dt ? dt.getTime() - Date.now() : Infinity;
                 const m  = ms / 60_000;
-                if (m <= 0)  return "border-l-[3px] border-l-orange-500 dark:border-l-orange-400";
-                if (m <= 10) return "border-l-[3px] border-l-orange-400 dark:border-l-orange-500";
-                if (m <= 30) return "border-l-[3px] border-l-amber-400 dark:border-l-amber-500";
-                return "border-l-[3px] border-l-emerald-400 dark:border-l-emerald-500";
-              } catch { return "border-l-[3px] border-l-emerald-400"; }
+                if (m <= 0)  return "border-s-[3px] border-s-orange-500 dark:border-s-orange-400";
+                if (m <= 10) return "border-s-[3px] border-s-orange-400 dark:border-s-orange-500";
+                if (m <= 30) return "border-s-[3px] border-s-amber-400 dark:border-s-amber-500";
+                return "border-s-[3px] border-s-emerald-400 dark:border-s-emerald-500";
+              } catch { return "border-s-[3px] border-s-emerald-400"; }
             })();
     const canMarkPaid =
       paymentStatus === "pending" &&
@@ -435,18 +438,18 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
         data-testid={`row-appointment-${appointment.id}`}
         onClick={() => openApptDetails(appointment)}
       >
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
             <AvatarSM
               src={appointment.patient?.avatarUrl}
               name={`${appointment.patient?.firstName ?? ""} ${appointment.patient?.lastName ?? ""}`.trim()}
             />
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <p className="font-medium">{localizePersonName(`${appointment.patient?.firstName ?? ""} ${appointment.patient?.lastName ?? ""}`.trim(), activeLng)}</p>
+                <p className="font-medium truncate">{localizePersonName(`${appointment.patient?.firstName ?? ""} ${appointment.patient?.lastName ?? ""}`.trim(), activeLng)}</p>
                 {a.appointmentNumber && <CopyApptNumber apptNumber={a.appointmentNumber} apptId={appointment.id} />}
               </div>
-              <div className="flex items-center gap-3 text-sm text-muted-foreground flex-wrap">
+              <div className="flex items-center gap-x-3 gap-y-1 text-sm text-muted-foreground flex-wrap">
                 <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {appointment.startTime}</span>
                 <span className="flex items-center gap-1 capitalize">
                   {isHomeVisit ? <Home className="h-3 w-3" /> : <Video className="h-3 w-3" />}
@@ -468,7 +471,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               </div>
             </div>
           </div>
-          <div className="flex flex-col items-end gap-1" onClick={(e) => e.stopPropagation()}>
+          <div className="flex flex-col items-start sm:items-end gap-1.5 w-full sm:w-auto shrink-0" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2">
               <StatusBadge status={appointment.status} data-testid={`badge-status-${appointment.id}`} />
             </div>
@@ -482,7 +485,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             />
             {statusOptions.length > 0 && (
               <Select value="" onValueChange={(v) => updateStatusMutation.mutate({ id: appointment.id, status: v })} disabled={isUpdating}>
-                <SelectTrigger className="h-8 w-[150px]" data-testid={`select-status-${appointment.id}`}>
+                <SelectTrigger className="h-9 w-full sm:w-[150px]" data-testid={`select-status-${appointment.id}`}>
                   <SelectValue placeholder={t("provider_dashboard.change_status", "Change status")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -496,7 +499,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
         </div>
 
         {(a.patientAddress || hasCoords) && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pl-14 text-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 ps-0 sm:ps-14 text-sm">
             <div className="flex items-start gap-2 text-muted-foreground min-w-0">
               <MapPin className="h-4 w-4 mt-0.5 shrink-0" />
               <span className="truncate" data-testid={`text-address-${appointment.id}`}>
@@ -504,9 +507,9 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               </span>
             </div>
             {directionsUrl && (
-              <a href={directionsUrl} target="_blank" rel="noopener noreferrer" data-testid={`button-directions-${appointment.id}`}>
-                <Button size="sm" variant="outline">
-                  <Navigation className="h-3 w-3 mr-1" />{t("provider.get_directions", "Get Directions")}
+              <a href={directionsUrl} target="_blank" rel="noopener noreferrer" data-testid={`button-directions-${appointment.id}`} className="self-start sm:self-auto">
+                <Button size="sm" variant="outline" className="min-h-[36px]">
+                  <Navigation className="h-3 w-3 me-1" />{t("provider.get_directions", "Get Directions")}
                 </Button>
               </a>
             )}
@@ -514,7 +517,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
         )}
 
         {!isFinal && (
-          <div className="flex flex-wrap items-center gap-2 pl-14 pt-1" onClick={(e) => e.stopPropagation()}>
+          <div className="flex flex-wrap items-center gap-2 ps-0 sm:ps-14 pt-1" onClick={(e) => e.stopPropagation()}>
             {isPending && (
               <>
                 <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white" disabled={isUpdating}
@@ -584,7 +587,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
         )}
 
         {(canMarkPaid || appointment.status === "completed") && (
-          <div className="flex flex-wrap items-center gap-2 pl-14 pt-1" onClick={(e) => e.stopPropagation()}>
+          <div className="flex flex-wrap items-center gap-2 ps-0 sm:ps-14 pt-1" onClick={(e) => e.stopPropagation()}>
             {canMarkPaid && (
               <Button size="sm" variant="secondary" disabled={isMarkingPaid}
                  onClick={() => markPaymentMutation.mutate({ id: appointment.id, status: "paid" })}
@@ -667,8 +670,8 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 <SelectItem value="clinic">{t("provider_dashboard.type_clinic", "Clinic")}</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" onClick={() => exportAppointmentsCSV(filterAppointments(allAppts))} data-testid="button-export-csv">
-              <Download className="h-4 w-4 mr-2" /> {t("provider_dashboard.export_csv", "Export CSV")}
+            <Button variant="outline" className="min-h-[40px] sm:min-h-0" onClick={() => exportAppointmentsCSV(filterAppointments(allAppts))} data-testid="button-export-csv">
+              <Download className="h-4 w-4 me-2" /> {t("provider_dashboard.export_csv", "Export CSV")}
             </Button>
           </div>
           {(searchQuery.trim() || statusFilter !== "all" || visitTypeFilter !== "all") && (
@@ -959,9 +962,9 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
         {(() => {
           const counts: Record<string, number> = {};
           allAppts.forEach((a) => { counts[a.date] = (counts[a.date] || 0) + 1; });
-          const toLocalIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-          const todayStr = toLocalIso(new Date());
-          const parseD = (s: string) => new Date(s.includes("T") ? s : s + "T00:00:00");
+          const toLocalIso = (d: Date) => localYmd(d);
+          const todayStr = getTodayYmdInTz(userTz);
+          const parseD = (s: string) => parseAppointmentDateTime(s) ?? new Date();
           const selectedDate = parseD(selectedCalendarDate);
 
           // Week helpers
@@ -1016,15 +1019,15 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={() => navigate(-1)} data-testid="btn-calendar-prev">
-                    <ChevronLeft className="h-4 w-4" />
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <Button variant="outline" size="sm" className="min-h-[36px]" onClick={() => navigate(-1)} data-testid="btn-calendar-prev">
+                    <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
                   </Button>
-                  <span className="text-sm font-medium min-w-[180px] text-center">{periodLabel}</span>
-                  <Button variant="outline" size="sm" onClick={() => navigate(1)} data-testid="btn-calendar-next">
-                    <ChevronRight className="h-4 w-4" />
+                  <span className="text-sm font-medium min-w-0 sm:min-w-[180px] text-center flex-1 sm:flex-initial truncate">{periodLabel}</span>
+                  <Button variant="outline" size="sm" className="min-h-[36px]" onClick={() => navigate(1)} data-testid="btn-calendar-next">
+                    <ChevronRight className="h-4 w-4 rtl:rotate-180" />
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => setSelectedCalendarDate(todayStr)} data-testid="btn-calendar-today">
+                  <Button variant="outline" size="sm" className="min-h-[36px]" onClick={() => setSelectedCalendarDate(todayStr)} data-testid="btn-calendar-today">
                     {t("provider_dashboard.cal_today", "Today")}
                   </Button>
                 </div>
@@ -1064,8 +1067,8 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
 
               {/* Week view */}
               {calendarView === "week" && (
-                <div className="border rounded-lg overflow-hidden" data-testid="calendar-week-view">
-                  <div className="grid grid-cols-7 divide-x">
+                <div className="border rounded-lg overflow-x-auto" data-testid="calendar-week-view">
+                  <div className="grid grid-cols-7 divide-x min-w-[640px]">
                     {weekDays.map((d, i) => {
                       const iso = toLocalIso(d);
                       const isToday = iso === todayStr;
@@ -1114,7 +1117,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                       </div>
                     ))}
                   </div>
-                  <div className="grid grid-cols-7 gap-1">
+                  <div className="grid grid-cols-7 gap-0.5 sm:gap-1">
                     {monthCells.map((d, i) => {
                       if (!d) return <div key={i} />;
                       const iso = toLocalIso(d);
@@ -1125,7 +1128,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                         <button
                           key={i}
                           onClick={() => { setSelectedCalendarDate(iso); setCalendarView("day"); }}
-                          className={`aspect-square flex flex-col items-center justify-center rounded-lg border transition-colors hover:bg-muted/60 p-1 ${isSelected ? "border-primary bg-primary/10" : "border-transparent"}`}
+                          className={`aspect-square min-h-[44px] flex flex-col items-center justify-center rounded-lg border transition-colors hover:bg-muted/60 p-0.5 sm:p-1 ${isSelected ? "border-primary bg-primary/10" : "border-transparent"}`}
                           data-testid={`month-day-${iso}`}>
                           <span className={`text-sm w-7 h-7 flex items-center justify-center rounded-full ${isToday ? "bg-primary text-primary-foreground" : ""} ${count > 0 ? "font-semibold" : ""}`}>
                             {d.getDate()}
@@ -1146,13 +1149,13 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
 
       {/* Appointment details modal */}
       <Dialog open={!!selectedAppt && !actionTarget} onOpenChange={(open) => { if (!open) setSelectedAppt(null); }}>
-        <DialogContent className="max-w-lg" data-testid="dialog-appointment-details">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[90dvh] overflow-y-auto" data-testid="dialog-appointment-details">
           <DialogHeader>
             <DialogTitle>{t("provider_dashboard.appointment_details", "Appointment details")}</DialogTitle>
           </DialogHeader>
           {selectedAppt && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <div>
                   <p className="text-muted-foreground">{t("provider_dashboard.patient_label", "Member")}</p>
                   <p className="font-medium">{localizePersonName(`${selectedAppt.patient?.firstName ?? ""} ${selectedAppt.patient?.lastName ?? ""}`.trim(), activeLng)}</p>
@@ -1294,7 +1297,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               )}
             </div>
           )}
-          <DialogFooter className="gap-2">
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
             {selectedAppt && (
               <Button
                 variant="outline"
@@ -1351,7 +1354,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
 
       {/* ── Patient Sign-off PIN Gate ─────────────────────────────────────────── */}
       <Dialog open={pinDialogOpen} onOpenChange={(o) => { if (!o) { setPinDialogOpen(false); setPendingCompleteId(null); setPinValue(""); setPinError(""); } }}>
-        <DialogContent className="max-w-sm" data-testid="dialog-pin-gate">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm max-h-[90dvh] overflow-y-auto" data-testid="dialog-pin-gate">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
@@ -1391,7 +1394,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                       sibling?.focus();
                     }
                   }}
-                  className={`w-14 h-14 text-2xl font-bold text-center rounded-xl border-2 bg-background outline-none transition-colors focus:border-primary ${pinError ? "border-destructive" : "border-border"}`}
+                  className={`w-12 h-12 sm:w-14 sm:h-14 text-2xl font-bold text-center rounded-xl border-2 bg-background outline-none transition-colors focus:border-primary ${pinError ? "border-destructive" : "border-border"}`}
                   data-testid={`input-pin-digit-${i}`}
                 />
               ))}
@@ -1402,7 +1405,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             )}
           </div>
 
-          <DialogFooter className="gap-2">
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
             <Button variant="outline" onClick={() => { setPinDialogOpen(false); setPendingCompleteId(null); setPinValue(""); setPinError(""); }} data-testid="button-pin-cancel">
               {t("common.cancel", "Cancel")}
             </Button>

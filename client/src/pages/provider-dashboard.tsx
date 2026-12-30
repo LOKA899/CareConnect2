@@ -1,6 +1,6 @@
-import { formatDate, formatWeekLabel } from "@/lib/datetime";
-import React, { useState, useEffect, useMemo, Component } from "react";
-import { useLocation } from "wouter";
+import { formatDate, formatWeekLabel, getTodayYmdInTz, localYmd } from "@/lib/datetime";
+import React, { useState, useEffect, useMemo, Suspense, lazy } from "react";
+import { useLocation, useSearch } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
 import { useTranslation } from "react-i18next";
@@ -10,11 +10,10 @@ import { localizePersonName } from "@shared/display-localization";
 import { Link } from "wouter";
 import { Header } from "@/components/header";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
-import { ProviderPayoutPanel } from "@/components/provider-payout-panel";
-import { ProviderWalletPanel } from "@/components/provider-wallet-panel";
+import { DashboardMobileNav, type DashboardNavGroup, type DashboardNavItem } from "@/components/dashboard-mobile-nav";
+import { PanelErrorBoundary } from "@/components/global-error-boundary";
 import { NewTicketDialog } from "@/components/new-ticket-dialog";
 import { ReportBugDialog } from "@/components/report-bug-dialog";
-import { GroupSessionsPanel } from "@/components/group-sessions-panel";
 import { AppointmentTimeContext } from "@/components/appointment/AppointmentTimeContext";
 import { Footer } from "@/components/footer";
 import { Button } from "@/components/ui/button";
@@ -80,24 +79,35 @@ import {
   SendHorizonal,
   PanelLeftClose,
   PanelLeftOpen,
+  RotateCcw,
 } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, Tooltip } from "recharts";
-import type { AppointmentWithDetails, Provider, ProviderWithServices, ReviewWithPatient } from "@shared/schema";
+import type { AppointmentWithDetails, ProviderWithServices, ReviewWithPatient } from "@shared/schema";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { useDashboardSidebar } from "@/hooks/use-dashboard-sidebar";
-
-// ── Extracted sub-components ──────────────────────────────────────────────────
-import { ProviderAppointmentsTabs } from "@/components/provider/dashboard/ProviderAppointmentsTabs";
-import { ProviderServicesTab } from "@/components/provider/dashboard/ProviderServicesTab";
-import { ProviderProfileTab } from "@/components/provider/dashboard/ProviderProfileTab";
 import type { ProfileSection, ProfileSubSection } from "@/components/provider/dashboard/ProviderProfileTab";
-import { normalizeSection } from "@/components/provider/dashboard/ProviderProfileTab";
-import { ProviderAnalyticsTabContent } from "@/components/provider/dashboard/ProviderAnalyticsTab";
-import { ProviderReportingCenter } from "@/components/provider/dashboard/ProviderReportingCenter";
-import { ProviderTimeEngine } from "@/components/provider/dashboard/ProviderTimeEngine";
-import { ProviderInvoicesTab } from "@/components/provider/dashboard/ProviderInvoicesTab";
-import { SmartScheduler } from "@/components/provider/SmartScheduler";
-import { PayoutSettings } from "@/components/provider/PayoutSettings";
+
+// ── Lazy-loaded heavy dashboard panels ────────────────────────────────────────
+const ProviderAppointmentsTabs = lazy(() => import("@/components/provider/dashboard/ProviderAppointmentsTabs").then((m) => ({ default: m.ProviderAppointmentsTabs })));
+const ProviderServicesTab = lazy(() => import("@/components/provider/dashboard/ProviderServicesTab").then((m) => ({ default: m.ProviderServicesTab })));
+const ProviderProfileTab = lazy(() => import("@/components/provider/dashboard/ProviderProfileTab").then((m) => ({ default: m.ProviderProfileTab })));
+const ProviderReportingCenter = lazy(() => import("@/components/provider/dashboard/ProviderReportingCenter").then((m) => ({ default: m.ProviderReportingCenter })));
+const ProviderTimeEngine = lazy(() => import("@/components/provider/dashboard/ProviderTimeEngine").then((m) => ({ default: m.ProviderTimeEngine })));
+const ProviderInvoicesTab = lazy(() => import("@/components/provider/dashboard/ProviderInvoicesTab").then((m) => ({ default: m.ProviderInvoicesTab })));
+const ProviderPayoutPanel = lazy(() => import("@/components/provider-payout-panel").then((m) => ({ default: m.ProviderPayoutPanel })));
+const ProviderWalletPanel = lazy(() => import("@/components/provider-wallet-panel").then((m) => ({ default: m.ProviderWalletPanel })));
+const GroupSessionsPanel = lazy(() => import("@/components/group-sessions-panel").then((m) => ({ default: m.GroupSessionsPanel })));
+const SmartScheduler = lazy(() => import("@/components/provider/SmartScheduler").then((m) => ({ default: m.SmartScheduler })));
+const PayoutSettings = lazy(() => import("@/components/provider/PayoutSettings").then((m) => ({ default: m.PayoutSettings })));
+
+function PanelFallback() {
+  return (
+    <div className="space-y-4 py-2">
+      <Skeleton className="h-24 w-full rounded-2xl" />
+      <Skeleton className="h-56 w-full rounded-2xl" />
+    </div>
+  );
+}
 
 // ── Provider Insights data types ───────────────────────────────────────────────
 interface InsightsData {
@@ -331,7 +341,7 @@ function ProviderInsightsTab({ data, fmtMoney }: { data: InsightsData; fmtMoney:
       <Card>
         <CardHeader><CardTitle className="text-base flex items-center gap-2"><TrendingUp className="h-4 w-4" /> {t("provider_dashboard.insights_revenue_12_weeks", "Revenue · last 12 weeks")}</CardTitle></CardHeader>
         <CardContent style={{ height: 260 }}>
-          <ResponsiveContainer width="100%" height="100%">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <AreaChart data={weeklyRevenue}>
               <Tooltip formatter={(v: any) => fmtMoney(Number(v))} />
               <Area type="monotone" dataKey="revenue" stroke="hsl(var(--primary))" strokeWidth={2} fill="hsl(var(--primary) / 0.1)" />
@@ -422,6 +432,7 @@ export default function ProviderDashboard() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
+  const searchString = useSearch();
   const { format: fmtMoney } = useCurrency();
 
   const [activeTab, setActiveTab] = useState<string>(() => {
@@ -449,7 +460,7 @@ export default function ProviderDashboard() {
   const [patientTimelineId, setPatientTimelineId] = useState<string | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(searchString || window.location.search);
     const tab = params.get("tab");
     const section = params.get("section");
     const docParam = params.get("doc");
@@ -507,13 +518,17 @@ export default function ProviderDashboard() {
         description: t("provider_dashboard_extra.no_charge", "No charge was made."),
       });
       window.history.replaceState({}, "", window.location.pathname);
-    } else if (tab) {
-      window.history.replaceState({}, "", window.location.pathname);
     }
-  }, [toast]);
+  }, [searchString, toast]);
 
   // ── Queries ────────────────────────────────────────────────────────────────
-  const { data: providerData, isLoading: isLoadingProvider } = useQuery<ProviderWithServices>({
+  const {
+    data: providerData,
+    isLoading: isLoadingProvider,
+    isError: isErrorProvider,
+    error: providerError,
+    refetch: refetchProvider,
+  } = useQuery<ProviderWithServices>({
     queryKey: QK.providerMe(),
   });
 
@@ -530,7 +545,12 @@ export default function ProviderDashboard() {
       ?? 0);
 
   const appointmentTabs = new Set(["upcoming", "active", "history", "calendar", "analytics"]);
-  const { data: appointments, isLoading: isLoadingAppointments } = useQuery<AppointmentWithDetails[]>({
+  const {
+    data: appointments,
+    isLoading: isLoadingAppointments,
+    isError: isErrorAppointments,
+    refetch: refetchAppointments,
+  } = useQuery<AppointmentWithDetails[]>({
     queryKey: QK.providerAppointments(),
     enabled: !!providerData?.id,
     refetchInterval: appointmentTabs.has(activeTab) ? 60_000 : false,
@@ -608,8 +628,8 @@ export default function ProviderDashboard() {
 
   // ── Stats derived from appointments ──────────────────────────────────────
   const allAppointments = appointments || [];
-  const userTz = (user as any)?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: userTz }).format(new Date());
+  const userTz = (user as any)?.timezone || (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return "UTC"; } })();
+  const todayStr = getTodayYmdInTz(userTz);
   const actionableStatuses = ["pending", "approved", "confirmed", "rescheduled", "reschedule_requested", "reschedule_proposed"];
   const terminalStatuses = ["completed", "cancelled", "cancelled_by_patient", "cancelled_by_provider", "rejected", "expired", "no_show"];
   const todayAppointments = allAppointments.filter((a) => a.date === todayStr && !terminalStatuses.includes(a.status));
@@ -658,9 +678,12 @@ export default function ProviderDashboard() {
   const weekAgo = new Date(now); weekAgo.setDate(weekAgo.getDate() - 7);
   const monthAgo = new Date(now); monthAgo.setDate(monthAgo.getDate() - 30);
   const prevMonthAgo = new Date(now); prevMonthAgo.setDate(prevMonthAgo.getDate() - 60);
-  const weeklyEarnings = completedAppointments.filter((a) => a.date >= weekAgo.toISOString().slice(0, 10)).reduce((s, a) => s + providerNetForAppointment(a), 0);
-  const monthlyEarnings = completedAppointments.filter((a) => a.date >= monthAgo.toISOString().slice(0, 10)).reduce((s, a) => s + providerNetForAppointment(a), 0);
-  const prevMonthEarnings = completedAppointments.filter((a) => a.date >= prevMonthAgo.toISOString().slice(0, 10) && a.date < monthAgo.toISOString().slice(0, 10)).reduce((s, a) => s + providerNetForAppointment(a), 0);
+  const weekAgoStr = localYmd(weekAgo);
+  const monthAgoStr = localYmd(monthAgo);
+  const prevMonthAgoStr = localYmd(prevMonthAgo);
+  const weeklyEarnings = completedAppointments.filter((a) => a.date >= weekAgoStr).reduce((s, a) => s + providerNetForAppointment(a), 0);
+  const monthlyEarnings = completedAppointments.filter((a) => a.date >= monthAgoStr).reduce((s, a) => s + providerNetForAppointment(a), 0);
+  const prevMonthEarnings = completedAppointments.filter((a) => a.date >= prevMonthAgoStr && a.date < monthAgoStr).reduce((s, a) => s + providerNetForAppointment(a), 0);
   const todayEarnings = completedAppointments.filter((a) => a.date === todayStr).reduce((s, a) => s + providerNetForAppointment(a), 0);
   const avgPerBooking = completedAppointments.length > 0 ? totalEarnings / completedAppointments.length : 0;
   const monthlyGrowthPct = prevMonthEarnings > 0 ? ((monthlyEarnings - prevMonthEarnings) / prevMonthEarnings) * 100 : 0;
@@ -678,20 +701,85 @@ export default function ProviderDashboard() {
     for (let i = 13; i >= 0; i--) {
       const d = new Date(now);
       d.setDate(d.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
+      const key = localYmd(d);
       data.push({ v: completedAppointments.filter((a) => a.date === key).reduce((s, a) => s + providerNetForAppointment(a), 0) });
     }
     return data;
   })();
 
-  // ── Loading / onboarding gates ────────────────────────────────────────────
+  // ── Loading / error / onboarding gates ────────────────────────────────────
   const providerStatus = (providerData as any)?.status as string | undefined;
   const isApproved = providerStatus === "approved" || providerStatus === "active";
   const [lockedModalOpen, setLockedModalOpen] = useState(false);
 
+  if (isLoadingProvider) {
+    return (
+      <div className="min-h-dvh flex flex-col dark:bg-[#0d0f1a]" data-testid="loading-provider-dashboard">
+        <Header />
+        <PageBreadcrumbs items={[{ label: t("provider_dashboard.provider_dashboard", "Provider Dashboard") }]} />
+        <div className="flex flex-1 min-w-0">
+          <aside className="hidden md:flex w-[260px] shrink-0 flex-col bg-[#121420] border-e border-[#1f2235] p-4 gap-3">
+            <Skeleton className="h-20 w-full rounded-xl bg-white/10" />
+            {Array.from({ length: 8 }).map((_, i) => (
+              <Skeleton key={i} className="h-9 w-full rounded-lg bg-white/10" />
+            ))}
+          </aside>
+          <main className="flex-1 min-w-0 py-6">
+            <div className="container mx-auto px-3 sm:px-4 space-y-5">
+              <Skeleton className="h-32 w-full rounded-2xl" />
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-28 w-full rounded-xl" />
+                ))}
+              </div>
+              <Skeleton className="h-44 w-full rounded-2xl" />
+            </div>
+          </main>
+        </div>
+        <Footer />
+      </div>
+    );
+  }
+
+  if (isErrorProvider) {
+    return (
+      <div className="min-h-dvh flex flex-col dark:bg-[#0d0f1a]" data-testid="error-provider-dashboard">
+        <Header />
+        <PageBreadcrumbs items={[{ label: t("provider_dashboard.provider_dashboard", "Provider Dashboard") }]} />
+        <main className="flex-1 flex items-center justify-center p-4">
+          <Card className="max-w-md w-full border-destructive/30">
+            <CardContent className="p-6 text-center space-y-4">
+              <div className="mx-auto h-12 w-12 rounded-full bg-destructive/10 flex items-center justify-center text-destructive">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+              <div className="space-y-1">
+                <h1 className="text-lg font-semibold">
+                  {t("provider_dashboard.load_failed_title", "Unable to load Provider Dashboard")}
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {(providerError as any)?.message || t("provider_dashboard.load_failed_desc", "Please check your connection and try again.")}
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2 justify-center">
+                <Button onClick={() => refetchProvider()} className="min-h-[44px] gap-2" data-testid="button-retry-provider-dashboard">
+                  <RotateCcw className="h-4 w-4" />
+                  {t("common.retry", "Retry")}
+                </Button>
+                <Button variant="outline" className="min-h-[44px]" onClick={() => setLocation("/provider")}>
+                  {t("provider_dashboard.back_to_overview", "Provider Home")}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
   if (!isLoadingProvider && (!providerData || providerStatus === "draft") && activeTab !== "profile") {
     return (
-      <div className="min-h-screen flex flex-col">
+      <div className="min-h-dvh flex flex-col">
         <Header />
         <main className="flex-1 flex items-center justify-center bg-muted/30">
           <div className="text-center p-8 bg-card rounded-xl border shadow-lg max-w-md mx-4">
@@ -735,7 +823,7 @@ export default function ProviderDashboard() {
   // ── Pending Approval: show premium verification-shield screen ────────────
   if (!isLoadingProvider && (providerStatus === "submitted" || providerStatus === "pending_approval" || providerStatus === "pending" || providerStatus === "under_review" || providerStatus === "documents_verified") && activeTab !== "profile") {
     return (
-      <div className="min-h-screen flex flex-col dark:bg-[#0d0f1a]">
+      <div className="min-h-dvh flex flex-col dark:bg-[#0d0f1a]">
         <Header />
         <main className="flex-1 flex items-center justify-center py-16 px-4">
           <div className="max-w-lg w-full mx-auto text-center">
@@ -776,14 +864,176 @@ export default function ProviderDashboard() {
     );
   }
 
+  type ProviderNavItem = DashboardNavItem & { profileSection?: ProfileSubSection };
+  type ProviderNavGroup = { group: string; items: ProviderNavItem[] };
+
+  const providerNavGroups: ProviderNavGroup[] = [
+    { group: t("provider_dashboard.group_overview", "OVERVIEW"), items: [
+      { id: "overview", label: t("provider_dashboard.nav_practice_overview", "Practice Overview"), value: "overview", icon: <LayoutDashboard className="h-4 w-4" />, badge: 0 },
+      { id: "upcoming", label: t("provider_dashboard.tab_upcoming", "Upcoming"), value: "upcoming", icon: <CalendarIcon className="h-4 w-4" />, badge: upcomingAppointments.length },
+      { id: "active", label: t("provider_dashboard.tab_active", "Active Today"), value: "active", icon: <Zap className="h-4 w-4" />, badge: activeAppointments.length },
+      { id: "calendar", label: t("provider_dashboard.tab_calendar", "Calendar"), value: "calendar", icon: <CalendarDays className="h-4 w-4" />, badge: 0 },
+      { id: "history", label: t("provider_dashboard.tab_history", "History"), value: "history", icon: <Clock className="h-4 w-4" />, badge: historyAppointments.length },
+    ]},
+    { group: t("provider_dashboard.group_clients", "MEMBERS"), items: [
+      { id: "clients", label: t("provider_dashboard.tab_clients", "Members"), value: "clients", icon: <Users className="h-4 w-4" />, badge: uniquePatientCount },
+      { id: "reviews", label: t("provider_dashboard.tab_reviews", "Reviews"), value: "reviews", icon: <Star className="h-4 w-4" />, badge: providerReviews?.length ?? 0 },
+    ]},
+    { group: t("provider_dashboard.group_schedule", "SCHEDULE"), items: [
+      { id: "availability", label: t("provider_dashboard.tab_availability", "Availability"), value: "availability", icon: <CalendarDays className="h-4 w-4" />, badge: 0, locked: !isApproved },
+      { id: "time-engine", label: t("provider_dashboard.nav_time_engine", "Time Engine"), value: "time-engine", icon: <Zap className="h-4 w-4" />, badge: 0, locked: !isApproved },
+    ]},
+    { group: t("provider_dashboard.group_analytics", "ANALYTICS"), items: [
+      { id: "analytics", label: t("provider_dashboard.tab_analytics", "Analytics"), value: "analytics", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
+      { id: "insights", label: t("provider_dashboard.tab_insights", "Insights"), value: "insights", icon: <BarChart2 className="h-4 w-4" />, badge: 0 },
+    ]},
+    { group: t("provider_dashboard.group_finance", "FINANCE"), items: [
+      { id: "payouts", label: t("provider_dashboard.nav_wallet_payouts", "Wallet & Payouts"), value: "payouts", icon: <Wallet className="h-4 w-4" />, badge: 0 },
+      { id: "invoices", label: t("provider_dashboard.nav_my_invoices", "My Invoices"), value: "invoices", icon: <FileText className="h-4 w-4" />, badge: 0 },
+      { id: "nav-earnings", label: t("provider_dashboard.nav_earnings_reports", "Earnings & Reports"), value: "__nav__/provider/earnings", icon: <Banknote className="h-4 w-4" />, badge: 0 },
+      { id: "nav-packages", label: t("provider_dashboard.nav_memberships_packages", "Memberships & Packages"), value: "__nav__/packages", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
+    ]},
+    { group: t("provider_dashboard.group_services", "SERVICES"), items: [
+      { id: "services", label: t("provider_dashboard.tab_services", "Service Catalog"), value: "services", icon: <FileText className="h-4 w-4" />, badge: 0, locked: !isApproved },
+      { id: "group-sessions", label: t("provider_dashboard.tab_group_sessions", "Group Sessions"), value: "group-sessions", icon: <Users className="h-4 w-4" />, badge: 0, locked: !isApproved },
+    ]},
+    { group: t("provider_dashboard.group_profile", "PROFILE"), items: [
+      { id: "profile-overview", label: t("provider_dashboard.nav_overview", "Overview"), value: "profile", profileSection: "overview", icon: <LayoutDashboard className="h-4 w-4" />, badge: 0 },
+      { id: "profile-personal", label: t("provider_dashboard.nav_personal_info", "Personal Info"), value: "profile", profileSection: "personal", icon: <UserRound className="h-4 w-4" />, badge: 0 },
+      { id: "profile-professional", label: t("provider_dashboard.nav_professional", "Professional"), value: "profile", profileSection: "professional", icon: <Briefcase className="h-4 w-4" />, badge: 0 },
+      { id: "profile-workplace", label: t("provider_dashboard.nav_workplace", "Workplace"), value: "profile", profileSection: "workplace", icon: <MapPin className="h-4 w-4" />, badge: 0 },
+      { id: "profile-services", label: t("provider_dashboard.services", "Services"), value: "profile", profileSection: "services", icon: <Stethoscope className="h-4 w-4" />, badge: 0 },
+      { id: "profile-verification", label: t("provider_dashboard.nav_documents", "Documents"), value: "profile", profileSection: "verification", icon: <FileCheck className="h-4 w-4" />, badge: rejectedDocCount, alert: rejectedDocCount > 0 },
+      { id: "profile-settings", label: t("provider_dashboard.nav_settings", "Settings"), value: "profile", profileSection: "settings", icon: <Settings className="h-4 w-4" />, badge: 0 },
+    ]},
+  ];
+
+  const handleSelectNavItem = (item: ProviderNavItem) => {
+    if (item.locked) { setLockedModalOpen(true); return; }
+    if (item.value.startsWith("__nav__")) { setLocation(item.value.replace("__nav__", "")); return; }
+    if (item.profileSection) {
+      setProfileSection(item.profileSection);
+      setActiveTab("profile");
+    } else {
+      setActiveTab(item.value);
+    }
+  };
+
+  const activeNavId = activeTab === "profile" ? `profile-${profileSection}` : activeTab;
+  const activeNavEntry = (() => {
+    for (const grp of providerNavGroups) {
+      const match = grp.items.find((it) => it.id === activeNavId);
+      if (match) return { group: grp.group, item: match };
+    }
+    return {
+      group: providerNavGroups[0]?.group,
+      item: providerNavGroups[0]?.items[0],
+    };
+  })();
+
+  const renderStatusCard = (variant: "dark" | "sheet") => {
+    if (!providerStatus) return null;
+    const isActionRequired = providerStatus === "action_required";
+    const isDraft = providerStatus === "draft";
+    const isPending = providerStatus === "submitted" || providerStatus === "pending_approval" || providerStatus === "under_review";
+    const isLive = providerStatus === "approved" || providerStatus === "active";
+    const isRejected = providerStatus === "rejected";
+    const borderCls = isActionRequired ? "border-rose-500/30 bg-rose-500/10"
+      : isDraft ? "border-amber-500/30 bg-amber-500/10"
+      : isPending ? "border-blue-500/30 bg-blue-500/10"
+      : isLive ? "border-emerald-500/30 bg-emerald-500/10"
+      : variant === "dark" ? "border-white/10 bg-white/5" : "border-border bg-muted/40";
+    const pillCls = isActionRequired ? "bg-rose-500/20 text-rose-500 dark:text-rose-400"
+      : isDraft ? "bg-amber-500/20 text-amber-600 dark:text-amber-400"
+      : isPending ? "bg-blue-500/20 text-blue-600 dark:text-blue-400"
+      : isLive ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+      : variant === "dark" ? "bg-white/10 text-white/50" : "bg-muted text-muted-foreground";
+    const labelMap: Record<string, string> = {
+      draft: t("provider_dashboard.status_draft", "Draft"),
+      action_required: t("provider_dashboard.status_action_required", "Action Required"),
+      submitted: t("provider_dashboard.status_submitted", "Submitted"),
+      pending_approval: t("provider_dashboard.status_under_review", "Under Review"),
+      under_review: t("provider_dashboard.status_under_review", "Under Review"),
+      approved: t("provider_dashboard.status_approved", "Approved"),
+      active: t("provider_dashboard.status_active", "Active"),
+      rejected: t("provider_dashboard.status_rejected", "Rejected"),
+      suspended: t("provider_dashboard.status_suspended", "Suspended"),
+      deactivated: t("provider_dashboard.status_deactivated", "Deactivated"),
+    };
+    return (
+      <div className={`rounded-xl p-3 border ${variant === "dark" ? "mb-4" : ""} ${borderCls}`} data-testid={variant === "dark" ? "sidebar-status-card" : "mobile-status-card"}>
+        <div className="flex items-center justify-between mb-1.5">
+          <span className={`text-[10px] font-bold uppercase tracking-widest ${variant === "dark" ? "text-white/40" : "text-muted-foreground"}`}>
+            {t("provider_dashboard.account_status", "Account Status")}
+          </span>
+          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${pillCls}`}>
+            {reportStatusLabel(t, providerStatus, labelMap[providerStatus])}
+          </span>
+        </div>
+        {isActionRequired && rejectedDocCount > 0 && (
+          <p className="text-[11px] text-rose-500 dark:text-rose-400 flex items-center gap-1 mb-2">
+            <AlertTriangle className="h-3 w-3 shrink-0" />
+            {t("provider_dashboard.documents_need_attention", "{{count}} document{{suffix}} need{{verb}} attention", {
+              count: rejectedDocCount,
+              suffix: rejectedDocCount !== 1 ? "s" : "",
+              verb: rejectedDocCount === 1 ? "s" : "",
+            })}
+          </p>
+        )}
+        {isActionRequired && rejectedDocCount === 0 && (
+          <p className="text-[11px] text-rose-500/90 dark:text-rose-400/80 mb-2">{t("provider_dashboard.update_then_resubmit", "Update your profile then resubmit.")}</p>
+        )}
+        {isDraft && (
+          <p className="text-[11px] text-amber-600 dark:text-amber-400/80 mb-2">{t("provider_dashboard.complete_submit_review", "Complete your profile & submit for review.")}</p>
+        )}
+        {isPending && (
+          <p className="text-[11px] text-blue-600 dark:text-blue-400/80">{t("provider_dashboard.compliance_review_days", "Compliance review · 1–3 business days")}</p>
+        )}
+        {isLive && (
+          <p className="text-[11px] text-emerald-600 dark:text-emerald-400">{t("provider_dashboard.profile_live_accepting", "✓ Profile is live — accepting bookings")}</p>
+        )}
+        {isRejected && (
+          <p className="text-[11px] text-rose-500 dark:text-rose-400/80 mb-2">{t("provider_dashboard.review_rejected_feedback", "Review rejected. See feedback above.")}</p>
+        )}
+        {(isDraft || isActionRequired) && (
+          <button
+            type="button"
+            className={`w-full mt-1 text-[11px] font-semibold py-2 px-2 rounded-lg transition-colors text-center disabled:opacity-50 ${
+              variant === "dark" ? "bg-white/10 hover:bg-white/20 text-white/80" : "bg-primary/10 hover:bg-primary/20 text-primary"
+            }`}
+            onClick={() => {
+              if (rejectedDocCount > 0) {
+                setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null);
+                setProfileSection("verification");
+                setActiveTab("profile");
+                return;
+              }
+              setConsentDialogOpen(true);
+            }}
+            disabled={submitReviewMutation.isPending}
+            data-testid={variant === "dark" ? "button-sidebar-submit-review" : "button-mobile-submit-review"}
+          >
+            {submitReviewMutation.isPending
+              ? t("provider_dashboard.submitting", "Submitting…")
+              : rejectedDocCount > 0
+                ? `${t("provider_dashboard.reupload_flagged_btn", "Re-upload Flagged Docs")} →`
+                : isActionRequired
+                  ? `${t("provider_dashboard.resubmit_review", "Resubmit for Review")} →`
+                  : `${t("provider_dashboard.submit_review", "Submit for Review")} →`}
+          </button>
+        )}
+      </div>
+    );
+  };
+
   // ── Main render ────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen flex flex-col dark:bg-[#0d0f1a]">
+    <div className="min-h-dvh flex flex-col dark:bg-[#0d0f1a]">
       <Header />
       <PageBreadcrumbs items={[{ label: t("provider_dashboard.provider_dashboard", "Provider Dashboard") }]} />
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-w-0">
         {/* ── Left sidebar navigation ────────────────────────────────────────── */}
-        <aside className={`hidden md:flex shrink-0 flex-col bg-[#121420] border-r border-[#1f2235] overflow-y-auto transition-[width,padding] duration-200 ${sidebarCollapsed ? "w-[76px] p-3" : "w-[260px] p-4"}`}>
+        <aside className={`hidden md:flex md:sticky md:top-16 md:h-[calc(100dvh-4rem)] shrink-0 flex-col bg-[#121420] border-e border-[#1f2235] overflow-y-auto overscroll-contain transition-[width,padding] duration-200 ${sidebarCollapsed ? "w-[76px] p-3" : "w-[260px] p-4"}`}>
           <div className={`flex items-center mb-3 ${sidebarCollapsed ? "justify-center" : "justify-end"}`}>
             <button
               type="button"
@@ -797,153 +1047,23 @@ export default function ProviderDashboard() {
             </button>
           </div>
 
-          {/* ── Sidebar status card ───────────────────────────────────────────── */}
-          {!sidebarCollapsed && providerStatus && (() => {
-            const isActionRequired = providerStatus === "action_required";
-            const isDraft = providerStatus === "draft";
-            const isPending = providerStatus === "submitted" || providerStatus === "pending_approval" || providerStatus === "under_review";
-            const isLive = providerStatus === "approved" || providerStatus === "active";
-            const isRejected = providerStatus === "rejected";
-            const borderCls = isActionRequired ? "border-rose-500/30 bg-rose-500/10"
-              : isDraft ? "border-amber-500/30 bg-amber-500/10"
-              : isPending ? "border-blue-500/30 bg-blue-500/10"
-              : isLive ? "border-emerald-500/30 bg-emerald-500/10"
-              : "border-white/10 bg-white/5";
-            const pillCls = isActionRequired ? "bg-rose-500/20 text-rose-400"
-              : isDraft ? "bg-amber-500/20 text-amber-400"
-              : isPending ? "bg-blue-500/20 text-blue-400"
-              : isLive ? "bg-emerald-500/20 text-emerald-400"
-              : "bg-white/10 text-white/50";
-             const labelMap: Record<string, string> = {
-               draft: t("provider_dashboard.status_draft", "Draft"),
-               action_required: t("provider_dashboard.status_action_required", "Action Required"),
-               submitted: t("provider_dashboard.status_submitted", "Submitted"),
-               pending_approval: t("provider_dashboard.status_under_review", "Under Review"),
-               under_review: t("provider_dashboard.status_under_review", "Under Review"),
-               approved: t("provider_dashboard.status_approved", "Approved"),
-               active: t("provider_dashboard.status_active", "Active"),
-               rejected: t("provider_dashboard.status_rejected", "Rejected"),
-               suspended: t("provider_dashboard.status_suspended", "Suspended"),
-               deactivated: t("provider_dashboard.status_deactivated", "Deactivated"),
-             };
-            return (
-              <div className={`mb-4 rounded-xl p-3 border ${borderCls}`} data-testid="sidebar-status-card">
-                <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[10px] font-bold uppercase tracking-widest text-white/40">{t("provider_dashboard.account_status", "Account Status")}</span>
-                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${pillCls}`}>
-                    {reportStatusLabel(t, providerStatus, labelMap[providerStatus])}
-                  </span>
-                </div>
-                {isActionRequired && rejectedDocCount > 0 && (
-                  <p className="text-[11px] text-rose-400 flex items-center gap-1 mb-2">
-                    <AlertTriangle className="h-3 w-3 shrink-0" />
-                     {t("provider_dashboard.documents_need_attention", "{{count}} document{{suffix}} need{{verb}} attention", {
-                       count: rejectedDocCount,
-                       suffix: rejectedDocCount !== 1 ? "s" : "",
-                       verb: rejectedDocCount === 1 ? "s" : "",
-                     })}
-                  </p>
-                )}
-                {isActionRequired && rejectedDocCount === 0 && (
-                   <p className="text-[11px] text-rose-400/80 mb-2">{t("provider_dashboard.update_then_resubmit", "Update your profile then resubmit.")}</p>
-                )}
-                {isDraft && (
-                   <p className="text-[11px] text-amber-400/80 mb-2">{t("provider_dashboard.complete_submit_review", "Complete your profile & submit for review.")}</p>
-                )}
-                {isPending && (
-                   <p className="text-[11px] text-blue-400/80">{t("provider_dashboard.compliance_review_days", "Compliance review · 1–3 business days")}</p>
-                )}
-                {isLive && (
-                   <p className="text-[11px] text-emerald-400">{t("provider_dashboard.profile_live_accepting", "✓ Profile is live — accepting bookings")}</p>
-                )}
-                {isRejected && (
-                   <p className="text-[11px] text-rose-400/80 mb-2">{t("provider_dashboard.review_rejected_feedback", "Review rejected. See feedback above.")}</p>
-                )}
-                {(isDraft || isActionRequired) && (
-                  <button
-                    className="w-full mt-1 text-[11px] font-semibold py-1.5 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 transition-colors text-center disabled:opacity-50"
-                    onClick={() => {
-                      if (rejectedDocCount > 0) {
-                        setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null);
-                        setProfileSection("verification");
-                        setActiveTab("profile");
-                        return;
-                      }
-                      setConsentDialogOpen(true);
-                    }}
-                    disabled={submitReviewMutation.isPending}
-                    data-testid="button-sidebar-submit-review"
-                  >
-                     {submitReviewMutation.isPending
-                       ? t("provider_dashboard.submitting", "Submitting…")
-                       : rejectedDocCount > 0
-                         ? `${t("provider_dashboard.reupload_flagged_btn", "Re-upload Flagged Docs")} →`
-                         : isActionRequired
-                           ? `${t("provider_dashboard.resubmit_review", "Resubmit for Review")} →`
-                           : `${t("provider_dashboard.submit_review", "Submit for Review")} →`}
-                  </button>
-                )}
-              </div>
-            );
-          })()}
+          {!sidebarCollapsed && renderStatusCard("dark")}
 
-          {([
-             { group: t("provider_dashboard.group_overview", "OVERVIEW"), items: [
-               { label: t("provider_dashboard.nav_practice_overview", "Practice Overview"), value: "overview", icon: <LayoutDashboard className="h-4 w-4" />, badge: 0 },
-              { label: t("provider_dashboard.tab_upcoming","Upcoming"), value: "upcoming", icon: <CalendarIcon className="h-4 w-4" />, badge: upcomingAppointments.length },
-              { label: t("provider_dashboard.tab_active","Active Today"), value: "active", icon: <Zap className="h-4 w-4" />, badge: activeAppointments.length },
-              { label: t("provider_dashboard.tab_calendar","Calendar"), value: "calendar", icon: <CalendarDays className="h-4 w-4" />, badge: 0 },
-              { label: t("provider_dashboard.tab_history","History"), value: "history", icon: <Clock className="h-4 w-4" />, badge: historyAppointments.length },
-            ]},
-             { group: t("provider_dashboard.group_clients", "MEMBERS"), items: [
-               { label: t("provider_dashboard.tab_clients","Members"), value: "clients", icon: <Users className="h-4 w-4" />, badge: uniquePatientCount },
-              { label: t("provider_dashboard.tab_reviews","Reviews"), value: "reviews", icon: <Star className="h-4 w-4" />, badge: providerReviews?.length ?? 0 },
-            ]},
-             { group: t("provider_dashboard.group_schedule", "SCHEDULE"), items: [
-              { label: t("provider_dashboard.tab_availability","Availability"), value: "availability", icon: <CalendarDays className="h-4 w-4" />, badge: 0, locked: !isApproved },
-               { label: t("provider_dashboard.nav_time_engine", "Time Engine"), value: "time-engine", icon: <Zap className="h-4 w-4" />, badge: 0, locked: !isApproved },
-            ]},
-             { group: t("provider_dashboard.group_analytics", "ANALYTICS"), items: [
-              { label: t("provider_dashboard.tab_analytics","Analytics"), value: "analytics", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
-              { label: t("provider_dashboard.tab_insights","Insights"), value: "insights", icon: <BarChart2 className="h-4 w-4" />, badge: 0 },
-            ]},
-             { group: t("provider_dashboard.group_finance", "FINANCE"), items: [
-               { label: t("provider_dashboard.nav_wallet_payouts", "Wallet & Payouts"), value: "payouts", icon: <Wallet className="h-4 w-4" />, badge: 0 },
-               { label: t("provider_dashboard.nav_my_invoices", "My Invoices"), value: "invoices", icon: <FileText className="h-4 w-4" />, badge: 0 },
-               { label: t("provider_dashboard.nav_earnings_reports", "Earnings & Reports"), value: "__nav__/provider/earnings", icon: <Banknote className="h-4 w-4" />, badge: 0 },
-               { label: t("provider_dashboard.nav_memberships_packages", "Memberships & Packages"), value: "__nav__/packages", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
-            ]},
-             { group: t("provider_dashboard.group_services", "SERVICES"), items: [
-              { label: t("provider_dashboard.tab_services","Service Catalog"), value: "services", icon: <FileText className="h-4 w-4" />, badge: 0, locked: !isApproved },
-              { label: t("provider_dashboard.tab_group_sessions","Group Sessions"), value: "group-sessions", icon: <Users className="h-4 w-4" />, badge: 0, locked: !isApproved },
-            ]},
-             { group: t("provider_dashboard.group_profile", "PROFILE"), items: [
-               { label: t("provider_dashboard.nav_overview", "Overview"),      value: "profile", profileSection: "overview"      as ProfileSubSection, icon: <LayoutDashboard className="h-4 w-4" />, badge: 0 },
-               { label: t("provider_dashboard.nav_personal_info", "Personal Info"), value: "profile", profileSection: "personal"      as ProfileSubSection, icon: <UserRound className="h-4 w-4" />, badge: 0 },
-               { label: t("provider_dashboard.nav_professional", "Professional"),  value: "profile", profileSection: "professional"  as ProfileSubSection, icon: <Briefcase className="h-4 w-4" />, badge: 0 },
-               { label: t("provider_dashboard.nav_workplace", "Workplace"),     value: "profile", profileSection: "workplace"     as ProfileSubSection, icon: <MapPin className="h-4 w-4" />, badge: 0 },
-               { label: t("provider_dashboard.services", "Services"),      value: "profile", profileSection: "services"      as ProfileSubSection, icon: <Stethoscope className="h-4 w-4" />, badge: 0 },
-               { label: t("provider_dashboard.nav_documents", "Documents"),     value: "profile", profileSection: "verification"  as ProfileSubSection, icon: <FileCheck className="h-4 w-4" />, badge: rejectedDocCount, alert: rejectedDocCount > 0 },
-               { label: t("provider_dashboard.nav_settings", "Settings"),      value: "profile", profileSection: "settings"      as ProfileSubSection, icon: <Settings className="h-4 w-4" />, badge: 0 },
-            ]},
-          ] as { group: string; items: { label: string; value: string; icon: React.ReactNode; badge: number; alert?: boolean; locked?: boolean; profileSection?: ProfileSubSection }[] }[]).map(({ group, items }) => (
+          {providerNavGroups.map(({ group, items }) => (
             <div key={group} className="mb-4">
               <p className={`text-[10px] font-semibold text-white/40 uppercase tracking-widest px-2 mb-1 mt-2 ${sidebarCollapsed ? "sr-only" : ""}`}>{group}</p>
-              {items.map(({ label, value, icon, badge, alert: itemAlert, locked, profileSection: itemSection }) => {
+              {items.map((item) => {
+                const { label, value, icon, badge = 0, alert: itemAlert, locked, profileSection: itemSection } = item;
                 const isActive = itemSection
                   ? activeTab === "profile" && profileSection === itemSection
                   : activeTab === value;
                 return (
-                  <button key={itemSection ?? value}
-                    onClick={() => {
-                      if (locked) { setLockedModalOpen(true); return; }
-                      if (value.startsWith("__nav__")) { setLocation(value.replace("__nav__", "")); return; }
-                      if (itemSection) { setProfileSection(itemSection); setActiveTab("profile"); }
-                      else setActiveTab(value);
-                    }}
+                  <button key={item.id}
+                    type="button"
+                    onClick={() => handleSelectNavItem(item)}
                     data-testid={`sidebar-nav-${itemSection ?? value}`}
                     title={sidebarCollapsed ? label : undefined}
-                    className={`relative w-full flex items-center rounded-lg text-sm transition-colors text-left ${sidebarCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"} ${
+                    className={`relative w-full flex items-center rounded-lg text-sm transition-colors text-start ${sidebarCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"} ${
                       locked
                         ? "text-white/30 cursor-default"
                         : isActive ? "bg-white/15 text-white font-medium" : "text-white/60 hover:bg-white/10 hover:text-white/90"
@@ -962,30 +1082,88 @@ export default function ProviderDashboard() {
           ))}
         </aside>
         {/* ── Right content canvas ─────────────────────────────────────────── */}
-        <main className="flex-1 overflow-y-auto py-8">
-        <div className="container mx-auto px-4">
+        <main className="flex-1 min-w-0 w-full py-4 sm:py-8 pb-24 md:pb-8">
+        <div className="container mx-auto px-3 sm:px-4 max-w-full">
+
+          <DashboardMobileNav
+            title={t("provider_dashboard.provider_dashboard", "Provider Dashboard")}
+            activeLabel={activeNavEntry.item?.label ?? t("provider_dashboard.nav_practice_overview", "Practice Overview")}
+            activeGroup={activeNavEntry.group}
+            activeIcon={activeNavEntry.item?.icon}
+            groups={providerNavGroups as DashboardNavGroup[]}
+            activeId={activeNavId}
+            onSelect={(item) => handleSelectNavItem(item as ProviderNavItem)}
+            sheetHeaderSlot={renderStatusCard("sheet")}
+            quickShortcuts={[
+              {
+                label: t("provider_dashboard.nav_earnings_reports", "Earnings & Reports"),
+                icon: <Banknote className="h-4 w-4" />,
+                onClick: () => setLocation("/provider/earnings"),
+                testId: "provider-mobile-shortcut-earnings",
+              },
+              {
+                label: t("provider_dashboard.nav_memberships_packages", "Memberships & Packages"),
+                icon: <TrendingUp className="h-4 w-4" />,
+                onClick: () => setLocation("/packages"),
+                testId: "provider-mobile-shortcut-packages",
+              },
+            ]}
+            dockItems={[
+              {
+                id: "overview",
+                label: t("provider_dashboard.dock_overview", "Overview"),
+                icon: <LayoutDashboard className="h-4 w-4" />,
+                active: activeTab === "overview",
+                onClick: () => setActiveTab("overview"),
+              },
+              {
+                id: "active",
+                label: t("provider_dashboard.tab_active_short", "Today"),
+                icon: <Zap className="h-4 w-4" />,
+                badge: activeAppointments.length,
+                active: activeTab === "active",
+                onClick: () => setActiveTab("active"),
+              },
+              {
+                id: "calendar",
+                label: t("provider_dashboard.tab_calendar", "Calendar"),
+                icon: <CalendarDays className="h-4 w-4" />,
+                active: activeTab === "calendar",
+                onClick: () => setActiveTab("calendar"),
+              },
+              {
+                id: "profile",
+                label: t("provider_dashboard.my_profile_short", "Profile"),
+                icon: <UserRound className="h-4 w-4" />,
+                alert: rejectedDocCount > 0,
+                active: activeTab === "profile",
+                onClick: () => setActiveTab("profile"),
+              },
+            ]}
+            testIdPrefix="provider-mobile-nav"
+          />
 
           {/* ── Dashboard Hero header ───────────────────────────── */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-primary via-primary/90 to-indigo-600 text-white p-6 mb-6 shadow-lg">
+          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-primary via-primary/90 to-indigo-600 text-white p-4 sm:p-6 mb-5 sm:mb-6 shadow-lg">
             <div className="absolute -right-16 -top-16 h-48 w-48 rounded-full bg-white/10 blur-3xl pointer-events-none" />
             <div className="absolute -bottom-12 -left-8 h-36 w-36 rounded-full bg-white/10 blur-3xl pointer-events-none" />
             <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className="h-14 w-14 rounded-2xl bg-white/20 backdrop-blur-sm flex items-center justify-center flex-shrink-0">
-                  <Shield className="h-7 w-7 text-white" />
+              <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl bg-white/20 backdrop-blur-sm flex items-center justify-center flex-shrink-0">
+                  <Shield className="h-6 w-6 sm:h-7 sm:w-7 text-white" />
                 </div>
-                <div>
-                  <p className="text-white/80 text-sm font-medium uppercase tracking-wider">
+                <div className="min-w-0">
+                  <p className="text-white/80 text-xs sm:text-sm font-medium uppercase tracking-wider truncate">
                     {(providerData as any)?.accountType === "clinic" ? t("provider_dashboard.clinic_dashboard", "Clinic Dashboard") : t("provider_dashboard.provider_dashboard", "Provider Dashboard")}
                   </p>
-                   <h1 className="text-2xl md:text-3xl font-bold text-white" data-testid="text-dashboard-welcome">
+                   <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-white truncate" data-testid="text-dashboard-welcome">
                      {(providerData as any)?.accountType === "clinic" && (providerData as any)?.clinicName
                        ? (providerData as any).clinicName
                        : (user?.firstName
                          ? t("provider_dashboard.welcome_back_name", "Welcome back, {{name}}", { name: user.firstName })
                          : t("dashboard.provider_title"))}
                    </h1>
-                  <p className="text-white/70 text-sm mt-0.5">
+                  <p className="text-white/75 text-xs sm:text-sm mt-0.5 line-clamp-2">
                     {(providerData as any)?.accountType === "clinic"
                        ? t("provider_dashboard.manage_clinic_desc", "Manage your practitioners and the services assigned to your clinic.")
                       : t("dashboard.provider_desc")}
@@ -993,19 +1171,19 @@ export default function ProviderDashboard() {
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" className="gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" asChild>
+                <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" asChild>
                   <Link href={`/provider/${providerData?.id}`}><FileText className="h-4 w-4" />{t("provider_dashboard.profile_button", "Public Profile")}</Link>
                 </Button>
-                <Button variant="secondary" size="sm" className="gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => setActiveTab("profile")} data-testid="button-dashboard-edit-profile">
+                <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => setActiveTab("profile")} data-testid="button-dashboard-edit-profile">
                   <UserRound className="h-4 w-4" />{t("provider_dashboard.my_profile", "My Profile")}
                 </Button>
-                <Button variant="secondary" size="sm" className="gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => { setProfileSection("settings"); setActiveTab("profile"); }} data-testid="button-dashboard-preferences">
+                <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => { setProfileSection("settings"); setActiveTab("profile"); }} data-testid="button-dashboard-preferences">
                   <Settings className="h-4 w-4" />{t("provider_dashboard.settings_button", "Settings")}
                 </Button>
                 {(providerStatus === "draft" || providerStatus === "action_required") && !BLOCKED_SUBMIT_STATUSES.includes(providerStatus ?? "") && (
                   <Button
                     size="sm"
-                    className="gap-2 bg-white text-primary hover:bg-white/90 font-semibold border-0 shadow-sm"
+                    className="min-h-[40px] gap-2 bg-white text-primary hover:bg-white/90 font-semibold border-0 shadow-sm"
                     onClick={() => {
                       if (flaggedProviderDocs.length > 0) {
                         setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null);
@@ -1077,7 +1255,7 @@ export default function ProviderDashboard() {
 
           {/* ── Submit for Review Banner (draft / action_required) ── */}
           {(providerStatus === "draft" || providerStatus === "action_required") && (
-            <div className={`mb-6 rounded-2xl border p-5 flex items-start gap-4 ${
+            <div className={`mb-6 rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-4 ${
               providerStatus === "action_required"
                 ? "border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30"
                 : "border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30"
@@ -1173,7 +1351,7 @@ export default function ProviderDashboard() {
 
           {/* ── Rejected Banner ─────────────────────────────────── */}
           {providerStatus === "rejected" && (
-            <div className="mb-6 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 p-5 flex items-start gap-4" data-testid="banner-rejected">
+            <div className="mb-6 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-4" data-testid="banner-rejected">
               <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-900/40 flex items-center justify-center flex-shrink-0">
                 <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
               </div>
@@ -1213,15 +1391,31 @@ export default function ProviderDashboard() {
                 )}
                 <p className="text-rose-600 dark:text-rose-500 text-xs mt-2">{t("provider_dashboard.profile_review_desc", "Please update your profile based on the feedback above, then resubmit for review.")}</p>
               </div>
-              <Button size="sm" variant="outline" className="border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-400 shrink-0" onClick={() => { setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null); setProfileSection("verification"); setActiveTab("profile"); }}>
+              <Button size="sm" variant="outline" className="border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-400 shrink-0 self-start" onClick={() => { setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null); setProfileSection("verification"); setActiveTab("profile"); }}>
                 {t("provider_dashboard.update_resubmit", "Update & Resubmit")}
               </Button>
             </div>
           )}
 
-          {/* ── Overview section (visible only on upcoming/active tabs) ─── */}
+          {/* ── Overview section (visible only on overview tab) ─── */}
           {activeTab === "overview" && (
           <>
+
+          {isErrorAppointments && (
+            <div className="mb-6 rounded-2xl border border-destructive/30 bg-destructive/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3" data-testid="error-provider-appointments">
+              <div className="flex items-center gap-3">
+                <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
+                <div>
+                  <p className="text-sm font-semibold text-destructive">{t("provider_dashboard.appointments_load_error", "Could not load appointment statistics")}</p>
+                  <p className="text-xs text-muted-foreground">{t("provider_dashboard.appointments_load_error_desc", "Retry to refresh today's schedule and revenue figures.")}</p>
+                </div>
+              </div>
+              <Button size="sm" variant="outline" className="min-h-[40px] shrink-0" onClick={() => refetchAppointments()}>
+                <RotateCcw className="h-3.5 w-3.5 me-1.5" />
+                {t("common.retry", "Retry")}
+              </Button>
+            </div>
+          )}
 
           {/* ── Profile completeness widget ──────────────────────── */}
           <ProfileCompletenessCard
@@ -1235,7 +1429,7 @@ export default function ProviderDashboard() {
           />
 
           {/* ── Stats row (today / pending / upcoming / clients) ─── */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-6">
             <Card
               className="stat-card stat-indigo cursor-pointer hover:opacity-90 transition-opacity"
               data-testid="card-stat-today"
@@ -1296,20 +1490,22 @@ export default function ProviderDashboard() {
 
           {/* ── Pending tasks banner ─────────────────────────────── */}
           {pendingCount > 0 && (
-            <div className="flex items-center gap-3 rounded-xl border border-orange-300/50 bg-orange-50 dark:bg-orange-900/10 px-5 py-3.5 mb-2" data-testid="banner-pending-tasks">
-              <div className="h-8 w-8 rounded-full bg-orange-100 dark:bg-orange-900/30 flex items-center justify-center shrink-0">
-                <Bell className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-orange-300/50 bg-orange-50 dark:bg-orange-900/10 px-4 sm:px-5 py-3.5 mb-2" data-testid="banner-pending-tasks">
+              <div className="flex items-start sm:items-center gap-3 flex-1 min-w-0">
+                <div className="h-8 w-8 rounded-full bg-orange-100 dark:bg-orange-900/30 flex items-center justify-center shrink-0">
+                  <Bell className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm text-orange-800 dark:text-orange-200">
+                    {t("provider_dashboard.pending_appointments_banner", "You have {{count}} pending appointments waiting for review", {
+                      count: pendingCount,
+                      plural: pendingCount !== 1 ? "s" : "",
+                    })}
+                  </p>
+                  <p className="text-xs text-orange-700/70 dark:text-orange-300/70">{t("provider_dashboard.pending_tasks_desc", "Approve or reject member requests to keep your queue up to date.")}</p>
+                </div>
               </div>
-              <div className="flex-1">
-                <p className="font-semibold text-sm text-orange-800 dark:text-orange-200">
-                  {t("provider_dashboard.pending_appointments_banner", "You have {{count}} pending appointments waiting for review", {
-                    count: pendingCount,
-                    plural: pendingCount !== 1 ? "s" : "",
-                  })}
-                </p>
-                 <p className="text-xs text-orange-700/70 dark:text-orange-300/70">{t("provider_dashboard.pending_tasks_desc", "Approve or reject member requests to keep your queue up to date.")}</p>
-              </div>
-              <Button size="sm" variant="outline" className="border-orange-400/60 text-orange-700 dark:text-orange-300 hover:bg-orange-100 shrink-0" data-testid="button-review-pending" onClick={() => setActiveTab("upcoming")}>
+              <Button size="sm" variant="outline" className="border-orange-400/60 text-orange-700 dark:text-orange-300 hover:bg-orange-100 shrink-0 self-start sm:self-center min-h-[40px]" data-testid="button-review-pending" onClick={() => setActiveTab("upcoming")}>
                   {t("provider_dashboard.review_pending", "Review")} →
                 </Button>
             </div>
@@ -1330,26 +1526,28 @@ export default function ProviderDashboard() {
             if (!nextAppt) return null;
              const patientName = `${nextAppt.patient?.firstName ?? ""} ${nextAppt.patient?.lastName ?? ""}`.trim() || "Member";
             return (
-              <div className="flex items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 dark:bg-primary/10 px-5 py-3.5 mb-2" data-testid="banner-next-appointment">
-                <div className="h-9 w-9 rounded-full bg-primary/10 dark:bg-primary/20 flex items-center justify-center shrink-0">
-                  <CalendarIcon className="h-4 w-4 text-primary" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm">
-                    {t("provider_sweep.next", "Next")}: {nextAppt.service?.name ?? t("provider_sweep.appointment", "Appointment")} {t("provider_sweep.with", "with")} {patientName}
-                  </p>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
-                     <span>{nextAppt.date} {t("provider_dashboard.at", "at")} {nextAppt.startTime}</span>
-                    <AppointmentTimeContext
-                      date={nextAppt.date}
-                      startTime={nextAppt.startTime}
-                      startAtUtc={(nextAppt as any).startAt}
-                      status={nextAppt.status}
-                      className="font-medium text-primary"
-                    />
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 dark:bg-primary/10 px-4 sm:px-5 py-3.5 mb-2" data-testid="banner-next-appointment">
+                <div className="flex items-start sm:items-center gap-3 flex-1 min-w-0">
+                  <div className="h-9 w-9 rounded-full bg-primary/10 dark:bg-primary/20 flex items-center justify-center shrink-0">
+                    <CalendarIcon className="h-4 w-4 text-primary" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-sm truncate">
+                      {t("provider_sweep.next", "Next")}: {nextAppt.service?.name ?? t("provider_sweep.appointment", "Appointment")} {t("provider_sweep.with", "with")} {patientName}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground mt-0.5">
+                       <span>{nextAppt.date} {t("provider_dashboard.at", "at")} {nextAppt.startTime}</span>
+                      <AppointmentTimeContext
+                        date={nextAppt.date}
+                        startTime={nextAppt.startTime}
+                        startAtUtc={(nextAppt as any).startAt}
+                        status={nextAppt.status}
+                        className="font-medium text-primary"
+                      />
+                    </div>
                   </div>
                 </div>
-                <Button size="sm" variant="outline" className="shrink-0 border-primary/30 text-primary hover:bg-primary/10" onClick={() => {
+                <Button size="sm" variant="outline" className="shrink-0 self-start sm:self-center min-h-[40px] border-primary/30 text-primary hover:bg-primary/10" onClick={() => {
                   setHighlightApptId(nextAppt.id);
                   setActiveTab(nextAppt.date === todayStr ? "active" : "upcoming");
                   setTimeout(() => {
@@ -1364,20 +1562,20 @@ export default function ProviderDashboard() {
           })()}
 
           {/* ── Quick links ──────────────────────────────────────── */}
-          <div className="flex flex-wrap gap-2 mb-2" data-testid="provider-quick-links">
-            <Button size="sm" variant="outline" data-testid="link-quick-schedule" onClick={() => setActiveTab("availability")}>
-              <CalendarIcon className="h-3.5 w-3.5 mr-1.5" />{t("provider_dashboard.quick_schedule", "My Schedule")}
+          <div className="flex overflow-x-auto no-scrollbar sm:flex-wrap gap-2 pb-1 mb-3" data-testid="provider-quick-links">
+            <Button size="sm" variant="outline" className="shrink-0 min-h-[40px]" data-testid="link-quick-schedule" onClick={() => setActiveTab("availability")}>
+              <CalendarIcon className="h-3.5 w-3.5 me-1.5" />{t("provider_dashboard.quick_schedule", "My Schedule")}
             </Button>
-            <Button size="sm" variant="outline" data-testid="link-quick-patients" onClick={() => setActiveTab("clients")}>
-               <Users className="h-3.5 w-3.5 mr-1.5" />{t("provider_dashboard.quick_patients", "Members")}
+            <Button size="sm" variant="outline" className="shrink-0 min-h-[40px]" data-testid="link-quick-patients" onClick={() => setActiveTab("clients")}>
+               <Users className="h-3.5 w-3.5 me-1.5" />{t("provider_dashboard.quick_patients", "Members")}
             </Button>
-            <Button size="sm" variant="outline" asChild data-testid="link-quick-earnings">
-              <Link href="/provider/earnings"><Banknote className="h-3.5 w-3.5 mr-1.5" />{t("provider_dashboard.quick_earnings", "Earnings")}</Link>
+            <Button size="sm" variant="outline" className="shrink-0 min-h-[40px]" asChild data-testid="link-quick-earnings">
+              <Link href="/provider/earnings"><Banknote className="h-3.5 w-3.5 me-1.5" />{t("provider_dashboard.quick_earnings", "Earnings")}</Link>
             </Button>
           </div>
 
           {/* ── Revenue Hero with sparkline ─────────────────────── */}
-          <div className="relative overflow-hidden rounded-2xl mb-6 p-6 text-white shadow-xl bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-700" data-testid="card-revenue-hero">
+          <div className="relative overflow-hidden rounded-2xl mb-6 p-4 sm:p-6 text-white shadow-xl bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-700" data-testid="card-revenue-hero">
             <div className="absolute -right-12 -top-12 h-48 w-48 rounded-full bg-white/10 blur-3xl" />
             <div className="absolute -bottom-16 -left-10 h-44 w-44 rounded-full bg-white/10 blur-3xl" />
             <div className="relative grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
@@ -1386,7 +1584,7 @@ export default function ProviderDashboard() {
                   <Banknote className="h-4 w-4" />
                   <p className="text-xs font-medium uppercase tracking-wider">{t("provider_dashboard.stat_total", "Total Revenue")}</p>
                 </div>
-                <p className="text-4xl md:text-5xl font-bold mt-2 tracking-tight" data-testid="text-total-earnings">{fmtEarnings(totalEarnings)}</p>
+                <p className="text-3xl sm:text-4xl md:text-5xl font-bold mt-2 tracking-tight" data-testid="text-total-earnings">{fmtEarnings(totalEarnings)}</p>
                 <div className="mt-3 flex items-center gap-2">
                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${monthlyGrowthPct >= 0 ? "bg-white/25" : "bg-black/25"} text-white`}>
                     {monthlyGrowthPct >= 0 ? "▲" : "▼"} {Math.abs(monthlyGrowthPct).toFixed(1)}%
@@ -1401,8 +1599,8 @@ export default function ProviderDashboard() {
                    🎁 {t("provider_dashboard.membership_packages", "Membership Packages")} →
                 </Link>
               </div>
-              <div className="md:col-span-2">
-                <ResponsiveContainer width="100%" height={110}>
+              <div className="md:col-span-2 min-w-0">
+                <ResponsiveContainer width="100%" height={110} minWidth={0}>
                   <AreaChart data={sparkData}>
                     <defs>
                       <linearGradient id="providerSparkGrad" x1="0" y1="0" x2="0" y2="1">
@@ -1420,28 +1618,28 @@ export default function ProviderDashboard() {
           </div>
 
           {/* ── Revenue breakdown row ─────────────────────────── */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-6 sm:mb-8">
             {[
               { label: t("provider_dashboard.stat_today_revenue", "Today"), value: todayEarnings, desc: t("provider_dashboard.stat_today_revenue_desc", "earnings today"), colors: "from-amber-500 to-orange-600", testId: "card-stat-today-revenue", textId: "text-today-earnings" },
               { label: t("provider_dashboard.stat_weekly", "Weekly Revenue"), value: weeklyEarnings, desc: t("provider_dashboard.stat_weekly_desc", "last 7 days"), colors: "from-emerald-500 to-green-600", testId: "card-stat-weekly", textId: "text-weekly-earnings" },
               { label: t("provider_dashboard.stat_monthly", "Monthly Revenue"), value: monthlyEarnings, desc: t("provider_dashboard.stat_monthly_desc", "last 30 days"), colors: "from-teal-500 to-cyan-600", testId: "card-stat-monthly", textId: "text-monthly-earnings" },
               { label: t("provider_dashboard.stat_avg_booking", "Avg per Booking"), value: avgPerBooking, desc: t("provider_dashboard.stat_avg_booking_desc", "{{count}} completed", { count: completedAppointments.length }), colors: "from-violet-500 to-fuchsia-600", testId: "card-stat-avg-booking", textId: "text-avg-booking" },
             ].map((s) => (
-              <div key={s.testId} className={`relative overflow-hidden rounded-xl p-5 text-white shadow-md bg-gradient-to-br ${s.colors}`} data-testid={s.testId}>
+              <div key={s.testId} className={`relative overflow-hidden rounded-xl p-4 sm:p-5 text-white shadow-md bg-gradient-to-br ${s.colors}`} data-testid={s.testId}>
                 <div className="absolute -right-6 -top-6 h-20 w-20 rounded-full bg-white/10 blur-xl" />
-                <div className="relative flex items-center justify-between">
-                  <p className="text-xs font-medium uppercase tracking-wider text-white/80">{s.label}</p>
-                  <DollarSign className="h-4 w-4 text-white/80" />
+                <div className="relative flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium uppercase tracking-wider text-white/80 truncate">{s.label}</p>
+                  <DollarSign className="h-4 w-4 text-white/80 shrink-0" />
                 </div>
-                <p className="text-2xl font-bold mt-2" data-testid={s.textId}>{fmtEarnings(s.value)}</p>
-                <p className="text-[11px] text-white/70 mt-1">{s.desc}</p>
+                <p className="text-xl sm:text-2xl font-bold mt-2 truncate" data-testid={s.textId}>{fmtEarnings(s.value)}</p>
+                <p className="text-[11px] text-white/70 mt-1 truncate">{s.desc}</p>
               </div>
             ))}
           </div>
 
           {/* ── Pending cash banner ───────────────────────────── */}
           {pendingCashCount > 0 && (
-            <div className="mb-6 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-5 flex items-start gap-4" data-testid="banner-provider-pending-cash">
+            <div className="mb-6 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-4" data-testid="banner-provider-pending-cash">
               <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center shrink-0">
                 <Banknote className="w-5 h-5 text-amber-600 dark:text-amber-400" />
               </div>
@@ -1470,7 +1668,7 @@ export default function ProviderDashboard() {
           {/* ── No-services nudge banner ──────────────────────── */}
           {providerData && ["approved", "active", "verified"].includes(providerData.status ?? "") &&
             !(providerWithServices?.services ?? []).some((s: any) => s.isActive) && (
-            <div className="mb-6 rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 p-5 flex items-start gap-4" data-testid="banner-no-services">
+            <div className="mb-6 rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-4" data-testid="banner-no-services">
               <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center flex-shrink-0">
                 <Zap className="w-5 h-5 text-blue-600 dark:text-blue-400" />
               </div>
@@ -1600,7 +1798,7 @@ export default function ProviderDashboard() {
                 const weekDays = Array.from({ length: 7 }, (_, i) => {
                   const d = new Date(monday);
                   d.setDate(monday.getDate() + i);
-                  const key = d.toISOString().slice(0, 10);
+                  const key = localYmd(d);
                   const count = allAppointments.filter(a => a.date === key && !terminalStatuses.includes(a.status)).length;
                   const dayKeys = ["day_mon_short", "day_tue_short", "day_wed_short", "day_thu_short", "day_fri_short", "day_sat_short", "day_sun_short"];
                   return { key, label: t(`provider_dashboard.${dayKeys[i]}`, ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][i]), date: d.getDate(), count, isToday: key === todayStr };
@@ -1638,14 +1836,14 @@ export default function ProviderDashboard() {
           )}
 
           {/* ── Support / bug-report row ──────────────────────── */}
-          <div className="flex justify-end mb-4 gap-2 flex-wrap">
-              <Button variant="outline" size="sm" className="gap-2" data-testid="button-provider-report-bug" onClick={() => setReportBugOpen(true)}>
+          <div className="flex justify-start sm:justify-end mb-4 gap-2 flex-wrap">
+              <Button variant="outline" size="sm" className="gap-2 min-h-[40px]" data-testid="button-provider-report-bug" onClick={() => setReportBugOpen(true)}>
               <Bug className="h-4 w-4" />{t("provider_dashboard.report_problem", "Report a Problem")}
             </Button>
-            <Button variant="default" size="sm" className="gap-2" data-testid="button-provider-new-ticket" onClick={() => setNewTicketOpen(true)}>
+            <Button variant="default" size="sm" className="gap-2 min-h-[40px]" data-testid="button-provider-new-ticket" onClick={() => setNewTicketOpen(true)}>
               <Plus className="h-4 w-4" />{t("support.new_ticket", "New ticket")}
             </Button>
-            <Button variant="outline" size="sm" className="gap-2" data-testid="button-provider-contact-support"
+            <Button variant="outline" size="sm" className="gap-2 min-h-[40px]" data-testid="button-provider-contact-support"
               onClick={async () => { try { await fetch("/api/support/contact", { method: "POST", credentials: "include" }); window.dispatchEvent(new CustomEvent("open-chat")); } catch {} }}>
               <MessageSquare className="h-4 w-4" />{t("provider_dashboard.contact_support", "Contact admin support")}
             </Button>
@@ -1709,7 +1907,11 @@ export default function ProviderDashboard() {
             </div>
 
             {/* Appointment tabs — delegated */}
-            <ProviderAppointmentsTabs providerData={providerData} highlightApptId={highlightApptId} activeTab={activeTab} />
+            <PanelErrorBoundary>
+              <Suspense fallback={<PanelFallback />}>
+                <ProviderAppointmentsTabs providerData={providerData} highlightApptId={highlightApptId} activeTab={activeTab} />
+              </Suspense>
+            </PanelErrorBoundary>
 
             {/* Clients tab */}
             <TabsContent value="clients" className="mt-2">
@@ -1738,36 +1940,39 @@ export default function ProviderDashboard() {
                        { count: uniqueClients.length },
                      )}
                   </p>
-                  <div className="rounded-xl border overflow-hidden">
+                  <div className="rounded-xl border overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead className="bg-muted/50">
                         <tr>
-                           <th className="text-left px-4 py-3 font-medium text-muted-foreground">{t("provider_dashboard.client", "Member")}</th>
-                          <th className="text-right px-4 py-3 font-medium text-muted-foreground">{t("provider_dashboard.visits", "Visits")}</th>
-                          <th className="text-right px-4 py-3 font-medium text-muted-foreground hidden md:table-cell">{t("provider_dashboard.last_visit", "Last visit")}</th>
-                          <th className="text-right px-4 py-3 font-medium text-muted-foreground"></th>
+                           <th className="text-start px-3 sm:px-4 py-3 font-medium text-muted-foreground">{t("provider_dashboard.client", "Member")}</th>
+                          <th className="text-end px-3 sm:px-4 py-3 font-medium text-muted-foreground">{t("provider_dashboard.visits", "Visits")}</th>
+                          <th className="text-end px-4 py-3 font-medium text-muted-foreground hidden md:table-cell">{t("provider_dashboard.last_visit", "Last visit")}</th>
+                          <th className="text-end px-3 sm:px-4 py-3 font-medium text-muted-foreground"></th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border">
                         {uniqueClients.map((c) => (
                           <tr key={c.patientId} className="hover:bg-muted/30 transition-colors" data-testid={`row-client-${c.patientId}`}>
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-3">
+                            <td className="px-3 sm:px-4 py-3">
+                              <div className="flex items-center gap-3 min-w-0">
                                  <AvatarSM src={c.avatarUrl ?? undefined} name={c.name || "?"} />
-                                 <span className="font-medium">{c.name || t("provider_dashboard.unknown_member", "Unknown")}</span>
+                                 <div className="min-w-0">
+                                   <span className="font-medium block truncate">{c.name || t("provider_dashboard.unknown_member", "Unknown")}</span>
+                                   <span className="block md:hidden text-xs text-muted-foreground">{c.lastVisit}</span>
+                                 </div>
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-right tabular-nums">
+                            <td className="px-3 sm:px-4 py-3 text-end tabular-nums">
                               <Badge variant="secondary">{c.visitCount}</Badge>
                             </td>
-                            <td className="px-4 py-3 text-right text-muted-foreground hidden md:table-cell">
+                            <td className="px-4 py-3 text-end text-muted-foreground hidden md:table-cell">
                               {c.lastVisit}
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="px-3 sm:px-4 py-3 text-end">
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="text-xs h-7 px-2"
+                                className="text-xs h-9 px-2.5"
                                 data-testid={`button-view-timeline-${c.patientId}`}
                                 onClick={() => setPatientTimelineId(c.patientId)}
                               >
@@ -1842,20 +2047,20 @@ export default function ProviderDashboard() {
                 providerReviews.map((r) => (
                   <Card key={r.id} data-testid={`review-${r.id}`}>
                     <CardContent className="p-4 space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
                           <AvatarSM
                             src={r.patient?.avatarUrl}
                             name={`${r.patient?.firstName ?? ""} ${r.patient?.lastName ?? ""}`.trim()}
                           />
-                          <div>
-                            <p className="font-medium">{r.patient?.firstName} {r.patient?.lastName}</p>
+                          <div className="min-w-0">
+                            <p className="font-medium truncate">{r.patient?.firstName} {r.patient?.lastName}</p>
                             <p className="text-xs text-muted-foreground">
                               {r.createdAt ? formatDate(r.createdAt as any) : ""}
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 text-amber-500">
+                        <div className="flex items-center gap-1 text-amber-500 shrink-0">
                           {Array.from({ length: 5 }).map((_, i) => (
                             <Star key={i} className={`h-4 w-4 ${i < (r.rating || 0) ? "fill-current" : ""}`} />
                           ))}
@@ -1863,11 +2068,11 @@ export default function ProviderDashboard() {
                       </div>
                       {r.comment && <p className="text-sm">{r.comment}</p>}
                       {(r as any).providerReply ? (
-                        <div className="ml-6 p-3 bg-muted/50 rounded-md border-l-2 border-primary">
-                          <p className="text-xs font-semibold text-primary mb-1 flex items-center gap-1">
+                        <div className="ms-0 sm:ms-6 p-3 bg-muted/50 rounded-md border-s-2 border-primary">
+                          <p className="text-xs font-semibold text-primary mb-1 flex items-center gap-1 flex-wrap">
                             <Reply className="h-3 w-3" />{t("provider_dashboard.your_reply", "Your reply")}
                             {(r as any).providerReplyAt && (
-                              <span className="text-muted-foreground font-normal ml-1">
+                              <span className="text-muted-foreground font-normal ms-1">
                                 · {formatDate((r as any).providerReplyAt)}
                               </span>
                             )}
@@ -1875,18 +2080,18 @@ export default function ProviderDashboard() {
                           <p className="text-sm">{(r as any).providerReply}</p>
                         </div>
                       ) : (
-                        <div className="flex gap-2 pt-2">
+                        <div className="flex flex-col sm:flex-row gap-2 pt-2">
                           <Input
                             placeholder={t("provider_dashboard.reply_placeholder", "Reply to this review...")}
                             value={replyDrafts[r.id] || ""}
                             onChange={(e) => setReplyDrafts({ ...replyDrafts, [r.id]: e.target.value })}
                             data-testid={`input-reply-${r.id}`}
                           />
-                          <Button size="sm"
+                          <Button size="sm" className="min-h-[40px] shrink-0"
                             disabled={!replyDrafts[r.id]?.trim() || replyMutation.isPending}
                             onClick={() => replyMutation.mutate({ id: r.id, reply: replyDrafts[r.id].trim() })}
                             data-testid={`button-reply-${r.id}`}>
-                            <Reply className="h-3 w-3 mr-1" />{t("provider_dashboard.reply_btn", "Reply")}
+                            <Reply className="h-3 w-3 me-1" />{t("provider_dashboard.reply_btn", "Reply")}
                           </Button>
                         </div>
                       )}
@@ -1898,62 +2103,98 @@ export default function ProviderDashboard() {
 
             {/* Availability tab */}
             <TabsContent value="availability" className="mt-2">
-              <SmartScheduler provider={providerData as any} />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <SmartScheduler provider={providerData as any} />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* Time Engine tab */}
             <TabsContent value="time-engine" className="mt-2">
-              <ProviderTimeEngine />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <ProviderTimeEngine />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* Analytics + Insights tab — unified Reporting Center */}
             <TabsContent value="analytics" className="mt-2">
-              <ProviderReportingCenter fmtMoney={fmtEarnings} defaultSection="overview" />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <ProviderReportingCenter fmtMoney={fmtEarnings} defaultSection="overview" />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             <TabsContent value="insights" className="mt-2">
-              <ProviderReportingCenter fmtMoney={fmtEarnings} defaultSection="growth" />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <ProviderReportingCenter fmtMoney={fmtEarnings} defaultSection="growth" />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* Payouts / wallet tab */}
             <TabsContent value="payouts" className="mt-2 space-y-6">
-              <ProviderWalletPanel />
-              <PayoutSettings
-                providerData={providerData}
-                isUnderReview={(providerData as any)?.status === "pending_approval"}
-              />
-              <ProviderPayoutPanel />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <ProviderWalletPanel />
+                  <PayoutSettings
+                    providerData={providerData}
+                    isUnderReview={(providerData as any)?.status === "pending_approval"}
+                  />
+                  <ProviderPayoutPanel />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* My Invoices tab (Service & B2B Commission invoices only) */}
             <TabsContent value="invoices" className="mt-2">
-              <ProviderInvoicesTab />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <ProviderInvoicesTab />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* Services tab */}
             <TabsContent value="services" className="mt-2 space-y-4">
-              <ProviderServicesTab
-                providerData={providerData}
-                providerWithServices={providerWithServices}
-                setActiveTab={setActiveTab}
-              />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <ProviderServicesTab
+                    providerData={providerData}
+                    providerWithServices={providerWithServices}
+                    setActiveTab={setActiveTab}
+                  />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* Group sessions tab */}
             <TabsContent value="group-sessions" className="mt-2">
-              <GroupSessionsPanel />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <GroupSessionsPanel />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* Profile tab — single source of truth for all provider-owned info */}
             <TabsContent value="profile" className="mt-2">
-              <ProviderProfileTab
-                providerData={providerData}
-                isUnderReview={(providerData as any)?.status === "pending_approval"}
-                activeSection={profileSection}
-                onSectionChange={setProfileSection}
-                focusDocType={focusDocType}
-                onFocusDocHandled={() => setFocusDocType(null)}
-              />
+              <PanelErrorBoundary>
+                <Suspense fallback={<PanelFallback />}>
+                  <ProviderProfileTab
+                    providerData={providerData}
+                    isUnderReview={(providerData as any)?.status === "pending_approval"}
+                    activeSection={profileSection}
+                    onSectionChange={setProfileSection}
+                    focusDocType={focusDocType}
+                    onFocusDocHandled={() => setFocusDocType(null)}
+                  />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* Legacy deep-link redirectors — silently redirect to the unified Profile tab */}
@@ -2021,7 +2262,7 @@ export default function ProviderDashboard() {
         };
         return (
           <Dialog open onOpenChange={() => setPatientTimelineId(null)}>
-            <DialogContent className="max-w-lg w-full" data-testid="modal-patient-timeline">
+            <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[90dvh] overflow-y-auto" data-testid="modal-patient-timeline">
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-3">
                    {timelineClient && <AvatarSM src={timelineClient.avatarUrl ?? undefined} name={timelineClient.name || "?"} />}
@@ -2088,7 +2329,7 @@ export default function ProviderDashboard() {
         setConsentDialogOpen(open);
         if (!open) { setAgreedToProvider(false); setAgreedToData(false); }
       }}>
-        <DialogContent className="max-w-md" data-testid="modal-consent-submit">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md max-h-[90dvh] overflow-y-auto" data-testid="modal-consent-submit">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Shield className="h-5 w-5 text-primary shrink-0" />

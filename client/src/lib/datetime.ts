@@ -187,3 +187,69 @@ export function tzShortLabel(tz?: string): string {
     return zone;
   }
 }
+
+/** Local calendar date as YYYY-MM-DD without UTC midnight shift. */
+export function localYmd(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** Today's YYYY-MM-DD in the supplied IANA timezone (Safari/Firefox-safe fallback to local calendar date). */
+export function getTodayYmdInTz(tz?: string | null): string {
+  const zone = tz || getUserTimezone();
+  try {
+    const formatted = new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) {
+      return formatted;
+    }
+  } catch {
+    // Invalid timezone or unsupported locale option — fall back safely
+  }
+  return localYmd();
+}
+
+/**
+ * Safari/WebKit-safe appointment date+time parser.
+ * Avoids `Invalid Date` from single-digit hours ("9:00"), duplicate seconds, or ISO timestamps.
+ */
+export function parseAppointmentDateTime(
+  dateValue: string | Date | null | undefined,
+  timeValue?: string | null,
+): Date | null {
+  if (!dateValue) return null;
+  let y = 0;
+  let m = 0;
+  let d = 0;
+  if (dateValue instanceof Date) {
+    if (Number.isNaN(dateValue.getTime())) return null;
+    y = dateValue.getFullYear();
+    m = dateValue.getMonth() + 1;
+    d = dateValue.getDate();
+  } else {
+    const match = String(dateValue).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!match) return null;
+    y = Number(match[1]);
+    m = Number(match[2]);
+    d = Number(match[3]);
+  }
+  let hh = 0;
+  let mm = 0;
+  let ss = 0;
+  if (timeValue) {
+    const tMatch = String(timeValue).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (tMatch) {
+      hh = Number(tMatch[1]);
+      mm = Number(tMatch[2]);
+      ss = tMatch[3] ? Number(tMatch[3]) : 0;
+    }
+  }
+  const dt = new Date(y, m - 1, d, hh, mm, ss, 0);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}

@@ -83,12 +83,12 @@ function KpiCard({
 }) {
   return (
     <Card className="shadow-sm">
-      <CardContent className="pt-5 pb-4">
-        <div className={`flex items-center gap-2 text-xs font-medium text-muted-foreground mb-2 ${accent ?? ""}`}>
+      <CardContent className="p-3.5 sm:pt-5 sm:pb-4">
+        <div className={`flex items-center gap-2 text-xs font-medium text-muted-foreground mb-1.5 sm:mb-2 ${accent ?? ""}`}>
           {icon}
-          {label}
+          <span className="truncate">{label}</span>
         </div>
-        <p className={`text-2xl font-bold tracking-tight ${accent ?? ""}`} data-testid={`analytics-kpi-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+        <p className={`text-xl sm:text-2xl font-bold tracking-tight truncate ${accent ?? ""}`} data-testid={`analytics-kpi-${label.toLowerCase().replace(/\s+/g, "-")}`}>
           {value}
         </p>
         {sub && <p className="text-xs text-muted-foreground mt-0.5">{sub}</p>}
@@ -193,7 +193,7 @@ export function ProviderAnalyticsTabContent() {
           <CardDescription>{t("provider_dashboard.analytics_monthly_desc", "Revenue (area) and completed bookings (bars) per month")}</CardDescription>
         </CardHeader>
         <CardContent style={{ height: 280 }}>
-          <ResponsiveContainer width="100%" height="100%">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <AreaChart data={monthlyTrend} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
               <defs>
                 <linearGradient id="analyticsRevGrad" x1="0" y1="0" x2="0" y2="1">
@@ -247,7 +247,7 @@ export function ProviderAnalyticsTabContent() {
           </CardDescription>
         </CardHeader>
         <CardContent style={{ height: 220 }}>
-          <ResponsiveContainer width="100%" height="100%">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <BarChart data={monthlyTrend} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
               <XAxis dataKey="month" tick={{ fontSize: 11 }} />

@@ -9,8 +9,6 @@ import { Button } from "@/components/ui/button";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { showErrorModal } from "@/components/error-modal";
-import { Card, CardContent } from "@/components/ui/card";
-import { motion } from "framer-motion";
 import { Mail, Phone, MapPin, CheckCircle2, Loader2, Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -53,24 +51,21 @@ export function ContactForm() {
   });
 
   return (
-    <section className="py-20 bg-background" id="contact">
+    <section className="py-14 sm:py-16 border-t bg-background" id="contact">
       <div className="container mx-auto px-4">
         <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-12">
-            <h2 className="text-3xl md:text-5xl font-extrabold mb-4 bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 dark:from-violet-300 dark:via-purple-300 dark:to-fuchsia-300 bg-clip-text text-transparent">
+          <div className="max-w-2xl mb-10">
+            <p className="text-xs font-semibold tracking-wide text-primary uppercase mb-2">
+              {t("contact.eyebrow", "Care Coordination")}
+            </p>
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground text-balance">
               {t("contact.title")}
             </h2>
-            <p className="text-muted-foreground max-w-xl mx-auto">{t("contact.subtitle")}</p>
+            <p className="text-muted-foreground mt-2 text-base">{t("contact.subtitle")}</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
-            {/* ── Contact info ── */}
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-              className="space-y-8"
-            >
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
+            <div className="md:col-span-5 space-y-4">
               {[
                 {
                   icon: Mail,
@@ -88,90 +83,58 @@ export function ContactForm() {
                   lines: ["Hungary, 3060 Pásztó, Semmelweis utca 10"],
                 },
               ].map(({ icon: Icon, title, lines }) => (
-                <div key={title} className="flex items-start gap-4">
-                  <div className="p-3 rounded-xl bg-primary/10 ring-1 ring-primary/20 flex-shrink-0">
-                    <Icon className="w-5 h-5 text-primary" />
+                <div
+                  key={title}
+                  className="flex items-start gap-3.5 rounded-2xl border border-border/80 bg-card p-4"
+                >
+                  <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    <Icon className="w-5 h-5" />
                   </div>
-                  <div>
-                    <h4 className="font-semibold text-sm mb-0.5">{title}</h4>
-                    {lines.map(line => (
-                      <p key={line} className="text-muted-foreground text-sm">{line}</p>
+                  <div className="min-w-0">
+                    <h4 className="font-semibold text-sm text-foreground mb-0.5">{title}</h4>
+                    {lines.map((line) => (
+                      <p key={line} className="text-muted-foreground text-sm break-words">{line}</p>
                     ))}
                   </div>
                 </div>
               ))}
-            </motion.div>
+            </div>
 
-            {/* ── Form / Success ── */}
-            <motion.div
-              initial={{ opacity: 0, x: 20 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-            >
+            <div className="md:col-span-7">
               {submitted ? (
-                <Card className="h-full">
-                  <CardContent className="pt-6 h-full flex flex-col items-center justify-center text-center gap-4 py-16">
-                    <div className="rounded-full bg-green-100 dark:bg-green-900/30 p-4">
-                      <CheckCircle2 className="h-10 w-10 text-green-600 dark:text-green-400" />
-                    </div>
-                    <div>
-                      <h3 className="text-xl font-bold mb-2">{t("contact.message_sent")}</h3>
-                      <p className="text-muted-foreground text-sm max-w-xs mx-auto">
-                        {t("contact.message_sent_desc")}
-                      </p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setSubmitted(false)}
-                      className="mt-2"
-                      data-testid="button-contact-send-another"
-                    >
-                      {t("contact.send_another", "Send another message")}
-                    </Button>
-                  </CardContent>
-                </Card>
+                <div className="rounded-2xl border border-border/80 bg-card p-8 flex flex-col items-center justify-center text-center gap-4 min-h-[320px]">
+                  <div className="rounded-xl bg-emerald-100 dark:bg-emerald-950/60 p-3.5">
+                    <CheckCircle2 className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-bold text-foreground mb-1.5">{t("contact.message_sent")}</h3>
+                    <p className="text-muted-foreground text-sm max-w-xs mx-auto">
+                      {t("contact.message_sent_desc")}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSubmitted(false)}
+                    className="rounded-xl mt-1"
+                    data-testid="button-contact-send-another"
+                  >
+                    {t("contact.send_another", "Send another message")}
+                  </Button>
+                </div>
               ) : (
-                <Card>
-                  <CardContent className="pt-6">
-                    <Form {...form}>
-                      <form onSubmit={form.handleSubmit((data) => mutation.mutate(data))} className="space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <FormField
-                            control={form.control}
-                            name="name"
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>{t("contact.full_name")}</FormLabel>
-                                <FormControl>
-                                  <Input placeholder={t("contact.full_name_placeholder")} {...field} data-testid="input-contact-name" />
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
-                          <FormField
-                            control={form.control}
-                            name="mobileNumber"
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>{t("contact.mobile_number")}</FormLabel>
-                                <FormControl>
-                                  <Input placeholder={t("contact.mobile_placeholder")} {...field} data-testid="input-contact-mobile" />
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
-                        </div>
+                <div className="rounded-2xl border border-border/80 bg-card p-6">
+                  <Form {...form}>
+                    <form onSubmit={form.handleSubmit((data) => mutation.mutate(data))} className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <FormField
                           control={form.control}
-                          name="location"
+                          name="name"
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>{t("contact.location")}</FormLabel>
+                              <FormLabel>{t("contact.full_name")}</FormLabel>
                               <FormControl>
-                                <Input placeholder={t("contact.location_placeholder")} {...field} data-testid="input-contact-location" />
+                                <Input placeholder={t("contact.full_name_placeholder")} {...field} data-testid="input-contact-name" />
                               </FormControl>
                               <FormMessage />
                             </FormItem>
@@ -179,59 +142,85 @@ export function ContactForm() {
                         />
                         <FormField
                           control={form.control}
-                          name="subject"
+                          name="mobileNumber"
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>{t("contact.subject")}</FormLabel>
+                              <FormLabel>{t("contact.mobile_number")}</FormLabel>
                               <FormControl>
-                                <Input placeholder={t("contact.subject_placeholder")} {...field} data-testid="input-contact-subject" />
+                                <Input placeholder={t("contact.mobile_placeholder")} {...field} data-testid="input-contact-mobile" />
                               </FormControl>
                               <FormMessage />
                             </FormItem>
                           )}
                         />
-                        <FormField
-                          control={form.control}
-                          name="description"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>{t("contact.message")}</FormLabel>
-                              <FormControl>
-                                <Textarea
-                                  placeholder={t("contact.message_placeholder")}
-                                  className="min-h-[120px] resize-none"
-                                  {...field}
-                                  data-testid="input-contact-description"
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <Button
-                          type="submit"
-                          className="w-full gap-2"
-                          disabled={mutation.isPending}
-                          data-testid="button-contact-submit"
-                        >
-                          {mutation.isPending ? (
-                            <>
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                              {t("contact.sending")}
-                            </>
-                          ) : (
-                            <>
-                              <Send className="h-4 w-4" />
-                              {t("contact.send_message")}
-                            </>
-                          )}
-                        </Button>
-                      </form>
-                    </Form>
-                  </CardContent>
-                </Card>
+                      </div>
+                      <FormField
+                        control={form.control}
+                        name="location"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t("contact.location")}</FormLabel>
+                            <FormControl>
+                              <Input placeholder={t("contact.location_placeholder")} {...field} data-testid="input-contact-location" />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="subject"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t("contact.subject")}</FormLabel>
+                            <FormControl>
+                              <Input placeholder={t("contact.subject_placeholder")} {...field} data-testid="input-contact-subject" />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="description"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t("contact.message")}</FormLabel>
+                            <FormControl>
+                              <Textarea
+                                placeholder={t("contact.message_placeholder")}
+                                className="min-h-[110px] resize-none"
+                                {...field}
+                                data-testid="input-contact-description"
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <Button
+                        type="submit"
+                        className="w-full rounded-xl gap-2 min-h-[44px]"
+                        disabled={mutation.isPending}
+                        data-testid="button-contact-submit"
+                      >
+                        {mutation.isPending ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            {t("contact.sending")}
+                          </>
+                        ) : (
+                          <>
+                            <Send className="h-4 w-4" />
+                            {t("contact.send_message")}
+                          </>
+                        )}
+                      </Button>
+                    </form>
+                  </Form>
+                </div>
               )}
-            </motion.div>
+            </div>
           </div>
         </div>
       </div>

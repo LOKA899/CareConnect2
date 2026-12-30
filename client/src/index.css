@@ -377,8 +377,16 @@
   }
 
   html, body {
-    @apply overflow-x-hidden;
-    max-width: 100vw;
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 
   /* Focus visible improvement */
@@ -631,6 +639,7 @@
   body {
     overflow-x: clip;
     -webkit-text-size-adjust: 100%;
+    overscroll-behavior-x: none;
   }
 
   button,

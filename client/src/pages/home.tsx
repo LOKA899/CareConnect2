@@ -1,7 +1,5 @@
 import { Link, useLocation } from "wouter";
 import { useEffect } from "react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { SearchBar } from "@/components/search-bar";
 import { ServiceCategories } from "@/components/service-categories";
 import { HowItWorks } from "@/components/how-it-works";
@@ -12,27 +10,13 @@ import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { ContactForm } from "@/components/contact-form";
 import { RecentlyViewedProviders } from "@/components/recently-viewed-providers";
-import { Shield, Clock, Award, Sparkles, CreditCard, Wallet, Banknote } from "lucide-react";
+import { Shield, Clock, Award, CreditCard, Wallet, Banknote, ArrowRight } from "lucide-react";
 import { SiVisa, SiMastercard, SiGooglepay, SiApplepay } from "react-icons/si";
-import { motion } from "framer-motion";
 import { useAuth } from "@/lib/auth";
-import { Card, CardContent } from "@/components/ui/card";
 import { useTranslation } from "react-i18next";
 import { usePageTitle } from "@/hooks/use-page-title";
-
-const fadeInUp = {
-  initial: { opacity: 0, y: 20 },
-  animate: { opacity: 1, y: 0 },
-  transition: { duration: 0.5 }
-};
-
-const staggerContainer = {
-  animate: {
-    transition: {
-      staggerChildren: 0.1
-    }
-  }
-};
+import { CATEGORY_ICON, CATEGORY_SURFACE } from "@/lib/category-theme";
+import { cn } from "@/lib/utils";
 
 export default function Home() {
   const { t } = useTranslation();
@@ -57,225 +41,168 @@ export default function Home() {
     }
   }, [isLoading, user, navigate]);
 
+  const quickSpecialties = [
+    { slug: "physician", label: t("common.physicians", "Medical Doctors"), testId: "badge-physicians" },
+    { slug: "mental_health", label: t("common.mental_health_pros", "Mental Health"), testId: "badge-mental-health" },
+    { slug: "rehabilitation", label: t("common.rehabilitation_pros", "Physical Therapy"), testId: "badge-rehabilitation" },
+    { slug: "nursing", label: t("common.nursing_pros", "Nursing"), testId: "badge-nursing" },
+    { slug: "dental", label: t("common.dental_pros", "Dental"), testId: "badge-dental" },
+    { slug: "nutrition", label: t("common.nutrition_pros", "Nutrition"), testId: "badge-nutrition" },
+    { slug: "alternative_medicine", label: t("common.alternative_medicine_pros", "Holistic"), testId: "badge-alternative" },
+  ];
+
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-background">
       <Header />
 
       <main className="flex-1">
-        {/* ── Hero ─────────────────────────────────────────────────────── */}
-        <section className="relative py-20 lg:py-32 overflow-hidden">
-          {/* Clean static gradient — no CPU overhead */}
-          <div className="absolute inset-0 bg-gradient-to-br from-sky-50 via-indigo-50 to-violet-50 dark:from-sky-950/60 dark:via-indigo-950/60 dark:to-violet-950/60 -z-10" />
-          {/* Subtle static accent shapes */}
-          <div className="absolute top-20 right-10 w-64 h-64 bg-primary/10 rounded-full blur-3xl -z-10 pointer-events-none" />
-          <div className="absolute bottom-10 left-10 w-80 h-80 bg-violet-400/10 rounded-full blur-3xl -z-10 pointer-events-none" />
-
-          <div className="container mx-auto px-4">
-            <motion.div
-              className="max-w-4xl mx-auto text-center space-y-8"
-              initial="initial"
-              animate="animate"
-              variants={staggerContainer}
-            >
-              <motion.div variants={fadeInUp}>
-                <Badge variant="secondary" className="text-sm px-4 py-2 gap-2 shimmer" data-testid="badge-hero">
-                  <Sparkles className="h-4 w-4 text-primary" />
-                  {t("hero.trusted_badge")}
-                </Badge>
-              </motion.div>
-
-              <motion.h1
-                className="text-4xl md:text-5xl lg:text-7xl font-extrabold tracking-tight bg-gradient-to-r from-sky-600 via-indigo-600 to-violet-600 dark:from-sky-300 dark:via-indigo-300 dark:to-violet-300 bg-clip-text text-transparent drop-shadow-sm"
-                variants={fadeInUp}
+        {/* ── Warm Consumer Healthcare Hero matching Services look ─────────── */}
+        <section className="relative overflow-hidden border-b bg-gradient-to-b from-primary/[0.06] via-background to-background">
+          <div className="container mx-auto px-4 pt-10 pb-10 sm:pt-16 sm:pb-14">
+            <div className="max-w-4xl mx-auto text-center">
+              <p
+                className="text-xs font-semibold tracking-wide text-primary uppercase mb-3"
+                data-testid="badge-hero"
               >
-                {t("hero.title")}
-                <motion.span
-                  className="block mt-2 bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 dark:from-emerald-300 dark:via-teal-300 dark:to-cyan-300 bg-clip-text text-transparent"
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: 0.3, duration: 0.5 }}
-                >
-                  {t("hero.title_span")}
-                </motion.span>
-              </motion.h1>
+                {t("hero.trusted_badge")}
+              </p>
 
-              <motion.p
-                className="text-lg md:text-xl text-muted-foreground max-w-2xl mx-auto"
-                variants={fadeInUp}
-              >
+              <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-foreground text-balance leading-[1.1]">
+                {t("hero.title")}{" "}
+                <span className="text-primary">{t("hero.title_span")}</span>
+              </h1>
+
+              <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto mt-4 leading-relaxed">
                 {t("hero.description")}
-              </motion.p>
+              </p>
 
-              <motion.div variants={fadeInUp}>
+              <div className="mt-8">
                 <SearchBar className="max-w-3xl mx-auto" />
-              </motion.div>
+              </div>
 
-              <motion.div
-                className="flex flex-wrap justify-center gap-3 pt-4"
-                variants={fadeInUp}
-              >
-                <Link href="/providers?type=physician">
-                  <Badge
-                    variant="outline"
-                    className="px-4 py-2 text-sm cursor-pointer hover:bg-primary hover:text-primary-foreground transition-all duration-300 hover:scale-105 hover:shadow-lg"
-                    data-testid="badge-physicians"
-                  >
-                    {t("common.physicians", "Medical Doctors")}
-                  </Badge>
+              {/* Visual Specialty Selector Strip */}
+              <div className="mt-7 flex items-stretch gap-2.5 overflow-x-auto pb-1 sm:grid sm:grid-cols-4 lg:grid-cols-7 sm:overflow-visible">
+                {quickSpecialties.map((spec) => {
+                  const Icon = CATEGORY_ICON[spec.slug];
+                  const theme = CATEGORY_SURFACE[spec.slug];
+                  return (
+                    <Link
+                      key={spec.slug}
+                      href={`/providers?type=${spec.slug}`}
+                      data-testid={spec.testId}
+                      className="min-w-[130px] sm:min-w-0 group flex flex-col items-start justify-between p-3 rounded-2xl border border-border/80 bg-card text-start transition-all duration-150 hover:border-primary/40 hover:shadow-sm hover:-translate-y-0.5"
+                    >
+                      <div className={cn("h-8 w-8 rounded-xl flex items-center justify-center mb-2", theme.iconBg)}>
+                        <Icon className="h-4 w-4" />
+                      </div>
+                      <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors line-clamp-2 leading-snug">
+                        {spec.label}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
+                <Link
+                  href="/services"
+                  className="inline-flex items-center gap-1 font-medium text-foreground/80 hover:text-primary underline underline-offset-4 decoration-border hover:decoration-primary transition-colors"
+                >
+                  {t("home.explore_services_catalog", "Browse all services & prices")}
+                  <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
                 </Link>
-                <Link href="/providers?type=mental_health">
-                  <Badge
-                    variant="outline"
-                    className="px-4 py-2 text-sm cursor-pointer hover:bg-primary hover:text-primary-foreground transition-all duration-300 hover:scale-105 hover:shadow-lg"
-                    data-testid="badge-mental-health"
-                  >
-                    {t("common.mental_health_pros", "Mental Health")}
-                  </Badge>
+                <span aria-hidden="true" className="text-border">·</span>
+                <Link
+                  href="/providers"
+                  className="inline-flex items-center gap-1 font-medium text-foreground/80 hover:text-primary underline underline-offset-4 decoration-border hover:decoration-primary transition-colors"
+                >
+                  {t("home.browse_providers", "Explore verified professionals")}
                 </Link>
-                <Link href="/providers?type=rehabilitation">
-                  <Badge
-                    variant="outline"
-                    className="px-4 py-2 text-sm cursor-pointer hover:bg-primary hover:text-primary-foreground transition-all duration-300 hover:scale-105 hover:shadow-lg"
-                    data-testid="badge-rehabilitation"
-                  >
-                    {t("common.rehabilitation_pros", "Physical Therapy")}
-                  </Badge>
-                </Link>
-                <Link href="/providers?type=nursing">
-                  <Badge
-                    variant="outline"
-                    className="px-4 py-2 text-sm cursor-pointer hover:bg-primary hover:text-primary-foreground transition-all duration-300 hover:scale-105 hover:shadow-lg"
-                    data-testid="badge-nursing"
-                  >
-                    {t("common.nursing_pros", "Nursing")}
-                  </Badge>
-                </Link>
-                <Link href="/providers?type=dental">
-                  <Badge
-                    variant="outline"
-                    className="px-4 py-2 text-sm cursor-pointer hover:bg-primary hover:text-primary-foreground transition-all duration-300 hover:scale-105 hover:shadow-lg"
-                    data-testid="badge-dental"
-                  >
-                    {t("common.dental_pros", "Dental")}
-                  </Badge>
-                </Link>
-                <Link href="/providers?type=nutrition">
-                  <Badge
-                    variant="outline"
-                    className="px-4 py-2 text-sm cursor-pointer hover:bg-primary hover:text-primary-foreground transition-all duration-300 hover:scale-105 hover:shadow-lg"
-                    data-testid="badge-nutrition"
-                  >
-                    {t("common.nutrition_pros", "Nutrition")}
-                  </Badge>
-                </Link>
-                <Link href="/providers?type=alternative_medicine">
-                  <Badge
-                    variant="outline"
-                    className="px-4 py-2 text-sm cursor-pointer hover:bg-primary hover:text-primary-foreground transition-all duration-300 hover:scale-105 hover:shadow-lg"
-                    data-testid="badge-alternative"
-                  >
-                    {t("common.alternative_medicine_pros", "Holistic")}
-                  </Badge>
-                </Link>
-              </motion.div>
-            </motion.div>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* ── Trust strip ───────────────────────────────────────────────── */}
-        <section className="py-12 border-y bg-card/50 backdrop-blur-sm">
-          <div className="container mx-auto px-4">
-            <motion.div
-              className="grid grid-cols-1 md:grid-cols-3 gap-8"
-              initial="initial"
-              whileInView="animate"
-              viewport={{ once: true, margin: "-100px" }}
-              variants={staggerContainer}
-            >
-              <motion.div
-                className="flex items-center gap-4 p-4 rounded-xl hover:bg-sky-50/70 dark:hover:bg-sky-950/30 transition-colors duration-300 icon-bounce"
+        {/* ── Trust strip ─────────────────────────────────────────────────── */}
+        <section className="border-b bg-muted/25">
+          <div className="container mx-auto px-4 py-8 sm:py-10">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div
+                className="flex items-start gap-3.5 rounded-2xl border border-border/80 bg-card p-4"
                 data-testid="feature-verified"
-                variants={fadeInUp}
-                whileHover={{ scale: 1.02 }}
               >
-                <div className="flex-shrink-0 w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-200 to-sky-50 dark:from-sky-900 dark:to-sky-950 flex items-center justify-center shadow-lg ring-1 ring-sky-200/60 dark:ring-sky-800/40">
-                  <Shield className="h-7 w-7 text-sky-600 dark:text-sky-300" />
+                <div className="h-10 w-10 rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 flex items-center justify-center shrink-0">
+                  <Shield className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="font-semibold text-lg">{t("features.verified_title")}</h3>
-                  <p className="text-sm text-muted-foreground">{t("features.verified_desc")}</p>
-                </div>
-              </motion.div>
-              <motion.div
-                className="flex items-center gap-4 p-4 rounded-xl hover:bg-emerald-50/70 dark:hover:bg-emerald-950/30 transition-colors duration-300 icon-bounce"
-                data-testid="feature-booking"
-                variants={fadeInUp}
-                whileHover={{ scale: 1.02 }}
-              >
-                <div className="flex-shrink-0 w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-200 to-emerald-50 dark:from-emerald-900 dark:to-emerald-950 flex items-center justify-center shadow-lg ring-1 ring-emerald-200/60 dark:ring-emerald-800/40">
-                  <Clock className="h-7 w-7 text-emerald-600 dark:text-emerald-300" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-lg">{t("features.booking_title")}</h3>
-                  <p className="text-sm text-muted-foreground">{t("features.booking_desc")}</p>
-                </div>
-              </motion.div>
-              <motion.div
-                className="flex items-center gap-4 p-4 rounded-xl hover:bg-amber-50/70 dark:hover:bg-amber-950/30 transition-colors duration-300 icon-bounce"
-                data-testid="feature-quality"
-                variants={fadeInUp}
-                whileHover={{ scale: 1.02 }}
-              >
-                <div className="flex-shrink-0 w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-200 to-amber-50 dark:from-amber-900 dark:to-amber-950 flex items-center justify-center shadow-lg ring-1 ring-amber-200/60 dark:ring-amber-800/40">
-                  <Award className="h-7 w-7 text-amber-600 dark:text-amber-300" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-lg">{t("features.quality_title")}</h3>
-                  <p className="text-sm text-muted-foreground">{t("features.quality_desc")}</p>
-                </div>
-              </motion.div>
-            </motion.div>
-          </div>
-        </section>
-
-        {/* ── Payment Methods ─────────────────────────────────────────── */}
-        <section className="py-8 bg-muted/30">
-          <div className="container mx-auto px-4">
-            <motion.div
-              className="flex flex-col items-center gap-4"
-              initial={{ opacity: 0, y: 10 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.5 }}
-            >
-              <p className="text-sm text-muted-foreground font-medium">{t("payment.accept_title")}</p>
-              <div className="flex flex-wrap justify-center items-center gap-6">
-                <div className="flex items-center gap-2 text-muted-foreground" data-testid="payment-visa">
-                  <SiVisa className="h-8 w-12" />
-                </div>
-                <div className="flex items-center gap-2 text-muted-foreground" data-testid="payment-mastercard">
-                  <SiMastercard className="h-8 w-8" />
-                </div>
-                <div className="flex items-center gap-2 text-muted-foreground" data-testid="payment-gpay">
-                  <SiGooglepay className="h-8 w-12" />
-                </div>
-                <div className="flex items-center gap-2 text-muted-foreground" data-testid="payment-applepay">
-                  <SiApplepay className="h-8 w-12" />
-                </div>
-                <div className="flex items-center gap-2 text-muted-foreground" data-testid="payment-card">
-                  <CreditCard className="h-6 w-6" />
-                  <span className="text-sm">{t("payment.credit_debit")}</span>
-                </div>
-                <div className="flex items-center gap-2 text-muted-foreground" data-testid="payment-wallet">
-                  <Wallet className="h-6 w-6" />
-                  <span className="text-sm">{t("payment.e_wallet")}</span>
-                </div>
-                <div className="flex items-center gap-2 text-muted-foreground" data-testid="payment-netbanking">
-                  <Banknote className="h-6 w-6" />
-                  <span className="text-sm">{t("payment.net_banking")}</span>
+                  <h3 className="text-sm font-semibold text-foreground">{t("features.verified_title")}</h3>
+                  <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{t("features.verified_desc")}</p>
                 </div>
               </div>
-            </motion.div>
+
+              <div
+                className="flex items-start gap-3.5 rounded-2xl border border-border/80 bg-card p-4"
+                data-testid="feature-booking"
+              >
+                <div className="h-10 w-10 rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                  <Clock className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">{t("features.booking_title")}</h3>
+                  <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{t("features.booking_desc")}</p>
+                </div>
+              </div>
+
+              <div
+                className="flex items-start gap-3.5 rounded-2xl border border-border/80 bg-card p-4"
+                data-testid="feature-quality"
+              >
+                <div className="h-10 w-10 rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 flex items-center justify-center shrink-0">
+                  <Award className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">{t("features.quality_title")}</h3>
+                  <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{t("features.quality_desc")}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── Payment Methods ─────────────────────────────────────────────── */}
+        <section className="py-6 border-b bg-background">
+          <div className="container mx-auto px-4">
+            <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {t("payment.accept_title")}
+              </p>
+              <div className="flex flex-wrap justify-center items-center gap-5 sm:gap-6 text-muted-foreground">
+                <div className="flex items-center" data-testid="payment-visa">
+                  <SiVisa className="h-6 w-10" />
+                </div>
+                <div className="flex items-center" data-testid="payment-mastercard">
+                  <SiMastercard className="h-6 w-6" />
+                </div>
+                <div className="flex items-center" data-testid="payment-gpay">
+                  <SiGooglepay className="h-6 w-10" />
+                </div>
+                <div className="flex items-center" data-testid="payment-applepay">
+                  <SiApplepay className="h-6 w-10" />
+                </div>
+                <div className="flex items-center gap-1.5 text-xs" data-testid="payment-card">
+                  <CreditCard className="h-4 w-4" />
+                  <span>{t("payment.credit_debit")}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs" data-testid="payment-wallet">
+                  <Wallet className="h-4 w-4" />
+                  <span>{t("payment.e_wallet")}</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs" data-testid="payment-netbanking">
+                  <Banknote className="h-4 w-4" />
+                  <span>{t("payment.net_banking")}</span>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 

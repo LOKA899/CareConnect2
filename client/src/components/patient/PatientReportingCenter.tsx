@@ -47,13 +47,13 @@ function KpiCard({ icon: Icon, label, value, sub, color = "text-primary" }: {
 }) {
   return (
     <Card>
-      <CardContent className="p-4 flex items-start gap-3">
-        <div className={`mt-0.5 p-2 rounded-lg bg-muted ${color}`}>
+      <CardContent className="p-3.5 sm:p-4 flex items-start gap-2.5 sm:gap-3">
+        <div className={`mt-0.5 p-2 rounded-lg bg-muted shrink-0 ${color}`}>
           <Icon className="h-4 w-4" />
         </div>
         <div className="min-w-0">
           <p className="text-xs text-muted-foreground truncate">{label}</p>
-          <p className="text-xl font-bold leading-tight">{value}</p>
+          <p className="text-lg sm:text-xl font-bold leading-tight truncate">{value}</p>
           {sub && <p className="text-xs text-muted-foreground mt-0.5">{sub}</p>}
         </div>
       </CardContent>
@@ -113,7 +113,7 @@ function OverviewTab({ data, formatPrice }: { data: PatientAnalytics; formatPric
               <p className="text-sm text-muted-foreground text-center py-6">{t("patient_reporting.no_spending_data", "No spending data yet.")}</p>
             ) : (
               <>
-                <ResponsiveContainer width="100%" height={140}>
+                <ResponsiveContainer width="100%" height={140} minWidth={0}>
                    <BarChart data={localizedMonthlySpend}>
                     <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
                     <XAxis dataKey="month" tick={{ fontSize: 9 }} />
@@ -183,7 +183,7 @@ function HealthActivityTab({ data, formatPrice }: { data: PatientAnalytics; form
           {monthlySpend.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">{t("patient_reporting.no_activity", "No activity yet.")}</p>
           ) : (
-            <ResponsiveContainer width="100%" height={200}>
+            <ResponsiveContainer width="100%" height={200} minWidth={0}>
                <BarChart data={localizedMonthlySpend}>
                 <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
                 <XAxis dataKey="month" tick={{ fontSize: 10 }} />
@@ -252,7 +252,7 @@ function AppointmentsTab({ data }: { data: PatientAnalytics }) {
             <CardTitle className="text-sm font-semibold">{t("patient_reporting.booking_trends", "Booking Trends (12 months)")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={200}>
+            <ResponsiveContainer width="100%" height={200} minWidth={0}>
                  <AreaChart data={localizedMonthlySpend}>
                 <defs>
                   <linearGradient id="cmpGrad" x1="0" y1="0" x2="0" y2="1">
@@ -298,13 +298,13 @@ function SpendingTab({ data, formatPrice }: { data: PatientAnalytics; formatPric
       {monthlySpend.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold flex items-center justify-between">
+            <CardTitle className="text-sm font-semibold flex flex-wrap items-center justify-between gap-2">
               <span>{t("patient_reporting.monthly_spending_short", "Monthly Spending")}</span>
               <span className="text-xs font-normal text-muted-foreground">{t("patient_reporting.peak", "Peak")}: {peak.month} ({formatPrice(peak.spend)})</span>
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={200}>
+            <ResponsiveContainer width="100%" height={200} minWidth={0}>
                  <BarChart data={localizedMonthlySpend}>
                 <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
                 <XAxis dataKey="month" tick={{ fontSize: 10 }} />
@@ -604,17 +604,16 @@ export function PatientReportingCenter() {
   return (
     <div className="space-y-4">
       <Tabs value={section} onValueChange={v => setSection(v as Section)}>
-        <TabsList className="flex flex-wrap h-auto gap-1 p-1">
+        <TabsList className="flex w-full overflow-x-auto no-scrollbar justify-start sm:flex-wrap h-auto gap-1 p-1">
           {SECTIONS.map(s => (
             <TabsTrigger
               key={s.value}
               value={s.value}
-              className="flex items-center gap-1 text-xs"
+              className="flex items-center gap-1.5 text-xs shrink-0 min-h-[38px] px-2.5"
               data-testid={`tab-patient-reports-${s.value}`}
             >
-              <s.icon className="h-3 w-3 shrink-0" />
-               <span className="hidden sm:inline">{t(`patient_reporting.section_${s.labelKey}`)}</span>
-               <span className="sm:hidden">{t(`patient_reporting.section_${s.labelKey}`).split(" ")[0]}</span>
+              <s.icon className="h-3.5 w-3.5 shrink-0" />
+              <span>{t(`patient_reporting.section_${s.labelKey}`)}</span>
             </TabsTrigger>
           ))}
         </TabsList>
