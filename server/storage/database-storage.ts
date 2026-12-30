@@ -5036,28 +5036,105 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     return result.rows;
   }
 
+  private idempotencyColumnsCache: Set<string> | null = null;
+
+  private async getIdempotencyColumns(forceRefresh = false): Promise<Set<string> | null> {
+    if (this.idempotencyColumnsCache && !forceRefresh) return this.idempotencyColumnsCache;
+    try {
+      const result = await pool.query<{ column_name: string }>(
+        `SELECT column_name
+           FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'idempotency_keys'`,
+      );
+      if (!result.rows.length) {
+        this.idempotencyColumnsCache = null;
+        return null;
+      }
+      this.idempotencyColumnsCache = new Set(result.rows.map((r) => r.column_name));
+      return this.idempotencyColumnsCache;
+    } catch (err: any) {
+      console.warn("[idem] failed to inspect idempotency_keys schema:", err?.message);
+      return null;
+    }
+  }
+
   async checkIdempotencyKey(key: string, scope: string): Promise<{ status: number; body: any } | null> {
-    const result = await pool.query<{ status: number; response_body: any }>(
-      `SELECT status, response_body FROM idempotency_keys
-       WHERE key = $1 AND scope = $2 AND expires_at > NOW()`,
-      [key, scope],
-    );
-    if (!result.rows[0]) return null;
-    return { status: result.rows[0].status, body: result.rows[0].response_body };
+    try {
+      const cols = await this.getIdempotencyColumns();
+      if (!cols || !cols.has("key") || !cols.has("response_body") || !cols.has("expires_at")) {
+        return null;
+      }
+      const statusCol = cols.has("status")
+        ? "status"
+        : cols.has("response_status")
+          ? "response_status"
+          : null;
+      const selectStatus = statusCol ? `${statusCol} AS status` : "201 AS status";
+      const params: any[] = [key];
+      const where = cols.has("scope")
+        ? (params.push(scope), `key = $1 AND scope = $2 AND expires_at > NOW()`)
+        : `key = $1 AND expires_at > NOW()`;
+      const result = await pool.query<{ status: number; response_body: any }>(
+        `SELECT ${selectStatus}, response_body FROM idempotency_keys WHERE ${where}`,
+        params,
+      );
+      if (!result.rows[0]) return null;
+      return { status: Number(result.rows[0].status) || 201, body: result.rows[0].response_body };
+    } catch (err: any) {
+      if (err?.code === "42703") {
+        this.idempotencyColumnsCache = null;
+      }
+      console.warn("[idem] checkIdempotencyKey degraded:", err?.message);
+      return null;
+    }
   }
 
   async setIdempotencyKey(key: string, scope: string, userId: string, status: number, body: any, expiresAtMs: number): Promise<void> {
-    const expiresAt = new Date(expiresAtMs);
-    await pool.query(
-      `INSERT INTO idempotency_keys (key, scope, user_id, status, response_body, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (key, scope) DO UPDATE
-         SET response_body = EXCLUDED.response_body,
-             expires_at    = EXCLUDED.expires_at`,
-      [key, scope, userId, status, JSON.stringify(body), expiresAt],
-    );
-    // Opportunistic cleanup: prune expired keys (fire-and-forget, no await)
-    pool.query(`DELETE FROM idempotency_keys WHERE expires_at < NOW()`).catch(() => {});
+    try {
+      const cols = await this.getIdempotencyColumns();
+      if (!cols || !cols.has("key") || !cols.has("expires_at")) return;
+
+      const insertCols: string[] = ["key"];
+      const insertVals: any[] = [key];
+      if (cols.has("scope")) {
+        insertCols.push("scope");
+        insertVals.push(scope);
+      }
+      if (cols.has("user_id")) {
+        insertCols.push("user_id");
+        insertVals.push(userId);
+      }
+      if (cols.has("status")) {
+        insertCols.push("status");
+        insertVals.push(status);
+      }
+      if (cols.has("response_status")) {
+        insertCols.push("response_status");
+        insertVals.push(status);
+      }
+      if (cols.has("response_body")) {
+        insertCols.push("response_body");
+        insertVals.push(JSON.stringify(body));
+      }
+      insertCols.push("expires_at");
+      insertVals.push(new Date(expiresAtMs));
+
+      const placeholders = insertCols.map((_, idx) => `$${idx + 1}`).join(", ");
+      await pool.query(
+        `INSERT INTO idempotency_keys (${insertCols.join(", ")})
+         VALUES (${placeholders})
+         ON CONFLICT DO NOTHING`,
+        insertVals,
+      );
+      // Opportunistic cleanup: prune expired keys (fire-and-forget, no await)
+      pool.query(`DELETE FROM idempotency_keys WHERE expires_at < NOW()`).catch(() => {});
+    } catch (err: any) {
+      if (err?.code === "42703") {
+        this.idempotencyColumnsCache = null;
+      }
+      console.warn("[idem] setIdempotencyKey degraded:", err?.message);
+    }
   }
 }
 

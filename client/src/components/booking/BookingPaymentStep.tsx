@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Switch } from "@/components/ui/switch";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useCurrency, formatInCurrency } from "@/lib/currency";
 import { useToast } from "@/hooks/use-toast";
@@ -204,19 +203,36 @@ export function BookingPaymentStep({
     },
   });
 
-  // Payment methods excluding wallet (wallet has its own dedicated credit control above!)
-  const nonWalletMethods = registryProviders.filter((r) => r.key !== "wallet");
-  const fallbackMethods: Array<{ key: PaymentMethodKey; label: string; desc: string; disabled: boolean }> = [
-    {
-      key: "card",
-      label: t("patient_sweep.booking_pay_card", "Pay by Card"),
-      desc: t("patient_sweep.booking_secure_checkout", "Secure card checkout"),
-      disabled: false,
-    },
-  ];
-  const paymentOptions =
-    nonWalletMethods.length > 0
-      ? nonWalletMethods.map((reg) => {
+  // Build payment method options with Wallet as a first-class selectable option
+  const walletDisabled = walletIsFrozen || walletBalanceUsd <= 0 || totalDue <= 0;
+  const walletBalanceText = walletIsFrozen
+    ? t("booking.wizard.wallet_frozen_desc", "Wallet is frozen")
+    : walletBalanceUsd <= 0
+      ? t("booking.wizard.wallet_no_balance", "Balance: {{amount}}", {
+          amount: formatPrice ? formatPrice(0) : formatInCurrency(0, "USD"),
+        })
+      : currency !== "USD"
+        ? t("booking.wizard.wallet_balance_converted", "Balance: {{usd}} (≈ {{local}})", {
+            usd: formatPrice ? formatPrice(walletBalanceUsd) : formatInCurrency(walletBalanceUsd, "USD"),
+            local: fmt(walletAvailableLocal),
+          })
+        : t("booking.wizard.wallet_balance_value", "Balance: {{amount}}", {
+            amount: formatPrice ? formatPrice(walletBalanceUsd) : formatInCurrency(walletBalanceUsd, "USD"),
+          });
+
+  const makeWalletOption = () => ({
+    key: "wallet" as PaymentMethodKey,
+    label: t("booking.wizard.pay_wallet", "Wallet"),
+    desc: walletBalanceText,
+    disabled: walletDisabled,
+  });
+
+  const mappedOptions =
+    registryProviders.length > 0
+      ? registryProviders.map((reg) => {
+          if (reg.key === "wallet") {
+            return makeWalletOption();
+          }
           const payKey: PaymentMethodKey =
             reg.key === "cash" ? "cash" : reg.key === "bank_transfer" ? "bank_transfer" : "card";
           const isCashDisabled = payKey === "cash" && visitType === "online";
@@ -235,14 +251,37 @@ export function BookingPaymentStep({
             disabled: isCashDisabled,
           };
         })
-      : fallbackMethods;
+      : [
+          {
+            key: "card" as PaymentMethodKey,
+            label: t("patient_sweep.booking_pay_card", "Pay by Card"),
+            desc: t("patient_sweep.booking_secure_checkout", "Secure card checkout"),
+            disabled: false,
+          },
+          makeWalletOption(),
+        ];
 
-  const isFullyCoveredByWallet = useWalletCredit && !walletIsFrozen && effectiveWalletLocal >= totalDue && totalDue > 0;
+  const paymentOptions = mappedOptions.some((o) => o.key === "wallet")
+    ? mappedOptions
+    : [...mappedOptions, makeWalletOption()];
+
+  const isWalletSelected = payMethod === "wallet" && !walletDisabled;
+  const isFullyCoveredByWallet =
+    isWalletSelected && useWalletCredit && effectiveWalletLocal >= totalDue && totalDue > 0;
+
   useEffect(() => {
-    if (!isFullyCoveredByWallet && payMethod === "wallet") {
+    if (payMethod === "wallet" && walletDisabled) {
+      onUseWalletCreditChange(false);
+      onWalletCreditLocalChange(0);
       onPayMethodChange("card");
     }
-  }, [isFullyCoveredByWallet, payMethod, onPayMethodChange]);
+  }, [
+    payMethod,
+    walletDisabled,
+    onPayMethodChange,
+    onUseWalletCreditChange,
+    onWalletCreditLocalChange,
+  ]);
   const holdCritical = secsLeft > 0 && secsLeft < 60;
   const fracStep = ["HUF", "IRR", "JPY", "KRW"].includes(currency) ? 1 : 0.01;
 
@@ -383,72 +422,84 @@ export function BookingPaymentStep({
         </div>
       </div>
 
-      {/* Wallet Credit Control (with frozen guard + custom partial amount) */}
+      {/* Payment Method (Wallet is a selectable option alongside Card, Cash, Bank Transfer) */}
       <div className="border-t border-border/70 pt-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <Wallet className="h-4 w-4 text-primary" />
-              <span className="text-sm font-semibold text-foreground">
-                {t("booking.wizard.wallet_apply", "Apply wallet credit")}
-              </span>
-              {walletIsFrozen && (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-destructive">
-                  <Lock className="h-3 w-3" />
-                  {t("booking.wizard.wallet_frozen", "(frozen)")}
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground tabular-nums">
-              {t("booking.wizard.wallet_balance", "Balance")}:{" "}
-              <span className="font-medium text-foreground">
-                {formatPrice ? formatPrice(walletBalanceUsd) : formatInCurrency(walletBalanceUsd, "USD")}
-              </span>
-              {currency !== "USD" && walletBalanceUsd > 0 && (
-                <span> (≈ {fmt(walletAvailableLocal)})</span>
-              )}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setTopUpOpen(true)}
-              className="text-xs text-primary hover:text-primary"
-              data-testid="button-topup-wallet"
-            >
-              <PlusCircle className="h-3.5 w-3.5 me-1" />
-              {walletBalanceUsd > 0
-                ? t("booking.wizard.wallet_top_up", "Top up")
-                : t("booking.wizard.wallet_add_credit", "Add credit")}
-            </Button>
-            <Switch
-              checked={!walletIsFrozen && useWalletCredit && walletBalanceUsd > 0}
-              disabled={walletIsFrozen || walletBalanceUsd <= 0 || totalDue <= 0}
-              onCheckedChange={(checked) => {
-                onUseWalletCreditChange(checked);
-                if (checked) {
-                  onWalletCreditLocalChange(maxApplicableLocal);
-                  if (maxApplicableLocal >= totalDue) {
-                    onPayMethodChange("wallet");
-                  }
-                } else {
-                  onWalletCreditLocalChange(0);
-                  if (payMethod === "wallet") {
-                    onPayMethodChange("card");
-                  }
-                }
-              }}
-              aria-label={t("booking.wizard.wallet_apply", "Apply wallet credit")}
-              data-testid="switch-use-wallet"
-            />
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">
+            {t("booking.wizard.pay_method", "Payment method")}
+          </h3>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setTopUpOpen(true)}
+            className="text-xs text-primary hover:text-primary h-8 px-2.5"
+            data-testid="button-topup-wallet"
+          >
+            <PlusCircle className="h-3.5 w-3.5 me-1" />
+            {walletBalanceUsd > 0
+              ? t("booking.wizard.wallet_top_up", "Top up wallet")
+              : t("booking.wizard.wallet_add_credit", "Add wallet credit")}
+          </Button>
         </div>
 
-        {!walletIsFrozen && useWalletCredit && walletBalanceUsd > 0 && totalDue > 0 && (
-          <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {paymentOptions.map((opt) => {
+            const Icon =
+              opt.key === "wallet"
+                ? Wallet
+                : opt.key === "cash"
+                  ? Banknote
+                  : opt.key === "bank_transfer"
+                    ? Building2
+                    : CreditCard;
+            const active = payMethod === opt.key && !opt.disabled;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                disabled={opt.disabled}
+                onClick={() => {
+                  if (opt.disabled) return;
+                  if (opt.key === "wallet") {
+                    onUseWalletCreditChange(true);
+                    onWalletCreditLocalChange(maxApplicableLocal);
+                  } else {
+                    onUseWalletCreditChange(false);
+                    onWalletCreditLocalChange(0);
+                  }
+                  onPayMethodChange(opt.key);
+                }}
+                data-testid={`btn-pay-${opt.key}`}
+                className={cn(
+                  "rounded-xl border p-4 text-start transition-colors flex flex-col gap-2 min-h-[88px]",
+                  opt.disabled
+                    ? "border-border/60 bg-muted/30 text-muted-foreground opacity-65 cursor-not-allowed"
+                    : active
+                      ? "border-primary bg-primary/[0.04]"
+                      : "border-border bg-card hover:border-primary/40",
+                )}
+              >
+                <div className="flex items-center justify-between w-full">
+                  <div className="flex items-center gap-2">
+                    <Icon className={cn("h-4 w-4", active ? "text-primary" : "text-muted-foreground")} />
+                    {opt.key === "wallet" && walletIsFrozen && (
+                      <Lock className="h-3.5 w-3.5 text-destructive" />
+                    )}
+                  </div>
+                  {active && <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />}
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">{opt.label}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5 tabular-nums line-clamp-2">{opt.desc}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {isWalletSelected && (
+          <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3" data-testid="wallet-payment-details">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Label htmlFor="wallet-amount-input" className="text-xs font-medium text-foreground">
                 {t("booking.wizard.wallet_amount_to_apply", "Amount to apply ({{currency}})", { currency })}
@@ -485,87 +536,48 @@ export function BookingPaymentStep({
             <p className="text-xs text-muted-foreground tabular-nums">
               {isFullyCoveredByWallet
                 ? t("booking.wizard.wallet_full_cover", "Wallet covers the full amount — no card needed.")
-                : t(
-                    "booking.wizard.wallet_remaining",
-                    "Remaining {{amount}} will be charged via your selected payment method.",
-                    { amount: fmt(remainderLocal) },
-                  )}
+                : effectiveWalletLocal > 0
+                  ? t(
+                      "booking.wizard.wallet_remaining_card",
+                      "Remaining {{amount}} will be charged by card at checkout.",
+                      { amount: fmt(remainderLocal) },
+                    )
+                  : t(
+                      "booking.wizard.wallet_zero_card",
+                      "Full {{amount}} will be charged by card at checkout.",
+                      { amount: fmt(totalDue) },
+                    )}
+            </p>
+          </div>
+        )}
+
+        {payMethod === "cash" && (
+          <div className="rounded-xl border border-amber-300/60 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-3.5 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>
+              {t(
+                "patient_sweep.booking_cash_pending",
+                "Your booking will be pending until the provider confirms receipt of payment at the appointment.",
+              )}
+            </span>
+          </div>
+        )}
+
+        {payMethod === "bank_transfer" && (
+          <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/30 p-3.5 text-xs text-blue-800 dark:text-blue-300 space-y-1">
+            <p className="font-semibold">
+              {t("patient_sweep.booking_bank_instructions", "Bank Transfer Instructions")}
+            </p>
+            <p>
+              {t(
+                "patient_sweep.booking_bank_details",
+                "Transfer {{amount}} to the bank account details provided in your confirmation.",
+                { amount: fmt(totalDue) },
+              )}
             </p>
           </div>
         )}
       </div>
-
-      {/* Payment Method (when remainder > 0 or wallet not covering full total) */}
-      {!isFullyCoveredByWallet && (
-        <div className="border-t border-border/70 pt-6 space-y-3">
-          <h3 className="text-sm font-semibold text-foreground">
-            {effectiveWalletLocal > 0
-              ? t("booking.wizard.pay_remainder_with", "Pay remaining {{amount}} with", { amount: fmt(remainderLocal) })
-              : t("booking.wizard.pay_method", "Payment method")}
-          </h3>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {paymentOptions.map((opt) => {
-              const Icon =
-                opt.key === "cash" ? Banknote : opt.key === "bank_transfer" ? Building2 : CreditCard;
-              const active = payMethod === opt.key && !opt.disabled;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  disabled={opt.disabled}
-                  onClick={() => !opt.disabled && onPayMethodChange(opt.key)}
-                  data-testid={`btn-pay-${opt.key}`}
-                  className={cn(
-                    "rounded-xl border p-4 text-start transition-colors flex flex-col gap-2 min-h-[84px]",
-                    opt.disabled
-                      ? "border-border/60 bg-muted/30 text-muted-foreground opacity-60 cursor-not-allowed"
-                      : active
-                        ? "border-primary bg-primary/[0.04]"
-                        : "border-border bg-card hover:border-primary/40",
-                  )}
-                >
-                  <div className="flex items-center justify-between w-full">
-                    <Icon className={cn("h-4 w-4", active ? "text-primary" : "text-muted-foreground")} />
-                    {active && <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />}
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-foreground">{opt.label}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{opt.desc}</p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {payMethod === "cash" && (
-            <div className="rounded-xl border border-amber-300/60 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-3.5 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>
-                {t(
-                  "patient_sweep.booking_cash_pending",
-                  "Your booking will be pending until the provider confirms receipt of payment at the appointment.",
-                )}
-              </span>
-            </div>
-          )}
-
-          {payMethod === "bank_transfer" && (
-            <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/30 p-3.5 text-xs text-blue-800 dark:text-blue-300 space-y-1">
-              <p className="font-semibold">
-                {t("patient_sweep.booking_bank_instructions", "Bank Transfer Instructions")}
-              </p>
-              <p>
-                {t(
-                  "patient_sweep.booking_bank_details",
-                  "Transfer {{amount}} to the bank account details provided in your confirmation.",
-                  { amount: fmt(remainderLocal) },
-                )}
-              </p>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Consents */}
       <div className="border-t border-border/70 pt-6 space-y-3">

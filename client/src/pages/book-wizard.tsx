@@ -1299,7 +1299,11 @@ export default function BookWizard() {
         ? "card"
         : payMethod;
 
-  const { data: quote, isFetching: quoteFetching } = useQuery<any>({
+  const {
+    data: quote,
+    isFetching: quoteFetching,
+    error: quoteError,
+  } = useQuery<any>({
     queryKey: QK.pricingQuote(
       selectedService?.id,
       visitType,
@@ -1326,7 +1330,17 @@ export default function BookWizard() {
       return res.json();
     },
     enabled: !!selectedService,
+    retry: (failureCount, err: any) =>
+      err?.status === 422 || err?.status === 400 ? false : failureCount < 2,
   });
+
+  const quoteBlockedMessage: string | null = quoteError
+    ? (quoteError as any)?.message ||
+      t(
+        "booking.wizard.quote_error",
+        "Pricing could not be calculated for this service right now. Please contact support or try another service.",
+      )
+    : null;
 
   const totalDue = Number((quote as any)?.patientPayable ?? quote?.total ?? 0) || 0;
   const quoteCurrency: string =
@@ -1356,14 +1370,20 @@ export default function BookWizard() {
       ? Math.min(Math.max(0, walletCreditLocal), maxApplicableWalletLocal)
       : 0;
 
-  // When user switches payment method to cash or bank_transfer, disable wallet credit so backend contract matches
-  const handlePayMethodChange = useCallback((nextMethod: PaymentMethodKey) => {
-    setPayMethod(nextMethod);
-    if (nextMethod === "cash" || nextMethod === "bank_transfer") {
-      setUseWalletCredit(false);
-      setWalletCreditLocal(0);
-    }
-  }, []);
+  // Keep wallet credit synchronized with the selected payment method
+  const handlePayMethodChange = useCallback(
+    (nextMethod: PaymentMethodKey) => {
+      setPayMethod(nextMethod);
+      if (nextMethod === "wallet") {
+        setUseWalletCredit(true);
+        setWalletCreditLocal(maxApplicableWalletLocal);
+      } else {
+        setUseWalletCredit(false);
+        setWalletCreditLocal(0);
+      }
+    },
+    [maxApplicableWalletLocal],
+  );
 
   /* ── Slot hold mutation (triggered ONLY when moving Step 4 → Step 5) ── */
   const createHoldMut = useMutation({
@@ -1573,11 +1593,15 @@ export default function BookWizard() {
     }
     const idemKey = idempotencyKeyRef.current;
 
-    const usingWallet = !walletIsFrozen && useWalletCredit && effectiveWalletLocal > 0;
+    const usingWallet = !walletIsFrozen && payMethod === "wallet" && effectiveWalletLocal > 0;
     const fullWalletCover = usingWallet && effectiveWalletLocal >= totalDue && totalDue > 0;
     const partialWallet = usingWallet && !fullWalletCover;
 
-    const submitPayMethod: PaymentMethodKey = usingWallet ? "wallet" : payMethod;
+    const submitPayMethod: PaymentMethodKey = usingWallet
+      ? "wallet"
+      : payMethod === "wallet"
+        ? "card"
+        : payMethod;
     const walletAmountUsedLocal = partialWallet ? effectiveWalletLocal : undefined;
 
     const additionalSlotsPayload =
@@ -1683,23 +1707,17 @@ export default function BookWizard() {
         })();
 
   const payMethodLabel = useMemo(() => {
-    if (!walletIsFrozen && useWalletCredit && effectiveWalletLocal > 0) {
+    if (!walletIsFrozen && payMethod === "wallet" && effectiveWalletLocal > 0) {
       if (effectiveWalletLocal >= totalDue && totalDue > 0) {
-        return t("booking.wizard.pay_wallet", "Wallet credit");
+        return t("booking.wizard.pay_wallet", "Wallet");
       }
-      const remLabel =
-        payMethod === "bank_transfer"
-          ? t("booking.wizard.pay_bank_transfer", "Bank Transfer")
-          : payMethod === "cash"
-            ? t("booking.wizard.pay_cash", "Cash")
-            : t("booking.wizard.pay_card", "Card");
-      return `${t("booking.wizard.pay_wallet", "Wallet")} + ${remLabel}`;
+      return `${t("booking.wizard.pay_wallet", "Wallet")} + ${t("booking.wizard.pay_card", "Card")}`;
     }
     if (step < 5) return null;
     if (payMethod === "cash") return t("booking.wizard.pay_cash", "Cash");
     if (payMethod === "bank_transfer") return t("booking.wizard.pay_bank_transfer", "Bank Transfer");
     return t("booking.wizard.pay_card", "Card");
-  }, [walletIsFrozen, useWalletCredit, effectiveWalletLocal, totalDue, payMethod, step, t]);
+  }, [walletIsFrozen, effectiveWalletLocal, totalDue, payMethod, step, t]);
 
   const activePackageName = activePkgs?.[0]?.packageName ?? null;
   const summaryAdditionalSlots = additionalSessions
@@ -3228,6 +3246,21 @@ export default function BookWizard() {
                     </p>
                   </div>
 
+                  {quoteBlockedMessage && (
+                    <div
+                      className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive flex items-start gap-2.5"
+                      data-testid="booking-quote-error"
+                    >
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <p className="font-semibold">
+                          {t("booking.wizard.quote_blocked_title", "Booking price unavailable")}
+                        </p>
+                        <p className="text-xs leading-relaxed opacity-90">{quoteBlockedMessage}</p>
+                      </div>
+                    </div>
+                  )}
+
                   <BookingPaymentStep
                     providerId={selectedProvider.id}
                     visitType={visitType}
@@ -3240,12 +3273,7 @@ export default function BookWizard() {
                     payMethod={payMethod}
                     onPayMethodChange={handlePayMethodChange}
                     useWalletCredit={useWalletCredit}
-                    onUseWalletCreditChange={(enabled) => {
-                      setUseWalletCredit(enabled);
-                      if (enabled && (payMethod === "cash" || payMethod === "bank_transfer")) {
-                        setPayMethod("card");
-                      }
-                    }}
+                    onUseWalletCreditChange={setUseWalletCredit}
                     walletCreditLocal={walletCreditLocal}
                     onWalletCreditLocalChange={setWalletCreditLocal}
                     promoCode={promoCode}
@@ -3271,7 +3299,7 @@ export default function BookWizard() {
                     <Button
                       type="button"
                       size="lg"
-                      disabled={bookMut.isPending || holdExpired}
+                      disabled={bookMut.isPending || holdExpired || Boolean(quoteBlockedMessage)}
                       onClick={handleConfirmBooking}
                       className="min-w-[190px]"
                       data-testid="button-confirm-booking"
@@ -3392,7 +3420,7 @@ export default function BookWizard() {
               <Button
                 type="button"
                 size="sm"
-                disabled={bookMut.isPending || holdExpired}
+                disabled={bookMut.isPending || holdExpired || Boolean(quoteBlockedMessage)}
                 onClick={handleConfirmBooking}
                 className="min-h-[40px] px-4 shrink-0"
               >
