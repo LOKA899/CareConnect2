@@ -233,15 +233,15 @@ function RequestServiceEditDialog({
 
   return (
     <Dialog open={!!service} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="sm:max-w-xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden" data-testid="dialog-request-service-edit">
-        <DialogHeader className="px-6 py-4 border-b shrink-0">
+      <DialogContent className="w-[calc(100%-2rem)] sm:max-w-xl max-h-[90dvh] flex flex-col p-0 gap-0 overflow-hidden" data-testid="dialog-request-service-edit">
+        <DialogHeader className="px-4 sm:px-6 py-4 border-b shrink-0">
           <DialogTitle>{t("provider_dashboard.request_edit", "Request edit")} · {service.name}</DialogTitle>
           <DialogDescription>
             {t("provider_dashboard.request_edit_desc", "Edits to admin-managed services need approval. The service will be unavailable for booking until approved.")}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
           {/* Service summary & guardrails */}
           <div className="rounded-xl border bg-muted/30 p-4 space-y-3">
             <div className="flex items-start gap-3">
@@ -260,7 +260,7 @@ function RequestServiceEditDialog({
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-3 pt-2 border-t border-border/50">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border/50">
               <div>
                 <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("provider_forms.duration", "Duration")}</p>
                 <p className="text-sm font-semibold">{t("common.minutes_short", { count: selectedSubService?.durationMinutes || service.duration || 30, defaultValue: "{{count}} min" })}</p>
@@ -673,7 +673,7 @@ function RequestServiceEditDialog({
           </div>
         </div>
 
-        <DialogFooter className="px-6 py-4 border-t shrink-0 flex gap-2">
+        <DialogFooter className="px-4 sm:px-6 py-4 border-t shrink-0 flex flex-col-reverse sm:flex-row gap-2">
           <Button variant="outline" onClick={onClose} disabled={submit.isPending}>{t("provider_dashboard.cancel", "Cancel")}</Button>
           <Button
             className="flex-1"
@@ -880,15 +880,15 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
       {/* Services list */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card>
-          <CardHeader className="flex flex-row items-start justify-between gap-3">
+          <CardHeader className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div className="min-w-0">
               <CardTitle>{t("provider_dashboard.services", "Services")}</CardTitle>
               <CardDescription className="mt-1">
                 {t("provider_dashboard.services_desc", "Add your own services or manage ones assigned by an admin.")}
               </CardDescription>
             </div>
-            <Button size="sm" className="shrink-0" onClick={() => setCatalogueOpen(true)} data-testid="button-add-service">
-              <Plus className="h-4 w-4 mr-1" />
+            <Button size="sm" className="shrink-0 self-start sm:self-auto" onClick={() => setCatalogueOpen(true)} data-testid="button-add-service">
+              <Plus className="h-4 w-4 me-1" />
               {t("provider_dashboard.add_service", "Add service")}
             </Button>
           </CardHeader>
@@ -1032,8 +1032,8 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
 
       {/* Service Packages */}
       <Card data-testid="card-service-packages">
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div>
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
             <CardTitle className="flex items-center gap-2">
               <Tag className="h-5 w-5 text-primary" />
               {t("provider_dashboard.service_packages", "Service packages")}
@@ -1042,10 +1042,10 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
               {t("provider_dashboard.service_packages_desc", "Bundle multiple services together at a special package price.")}
             </CardDescription>
           </div>
-          <Button size="sm" onClick={openCreatePackage}
+          <Button size="sm" className="shrink-0 self-start sm:self-auto" onClick={openCreatePackage}
             disabled={activeServices.length < 2}
             data-testid="button-add-package">
-            <Plus className="h-4 w-4 mr-1" />
+            <Plus className="h-4 w-4 me-1" />
             {t("provider_dashboard.new_package", "New package")}
           </Button>
         </CardHeader>
@@ -1190,7 +1190,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
 
       {/* Package Create/Edit Dialog */}
       <Dialog open={packageDialogOpen} onOpenChange={setPackageDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="dialog-package-form">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[90dvh] overflow-y-auto" data-testid="dialog-package-form">
           <DialogHeader>
             <DialogTitle>
               {editingPackage ? t("provider_dashboard.edit_package", "Edit package") : t("provider_dashboard.create_package", "Create package")}
@@ -1208,7 +1208,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
               <Label htmlFor="pkg-desc">{t("provider_dashboard.package_description", "Description")} <span className="text-muted-foreground">({t("provider_dashboard.optional", "optional")})</span></Label>
               <Textarea id="pkg-desc" value={pkgDescription} onChange={e => setPkgDescription(e.target.value)} rows={2} data-testid="input-package-description" />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="pkg-price">{t("provider_dashboard.package_price", "Price")} ({pkgInputSymbol})</Label>
                 <Input id="pkg-price" type="number" step={pkgInputStep} value={pkgPrice} onChange={e => setPkgPrice(e.target.value)} data-testid="input-package-price" />
@@ -1239,7 +1239,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
               )}
             </div>
           </div>
-          <DialogFooter className="gap-2">
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
             <Button variant="outline" onClick={() => setPackageDialogOpen(false)}>{t("provider_dashboard.cancel", "Cancel")}</Button>
             <Button
               disabled={!pkgName.trim() || pkgServiceIds.length < 2 || !pkgPrice || savePackageMutation.isPending}

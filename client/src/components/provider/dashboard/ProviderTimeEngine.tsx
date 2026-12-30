@@ -344,7 +344,7 @@ function WeeklyTemplateTab() {
         return (
           <Card key={dow} className={hasOverlap ? "border-red-400" : undefined}>
             <CardHeader className="pb-2 pt-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                     <span className="font-medium text-sm">{t(`provider_sweep.days.${["sun_long", "mon_long", "tue_long", "wed_long", "thu_long", "fri_long", "sat_long"][dow]}`, DAY_NAMES[dow])}</span>
                   {daySlots.length > 0 ? (
@@ -361,7 +361,7 @@ function WeeklyTemplateTab() {
                     size="sm"
                     variant="outline"
                     onClick={() => addSlot(dow)}
-                    className="h-7 text-xs gap-1"
+                    className="h-8 sm:h-7 text-xs gap-1"
                     data-testid={`button-add-slot-${dow}`}
                   >
                     <Plus className="h-3 w-3" /> {t("provider_dashboard.time_add_window", "Add window")}
@@ -370,7 +370,7 @@ function WeeklyTemplateTab() {
                     size="sm"
                     onClick={() => saveDay(dow)}
                     disabled={saveMut.isPending || hasOverlap}
-                    className="h-7 text-xs"
+                    className="h-8 sm:h-7 text-xs"
                     data-testid={`button-save-day-${dow}`}
                   >
                     {saveMut.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : t("provider_dashboard.save", "Save")}
@@ -675,7 +675,7 @@ function SurgePricingTab() {
               onClick={() => saveMut.mutate()}
               disabled={saveMut.isPending}
               data-testid="button-save-surge-pricing"
-              className="gap-1.5"
+              className="gap-1.5 w-full sm:w-auto"
             >
               {saveMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
               {t("provider_dashboard.time_save_base_fees", "Save base fees")}
@@ -707,10 +707,10 @@ export function ProviderTimeEngine() {
       </div>
 
       <Tabs defaultValue="template">
-        <TabsList className="mb-4">
-          <TabsTrigger value="template" data-testid="tab-time-engine-template">{t("provider_dashboard.time_tab_template", "Weekly Template")}</TabsTrigger>
-          <TabsTrigger value="leaves" data-testid="tab-time-engine-leaves">{t("provider_dashboard.time_tab_leaves", "Leaves & Exceptions")}</TabsTrigger>
-          <TabsTrigger value="surge" data-testid="tab-time-engine-surge">{t("provider_dashboard.time_tab_surge", "Surge Pricing")}</TabsTrigger>
+        <TabsList className="mb-4 flex w-full overflow-x-auto no-scrollbar justify-start sm:inline-flex sm:w-auto h-auto p-1 gap-1">
+          <TabsTrigger value="template" className="shrink-0 min-h-[38px]" data-testid="tab-time-engine-template">{t("provider_dashboard.time_tab_template", "Weekly Template")}</TabsTrigger>
+          <TabsTrigger value="leaves" className="shrink-0 min-h-[38px]" data-testid="tab-time-engine-leaves">{t("provider_dashboard.time_tab_leaves", "Leaves & Exceptions")}</TabsTrigger>
+          <TabsTrigger value="surge" className="shrink-0 min-h-[38px]" data-testid="tab-time-engine-surge">{t("provider_dashboard.time_tab_surge", "Surge Pricing")}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="template">

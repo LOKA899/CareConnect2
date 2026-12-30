@@ -29,9 +29,9 @@ export function PatientNavStrip() {
   ];
 
   return (
-    <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-border/60 shadow-sm">
-      <div className="container mx-auto px-4 max-w-3xl">
-        <nav className="flex items-center gap-1 h-12" role="tablist" aria-label={t("patient_ui.navigation.patient_navigation", "Member navigation")}>
+    <div className="relative z-20 md:sticky md:top-16 md:z-30 bg-background/95 backdrop-blur-sm border-b border-border/60 shadow-sm">
+      <div className="container mx-auto px-3 sm:px-4 max-w-5xl">
+        <nav className="flex items-center gap-1 h-11 sm:h-12 overflow-x-auto no-scrollbar" role="tablist" aria-label={t("patient_ui.navigation.patient_navigation", "Member navigation")}>
           {tabs.map((tab) => (
             <Link key={tab.href} href={tab.href}>
               <button

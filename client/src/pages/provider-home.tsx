@@ -386,7 +386,7 @@ export default function ProviderHome() {
     alerts.push({ icon: Bell, color: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300", label: t("provider_dashboard.unread_notifications", "{{count}} unread notification{{suffix}}", { count: unreadCount!.count, suffix: unreadCount!.count !== 1 ? "s" : "" }), desc: t("provider_dashboard.check_notifications", "Check your notification center"), href: "/notifications" });
   }
   if (pendingReviewReplies > 0) {
-    alerts.push({ icon: MessageSquare, color: "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-300", label: t("provider_dashboard.reviews_waiting", "{{count}} review{{suffix}} awaiting reply", { count: pendingReviewReplies, suffix: pendingReviewReplies !== 1 ? "s" : "" }), desc: t("provider_dashboard.prompt_response", "Members appreciate a prompt response"), href: "/provider/dashboard" });
+    alerts.push({ icon: MessageSquare, color: "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-300", label: t("provider_dashboard.reviews_waiting", "{{count}} review{{suffix}} awaiting reply", { count: pendingReviewReplies, suffix: pendingReviewReplies !== 1 ? "s" : "" }), desc: t("provider_dashboard.prompt_response", "Members appreciate a prompt response"), href: "/provider/dashboard?tab=reviews" });
   }
   if (flaggedDocs.length > 0) {
     const flaggedNames = flaggedDocs.map((d) => getProviderDocLabel(d.documentType, t)).join(", ");
@@ -409,7 +409,7 @@ export default function ProviderHome() {
     alerts.push({ icon: FileText, color: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-300", label: t("provider_dashboard.documents_under_review", "{{count}} document{{suffix}} under review", { count: pendingDocs.length, suffix: pendingDocs.length !== 1 ? "s" : "" }), desc: t("provider_dashboard.admin_verifying", "Admin is verifying your credentials"), href: "/provider/dashboard?tab=profile&section=verification" });
   }
   if (last7Stats.rate >= 0.20 && last7Stats.total >= 3) {
-    alerts.push({ icon: TrendingDown, color: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-300", label: t("provider_dashboard.high_cancellation_rate", "High cancellation rate: {{rate}}% over the last 7 days", { rate: Math.round(last7Stats.rate * 100) }), desc: t("provider_dashboard.cancelled_recent_desc", "{{cancelled}} of {{total}} recent appointments were cancelled or not attended — consider reaching out to members", { cancelled: last7Stats.cancelled, total: last7Stats.total }), href: "/provider/dashboard" });
+    alerts.push({ icon: TrendingDown, color: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-300", label: t("provider_dashboard.high_cancellation_rate", "High cancellation rate: {{rate}}% over the last 7 days", { rate: Math.round(last7Stats.rate * 100) }), desc: t("provider_dashboard.cancelled_recent_desc", "{{cancelled}} of {{total}} recent appointments were cancelled or not attended — consider reaching out to members", { cancelled: last7Stats.cancelled, total: last7Stats.total }), href: "/provider/dashboard?tab=analytics" });
   }
 
   // Rotating contextual messages
@@ -560,7 +560,7 @@ export default function ProviderHome() {
                      : t("provider_dashboard.enjoy_day", "Enjoy the day or use this time for clinical work.")}
                 </p>
                 <Button className="mt-3 rounded-xl gap-2" size="sm" asChild>
-                  <Link href="/provider/dashboard">
+                  <Link href="/provider/dashboard?tab=availability">
                      <Calendar className="w-3.5 h-3.5" /> {t("provider_dashboard.manage_schedule", "Manage Schedule")}
                   </Link>
                 </Button>
@@ -588,7 +588,7 @@ export default function ProviderHome() {
                   </div>
                 )}
                 <Button variant="outline" className="w-full rounded-xl gap-2 text-sm" asChild data-testid="button-view-all-appointments">
-                  <Link href="/provider/dashboard">
+                  <Link href="/provider/dashboard?tab=upcoming">
                      {t("provider_dashboard.view_all_appointments", "View all appointments")} <ChevronRight className="w-4 h-4 rtl:rotate-180" />
                   </Link>
                 </Button>
@@ -605,8 +605,8 @@ export default function ProviderHome() {
           <div className="grid grid-cols-2 gap-3">
              <StatCard icon={Calendar} label={t("provider_dashboard.appointments_today", "Appointments today")} value={todayAppts.length} color="bg-primary/10 text-primary" />
              <StatCard icon={CheckCircle2} label={t("provider_dashboard.patients_this_week", "Members this week")} value={patientsThisWeek} color="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" />
-             <StatCard icon={Star} label={t("provider_dashboard.average_rating", "Average rating")} value={avgRating ?? "—"} color="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" href="/provider/dashboard" />
-             <StatCard icon={MessageSquare} label={t("provider_dashboard.reviews_awaiting_reply", "Reviews awaiting reply")} value={pendingReviewReplies} color="bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400" href="/provider/dashboard" />
+             <StatCard icon={Star} label={t("provider_dashboard.average_rating", "Average rating")} value={avgRating ?? "—"} color="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" href="/provider/dashboard?tab=reviews" />
+             <StatCard icon={MessageSquare} label={t("provider_dashboard.reviews_awaiting_reply", "Reviews awaiting reply")} value={pendingReviewReplies} color="bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400" href="/provider/dashboard?tab=reviews" />
           </div>
         </div>
 
@@ -649,7 +649,7 @@ export default function ProviderHome() {
                 </div>
               ))}
               <Button variant="outline" className="w-full rounded-xl gap-2 text-sm" asChild data-testid="button-view-reviews">
-                <Link href="/provider/dashboard">
+                <Link href="/provider/dashboard?tab=reviews">
                    {t("provider_dashboard.manage_reviews", "Manage reviews")} <ChevronRight className="w-4 h-4 rtl:rotate-180" />
                 </Link>
               </Button>
@@ -734,7 +734,7 @@ export default function ProviderHome() {
                 );
               })}
               <Button variant="outline" className="w-full rounded-xl gap-2 text-sm mt-1" asChild data-testid="button-manage-docs">
-                <Link href="/provider/dashboard">
+                <Link href="/provider/dashboard?tab=profile&section=verification">
                    {t("provider_dashboard.manage_documents", "Manage documents")} <ChevronRight className="w-4 h-4 rtl:rotate-180" />
                 </Link>
               </Button>
@@ -777,13 +777,13 @@ export default function ProviderHome() {
              {t("provider_dashboard.quick_actions", "Quick Actions")}
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-             <QuickAction icon={Calendar} label={t("provider_dashboard.schedule", "Schedule")} href="/provider/dashboard" color="bg-primary/10 text-primary" />
-             <QuickAction icon={ClipboardList} label={t("provider_dashboard.clinical_workspace", "Clinical Workspace")} href="/provider/dashboard" color="bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400" />
+             <QuickAction icon={Calendar} label={t("provider_dashboard.schedule", "Schedule")} href="/provider/dashboard?tab=calendar" color="bg-primary/10 text-primary" />
+             <QuickAction icon={ClipboardList} label={t("provider_dashboard.clinical_workspace", "Clinical Workspace")} href="/provider/dashboard?tab=active" color="bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400" />
              <QuickAction icon={Wallet} label={t("wallet.title", "Wallet")} href="/provider/earnings" color="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" />
-             <QuickAction icon={Star} label={t("provider_dashboard.tab_reviews", "Reviews")} href="/provider/dashboard" color="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" />
-             <QuickAction icon={FileText} label={t("provider_dashboard.nav_documents", "Documents")} href="/provider/dashboard" color="bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400" />
-             <QuickAction icon={TrendingUp} label={t("provider_dashboard.tab_analytics", "Analytics")} href="/provider/dashboard" color="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400" />
-             <QuickAction icon={Settings} label={t("provider_dashboard.set_availability", "Availability")} href="/provider/dashboard" color="bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400" />
+             <QuickAction icon={Star} label={t("provider_dashboard.tab_reviews", "Reviews")} href="/provider/dashboard?tab=reviews" color="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" />
+             <QuickAction icon={FileText} label={t("provider_dashboard.nav_documents", "Documents")} href="/provider/dashboard?tab=profile&section=verification" color="bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400" />
+             <QuickAction icon={TrendingUp} label={t("provider_dashboard.tab_analytics", "Analytics")} href="/provider/dashboard?tab=analytics" color="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400" />
+             <QuickAction icon={Settings} label={t("provider_dashboard.set_availability", "Availability")} href="/provider/dashboard?tab=availability" color="bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400" />
              <QuickAction icon={User} label={t("provider_dashboard.my_profile", "Profile")} href="/provider/dashboard?tab=profile" color="bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400" />
           </div>
         </div>

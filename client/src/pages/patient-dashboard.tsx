@@ -1,14 +1,15 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation } from "wouter";
-import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { formatDate as formatDateTz, formatDateTime as formatDateTimeTz } from "@/lib/datetime";
+import { Link, useLocation, useSearch } from "wouter";
+import { useState, useEffect, useRef, useMemo, useCallback, Suspense, lazy } from "react";
+import { formatDate as formatDateTz, formatDateTime as formatDateTimeTz, parseAppointmentDateTime } from "@/lib/datetime";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
-import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { PatientNavStrip } from "@/components/patient-nav-strip";
+import { DashboardMobileNav, type DashboardNavGroup, type DashboardNavItem } from "@/components/dashboard-mobile-nav";
+import { PanelErrorBoundary } from "@/components/global-error-boundary";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -20,17 +21,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NewTicketDialog } from "@/components/new-ticket-dialog";
 import { ReportBugDialog } from "@/components/report-bug-dialog";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useAuth } from "@/lib/auth";
@@ -65,20 +55,25 @@ import {
   Zap,
   ListChecks,
   TrendingUp,
+  BarChart2,
   Phone,
   Copy,
   CheckCircle,
   PanelLeftClose,
   PanelLeftOpen,
   Navigation,
+  Heart,
+  RefreshCw,
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  Bug,
+  Users,
+  Pill,
+  Image as GalleryIcon,
 } from "lucide-react";
 import { getAppointmentDirectionsUrl } from "@/lib/directions";
 import type { AppointmentWithDetails, Prescription, MedicalHistory, ProviderWithUser } from "@shared/schema";
-import { ProviderCard } from "@/components/provider-card";
-import { Heart, RefreshCw, Activity, AlertCircle, AlertTriangle, Bug, Users, Pill, Image as GalleryIcon } from "lucide-react";
-import { HealthMetricsTab } from "@/components/health-metrics-tab";
-import { FamilyMembersTab } from "@/components/family-members-tab";
-import { MedicationsTab } from "@/components/medications-tab";
 import { AppointmentActionDialog, type AppointmentAction } from "@/components/appointment/AppointmentActionDialog";
 import { RescheduleProposalBanner } from "@/components/appointment/RescheduleProposalBanner";
 import { AppointmentStatusTicker } from "@/components/appointment/AppointmentStatusTicker";
@@ -86,10 +81,24 @@ import { useAppointmentStatusWS } from "@/hooks/use-appointment-status-ws";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { useDashboardSidebar } from "@/hooks/use-dashboard-sidebar";
 import { QK } from "@/lib/query-keys";
-import { SavedAddressesPicker } from "@/components/location/SavedAddressesPicker";
-import { PatientReportingCenter } from "@/components/patient/PatientReportingCenter";
 import { getLocalizedNotification } from "@/pages/notifications";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
+
+const ProviderCard = lazy(() => import("@/components/provider-card").then((m) => ({ default: m.ProviderCard })));
+const HealthMetricsTab = lazy(() => import("@/components/health-metrics-tab").then((m) => ({ default: m.HealthMetricsTab })));
+const FamilyMembersTab = lazy(() => import("@/components/family-members-tab").then((m) => ({ default: m.FamilyMembersTab })));
+const MedicationsTab = lazy(() => import("@/components/medications-tab").then((m) => ({ default: m.MedicationsTab })));
+const SavedAddressesPicker = lazy(() => import("@/components/location/SavedAddressesPicker").then((m) => ({ default: m.SavedAddressesPicker })));
+const PatientReportingCenter = lazy(() => import("@/components/patient/PatientReportingCenter").then((m) => ({ default: m.PatientReportingCenter })));
+
+function MemberPanelFallback() {
+  return (
+    <div className="space-y-4 py-2">
+      <Skeleton className="h-24 w-full rounded-2xl" />
+      <Skeleton className="h-56 w-full rounded-2xl" />
+    </div>
+  );
+}
 
 const PrescriptionList = ({ patientId }: { patientId?: string }) => {
   const { t } = useTranslation();
@@ -173,11 +182,23 @@ export default function PatientDashboard() {
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   usePageTitle(t("dashboard.meta_title", "My Dashboard"));
   const [, navigate] = useLocation();
+  const searchString = useSearch();
   const { user } = useAuth();
   const { toast } = useToast();
   const { format: fmtMoney, formatConverted } = useCurrency();
 
-  const [activeTab, setActiveTab] = useState<string>("upcoming");
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("tab") || "upcoming";
+  });
+
+  useEffect(() => {
+    const params = new URLSearchParams(searchString || window.location.search);
+    const tab = params.get("tab");
+    if (tab) {
+      setActiveTab(tab);
+    }
+  }, [searchString]);
   const { collapsed: sidebarCollapsed, toggle: toggleSidebar } = useDashboardSidebar("member");
   const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [reportBugOpen, setReportBugOpen] = useState(false);
@@ -463,10 +484,8 @@ export default function PatientDashboard() {
   const nextAppointmentCountdown = (() => {
     if (!nextAppointment) return "";
     try {
-      const dateStr = typeof nextAppointment.date === "string"
-        ? nextAppointment.date.slice(0, 10)
-        : new Date(nextAppointment.date).toISOString().slice(0, 10);
-      const target = new Date(`${dateStr}T${nextAppointment.startTime || "00:00"}:00`);
+      const target = parseAppointmentDateTime(nextAppointment.date, nextAppointment.startTime || "00:00");
+      if (!target) return "";
       const diffMs = target.getTime() - Date.now();
       if (Number.isNaN(diffMs)) return "";
       if (diffMs <= 0) return t("dashboard.starting_now", "Starting now");
@@ -492,15 +511,15 @@ export default function PatientDashboard() {
 
   const AppointmentCard = ({ appointment }: { appointment: AppointmentWithDetails }) => (
     <Card className="hover-elevate" data-testid={`appointment-${appointment.id}`}>
-      <CardContent className="p-4">
-        <div className="flex items-start gap-4">
+      <CardContent className="p-3.5 sm:p-4">
+        <div className="flex items-start gap-3 sm:gap-4">
           <AvatarMD
             src={appointment.provider?.user?.avatarUrl}
             name={`${appointment.provider?.user?.firstName ?? ""} ${appointment.provider?.user?.lastName ?? ""}`.trim()}
           />
 
           <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start justify-between gap-2 flex-wrap">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h4 className="font-semibold">
@@ -540,7 +559,7 @@ export default function PatientDashboard() {
               })()}
             </div>
 
-            <div className="flex flex-wrap gap-4 mt-3 text-sm">
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5 mt-2.5 sm:mt-3 text-xs sm:text-sm">
               <div className="flex items-center gap-1 text-muted-foreground">
                 <Calendar className="h-4 w-4" />
                 <span>{formatDate(appointment.date)}</span>
@@ -579,7 +598,9 @@ export default function PatientDashboard() {
             {(() => {
               if (!["pending", "confirmed", "approved"].includes(appointment.status)) return null;
               try {
-                const diffMs = new Date(`${appointment.date}T${appointment.startTime}:00`).getTime() - Date.now();
+                const target = parseAppointmentDateTime(appointment.date, appointment.startTime);
+                if (!target) return null;
+                const diffMs = target.getTime() - Date.now();
                 if (diffMs <= 0 || diffMs > 60 * 60_000) return null;
                 const mins = Math.floor(diffMs / 60_000);
                 if (mins <= 15) return (
@@ -767,13 +788,60 @@ export default function PatientDashboard() {
     </Card>
   );
 
+  const memberNavGroups: DashboardNavGroup[] = [
+    { group: t("dashboard.my_appointments_group", "MY APPOINTMENTS"), items: [
+      { id: "upcoming", label: t("dashboard.upcoming", "Upcoming"), value: "upcoming", icon: <Calendar className="h-4 w-4" />, badge: upcomingAppointments.length },
+      { id: "completed", label: t("dashboard.completed", "Completed"), value: "completed", icon: <Star className="h-4 w-4" />, badge: completedAppointments.length },
+      { id: "cancelled", label: t("dashboard.cancelled", "Cancelled"), value: "cancelled", icon: <X className="h-4 w-4" />, badge: cancelledAppointments.length },
+      { id: "past", label: t("dashboard.all_history", "All History"), value: "past", icon: <Clock className="h-4 w-4" />, badge: pastAppointments.length },
+    ]},
+    { group: t("dashboard.my_health_group", "MY HEALTH"), items: [
+      { id: "medical", label: t("dashboard.medical_records", "Medical Records"), value: "medical", icon: <FileText className="h-4 w-4" />, badge: 0 },
+      { id: "health-metrics", label: t("dashboard.health_metrics", "Health Metrics"), value: "health-metrics", icon: <Activity className="h-4 w-4" />, badge: healthMetricsCount },
+      { id: "family", label: t("dashboard.family", "Family Members"), value: "family", icon: <Users className="h-4 w-4" />, badge: familyMemberCount },
+      { id: "medications", label: t("dashboard.medications", "Medications"), value: "medications", icon: <Pill className="h-4 w-4" />, badge: medicationsData?.length ?? 0 },
+    ]},
+    { group: t("dashboard.providers_group", "PROVIDERS"), items: [
+      { id: "saved", label: t("dashboard.saved", "Saved Providers"), value: "saved", icon: <Heart className="h-4 w-4" />, badge: savedProviders?.length ?? 0 },
+    ]},
+    { group: t("dashboard.book_care_group", "BOOK CARE"), items: [
+      { id: "book-care", label: t("dashboard.book_care", "Book Care"), value: "book-care", icon: <Plus className="h-4 w-4" />, badge: 0 },
+    ]},
+    { group: t("dashboard.finance_group", "FINANCE"), items: [
+      { id: "finance-hub", label: t("dashboard.finance_overview", "Finance Overview"), value: "finance-hub", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
+      { id: "invoices", label: t("dashboard.invoices", "Invoices"), value: "invoices", icon: <Banknote className="h-4 w-4" />, badge: 0 },
+      { id: "insights", label: t("dashboard.my_insights", "My Insights"), value: "insights", icon: <BarChart2 className="h-4 w-4" />, badge: 0 },
+    ]},
+    { group: t("dashboard.engage_group", "ENGAGE"), items: [
+      { id: "engage", label: t("dashboard.reviews_referrals", "Reviews & Referrals"), value: "engage", icon: <Star className="h-4 w-4" />, badge: pendingReviews.length },
+      { id: "notifications-hub", label: t("dashboard.notifications", "Notifications"), value: "notifications-hub", icon: <Bell className="h-4 w-4" />, badge: unreadNotifCount },
+    ]},
+    { group: t("dashboard.my_profile_group", "MY PROFILE"), items: [
+      { id: "profile-hub", label: t("dashboard.my_profile", "My Profile"), value: "profile-hub", icon: <UserCircle className="h-4 w-4" />, badge: profileCompletion < 100 ? 1 : 0 },
+    ]},
+    { group: t("dashboard.gallery_group", "GALLERY"), items: [
+      { id: "gallery", label: t("dashboard.gallery", "My Gallery"), value: "gallery", icon: <GalleryIcon className="h-4 w-4" />, badge: 0 },
+    ]},
+  ];
+
+  const activeMemberEntry = (() => {
+    for (const grp of memberNavGroups) {
+      const match = grp.items.find((it) => it.value === activeTab);
+      if (match) return { group: grp.group, item: match };
+    }
+    return {
+      group: memberNavGroups[0]?.group,
+      item: memberNavGroups[0]?.items[0],
+    };
+  })();
+
   return (
-    <div className="min-h-screen flex flex-col dark:bg-[#0d0f1a]">
+    <div className="min-h-dvh flex flex-col dark:bg-[#0d0f1a]">
       <Header />
       <PatientNavStrip />
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-w-0">
         {/* ── Left sidebar navigation ────────────────────────────────────────── */}
-        <aside className={`hidden md:flex shrink-0 flex-col bg-[#121420] border-r border-[#1f2235] overflow-y-auto transition-[width,padding] duration-200 ${sidebarCollapsed ? "w-[76px] p-3" : "w-[260px] p-4"}`}>
+        <aside className={`hidden md:flex md:sticky md:top-[calc(4rem+3rem)] md:h-[calc(100dvh-7rem)] shrink-0 flex-col bg-[#121420] border-e border-[#1f2235] overflow-y-auto overscroll-contain transition-[width,padding] duration-200 ${sidebarCollapsed ? "w-[76px] p-3" : "w-[260px] p-4"}`}>
           <div className={`flex items-center mb-3 ${sidebarCollapsed ? "justify-center" : "justify-end"}`}>
             <button
               type="button"
@@ -786,46 +854,13 @@ export default function PatientDashboard() {
               {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
           </div>
-          {([
-            { group: t("dashboard.my_appointments_group", "MY APPOINTMENTS"), items: [
-              { label: t("dashboard.upcoming","Upcoming"), value: "upcoming", icon: <Calendar className="h-4 w-4" />, badge: upcomingAppointments.length },
-              { label: t("dashboard.completed","Completed"), value: "completed", icon: <Star className="h-4 w-4" />, badge: completedAppointments.length },
-              { label: t("dashboard.cancelled","Cancelled"), value: "cancelled", icon: <X className="h-4 w-4" />, badge: cancelledAppointments.length },
-              { label: t("dashboard.all_history","All History"), value: "past", icon: <Clock className="h-4 w-4" />, badge: pastAppointments.length },
-            ]},
-            { group: t("dashboard.my_health_group", "MY HEALTH"), items: [
-              { label: t("dashboard.medical_records", "Medical Records"), value: "medical", icon: <FileText className="h-4 w-4" />, badge: 0 },
-              { label: t("dashboard.health_metrics","Health Metrics"), value: "health-metrics", icon: <Activity className="h-4 w-4" />, badge: healthMetricsCount },
-              { label: t("dashboard.family","Family Members"), value: "family", icon: <Users className="h-4 w-4" />, badge: familyMemberCount },
-              { label: t("dashboard.medications","Medications"), value: "medications", icon: <Pill className="h-4 w-4" />, badge: medicationsData?.length ?? 0 },
-            ]},
-            { group: t("dashboard.providers_group", "PROVIDERS"), items: [
-              { label: t("dashboard.saved","Saved Providers"), value: "saved", icon: <Heart className="h-4 w-4" />, badge: savedProviders?.length ?? 0 },
-            ]},
-            { group: t("dashboard.book_care_group", "BOOK CARE"), items: [
-              { label: t("dashboard.book_care", "Book Care"), value: "book-care", icon: <Plus className="h-4 w-4" />, badge: 0 },
-            ]},
-            { group: t("dashboard.finance_group", "FINANCE"), items: [
-              { label: t("dashboard.finance_overview", "Finance Overview"), value: "finance-hub", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
-              { label: t("dashboard.invoices","Invoices"), value: "invoices", icon: <Banknote className="h-4 w-4" />, badge: 0 },
-            ]},
-            { group: t("dashboard.engage_group", "ENGAGE"), items: [
-              { label: t("dashboard.reviews", "Reviews"), value: "engage", icon: <Star className="h-4 w-4" />, badge: pendingReviews.length },
-              { label: t("dashboard.notifications", "Notifications"), value: "notifications-hub", icon: <Bell className="h-4 w-4" />, badge: unreadNotifCount },
-            ]},
-            { group: t("dashboard.my_profile_group", "MY PROFILE"), items: [
-              { label: t("dashboard.my_profile", "My Profile"), value: "profile-hub", icon: <UserCircle className="h-4 w-4" />, badge: profileCompletion < 100 ? 1 : 0 },
-            ]},
-            { group: t("dashboard.gallery_group", "GALLERY"), items: [
-              { label: t("dashboard.gallery","My Gallery"), value: "gallery", icon: <GalleryIcon className="h-4 w-4" />, badge: 0 },
-            ]},
-          ] as { group: string; items: { label: string; value: string; icon: JSX.Element; badge: number }[] }[]).map(({ group, items }) => (
+          {memberNavGroups.map(({ group, items }) => (
             <div key={group} className="mb-4">
               <p className={`text-[10px] font-semibold text-white/40 uppercase tracking-widest px-2 mb-1 mt-2 ${sidebarCollapsed ? "sr-only" : ""}`}>{group}</p>
-              {items.map(({ label, value, icon, badge }) => (
-                <button key={value} onClick={() => setActiveTab(value)} data-testid={`sidebar-nav-${value}`}
+              {items.map(({ label, value, icon, badge = 0 }) => (
+                <button key={value} type="button" onClick={() => setActiveTab(value)} data-testid={`sidebar-nav-${value}`}
                   title={sidebarCollapsed ? label : undefined}
-                  className={`relative w-full flex items-center rounded-lg text-sm transition-colors text-left ${sidebarCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"} ${activeTab === value ? "bg-white/15 text-white font-medium" : "text-white/60 hover:bg-white/10 hover:text-white/90"}`}>
+                  className={`relative w-full flex items-center rounded-lg text-sm transition-colors text-start ${sidebarCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"} ${activeTab === value ? "bg-white/15 text-white font-medium" : "text-white/60 hover:bg-white/10 hover:text-white/90"}`}>
                   <span className="shrink-0 text-white/50">{icon}</span>
                   {!sidebarCollapsed && <span className="flex-1 truncate">{label}</span>}
                   {badge > 0 ? <span className={`shrink-0 rounded-full bg-white/20 text-white/90 text-[10px] px-1.5 py-0.5 min-w-[18px] text-center leading-tight ${sidebarCollapsed ? "absolute -top-1 -end-1" : ""}`}>{badge}</span> : null}
@@ -835,51 +870,86 @@ export default function PatientDashboard() {
           ))}
         </aside>
         {/* ── Right content canvas ─────────────────────────────────────────── */}
-        <main className="flex-1 overflow-y-auto py-8">
-        <div className="container mx-auto px-4">
+        <main className="flex-1 min-w-0 w-full py-4 sm:py-8 pb-24 md:pb-8">
+        <div className="container mx-auto px-3 sm:px-4 max-w-full">
 
-          {/* ── Mobile tab navigator (visible on <md screens only) ─────────── */}
-          <div className="block md:hidden mb-4" data-testid="mobile-tab-select">
-            <Select value={activeTab} onValueChange={setActiveTab}>
-              <SelectTrigger className="w-full" data-testid="select-tab-trigger">
-                <SelectValue placeholder={t("dashboard.navigate", "Navigate…")} />
-              </SelectTrigger>
-              <SelectContent>
-                {[
-                  { label: t("dashboard.upcoming", "Upcoming"), value: "upcoming" },
-                  { label: t("dashboard.completed", "Completed"), value: "completed" },
-                  { label: t("dashboard.cancelled", "Cancelled"), value: "cancelled" },
-                  { label: t("dashboard.all_history", "All History"), value: "past" },
-                  { label: t("dashboard.medical_records", "Medical Records"), value: "medical" },
-                  { label: t("dashboard.health_metrics", "Health Metrics"), value: "health-metrics" },
-                  { label: t("dashboard.family_members", "Family Members"), value: "family" },
-                  { label: t("dashboard.medications", "Medications"), value: "medications" },
-                  { label: t("dashboard.saved_providers", "Saved Providers"), value: "saved" },
-                  { label: t("dashboard.book_care", "Book Care"), value: "book-care" },
-                  { label: t("dashboard.finance_overview", "Finance Overview"), value: "finance-hub" },
-                  { label: t("dashboard.invoices", "Invoices"), value: "invoices" },
-                  { label: t("dashboard.reviews_referrals", "Reviews & Referrals"), value: "engage" },
-                  { label: t("dashboard.notifications", "Notifications"), value: "notifications-hub" },
-                  { label: t("dashboard.my_profile", "My Profile"), value: "profile-hub" },
-                  { label: t("dashboard.gallery", "My Gallery"), value: "gallery" },
-                ].map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value} data-testid={`mobile-tab-option-${opt.value}`}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <DashboardMobileNav
+            title={t("dashboard.member_dashboard", "Member Dashboard")}
+            activeLabel={activeMemberEntry.item?.label ?? t("dashboard.upcoming", "Upcoming")}
+            activeGroup={activeMemberEntry.group}
+            activeIcon={activeMemberEntry.item?.icon}
+            groups={memberNavGroups}
+            activeId={activeTab}
+            onSelect={(item: DashboardNavItem) => setActiveTab(item.value)}
+            quickShortcuts={[
+              {
+                label: t("dashboard.wallet", "Wallet"),
+                icon: <Wallet className="h-4 w-4" />,
+                onClick: () => navigate("/wallet"),
+                testId: "member-mobile-shortcut-wallet",
+              },
+              {
+                label: t("dashboard.my_membership", "My Membership"),
+                icon: <Crown className="h-4 w-4" />,
+                onClick: () => navigate("/membership"),
+                testId: "member-mobile-shortcut-membership",
+              },
+              {
+                label: t("common.packages", "Packages"),
+                icon: <Gift className="h-4 w-4" />,
+                onClick: () => navigate("/packages"),
+                testId: "member-mobile-shortcut-packages",
+              },
+              {
+                label: t("dashboard.health_records", "Health Records"),
+                icon: <Activity className="h-4 w-4" />,
+                onClick: () => navigate("/health-records"),
+                testId: "member-mobile-shortcut-records",
+              },
+            ]}
+            dockItems={[
+              {
+                id: "upcoming",
+                label: t("dashboard.upcoming", "Upcoming"),
+                icon: <Calendar className="h-4 w-4" />,
+                badge: upcomingAppointments.length,
+                active: activeTab === "upcoming",
+                onClick: () => setActiveTab("upcoming"),
+              },
+              {
+                id: "book-care",
+                label: t("dashboard.book_care", "Book"),
+                icon: <Plus className="h-4 w-4" />,
+                active: activeTab === "book-care",
+                onClick: () => setActiveTab("book-care"),
+              },
+              {
+                id: "medical",
+                label: t("dashboard.my_health_short", "Health"),
+                icon: <Activity className="h-4 w-4" />,
+                active: activeTab === "medical" || activeTab === "health-metrics" || activeTab === "medications" || activeTab === "family",
+                onClick: () => setActiveTab("medical"),
+              },
+              {
+                id: "finance-hub",
+                label: t("dashboard.finance", "Finance"),
+                icon: <Wallet className="h-4 w-4" />,
+                active: activeTab === "finance-hub" || activeTab === "invoices" || activeTab === "insights",
+                onClick: () => setActiveTab("finance-hub"),
+              },
+            ]}
+            testIdPrefix="member-mobile-nav"
+          />
 
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-            <div>
-              <h1 className="text-3xl font-semibold">{t("dashboard.welcome")}, {user?.firstName}!</h1>
-              <p className="text-muted-foreground">{t("dashboard.manage_appointments")}</p>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 mb-5 sm:mb-6">
+            <div className="min-w-0">
+              <h1 className="text-2xl sm:text-3xl font-semibold truncate">{t("dashboard.welcome")}, {user?.firstName}!</h1>
+              <p className="text-sm sm:text-base text-muted-foreground">{t("dashboard.manage_appointments")}</p>
             </div>
             {user?.role === "patient" && (
-              <Button asChild data-testid="button-new-appointment">
+              <Button asChild className="min-h-[44px] self-start md:self-auto" data-testid="button-new-appointment">
                 <Link href="/providers">
-                  <Plus className="h-4 w-4 mr-2" />
+                  <Plus className="h-4 w-4 me-2" />
                   {t("dashboard.book_new")}
                 </Link>
               </Button>
@@ -887,12 +957,12 @@ export default function PatientDashboard() {
           </div>
 
           {/* ── Global Quick Actions bar ──────────────────────────────────── */}
-          <div className="mb-8 rounded-2xl border border-border/60 bg-card p-4" data-testid="section-quick-actions">
+          <div className="mb-6 sm:mb-8 rounded-2xl border border-border/60 bg-card p-3 sm:p-4" data-testid="section-quick-actions">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 flex items-center gap-1.5">
               <Zap className="h-3.5 w-3.5 text-primary" />
               {t("dashboard.quick_actions", "Quick Actions")}
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {[
                 {
                   label: t("dashboard.book_appointment", "Book Appointment"),
@@ -947,11 +1017,12 @@ export default function PatientDashboard() {
               ].map((action) => (
                 <Link key={action.testid} href={action.href}>
                   <button
-                    className={`w-full flex flex-col items-center gap-2 rounded-xl p-3 transition-colors ${action.bg}`}
+                    type="button"
+                    className={`w-full min-h-[72px] flex flex-col items-center justify-center gap-1.5 rounded-xl p-2.5 sm:p-3 transition-colors touch-manipulation ${action.bg}`}
                     data-testid={action.testid}
                   >
                     <span className={action.color}>{action.icon}</span>
-                    <span className="text-xs font-medium text-center leading-tight">{action.label}</span>
+                    <span className="text-[11px] sm:text-xs font-medium text-center leading-tight line-clamp-2">{action.label}</span>
                   </button>
                 </Link>
               ))}
@@ -967,14 +1038,15 @@ export default function PatientDashboard() {
             const hasDraft = (() => { try { const d = sessionStorage.getItem("gl_booking_draft"); return !!d && !!JSON.parse(d).providerId; } catch { return false; } })();
             const walletLow = !!(walletData && typeof walletData.balance === "number" && walletData.balance < 5);
             const lastCompleted = completedAppointments[0];
-            const daysSinceLast = lastCompleted
-              ? Math.floor((Date.now() - new Date(lastCompleted.date).getTime()) / 86400000)
+            const lastDt = lastCompleted ? parseAppointmentDateTime(lastCompleted.date) : null;
+            const daysSinceLast = lastDt
+              ? Math.floor((Date.now() - lastDt.getTime()) / 86400000)
               : 999;
             const reEngage = upcomingAppointments.length === 0 && daysSinceLast > 30;
 
             if (hasDraft) return (
               <Card className="mb-6 border-primary/30 bg-primary/5" data-testid="card-next-action-draft">
-                <CardContent className="p-4 flex items-center gap-4">
+                <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
                   <div className="h-9 w-9 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
                     <ClipboardList className="h-4 w-4 text-primary" />
                   </div>
@@ -991,7 +1063,7 @@ export default function PatientDashboard() {
 
             if (walletLow) return (
               <Card className="mb-6 border-amber-300/40 bg-amber-50 dark:bg-amber-900/10" data-testid="card-next-action-wallet">
-                <CardContent className="p-4 flex items-center gap-4">
+                <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
                   <div className="h-9 w-9 rounded-full bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center shrink-0">
                     <Wallet className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   </div>
@@ -1008,7 +1080,7 @@ export default function PatientDashboard() {
 
             if (reEngage) return (
               <Card className="mb-6 border-emerald-300/40 bg-emerald-50 dark:bg-emerald-900/10" data-testid="card-next-action-reengage">
-                <CardContent className="p-4 flex items-center gap-4">
+                <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
                   <div className="h-9 w-9 rounded-full bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center shrink-0">
                     <Heart className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   </div>
@@ -1027,12 +1099,12 @@ export default function PatientDashboard() {
           })()}
 
           {nextAppointment && (
-            <Card className="mb-8 bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border-primary/20" data-testid="card-next-appointment">
-              <CardContent className="p-6">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                  <div className="flex items-center gap-4">
-                    <div className="w-16 h-16 rounded-full bg-primary/20 flex items-center justify-center">
-                      <Calendar className="h-8 w-8 text-primary" />
+            <Card className="mb-6 sm:mb-8 bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border-primary/20" data-testid="card-next-appointment">
+              <CardContent className="p-4 sm:p-6">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-6">
+                  <div className="flex items-center gap-3 sm:gap-4">
+                    <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
+                      <Calendar className="h-6 w-6 sm:h-8 sm:w-8 text-primary" />
                     </div>
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
@@ -1170,13 +1242,13 @@ export default function PatientDashboard() {
             );
           })()}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 mb-6 sm:mb-8">
             <Card
               className="stat-card stat-blue cursor-pointer hover:opacity-90 transition-opacity"
               data-testid="stat-upcoming"
               onClick={() => setActiveTab("upcoming")}
             >
-              <CardContent className="p-6">
+              <CardContent className="p-4 sm:p-6">
                 <div className="flex items-center gap-4">
                   <div className="stat-icon">
                     <Calendar className="h-5 w-5" />
@@ -1194,7 +1266,7 @@ export default function PatientDashboard() {
               data-testid="stat-completed"
               onClick={() => setActiveTab("completed")}
             >
-              <CardContent className="p-6">
+              <CardContent className="p-4 sm:p-6">
                 <div className="flex items-center gap-4">
                   <div className="stat-icon">
                     <Star className="h-5 w-5" />
@@ -1214,7 +1286,7 @@ export default function PatientDashboard() {
               data-testid="stat-messages"
               onClick={() => setActiveTab("upcoming")}
             >
-              <CardContent className="p-6">
+              <CardContent className="p-4 sm:p-6">
                 <div className="flex items-center gap-4">
                   <div className="stat-icon">
                     <MessageSquare className="h-5 w-5" />
@@ -1320,11 +1392,11 @@ export default function PatientDashboard() {
           </>
           )}
 
-          <div className="flex justify-end mb-4 gap-2 flex-wrap">
+          <div className="flex justify-start sm:justify-end mb-4 gap-2 flex-wrap">
             <Button
               variant="outline"
               size="sm"
-              className="gap-2"
+              className="gap-2 min-h-[40px]"
               data-testid="button-patient-report-bug"
               onClick={() => setReportBugOpen(true)}
             >
@@ -1334,7 +1406,7 @@ export default function PatientDashboard() {
             <Button
               variant="default"
               size="sm"
-              className="gap-2"
+              className="gap-2 min-h-[40px]"
               data-testid="button-patient-new-ticket"
               onClick={() => setNewTicketOpen(true)}
             >
@@ -1344,7 +1416,7 @@ export default function PatientDashboard() {
             <Button
               variant="outline"
               size="sm"
-              className="gap-2"
+              className="gap-2 min-h-[40px]"
               data-testid="button-patient-contact-support"
               onClick={async () => {
                 try {
@@ -1405,27 +1477,27 @@ export default function PatientDashboard() {
             </TabsList>
 
             {/* Quick-access links that navigate away from the dashboard */}
-            <div className="flex flex-wrap gap-2 mt-2 mb-1">
+            <div className="flex overflow-x-auto no-scrollbar sm:flex-wrap gap-2 mt-2 mb-1 pb-1">
               <Link href="/wallet">
-                <Button variant="outline" size="sm" className="h-8 gap-1.5 text-emerald-700 dark:text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/10" data-testid="link-wallet">
+                <Button variant="outline" size="sm" className="h-9 shrink-0 gap-1.5 text-emerald-700 dark:text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/10" data-testid="link-wallet">
                   <Wallet className="h-3.5 w-3.5" />
                   {t("dashboard.wallet", "Wallet")}
                 </Button>
               </Link>
               <Link href="/waitlist">
-                <Button variant="outline" size="sm" className="h-8 gap-1.5" data-testid="link-waitlist">
+                <Button variant="outline" size="sm" className="h-9 shrink-0 gap-1.5" data-testid="link-waitlist">
                   <Clock className="h-3.5 w-3.5" />
                   {t("dashboard.waitlist", "Waitlist")}
                 </Button>
               </Link>
               <Link href="/packages">
-                <Button variant="outline" size="sm" className="h-8 gap-1.5 text-violet-600 dark:text-violet-400 border-violet-500/40 hover:bg-violet-500/10" data-testid="link-packages">
+                <Button variant="outline" size="sm" className="h-9 shrink-0 gap-1.5 text-violet-600 dark:text-violet-400 border-violet-500/40 hover:bg-violet-500/10" data-testid="link-packages">
                   <Gift className="h-3.5 w-3.5" />
                   {t("common.packages", "Packages")}
                 </Button>
               </Link>
               <Link href="/membership">
-                <Button variant="outline" size="sm" className="h-8 gap-1.5 text-amber-600 dark:text-amber-400 border-amber-500/40 hover:bg-amber-500/10" data-testid="link-membership">
+                <Button variant="outline" size="sm" className="h-9 shrink-0 gap-1.5 text-amber-600 dark:text-amber-400 border-amber-500/40 hover:bg-amber-500/10" data-testid="link-membership">
                   <Crown className="h-3.5 w-3.5" />
                   {t("dashboard.my_membership", "My Membership")}
                 </Button>
@@ -1583,11 +1655,15 @@ export default function PatientDashboard() {
                   ))}
                 </div>
               ) : savedProviders && savedProviders.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-testid="grid-saved-providers">
-                  {savedProviders.map((p) => (
-                    <ProviderCard key={p.id} provider={p} />
-                  ))}
-                </div>
+                <PanelErrorBoundary>
+                  <Suspense fallback={<MemberPanelFallback />}>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-testid="grid-saved-providers">
+                      {savedProviders.map((p) => (
+                        <ProviderCard key={p.id} provider={p} />
+                      ))}
+                    </div>
+                  </Suspense>
+                </PanelErrorBoundary>
               ) : (
                 <Card>
                   <CardContent className="p-12 text-center" data-testid="empty-saved">
@@ -1634,15 +1710,27 @@ export default function PatientDashboard() {
             </TabsContent>
 
             <TabsContent value="health-metrics" className="mt-6">
-              <HealthMetricsTab />
+              <PanelErrorBoundary>
+                <Suspense fallback={<MemberPanelFallback />}>
+                  <HealthMetricsTab />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             <TabsContent value="family" className="mt-6">
-              <FamilyMembersTab />
+              <PanelErrorBoundary>
+                <Suspense fallback={<MemberPanelFallback />}>
+                  <FamilyMembersTab />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             <TabsContent value="medications" className="mt-6">
-              <MedicationsTab />
+              <PanelErrorBoundary>
+                <Suspense fallback={<MemberPanelFallback />}>
+                  <MedicationsTab />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             <TabsContent value="invoices" className="mt-6 space-y-6">
@@ -1760,16 +1848,16 @@ export default function PatientDashboard() {
                         .map((a) => {
                           const payment = a.payment!;
                           return (
-          <div key={payment.id ?? a.id} className="flex items-center justify-between py-4 border-b last:border-0" data-testid={`row-payment-${payment.id}`}>
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary">
+          <div key={payment.id ?? a.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4 border-b last:border-0" data-testid={`row-payment-${payment.id}`}>
+            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary shrink-0">
                 {(payment as any).paymentMethod === 'crypto' ? <Bitcoin className="h-5 w-5" /> : 
                  (payment as any).paymentMethod === 'card' ? <CreditCard className="h-5 w-5" /> :
                  (payment as any).paymentMethod === 'bank_transfer' ? <Building2 className="h-5 w-5" /> :
                  <Banknote className="h-5 w-5" />}
               </div>
-              <div>
-                <p className="font-medium">{t("dashboard.payment_id")} #{String(payment.id).slice(0, 8)}</p>
+              <div className="min-w-0">
+                <p className="font-medium truncate">{t("dashboard.payment_id")} #{String(payment.id).slice(0, 8)}</p>
                 <p className="text-sm text-muted-foreground">
                   {payment.createdAt ? formatDateTz(payment.createdAt) : 'N/A'} • {
                     (payment as any).paymentMethod === 'crypto' ? t("dashboard.cryptocurrency") : 
@@ -1780,7 +1868,7 @@ export default function PatientDashboard() {
                 </p>
               </div>
             </div>
-            <div className="text-right">
+            <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 shrink-0">
               <p className="font-semibold">{fmtMoney(payment.amount)}</p>
               <Badge variant={payment.status === 'completed' ? 'default' : 'outline'}>
                 {reportStatusLabel(t, payment.status, payment.status)}
@@ -1844,21 +1932,21 @@ export default function PatientDashboard() {
                     <CardTitle className="text-base flex items-center gap-2"><RefreshCw className="h-4 w-4 text-sky-500" /> {t("patient_sweep.dashboard_rebook", "Rebook last provider")}</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
                         <AvatarMD
                           src={lastCompletedAppt.provider?.user?.avatarUrl}
                           name={`${lastCompletedAppt.provider?.user?.firstName ?? ""} ${lastCompletedAppt.provider?.user?.lastName ?? ""}`.trim()}
                         />
-                        <div>
-                          <p className="font-medium">{localizePersonName(`${lastCompletedAppt.provider?.user?.firstName ?? ""} ${lastCompletedAppt.provider?.user?.lastName ?? ""}`.trim(), activeLng)}</p>
-                          <p className="text-sm text-muted-foreground">{localize(lastCompletedAppt.provider?.specialization)}</p>
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{localizePersonName(`${lastCompletedAppt.provider?.user?.firstName ?? ""} ${lastCompletedAppt.provider?.user?.lastName ?? ""}`.trim(), activeLng)}</p>
+                          <p className="text-sm text-muted-foreground truncate">{localize(lastCompletedAppt.provider?.specialization)}</p>
                           <p className="text-xs text-muted-foreground mt-0.5">
                             {t("dashboard.last_seen", "Last seen: {{date}}", { date: formatDate(lastCompletedAppt.date) })}
                           </p>
                         </div>
                       </div>
-                      <div className="flex gap-2 shrink-0">
+                      <div className="flex flex-wrap gap-2 shrink-0">
                         <Button variant="outline" size="sm" asChild data-testid="btn-view-last-provider">
                           <Link href={`/provider/${lastCompletedAppt.providerId}`}>{t("dashboard.view_profile", "View profile")}</Link>
                         </Button>
@@ -1961,9 +2049,9 @@ export default function PatientDashboard() {
 
               {/* Active packages / memberships */}
               <Card data-testid="card-active-packages-hub">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
                   <CardTitle className="text-base flex items-center gap-2"><Crown className="h-5 w-5 text-violet-500" /> {t("dashboard.active_packages_memberships", "Active Packages & Memberships")}</CardTitle>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" asChild data-testid="btn-go-packages"><Link href="/packages">{t("dashboard.browse", "Browse")}</Link></Button>
                     <Button variant="outline" size="sm" asChild data-testid="btn-go-membership"><Link href="/membership">{t("dashboard.membership", "Membership")}</Link></Button>
                   </div>
@@ -2050,22 +2138,26 @@ export default function PatientDashboard() {
 
             {/* ── MY INSIGHTS ────────────────────────────────────────────── */}
             <TabsContent value="insights" className="mt-6" data-testid="tab-content-insights">
-              <PatientReportingCenter />
+              <PanelErrorBoundary>
+                <Suspense fallback={<MemberPanelFallback />}>
+                  <PatientReportingCenter />
+                </Suspense>
+              </PanelErrorBoundary>
             </TabsContent>
 
             {/* ── ENGAGE ─────────────────────────────────────────────────── */}
             <TabsContent value="engage" className="mt-6 space-y-6" data-testid="tab-content-engage">
               {/* Pending reviews */}
               <Card data-testid="card-pending-reviews">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-base flex items-center gap-2">
+                <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
+                  <CardTitle className="text-base flex items-center gap-2 flex-wrap">
                     <Star className="h-5 w-5 text-yellow-500" />
                      {t("dashboard.pending_reviews", "Pending Reviews")}
                     {pendingReviews.length > 0 && (
-                      <Badge className="bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300 border-yellow-200 dark:border-yellow-700 ml-1">{pendingReviews.length}</Badge>
+                      <Badge className="bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300 border-yellow-200 dark:border-yellow-700 ms-1">{pendingReviews.length}</Badge>
                     )}
                   </CardTitle>
-                   <Button variant="outline" size="sm" asChild data-testid="btn-my-reviews"><Link href="/my-reviews">{t("dashboard.all_reviews", "All reviews")} →</Link></Button>
+                   <Button variant="outline" size="sm" className="self-start sm:self-auto" asChild data-testid="btn-my-reviews"><Link href="/my-reviews">{t("dashboard.all_reviews", "All reviews")} →</Link></Button>
                 </CardHeader>
                 <CardContent>
                   {isLoading ? (
@@ -2084,7 +2176,7 @@ export default function PatientDashboard() {
                   ) : (
                     <div className="space-y-3">
                       {pendingReviews.slice(0, 4).map((appt) => (
-                        <div key={appt.id} className="flex items-center justify-between gap-3 rounded-lg border p-3" data-testid={`pending-review-${appt.id}`}>
+                        <div key={appt.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border p-3" data-testid={`pending-review-${appt.id}`}>
                           <div className="flex items-center gap-3 min-w-0">
                             <AvatarMD src={appt.provider?.user?.avatarUrl} name={`${appt.provider?.user?.firstName ?? ""} ${appt.provider?.user?.lastName ?? ""}`.trim()} />
                             <div className="min-w-0">
@@ -2092,8 +2184,8 @@ export default function PatientDashboard() {
                               <p className="text-xs text-muted-foreground">{formatDate(appt.date)}</p>
                             </div>
                           </div>
-                          <Button size="sm" asChild data-testid={`btn-review-${appt.id}`}>
-                             <Link href={`/review/${appt.id}`}><Star className="h-3.5 w-3.5 mr-1" />{t("dashboard.review", "Review")}</Link>
+                          <Button size="sm" className="self-start sm:self-auto" asChild data-testid={`btn-review-${appt.id}`}>
+                             <Link href={`/review/${appt.id}`}><Star className="h-3.5 w-3.5 me-1" />{t("dashboard.review", "Review")}</Link>
                           </Button>
                         </div>
                       ))}
@@ -2137,12 +2229,12 @@ export default function PatientDashboard() {
                         </div>
                       </div>
                       {referralData.code && (
-                        <div className="flex items-center gap-2 rounded-lg border bg-muted/40 px-4 py-3">
-                          <span className="flex-1 font-mono text-sm font-semibold" data-testid="text-referral-code">{referralData.code}</span>
+                        <div className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 sm:px-4 py-3 min-w-0">
+                          <span className="flex-1 min-w-0 truncate font-mono text-sm font-semibold" data-testid="text-referral-code">{referralData.code}</span>
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-7 gap-1.5"
+                            className="h-8 gap-1.5 shrink-0"
                             onClick={() => copyReferralCode(referralData.code)}
                             data-testid="btn-copy-referral"
                           >
@@ -2164,9 +2256,9 @@ export default function PatientDashboard() {
 
               {/* Waitlist widget */}
               <Card data-testid="card-waitlist-widget">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
                    <CardTitle className="text-base flex items-center gap-2"><ListChecks className="h-5 w-5 text-sky-500" /> {t("dashboard.active_waitlists", "Active Waitlists")}</CardTitle>
-                   <Button variant="outline" size="sm" asChild data-testid="btn-waitlist-page"><Link href="/waitlist">{t("dashboard.manage", "Manage")} →</Link></Button>
+                   <Button variant="outline" size="sm" className="self-start sm:self-auto" asChild data-testid="btn-waitlist-page"><Link href="/waitlist">{t("dashboard.manage", "Manage")} →</Link></Button>
                 </CardHeader>
                 <CardContent>
                   {isLoadingWaitlist ? (
@@ -2185,7 +2277,7 @@ export default function PatientDashboard() {
                   ) : (
                     <div className="space-y-2">
                       {waitlistData.slice(0, 3).map((entry: any) => (
-                        <div key={entry.id} className="flex items-center justify-between rounded-lg border p-3" data-testid={`waitlist-entry-${entry.id}`}>
+                        <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3" data-testid={`waitlist-entry-${entry.id}`}>
                           <div>
                             <p className="font-medium text-sm">{localizePersonName(entry.providerName ?? entry.provider?.user?.firstName ?? t("patient_home.provider", "Provider"), activeLng)}</p>
                             {entry.preferredDate && <p className="text-xs text-muted-foreground">{formatDateTz(entry.preferredDate)}</p>}
@@ -2283,7 +2375,7 @@ export default function PatientDashboard() {
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-sm mt-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm mt-4">
                     {[
                       { label: t("dashboard.name", "Name"), done: !!(user?.firstName && user?.lastName) },
                       { label: t("dashboard.email", "Email"), done: !!user?.email },
@@ -2309,10 +2401,14 @@ export default function PatientDashboard() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <SavedAddressesPicker
-                    showManageOnly
-                    onSelect={() => {}}
-                  />
+                  <PanelErrorBoundary>
+                    <Suspense fallback={<Skeleton className="h-28 w-full rounded-xl" />}>
+                      <SavedAddressesPicker
+                        showManageOnly
+                        onSelect={() => {}}
+                      />
+                    </Suspense>
+                  </PanelErrorBoundary>
                 </CardContent>
               </Card>
 
@@ -2521,7 +2617,7 @@ function PatientGalleryPanel() {
                     className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform duration-200"
                     onClick={() => setPreview(img.image_url)}
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent p-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                     {editId === img.id ? (
                       <div className="flex gap-1">
                         <input

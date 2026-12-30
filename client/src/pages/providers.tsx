@@ -27,14 +27,27 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { Badge } from "@/components/ui/badge";
-import { SlidersHorizontal, X, Star, MapPin, Search, ChevronLeft, ChevronRight, Sparkles, List, Map } from "lucide-react";
+import {
+  SlidersHorizontal,
+  X,
+  Star,
+  MapPin,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  Sparkles,
+  List,
+  Map,
+  Stethoscope,
+} from "lucide-react";
 import type { ProviderWithUser, Category } from "@shared/schema";
 import { useCurrency } from "@/lib/currency";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { useRecommendedProviders } from "@/hooks/use-recommended-providers";
 import { ProviderMapView } from "@/components/location/ProviderMapView";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { CATEGORY_ICON, CATEGORY_SURFACE, DEFAULT_CATEGORY_SURFACE } from "@/lib/category-theme";
+import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 12;
 
@@ -92,14 +105,12 @@ export default function Providers() {
   usePageTitle(t("providers.meta_title", "Find a Provider"));
   const { symbol: currencySymbol } = useCurrency();
 
-  // searchParams is reactive — wouter re-renders this component whenever the URL changes
   const searchParams = useSearch();
   const urlParams = new URLSearchParams(searchParams);
   const typeParam = urlParams.get("type") || "";
   const locationParam = urlParams.get("location") || "";
   const qParam = urlParams.get("q") || "";
 
-  // Recommended providers (patients only)
   const noActiveSearch = !qParam && !locationParam;
   const { data: recData, isLoading: recLoading } = useRecommendedProviders({
     desiredCategory: typeParam || undefined,
@@ -121,10 +132,6 @@ export default function Providers() {
   const [page, setPage] = useState(1);
   const [viewMode, setViewMode] = useState<"list" | "map">("list");
 
-  // URL is the single source of truth for type / q / location.
-  // When the user navigates via the navbar or browser back button,
-  // searchParams changes → sync filters and debouncedQuery immediately
-  // so the React Query key updates without waiting for the 300 ms debounce.
   useEffect(() => {
     const p = new URLSearchParams(searchParams);
     const newType = p.get("type") || "";
@@ -148,7 +155,6 @@ export default function Providers() {
   });
   const [sortBy, setSortBy] = useState("rating");
 
-  // Debounce only for free-text typing in the filter panel — also reset to page 1
   useEffect(() => {
     const id = setTimeout(() => {
       setDebouncedQuery((d) => ({
@@ -162,13 +168,11 @@ export default function Providers() {
     return () => clearTimeout(id);
   }, [filters.q, filters.location, filters.verifiedOnly]);
 
-  // type changes from the filter dropdown should apply immediately (no debounce)
   useEffect(() => {
     setDebouncedQuery((d) => ({ ...d, type: filters.type }));
     setPage(1);
   }, [filters.type]);
 
-  // Rating is a server-side filter so totals and pagination remain accurate.
   useEffect(() => {
     setDebouncedQuery((d) => ({ ...d, minRating: filters.minRating }));
     setPage(1);
@@ -203,7 +207,18 @@ export default function Providers() {
   })();
 
   const { data: result, isLoading } = useQuery<ProvidersPage>({
-    queryKey: QK.providerSearch(debouncedQuery.type, debouncedQuery.q, debouncedQuery.location, debouncedQuery.verifiedOnly, debouncedQuery.minRating, debouncedQuery.homeVisit, debouncedQuery.online, debouncedQuery.priceMin, debouncedQuery.priceMax, page),
+    queryKey: QK.providerSearch(
+      debouncedQuery.type,
+      debouncedQuery.q,
+      debouncedQuery.location,
+      debouncedQuery.verifiedOnly,
+      debouncedQuery.minRating,
+      debouncedQuery.homeVisit,
+      debouncedQuery.online,
+      debouncedQuery.priceMin,
+      debouncedQuery.priceMax,
+      page
+    ),
     queryFn: async () => {
       const res = await fetch(`/api/providers${queryString}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load providers");
@@ -219,8 +234,10 @@ export default function Providers() {
     queryKey: QK.categories(),
   });
 
+  const activeCategorySlug = filters.type || typeParam;
+
   const getPageTitle = () => {
-    switch (typeParam) {
+    switch (activeCategorySlug) {
       case "physician":
         return t("common.physicians", "Medical Doctors & Specialists");
       case "mental_health":
@@ -236,7 +253,7 @@ export default function Providers() {
       case "nursing":
         return t("common.nursing_pros", "Maternal, Nursing & Allied Health Support");
       default: {
-        const cat = (categories ?? []).find((c) => c.slug === typeParam);
+        const cat = (categories ?? []).find((c) => c.slug === activeCategorySlug);
         if (cat) return localize(cat.name);
         return t("providers.healthcare_providers", "Healthcare Providers");
       }
@@ -244,7 +261,7 @@ export default function Providers() {
   };
 
   const getPageDescription = () => {
-    switch (typeParam) {
+    switch (activeCategorySlug) {
       case "physician":
         return t("providers.physician_desc", "Find qualified doctors, specialists and surgeons");
       case "mental_health":
@@ -264,11 +281,7 @@ export default function Providers() {
     }
   };
 
-  // Visit modes and price ranges are applied by the API before pagination.
-  // Keep this list unfiltered so the displayed total matches the page.
-  const filteredProviders = allProviders;
-
-  const sortedProviders = [...filteredProviders].sort((a, b) => {
+  const sortedProviders = [...allProviders].sort((a, b) => {
     switch (sortBy) {
       case "rating":
         return Number(b.rating) - Number(a.rating);
@@ -296,31 +309,35 @@ export default function Providers() {
     });
 
   const FilterContent = () => (
-    <div className="space-y-6">
-      <div className="space-y-3">
-        <Label className="text-sm font-medium">{t("common.search")}</Label>
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t("common.search")}
+        </Label>
         <div className="relative">
           <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             placeholder={t("providers.search_placeholder", "Name, specialty, language…")}
             value={filters.q}
             onChange={(e) => setFilters({ ...filters, q: e.target.value })}
-            className="pl-9"
+            className="ps-9 rounded-xl"
             data-testid="filter-search-q"
           />
         </div>
       </div>
 
-      <div className="space-y-3">
-        <Label className="text-sm font-medium">{t("providers.service_type")}</Label>
+      <div className="space-y-2">
+        <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t("providers.service_type")}
+        </Label>
         <Select
           value={filters.type || "all"}
           onValueChange={(value) => setFilters({ ...filters, type: value === "all" ? "" : value })}
         >
-          <SelectTrigger data-testid="filter-service-type">
+          <SelectTrigger className="rounded-xl" data-testid="filter-service-type">
             <SelectValue placeholder={t("providers.all_types")} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className="rounded-xl">
             <SelectItem value="all">{t("providers.all_services")}</SelectItem>
             {(categories ?? []).map((c) => (
               <SelectItem key={c.id} value={c.slug} data-testid={`filter-type-option-${c.slug}`}>
@@ -331,33 +348,39 @@ export default function Providers() {
         </Select>
       </div>
 
-      <div className="space-y-3">
-        <Label className="text-sm font-medium">{t("providers.location")}</Label>
+      <div className="space-y-2">
+        <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t("providers.location")}
+        </Label>
         <div className="relative">
           <MapPin className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             placeholder={t("providers.enter_city")}
             value={filters.location}
             onChange={(e) => setFilters({ ...filters, location: e.target.value })}
-            className="pl-9"
+            className="ps-9 rounded-xl"
             data-testid="filter-location"
           />
         </div>
       </div>
 
-      <div className="space-y-3">
-        <Label className="text-sm font-medium">{t("providers.min_rating")}</Label>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="space-y-2">
+        <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t("providers.min_rating")}
+        </Label>
+        <div className="flex flex-wrap items-center gap-1.5">
           {[0, 3, 4, 4.5].map((rating) => (
             <Button
               key={rating}
               variant={filters.minRating === rating ? "default" : "outline"}
               size="sm"
               onClick={() => setFilters({ ...filters, minRating: rating })}
-              className="flex items-center gap-1 px-2.5"
+              className="rounded-xl flex items-center gap-1 px-2.5 h-8 text-xs tabular-nums"
               data-testid={`filter-rating-${rating}`}
             >
-              {rating === 0 ? t("providers.any_rating") : (
+              {rating === 0 ? (
+                t("providers.any_rating")
+              ) : (
                 <>
                   <Star className="h-3 w-3 fill-current shrink-0" />
                   <span>{rating}+</span>
@@ -368,9 +391,9 @@ export default function Providers() {
         </div>
       </div>
 
-      <div className="space-y-3">
-        <Label className="text-sm font-medium">
-          {t("providers.price_range")}: {currencySymbol}{filters.priceRange[0]} - {currencySymbol}{filters.priceRange[1]}
+      <div className="space-y-2.5">
+        <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground tabular-nums">
+          {t("providers.price_range")}: {currencySymbol}{filters.priceRange[0]} – {currencySymbol}{filters.priceRange[1]}
         </Label>
         <Slider
           value={filters.priceRange}
@@ -383,10 +406,12 @@ export default function Providers() {
         />
       </div>
 
-      <div className="space-y-3">
-        <Label className="text-sm font-medium">{t("providers.visit_type")}</Label>
+      <div className="space-y-2.5">
+        <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t("providers.visit_type")}
+        </Label>
         <div className="space-y-2">
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-2">
             <Checkbox
               id="homeVisit"
               checked={filters.homeVisit}
@@ -397,7 +422,7 @@ export default function Providers() {
               {t("providers.home_visit_available")}
             </label>
           </div>
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-2">
             <Checkbox
               id="online"
               checked={filters.online}
@@ -408,7 +433,7 @@ export default function Providers() {
               {t("providers.online_consultation")}
             </label>
           </div>
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-2">
             <Checkbox
               id="verifiedOnly"
               checked={filters.verifiedOnly}
@@ -424,65 +449,136 @@ export default function Providers() {
 
       <Button
         variant="outline"
-        className="w-full"
+        className="w-full rounded-xl"
         onClick={clearFilters}
         data-testid="button-clear-filters"
       >
-        <X className="h-4 w-4 mr-2" />
+        <X className="h-4 w-4 me-2" />
         {t("providers.clear_filters")}
       </Button>
     </div>
   );
 
+  const visibleCategories = (categories ?? []).filter((c) => c.isActive !== false);
+
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-background">
       <Header />
 
       <main className="flex-1">
-        <div className="container mx-auto px-4">
-          <PageBreadcrumbs
-            items={[{ label: t("common.home", "Home"), href: "/" }, { label: getPageTitle() }]}
-            fallback="/"
-          />
-        </div>
-        <section className="py-8 md:py-12 bg-gradient-to-b from-muted/50 to-background">
-          <div className="container mx-auto px-4">
-            <div className="max-w-4xl mx-auto text-center space-y-4">
-              <h1 className="text-3xl md:text-4xl font-semibold">{getPageTitle()}</h1>
-              <p className="text-muted-foreground">{getPageDescription()}</p>
-              <SearchBar variant="compact" className="max-w-2xl mx-auto" />
+        {/* ── Warm Consumer Healthcare Hero matching Services look ─────────── */}
+        <section className="relative overflow-hidden border-b bg-gradient-to-b from-primary/[0.06] via-background to-background">
+          <div className="container mx-auto px-4 pt-4 pb-8 sm:pb-10">
+            <PageBreadcrumbs
+              items={[{ label: t("common.home", "Home"), href: "/" }, { label: getPageTitle() }]}
+              fallback="/"
+            />
+            <div className="max-w-3xl mx-auto text-center pt-2">
+              <p className="text-xs font-semibold tracking-wide text-primary uppercase mb-2">
+                {t("providers.eyebrow", "Verified Healthcare Network")}
+              </p>
+              <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-foreground text-balance leading-[1.12]">
+                {getPageTitle()}
+              </h1>
+              <p className="text-muted-foreground mt-3 text-base sm:text-lg max-w-2xl mx-auto leading-relaxed">
+                {getPageDescription()}
+              </p>
+              <div className="mt-6 max-w-2xl mx-auto">
+                <SearchBar variant="compact" />
+              </div>
             </div>
           </div>
         </section>
 
+        {/* ── Visual Specialty Selector Strip matching Services page ──────── */}
+        {visibleCategories.length > 0 && (
+          <section className="border-b bg-background">
+            <div className="container mx-auto px-4 py-5">
+              <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1 sm:grid sm:grid-cols-4 xl:grid-cols-8 sm:overflow-visible">
+                <button
+                  type="button"
+                  onClick={() => setFilters((f) => ({ ...f, type: "" }))}
+                  data-testid="tab-provider-type-all"
+                  className={cn(
+                    "min-w-[135px] sm:min-w-0 flex flex-col items-start justify-between p-3 rounded-2xl border text-start transition-all duration-150",
+                    !filters.type
+                      ? "border-primary ring-1 ring-primary/20 bg-primary/[0.04]"
+                      : "border-border/80 bg-card hover:border-border hover:bg-muted/30"
+                  )}
+                >
+                  <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-2">
+                    <Sparkles className="h-4 w-4" />
+                  </div>
+                  <p className="text-xs font-semibold text-foreground truncate w-full">
+                    {t("providers.all_specialties", "All Specialties")}
+                  </p>
+                </button>
+
+                {visibleCategories.map((cat) => {
+                  const Icon = CATEGORY_ICON[cat.slug] || Stethoscope;
+                  const theme = CATEGORY_SURFACE[cat.slug] || DEFAULT_CATEGORY_SURFACE;
+                  const active = filters.type === cat.slug;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() =>
+                        setFilters((f) => ({ ...f, type: active ? "" : cat.slug }))
+                      }
+                      data-testid={`tab-provider-type-${cat.slug}`}
+                      className={cn(
+                        "min-w-[140px] sm:min-w-0 flex flex-col items-start justify-between p-3 rounded-2xl border text-start transition-all duration-150",
+                        active
+                          ? theme.activeBorder
+                          : "border-border/80 bg-card hover:border-border hover:bg-muted/30"
+                      )}
+                    >
+                      <div className={cn("h-8 w-8 rounded-xl flex items-center justify-center mb-2", theme.iconBg)}>
+                        <Icon className="h-4 w-4" />
+                      </div>
+                      <p className="text-xs font-semibold text-foreground truncate w-full">
+                        {localize(cat.name)}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* ── Recommended for you (patients, no active search) ────────────── */}
         {noActiveSearch && (recLoading || (recData?.providers ?? []).length > 0) && (
-          <section className="py-6 border-b">
+          <section className="py-7 border-b bg-muted/15">
             <div className="container mx-auto px-4">
-              <div className="flex items-center gap-2 mb-4">
-                <Sparkles className="h-5 w-5 text-primary" />
-                <h2 className="text-lg font-semibold">{t("public_pages.providers_recommended")}</h2>
-                {recData?.fallbackUsed && (
-                  <Badge variant="secondary" className="text-xs">{t("public_pages.providers_top_rated")}</Badge>
-                )}
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4.5 w-4.5 text-primary" />
+                  <h2 className="text-lg font-semibold text-foreground">
+                    {t("public_pages.providers_recommended")}
+                  </h2>
+                  {recData?.fallbackUsed && (
+                    <span className="text-xs text-muted-foreground">
+                      · {t("public_pages.providers_top_rated")}
+                    </span>
+                  )}
+                </div>
               </div>
               {recLoading ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
                   {Array.from({ length: 4 }).map((_, i) => <ProviderCardSkeleton key={i} />)}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
                   {(recData?.providers ?? []).map((p) => (
-                    <div key={p.id} className="relative">
-                      <ProviderCard provider={p as ProviderWithUser} nextAvailable="Today" />
+                    <div key={p.id} className="flex flex-col">
+                      <div className="flex-1">
+                        <ProviderCard provider={p as ProviderWithUser} nextAvailable="Today" />
+                      </div>
                       {p.matchReasons.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1 px-1">
-                          {p.matchReasons.slice(0, 2).map((r, i) => (
-                            <Badge key={i} variant="outline" className="text-xs py-0 px-1.5 text-muted-foreground">
-                              {localizeMatchReason(r, t)}
-                            </Badge>
-                          ))}
-                        </div>
+                        <p className="mt-2 px-1 text-[11px] text-muted-foreground truncate">
+                          {p.matchReasons.slice(0, 2).map((r) => localizeMatchReason(r, t)).join(" · ")}
+                        </p>
                       )}
                     </div>
                   ))}
@@ -492,21 +588,21 @@ export default function Providers() {
           </section>
         )}
 
-        <section className="py-8">
+        <section className="py-8 sm:py-10">
           <div className="container mx-auto px-4">
             <div className="flex flex-col lg:flex-row gap-8">
-              <aside className="hidden lg:block w-64 flex-shrink-0">
-                <div className="sticky top-24 bg-card rounded-lg border p-6">
-                  <h2 className="font-semibold mb-4">{t("providers.filters")}</h2>
+              <aside className="hidden lg:block w-68 flex-shrink-0">
+                <div className="sticky top-24 rounded-2xl border border-border/80 bg-card p-5">
+                  <h2 className="text-base font-semibold text-foreground mb-4">{t("providers.filters")}</h2>
                   <FilterContent />
                 </div>
               </aside>
 
-              <div className="flex-1">
+              <div className="flex-1 min-w-0">
                 {(() => {
                   const chips: { label: string; key: string; onRemove: () => void }[] = [];
                   if (filters.q) chips.push({ label: `"${filters.q}"`, key: "q", onRemove: () => setFilters((f) => ({ ...f, q: "" })) });
-                  if (filters.type) chips.push({ label: filters.type, key: "type", onRemove: () => setFilters((f) => ({ ...f, type: "" })) });
+                  if (filters.type) chips.push({ label: localize(filters.type), key: "type", onRemove: () => setFilters((f) => ({ ...f, type: "" })) });
                   if (filters.location) chips.push({ label: filters.location, key: "location", onRemove: () => setFilters((f) => ({ ...f, location: "" })) });
                   if (filters.minRating > 0) chips.push({ label: `${filters.minRating}★+`, key: "rating", onRemove: () => setFilters((f) => ({ ...f, minRating: 0 })) });
                   if (filters.homeVisit) chips.push({ label: t("providers.home_visit_available", "Home visit"), key: "homeVisit", onRemove: () => setFilters((f) => ({ ...f, homeVisit: false })) });
@@ -515,22 +611,25 @@ export default function Providers() {
                   if (filters.priceRange[0] > 0 || filters.priceRange[1] < 500) chips.push({ label: `${currencySymbol}${filters.priceRange[0]}–${currencySymbol}${filters.priceRange[1]}`, key: "price", onRemove: () => setFilters((f) => ({ ...f, priceRange: [0, 500] })) });
                   if (chips.length === 0) return null;
                   return (
-                    <div className="flex flex-wrap items-center gap-2 mb-4" data-testid="active-filter-chips">
-                      <span className="text-xs text-muted-foreground font-medium">{t("providers.active_filters", "Active filters:")} </span>
+                    <div className="flex flex-wrap items-center gap-2 mb-5" data-testid="active-filter-chips">
+                      <span className="text-xs text-muted-foreground font-medium">
+                        {t("providers.active_filters", "Active filters:")}
+                      </span>
                       {chips.map((chip) => (
-                        <Badge
+                        <button
                           key={chip.key}
-                          variant="secondary"
-                          className="gap-1 pl-2.5 pr-1.5 py-1 text-xs cursor-pointer hover:bg-destructive/10 hover:text-destructive transition-colors"
-                          data-testid={`chip-filter-${chip.key}`}
+                          type="button"
                           onClick={chip.onRemove}
+                          data-testid={`chip-filter-${chip.key}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card ps-2.5 pe-2 py-1 text-xs font-medium text-foreground hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive transition-colors"
                         >
-                          {chip.label}
+                          <span>{chip.label}</span>
                           <X className="h-3 w-3" />
-                        </Badge>
+                        </button>
                       ))}
                       <button
-                        className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors"
+                        type="button"
+                        className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors ms-1"
                         onClick={clearFilters}
                         data-testid="button-clear-all-chips"
                       >
@@ -540,28 +639,47 @@ export default function Providers() {
                   );
                 })()}
 
-                <div className="flex items-center justify-between gap-4 mb-6">
-                  <p className="text-muted-foreground" data-testid="text-results-count">
+                <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+                  <p className="text-sm font-medium text-muted-foreground tabular-nums" data-testid="text-results-count">
                     {isLoading
                       ? t("providers.loading")
                       : t("providers.results_found", { count: totalCount })}
                   </p>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <Sheet>
                       <SheetTrigger asChild>
-                        <Button variant="outline" size="sm" className="lg:hidden relative" data-testid="button-mobile-filters">
-                          <SlidersHorizontal className="h-4 w-4 mr-2" />
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="lg:hidden relative rounded-xl min-h-[38px]"
+                          data-testid="button-mobile-filters"
+                        >
+                          <SlidersHorizontal className="h-4 w-4 me-2" />
                           {t("providers.filters")}
                           {(() => {
-                            const count = [filters.q, filters.type, filters.location, filters.minRating > 0, filters.homeVisit, filters.online, filters.verifiedOnly, filters.priceRange[0] > 0 || filters.priceRange[1] < 500].filter(Boolean).length;
+                            const count = [
+                              filters.q,
+                              filters.type,
+                              filters.location,
+                              filters.minRating > 0,
+                              filters.homeVisit,
+                              filters.online,
+                              filters.verifiedOnly,
+                              filters.priceRange[0] > 0 || filters.priceRange[1] < 500,
+                            ].filter(Boolean).length;
                             return count > 0 ? (
-                              <span className="absolute -top-1.5 -right-1.5 h-4 w-4 rounded-full bg-primary text-primary-foreground text-[10px] font-bold flex items-center justify-center" data-testid="badge-filter-count">{count}</span>
+                              <span
+                                className="absolute -top-1.5 -end-1.5 h-4 w-4 rounded-full bg-primary text-primary-foreground text-[10px] font-bold flex items-center justify-center"
+                                data-testid="badge-filter-count"
+                              >
+                                {count}
+                              </span>
                             ) : null;
                           })()}
                         </Button>
                       </SheetTrigger>
-                      <SheetContent side="left" className="w-80">
+                      <SheetContent side="left" className="w-80 overflow-y-auto">
                         <SheetHeader>
                           <SheetTitle>{t("providers.filters")}</SheetTitle>
                         </SheetHeader>
@@ -571,11 +689,11 @@ export default function Providers() {
                       </SheetContent>
                     </Sheet>
 
-                    <div className="flex items-center gap-1 rounded-md border p-0.5 bg-muted/40" data-testid="view-mode-toggle">
+                    <div className="flex items-center gap-1 rounded-xl border p-0.5 bg-muted/40" data-testid="view-mode-toggle">
                       <Button
                         variant={viewMode === "list" ? "secondary" : "ghost"}
                         size="sm"
-                        className="h-7 px-2.5"
+                        className="h-8 px-2.5 rounded-lg"
                         onClick={() => setViewMode("list")}
                         data-testid="button-view-list"
                         title={t("providers.list_view", "List view")}
@@ -585,7 +703,7 @@ export default function Providers() {
                       <Button
                         variant={viewMode === "map" ? "secondary" : "ghost"}
                         size="sm"
-                        className="h-7 px-2.5"
+                        className="h-8 px-2.5 rounded-lg"
                         onClick={() => setViewMode("map")}
                         data-testid="button-view-map"
                         title={t("providers.map_view", "Map view")}
@@ -596,10 +714,10 @@ export default function Providers() {
 
                     {viewMode === "list" && (
                       <Select value={sortBy} onValueChange={setSortBy}>
-                        <SelectTrigger className="w-[160px]" data-testid="select-sort">
+                        <SelectTrigger className="w-[165px] rounded-xl h-9" data-testid="select-sort">
                           <SelectValue placeholder={t("providers.sort_by")} />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent className="rounded-xl">
                           <SelectItem value="rating">{t("providers.top_rated")}</SelectItem>
                           <SelectItem value="price-low">{t("providers.price_low_high")}</SelectItem>
                           <SelectItem value="price-high">{t("providers.price_high_low")}</SelectItem>
@@ -613,14 +731,14 @@ export default function Providers() {
                 {viewMode === "map" ? (
                   <ProviderMapView providers={sortedProviders} isLoading={isLoading} />
                 ) : isLoading ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
                     {Array.from({ length: PAGE_SIZE }).map((_, i) => (
                       <ProviderCardSkeleton key={i} />
                     ))}
                   </div>
                 ) : sortedProviders.length > 0 ? (
                   <>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
                       {sortedProviders.map((provider) => (
                         <ProviderCard
                           key={provider.id}
@@ -631,11 +749,15 @@ export default function Providers() {
                     </div>
 
                     {totalPages > 1 && (
-                      <div className="flex items-center justify-center gap-2 mt-8" data-testid="pagination-controls">
+                      <div className="flex items-center justify-center gap-2 mt-9 flex-wrap" data-testid="pagination-controls">
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => { setPage(p => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                          className="rounded-xl"
+                          onClick={() => {
+                            setPage((p) => Math.max(1, p - 1));
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
                           disabled={page <= 1}
                           data-testid="button-prev-page"
                         >
@@ -660,8 +782,11 @@ export default function Providers() {
                                 key={pageNum}
                                 variant={pageNum === page ? "default" : "outline"}
                                 size="sm"
-                                className="w-9 h-9 p-0"
-                                onClick={() => { setPage(pageNum); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                                className="w-9 h-9 p-0 rounded-xl tabular-nums"
+                                onClick={() => {
+                                  setPage(pageNum);
+                                  window.scrollTo({ top: 0, behavior: "smooth" });
+                                }}
                                 data-testid={`button-page-${pageNum}`}
                               >
                                 {pageNum}
@@ -673,7 +798,11 @@ export default function Providers() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => { setPage(p => Math.min(totalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                          className="rounded-xl"
+                          onClick={() => {
+                            setPage((p) => Math.min(totalPages, p + 1));
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
                           disabled={page >= totalPages}
                           data-testid="button-next-page"
                         >
@@ -684,16 +813,17 @@ export default function Providers() {
                     )}
                   </>
                 ) : (
-                  <div className="text-center py-16">
-                    <div className="w-16 h-16 rounded-full bg-muted mx-auto mb-4 flex items-center justify-center">
-                      <SlidersHorizontal className="h-8 w-8 text-muted-foreground" />
+                  <div className="text-center py-16 px-4 rounded-2xl border border-dashed bg-muted/20">
+                    <div className="w-14 h-14 rounded-2xl bg-muted mx-auto mb-4 flex items-center justify-center">
+                      <SlidersHorizontal className="h-7 w-7 text-muted-foreground" />
                     </div>
-                    <h3 className="text-lg font-semibold mb-2">{t("providers.no_providers")}</h3>
-                    <p className="text-muted-foreground mb-4">
+                    <h3 className="text-lg font-semibold text-foreground mb-1.5">{t("providers.no_providers")}</h3>
+                    <p className="text-sm text-muted-foreground mb-5 max-w-md mx-auto">
                       {t("providers.adjust_filters")}
                     </p>
                     <Button
                       variant="outline"
+                      className="rounded-xl"
                       onClick={clearFilters}
                       data-testid="button-reset-filters"
                     >

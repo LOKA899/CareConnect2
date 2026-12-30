@@ -138,7 +138,7 @@ function OverviewTab({ analytics, insights, fmtMoney }: { analytics?: AnalyticsD
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={200}>
+            <ResponsiveContainer width="100%" height={200} minWidth={0}>
               <AreaChart data={monthlyTrend}>
                 <defs>
                   <linearGradient id="revOvGrad" x1="0" y1="0" x2="0" y2="1">
@@ -206,7 +206,7 @@ function RevenueTab({ analytics, insights, fmtMoney }: { analytics?: AnalyticsDa
             <CardTitle className="text-sm font-medium">{t("provider_dashboard.reporting_monthly_revenue", "Monthly Revenue Trend")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={220}>
+            <ResponsiveContainer width="100%" height={220} minWidth={0}>
               <BarChart data={trend}>
                 <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
                 <XAxis dataKey="month" tick={{ fontSize: 10 }} />
@@ -225,7 +225,7 @@ function RevenueTab({ analytics, insights, fmtMoney }: { analytics?: AnalyticsDa
             <CardTitle className="text-sm font-medium">{t("provider_dashboard.reporting_12_week_revenue", "12-Week Revenue")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={180}>
+            <ResponsiveContainer width="100%" height={180} minWidth={0}>
               <AreaChart data={weeklyRevenue}>
                 <defs>
                   <linearGradient id="wkRevGrad" x1="0" y1="0" x2="0" y2="1">
@@ -336,7 +336,7 @@ function BookingsTab({ analytics, fmtMoney }: { analytics?: AnalyticsData; fmtMo
             <CardTitle className="text-sm font-medium">{t("provider_dashboard.reporting_bookings_trend", "Bookings Trend (12 months)")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={220}>
+            <ResponsiveContainer width="100%" height={220} minWidth={0}>
               <BarChart data={trend}>
                 <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
                 <XAxis dataKey="month" tick={{ fontSize: 10 }} />
@@ -408,7 +408,7 @@ function ServicesTab({ analytics, fmtMoney }: { analytics?: AnalyticsData; fmtMo
           <CardTitle className="text-sm font-medium">{t("provider_dashboard.bookings_by_service", "Bookings by Service")}</CardTitle>
         </CardHeader>
         <CardContent>
-          <ResponsiveContainer width="100%" height={Math.min(services.length * 40 + 20, 300)}>
+          <ResponsiveContainer width="100%" height={Math.min(services.length * 40 + 20, 300)} minWidth={0}>
             <BarChart data={services.slice(0, 8)} layout="vertical">
               <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
               <XAxis type="number" tick={{ fontSize: 10 }} />
@@ -664,7 +664,7 @@ function PayoutsTab({ fmtMoney, enabled }: { fmtMoney: (v: number) => string; en
             <CardTitle className="text-sm font-medium">{t("provider_dashboard.reporting_wallet_credits", "Monthly Wallet Credits (12 months)")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={180}>
+            <ResponsiveContainer width="100%" height={180} minWidth={0}>
                <BarChart data={wallet!.monthly.map((m) => ({ ...m, month: formatMonthLabel(m.month) }))}>
                 <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
                 <XAxis dataKey="month" tick={{ fontSize: 10 }} />
@@ -701,7 +701,7 @@ function GrowthTab({ insights, fmtMoney }: { insights?: InsightsData; fmtMoney: 
             <CardTitle className="text-sm font-medium">{t("provider_dashboard.reporting_12_week_trend", "12-Week Revenue Trend")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={200}>
+            <ResponsiveContainer width="100%" height={200} minWidth={0}>
                <AreaChart data={weeklyRevenue}>
                 <defs>
                   <linearGradient id="growthGrad" x1="0" y1="0" x2="0" y2="1">
@@ -726,7 +726,7 @@ function GrowthTab({ insights, fmtMoney }: { insights?: InsightsData; fmtMoney: 
             <CardTitle className="text-sm font-medium">{t("provider_dashboard.reporting_popular_services", "Popular Services")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={Math.min(insights.popularServices.length * 40 + 20, 240)}>
+            <ResponsiveContainer width="100%" height={Math.min(insights.popularServices.length * 40 + 20, 240)} minWidth={0}>
               <BarChart data={insights.popularServices.slice(0, 6)} layout="vertical">
                 <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
                 <XAxis type="number" tick={{ fontSize: 10 }} />
@@ -773,7 +773,7 @@ function ExportsTab({ fmtMoney }: { fmtMoney: (v: number) => string }) {
         <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.reporting_download_desc", "Download your earnings and appointment data. All amounts shown in your display currency.")}</p>
       </div>
       <Card>
-        <CardContent className="p-4 flex items-center justify-between gap-4">
+        <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div>
             <p className="text-sm font-medium">{t("provider_dashboard.reporting_earnings_csv", "Earnings CSV")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">{t("provider_dashboard.reporting_earnings_csv_desc", "Provider-only earnings and settlement columns.")}</p>
@@ -837,16 +837,16 @@ export function ProviderReportingCenter({
   return (
     <div className="space-y-4">
       <Tabs value={section} onValueChange={v => setSection(v as Section)}>
-        <TabsList className="flex flex-wrap h-auto gap-1 p-1">
+        <TabsList className="flex w-full overflow-x-auto no-scrollbar justify-start sm:flex-wrap h-auto gap-1 p-1">
           {SECTIONS.map(s => (
             <TabsTrigger
               key={s.value}
               value={s.value}
-              className="flex items-center gap-1 text-xs"
+              className="flex items-center gap-1.5 text-xs shrink-0 min-h-[38px] px-2.5"
               data-testid={`tab-provider-reports-${s.value}`}
             >
-              <s.icon className="h-3 w-3 shrink-0" />
-              <span className="hidden sm:inline">{t(`provider_sweep.reports.${s.value}`, s.label)}</span>
+              <s.icon className="h-3.5 w-3.5 shrink-0" />
+              <span>{t(`provider_sweep.reports.${s.value}`, s.label)}</span>
             </TabsTrigger>
           ))}
         </TabsList>

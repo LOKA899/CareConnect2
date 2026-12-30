@@ -2,9 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { AvatarMD } from "@/components/ui/provider-image";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Star, Clock, X } from "lucide-react";
 import { useRecentlyViewed } from "@/hooks/use-recently-viewed";
 import type { ProviderWithUser } from "@shared/schema";
@@ -27,11 +25,11 @@ export function RecentlyViewedProviders() {
   if (ids.length === 0 || providers.length === 0) return null;
 
   return (
-    <section className="py-12 bg-background" data-testid="section-recently-viewed">
+    <section className="py-10 sm:py-12 border-b bg-background" data-testid="section-recently-viewed">
       <div className="container mx-auto px-4">
-        <div className="flex items-end justify-between mb-6">
+        <div className="flex items-end justify-between gap-4 mb-6">
           <div>
-            <h2 className="text-2xl md:text-3xl font-bold" data-testid="heading-recently-viewed">
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground" data-testid="heading-recently-viewed">
               {t("recently_viewed.title", "Recently viewed")}
             </h2>
             <p className="text-sm text-muted-foreground mt-1">
@@ -43,9 +41,9 @@ export function RecentlyViewedProviders() {
             size="sm"
             onClick={clear}
             data-testid="button-clear-recently-viewed"
-            className="text-muted-foreground hover-elevate"
+            className="text-muted-foreground whitespace-nowrap shrink-0"
           >
-            <X className="h-4 w-4 mr-1" />
+            <X className="h-4 w-4 me-1" />
             {t("recently_viewed.clear", "Clear")}
           </Button>
         </div>
@@ -53,50 +51,45 @@ export function RecentlyViewedProviders() {
         <div className="flex gap-4 overflow-x-auto pb-2 -mx-4 px-4 snap-x snap-mandatory">
           {providers.map((provider) => {
             const fullName = `${provider.user.firstName} ${provider.user.lastName}`;
-            const initials = `${provider.user.firstName?.[0] ?? ""}${provider.user.lastName?.[0] ?? ""}`.toUpperCase();
             const ratingNum = provider.rating ? Number(provider.rating) : 0;
             const rating = ratingNum > 0 ? ratingNum.toFixed(1) : null;
             return (
               <Link
                 key={provider.id}
                 href={`/provider/${provider.id}`}
-                className="snap-start shrink-0"
+                className="snap-start shrink-0 block"
                 data-testid={`card-recent-provider-${provider.id}`}
               >
-                <Card className="w-64 hover-elevate active-elevate-2 cursor-pointer h-full">
-                  <CardContent className="p-4">
-                    <div className="flex items-center gap-3 mb-3">
-                      <AvatarMD src={provider.user.avatarUrl} name={fullName} />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-sm truncate" data-testid={`text-recent-name-${provider.id}`}>
-                          {fullName}
-                        </p>
-                        <p className="text-xs text-muted-foreground truncate">
-                          {provider.specialization}
-                        </p>
+                <article className="w-64 h-full rounded-2xl border border-border/80 bg-card p-4 transition-all duration-200 hover:shadow-md hover:border-primary/40 hover:-translate-y-0.5 flex flex-col justify-between">
+                  <div className="flex items-center gap-3 mb-3">
+                    <AvatarMD src={provider.user.avatarUrl} name={fullName} />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-sm text-foreground truncate" data-testid={`text-recent-name-${provider.id}`}>
+                        {fullName}
+                      </p>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {provider.specialization}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-xs pt-3 border-t border-border/60 text-muted-foreground tabular-nums">
+                    {rating ? (
+                      <div className="flex items-center gap-1">
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                        <span className="font-semibold text-foreground">{rating}</span>
+                        <span>({provider.totalReviews ?? 0})</span>
                       </div>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      {rating ? (
-                        <div className="flex items-center gap-1 text-muted-foreground">
-                          <Star className="h-3.5 w-3.5 fill-yellow-400 text-yellow-400" />
-                          <span className="font-medium text-foreground">{rating}</span>
-                          <span>({provider.totalReviews ?? 0})</span>
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground">
-                          {t("recently_viewed.new_provider", "New")}
-                        </span>
-                      )}
-                      {provider.yearsExperience ? (
-                        <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[10px]">
-                          <Clock className="h-3 w-3" />
-                          {provider.yearsExperience}+ {t("recently_viewed.years", "yrs")}
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </CardContent>
-                </Card>
+                    ) : (
+                      <span>{t("recently_viewed.new_provider", "New")}</span>
+                    )}
+                    {provider.yearsExperience ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        {provider.yearsExperience}+ {t("recently_viewed.years", "yrs")}
+                      </span>
+                    ) : null}
+                  </div>
+                </article>
               </Link>
             );
           })}
