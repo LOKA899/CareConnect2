@@ -137,13 +137,17 @@ const AIChatBox = lazy(() =>
 import i18n, { normalizeLanguage } from "@/lib/i18n";
 
 import { useTranslation } from "react-i18next";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
+import { recordNonAuthRoute } from "@/lib/navigation";
 
 function ScrollToTopOnRouteChange() {
   const [location] = useLocation();
+  const search = useSearch();
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "auto" });
-  }, [location]);
+    const fullPath = search ? `${location}?${search}` : location;
+    recordNonAuthRoute(fullPath);
+  }, [location, search]);
   return null;
 }
 

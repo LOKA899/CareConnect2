@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -127,12 +127,20 @@ function isDismissedForSession(): boolean {
 
 export function CookieConsentBanner() {
   const { i18n } = useTranslation();
+  const [location] = useLocation();
   const [visible, setVisible] = useState(false);
   const [managing, setManaging] = useState(false);
   const [functional, setFunctional] = useState(true);
   const [analytics, setAnalytics] = useState(true);
   const [bannerEnabled, setBannerEnabled] = useState(true);
   const activeCountry = resolveLang(i18n.language) === "fa" ? "IR" : "HU";
+
+  const hasMobileBottomBar =
+    location.startsWith("/patient/dashboard") ||
+    location.startsWith("/provider/dashboard") ||
+    location.startsWith("/provider/") ||
+    location.startsWith("/book") ||
+    location.startsWith("/appointments/");
 
   useEffect(() => {
     let cancelled = false;
@@ -172,7 +180,11 @@ export function CookieConsentBanner() {
 
   return (
     <div
-      className="fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:bottom-4 z-40 flex justify-center px-3 sm:px-24 pointer-events-none"
+      className={`fixed inset-x-0 z-40 flex justify-center px-3 sm:px-24 pointer-events-none ${
+        hasMobileBottomBar
+          ? "bottom-20 md:bottom-4"
+          : "bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:bottom-4"
+      }`}
       data-testid="cookie-consent-wrapper"
     >
       <div

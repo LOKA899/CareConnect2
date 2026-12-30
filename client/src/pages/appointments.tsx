@@ -2,6 +2,7 @@ import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { useAuth } from "@/lib/auth";
 import { isAdminRole } from "@/lib/roles";
+import { buildLoginRedirectUrl, getRoleHomePath } from "@/lib/navigation";
 import { useLocation } from "wouter";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -145,11 +146,9 @@ export default function Appointments() {
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
-      navigate("/login");
-    } else if (!authLoading && user?.role === "provider") {
-      navigate("/provider/dashboard");
-    } else if (!authLoading && isAdminRole(user?.role)) {
-      navigate("/admin");
+      navigate(buildLoginRedirectUrl(), { replace: true });
+    } else if (!authLoading && (user?.role === "provider" || isAdminRole(user?.role))) {
+      navigate(getRoleHomePath(user?.role), { replace: true });
     }
   }, [isAuthenticated, authLoading, user?.role, navigate]);
 

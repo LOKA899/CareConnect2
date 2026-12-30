@@ -2,6 +2,7 @@ import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { useLocation, Link } from "wouter";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -175,7 +176,7 @@ export default function Settings() {
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
-      navigate("/login");
+      navigate(buildLoginRedirectUrl(), { replace: true });
     }
   }, [isAuthenticated, authLoading, navigate]);
 

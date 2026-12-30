@@ -18,6 +18,12 @@ export function ScrollToTop() {
     location.startsWith("/appointments/") ||
     location.startsWith("/profile");
 
+  const hideOnMobileDockRoute =
+    location === "/dashboard" ||
+    location.startsWith("/patient/dashboard") ||
+    location.startsWith("/provider/dashboard") ||
+    location.startsWith("/provider/");
+
   useEffect(() => {
     const unsubscribe = scrollY.on("change", (y) => {
       setVisible(y > 600);
@@ -39,7 +45,7 @@ export function ScrollToTop() {
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.6, y: 20 }}
           transition={{ type: "spring", stiffness: 260, damping: 22 }}
-          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] end-4 md:bottom-24 md:start-6 md:end-auto z-40"
+          className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] end-4 md:bottom-24 md:start-6 md:end-auto z-40 ${hideOnMobileDockRoute ? "hidden md:block" : ""}`}
         >
           <Button
             size="icon"

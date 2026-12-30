@@ -7,6 +7,7 @@ import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { useTranslation } from "react-i18next";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { MfaSecurityCard } from "@/components/security/MfaSecurityCard";
 import { useLocation, Link } from "wouter";
 import { useEffect, useMemo, useState } from "react";
@@ -179,7 +180,7 @@ export default function Profile() {
   const [activeTab, setActiveTab] = useState("personal");
 
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) navigate("/login");
+    if (!authLoading && !isAuthenticated) navigate(buildLoginRedirectUrl(), { replace: true });
   }, [isAuthenticated, authLoading, navigate]);
 
   useEffect(() => {

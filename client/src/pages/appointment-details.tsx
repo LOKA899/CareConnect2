@@ -69,6 +69,7 @@ import {
 } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl, getRoleHomePath } from "@/lib/navigation";
 import { useToast } from "@/hooks/use-toast";
 import { useCurrency, formatInCurrency } from "@/lib/currency";
 import { formatDate, formatDateTime } from "@/lib/datetime";
@@ -178,7 +179,7 @@ export default function AppointmentDetails() {
   // during render (otherwise wouter's setLocation triggers a parent update).
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
-      navigate("/login");
+      navigate(buildLoginRedirectUrl(), { replace: true });
     }
   }, [authLoading, isAuthenticated, navigate]);
 
@@ -451,7 +452,6 @@ function disputeReasonLabel(reason: string, t: any): string {
   }
 
   if (!isAuthenticated) {
-    navigate("/login");
     return null;
   }
 
@@ -481,9 +481,13 @@ function disputeReasonLabel(reason: string, t: any): string {
 
   /* ── Main render ───────────────────────────────────────────────── */
 
+  const hasActiveVideoCall =
+    (Boolean(meetingLink) || appt.visitType === "online") &&
+    ["confirmed", "approved", "rescheduled", "in_progress"].includes(appt.status);
+
   return (
     <DetailsShell>
-      <Card data-testid="card-appointment-details">
+      <Card className="rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-appointment-details">
         <CardHeader>
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div className="space-y-1">
@@ -847,48 +851,50 @@ function disputeReasonLabel(reason: string, t: any): string {
                 testId="row-total"
               />
               {totalSavings > 0 && (
-                <div className="flex items-center justify-between bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 rounded-lg px-3 py-2.5 mt-3" data-testid="banner-total-savings">
+                <div className="flex items-center justify-between bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3.5 py-2.5 mt-3" data-testid="banner-total-savings">
                   <div className="flex items-center gap-2">
-                    <span>🎉</span>
-                    <span className="text-emerald-700 dark:text-emerald-400 font-semibold text-sm">{t("patient_sweep.appointment_saved", "You saved on this booking")}</span>
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="text-emerald-800 dark:text-emerald-300 font-semibold text-sm">{t("patient_sweep.appointment_saved", "You saved on this booking")}</span>
                   </div>
-                  <span className="text-emerald-700 dark:text-emerald-400 font-bold text-sm">{fmtAmt(totalSavings)}</span>
+                  <span className="text-emerald-700 dark:text-emerald-300 font-bold text-sm tabular-nums">{fmtAmt(totalSavings)}</span>
                 </div>
               )}
             </div>
           )}
 
           {/* ── Actions ── */}
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div id="actions" className="flex flex-wrap gap-2 pt-2 scroll-mt-20">
             {canReschedule && (
               <Button
                 variant="outline"
+                className="min-h-[40px] whitespace-nowrap"
                 onClick={() => setActionTarget("reschedule")}
                 data-testid="button-reschedule"
               >
-                <RefreshCw className="h-4 w-4 mr-2" />
+                <RefreshCw className="h-4 w-4 me-2 shrink-0" />
                 {t("appt_details.reschedule", "Reschedule")}
               </Button>
             )}
             {canCancel && (
               <Button
                 variant="ghost"
-                className="text-destructive hover:text-destructive"
+                className="min-h-[40px] text-destructive hover:text-destructive whitespace-nowrap"
                 onClick={() => setActionTarget("cancel")}
                 data-testid="button-cancel"
               >
-                <X className="h-4 w-4 mr-2" />
+                <X className="h-4 w-4 me-2 shrink-0" />
                 {t("appt_details.cancel", "Cancel")}
               </Button>
             )}
             {appt.status === "completed" && !appt.hasReview && (
               <Button
                 variant="outline"
+                className="min-h-[40px] whitespace-nowrap"
                 asChild
                 data-testid="button-leave-review"
               >
                 <Link href={`/review/${appt.id}`}>
-                  <Star className="h-4 w-4 mr-2 fill-yellow-400 text-yellow-400" />
+                  <Star className="h-4 w-4 me-2 fill-yellow-400 text-yellow-400 shrink-0" />
                   {t("appt_details.leave_review", "Leave review")}
                 </Link>
               </Button>
@@ -896,10 +902,11 @@ function disputeReasonLabel(reason: string, t: any): string {
             {appt.status === "completed" && appt.hasReview && (
               <Button
                 variant="outline"
+                className="min-h-[40px] whitespace-nowrap"
                 disabled
                 data-testid="button-already-reviewed"
               >
-                <Star className="h-4 w-4 mr-2 fill-yellow-400 text-yellow-400" />
+                <Star className="h-4 w-4 me-2 fill-yellow-400 text-yellow-400 shrink-0" />
                 {t("appt_details.review_submitted", "Review submitted")}
               </Button>
             )}
@@ -1341,6 +1348,59 @@ function disputeReasonLabel(reason: string, t: any): string {
           ["/api/appointments/provider"],
         ]}
       />
+
+      {/* Compact mobile sticky quick-action bar */}
+      <div
+        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 backdrop-blur-md px-4 py-2.5 shadow-lg"
+        data-testid="mobile-appt-action-bar"
+      >
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-muted-foreground truncate">
+              {visitTypeLabel} · {appt.startTime}
+            </p>
+            <p className="text-sm font-bold text-foreground tabular-nums truncate">
+              {total > 0 ? fmtAmt(total) : reportStatusLabel(t, appt.status, formatStatus(appt.status))}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              variant="outline"
+              className="min-h-[40px] whitespace-nowrap"
+              onClick={() => document.getElementById("actions")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+            >
+              {t("appt_details.actions", "Actions")}
+            </Button>
+            {hasActiveVideoCall ? (
+              <Button
+                size="sm"
+                className="min-h-[40px] whitespace-nowrap"
+                onClick={() => document.getElementById("video")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+              >
+                <Video className="h-4 w-4 me-1.5 shrink-0" />
+                {t("appt_details.join_video", "Join Video")}
+              </Button>
+            ) : canRebook && appt.providerId && appt.serviceId ? (
+              <Button size="sm" className="min-h-[40px] whitespace-nowrap" asChild>
+                <Link href={`/book?providerId=${appt.providerId}&serviceId=${appt.serviceId}`}>
+                  <Repeat className="h-4 w-4 me-1.5 shrink-0" />
+                  {t("appt_details.book_again", { defaultValue: "Book again" })}
+                </Link>
+              </Button>
+            ) : canReschedule ? (
+              <Button
+                size="sm"
+                className="min-h-[40px] whitespace-nowrap"
+                onClick={() => setActionTarget("reschedule")}
+              >
+                <RefreshCw className="h-4 w-4 me-1.5 shrink-0" />
+                {t("appt_details.reschedule", "Reschedule")}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </div>
     </DetailsShell>
   );
 }
@@ -1641,17 +1701,20 @@ function EventsTimeline({
 
 function DetailsShell({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const roleHome = getRoleHomePath(user?.role);
+  const listHref = user?.role === "provider" ? "/provider/dashboard?tab=upcoming" : "/appointments";
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
       <Header />
-      <main className="flex-1 container mx-auto px-4 py-8 max-w-3xl">
+      <main className="flex-1 container mx-auto px-4 py-6 sm:py-8 max-w-3xl pb-24 lg:pb-8">
         <PageBreadcrumbs
           items={[
-            { label: t("common.home", "Home"), href: "/" },
-            { label: t("appointments.my_appointments", "My Appointments"), href: "/appointments" },
+            { label: t("common.home", "Home"), href: roleHome },
+            { label: t("appointments.my_appointments", "My Appointments"), href: listHref },
             { label: t("appt_details.title", "Appointment Details") },
           ]}
-          fallback="/appointments"
+          fallback={listHref}
         />
         {children}
       </main>
@@ -1662,7 +1725,7 @@ function DetailsShell({ children }: { children: React.ReactNode }) {
 
 function ErrorState({ title, description }: { title: string; description: string }) {
   return (
-    <Card data-testid="card-error">
+    <Card className="rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-error">
       <CardContent className="py-12 text-center">
         <AlertCircle className="h-12 w-12 mx-auto text-destructive mb-4" />
         <h3 className="text-lg font-semibold mb-2" data-testid="text-error-title">{title}</h3>
@@ -1685,7 +1748,7 @@ function DetailRow({
 }) {
   return (
     <div className="flex items-start gap-3" data-testid={testId}>
-      <div className="mt-0.5 h-8 w-8 rounded-md bg-muted flex items-center justify-center shrink-0">
+      <div className="mt-0.5 h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0">
         <Icon className="h-4 w-4 text-muted-foreground" />
       </div>
       <div className="flex-1 min-w-0">
@@ -1715,7 +1778,7 @@ function PriceRow({
       data-testid={testId}
     >
       <span>{label}</span>
-      <span>{value}</span>
+      <span className="tabular-nums">{value}</span>
     </div>
   );
 }

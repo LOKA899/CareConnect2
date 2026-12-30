@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { apiRequest } from "@/lib/queryClient";
 import { NewTicketDialog } from "@/components/new-ticket-dialog";
 import { QK } from "@/lib/query-keys";
@@ -90,7 +91,7 @@ export default function SupportTicketsPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) navigate("/login");
+    if (!authLoading && !isAuthenticated) navigate(buildLoginRedirectUrl(), { replace: true });
   }, [authLoading, isAuthenticated, navigate]);
 
   const { data: tickets, isLoading: ticketsLoading } = useQuery<TicketListItem[]>({

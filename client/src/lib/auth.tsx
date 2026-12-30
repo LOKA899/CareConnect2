@@ -10,6 +10,7 @@ import {
 } from "./i18n";
 import { setUserTimezone } from "./datetime";
 import { localizeErrorMessage } from "@shared/error-localization";
+import { clearTrackedNavigationHistory } from "./navigation";
 
 function applyUserPreferences(user: Pick<User, "languagePreference" | "preferredCurrency" | "timezone"> | null) {
   if (!user) {
@@ -49,6 +50,10 @@ interface AuthContextType {
         mfaMethods?: Array<"totp" | "email">;
         mfaSetupRequired?: boolean;
       }
+    | {
+        mfaRequired?: false;
+        user: User;
+      }
     | void
   >;
   register: (data: RegisterData) => Promise<User>;
@@ -56,7 +61,7 @@ interface AuthContextType {
   resendOtp: (userId: string) => Promise<void>;
   logout: () => Promise<void>;
   isAuthenticated: boolean;
-  refreshUser: () => Promise<void>;
+  refreshUser: () => Promise<User | null>;
 }
 
 interface RegisterData {
@@ -74,7 +79,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const checkAuth = useCallback(async (attempt = 0) => {
+  const checkAuth = useCallback(async (attempt = 0): Promise<User | null> => {
     try {
       const response = await fetch("/api/auth/me", {
         credentials: "include",
@@ -83,8 +88,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const data = await response.json();
         setUser(data.user);
         applyUserPreferences(data.user);
+        return data.user ?? null;
       } else {
         setUser(null);
+        return null;
       }
     } catch (error) {
       // Retry once on transient network errors (e.g. brief dev server restart).
@@ -96,13 +103,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.warn("Auth check temporarily unreachable:", error.message);
       }
       setUser(null);
+      return null;
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   const refreshUser = useCallback(async () => {
-    await checkAuth();
+    return checkAuth();
   }, [checkAuth]);
 
   useEffect(() => {
@@ -115,6 +123,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         mfaToken: string;
         mfaMethods?: Array<"totp" | "email">;
         mfaSetupRequired?: boolean;
+      }
+    | {
+        mfaRequired?: false;
+        user: User;
       }
     | void
   > => {
@@ -156,6 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     queryClient.clear();
     setUser(data.user);
     applyUserPreferences(data.user);
+    return { mfaRequired: false, user: data.user };
   };
 
   const register = async (data: RegisterData) => {
@@ -191,6 +204,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = async () => {
     await apiRequest("POST", "/api/auth/logout", {});
     queryClient.clear();
+    clearTrackedNavigationHistory();
     setUser(null);
   };
 

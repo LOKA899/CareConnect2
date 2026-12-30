@@ -10,6 +10,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useCurrency, getCurrencyConfigForCountry } from "@/lib/currency";
 import { formatDate, formatTime } from "@/lib/datetime";
 import { useAuth } from "@/lib/auth";
+import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -344,7 +345,7 @@ export default function BookWizard() {
   const effectivePractitionerId = autoPractitioner?.id ?? undefined;
 
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) navigate("/login");
+    if (!authLoading && !isAuthenticated) navigate(buildLoginRedirectUrl(), { replace: true });
   }, [authLoading, isAuthenticated, navigate]);
 
   /* ── Visit-type compatibility when service changes ─────────────── */
