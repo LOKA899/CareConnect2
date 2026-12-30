@@ -1689,9 +1689,10 @@ export function registerAppointmentRoutes(app: Express): void {
       const childAppointments: any[] = [];
       if (additionalSlots.length > 0) {
         try {
+          const provTzMulti = await getProviderTimezone(providerId, (provider as any).userId);
           for (const extra of additionalSlots) {
-            // Re-validate each extra slot is in the future
-            const t = new Date(`${extra.date}T${extra.startTime}:00`);
+            // Re-validate each extra slot is in the future using the provider's timezone
+            const t = localToUTC(extra.date, extra.startTime, provTzMulti);
             if (isNaN(t.getTime()) || t.getTime() < Date.now() - 60_000) {
               throw new Error(`Session date/time is invalid or in the past: ${extra.date} ${extra.startTime}`);
             }

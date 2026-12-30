@@ -229,6 +229,10 @@ interface BookingDraft {
   serviceId?: string;
   practitionerId?: string | null;
   visitType?: BookingVisitType;
+  selectedDate?: string;
+  patientAddress?: string;
+  patientLatitude?: number;
+  patientLongitude?: number;
   sessionsCount?: number;
   recurrence?: RecurrenceType;
   step?: WizardStep;
@@ -383,7 +387,10 @@ function WizardStepBar({
         {steps.map(({ step, label }, idx) => {
           const isCompleted = step < currentStep;
           const isActive = step === currentStep;
-          const isClickable = step < currentStep || step <= maxReachedStep;
+          // Never allow jumping directly to Step 5 via the top progress bar —
+          // Step 5 requires passing Step 4 validation and creating an active slot hold.
+          const isClickable =
+            step < currentStep || (step < 5 && step <= maxReachedStep);
 
           return (
             <li key={step} className="flex items-center gap-1 sm:gap-2">
@@ -475,21 +482,24 @@ function AdditionalSessionSlotPicker({
       latitude,
       longitude,
     ),
-    queryFn: () => {
+    queryFn: async () => {
       const params = new URLSearchParams({ date });
       if (practitionerId) params.set("practitionerId", practitionerId);
       if (serviceId) params.set("serviceId", serviceId);
       params.set("visitType", visitType);
       if (Number.isFinite(latitude)) params.set("patientLatitude", String(latitude));
       if (Number.isFinite(longitude)) params.set("patientLongitude", String(longitude));
-      return fetch(`/api/providers/${providerId}/available-slots?${params}`).then((r) => r.json());
+      const res = await fetch(`/api/providers/${providerId}/available-slots?${params}`);
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => []);
+      return Array.isArray(data) ? data : Array.isArray(data?.slots) ? data.slots : [];
     },
     enabled: !!providerId && !!serviceId && !!date,
     staleTime: 15_000,
   });
 
   const nowMs = Date.now();
-  const options = rawSlots.filter((s) => {
+  const options = (Array.isArray(rawSlots) ? rawSlots : []).filter((s) => {
     if (s.isBooked || s.isBlocked || s.status === "BOOKED" || s.status === "HELD") return false;
     const key = `${s.date}|${s.startTime}`;
     const isSelf = selectedSlot?.date === s.date && selectedSlot?.startTime === s.startTime;
@@ -549,8 +559,8 @@ function AdditionalSessionSlotPicker({
           {t("booking.wizard.no_slots_date", "No available slots for this date. Try picking another day.")}
         </p>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          {options.slice(0, 18).map((slot) => {
+        <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto pe-1">
+          {options.map((slot) => {
             const active =
               selectedSlot?.date === slot.date && selectedSlot?.startTime === slot.startTime;
             return (
@@ -603,15 +613,23 @@ export default function BookWizard() {
   const isFollowUp = queryParams.get("followUp") === "true";
 
   const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
-  const calendarDays = useMemo(
-    () =>
-      Array.from({ length: 30 }, (_, i) => {
-        const d = new Date();
-        d.setDate(d.getDate() + i);
-        return toLocalDateStr(d);
-      }),
-    [],
-  );
+  const calendarDays = useMemo(() => {
+    const days = Array.from({ length: 30 }, (_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() + i);
+      return toLocalDateStr(d);
+    });
+    if (
+      initialDateParam &&
+      /^\d{4}-\d{2}-\d{2}$/.test(initialDateParam) &&
+      initialDateParam >= todayStr &&
+      !days.includes(initialDateParam)
+    ) {
+      days.push(initialDateParam);
+      days.sort();
+    }
+    return days;
+  }, [initialDateParam, todayStr]);
 
   /* ── Wizard navigation state ───────────────────────────────────── */
   const [step, setStep] = useState<WizardStep>(1);
@@ -674,35 +692,42 @@ export default function BookWizard() {
 
   const [holdExpiresAt, setHoldExpiresAt] = useState<Date | null>(null);
   const [holdId, setHoldId] = useState<string | null>(null);
+  const [holdIds, setHoldIds] = useState<string[]>([]);
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
   const [holdExpiredModalOpen, setHoldExpiredModalOpen] = useState(false);
 
   const secsLeft = useCountdown(holdExpiresAt);
   const holdExpired = holdExpiresAt !== null && secsLeft <= 0;
 
-  const holdIdRef = useRef<string | null>(null);
-  holdIdRef.current = holdId;
+  const holdIdsRef = useRef<string[]>([]);
+  holdIdsRef.current = holdIds.length > 0 ? holdIds : holdId ? [holdId] : [];
+  const idempotencyKeyRef = useRef<string | null>(null);
+  const defaultAddressAutoFilledRef = useRef(false);
+  const userModifiedRef = useRef(false);
+
   useEffect(() => {
     return () => {
-      const hid = holdIdRef.current;
-      if (!hid) return;
+      const hids = holdIdsRef.current;
+      if (hids.length === 0) return;
       try {
         navigator.sendBeacon(
           "/api/appointments/release-hold",
-          new Blob([JSON.stringify({ holdId: hid })], { type: "application/json" }),
+          new Blob([JSON.stringify({ holdIds: hids })], { type: "application/json" }),
         );
       } catch {}
     };
   }, []);
 
   const releaseHold = useCallback(async () => {
-    const hid = holdIdRef.current;
+    const hids = holdIdsRef.current;
     setHoldId(null);
+    setHoldIds([]);
     setHoldExpiresAt(null);
-    if (hid) {
-      try {
-        await apiRequest("DELETE", `/api/slot-holds/${hid}`);
-      } catch {}
+    idempotencyKeyRef.current = null;
+    if (hids.length > 0) {
+      await Promise.allSettled(
+        hids.map((id) => apiRequest("DELETE", `/api/slot-holds/${id}`)),
+      );
     }
   }, []);
 
@@ -770,19 +795,38 @@ export default function BookWizard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist draft when provider is selected
+  // Persist draft once the user actively interacts (don't clobber an existing draft
+  // merely by opening a deep-linked ?providerId page).
   useEffect(() => {
     if (!selectedProvider) return;
+    if (initialProviderId && !userModifiedRef.current) return;
     saveDraft({
       providerId: selectedProvider.id,
       serviceId: selectedService?.id,
       practitionerId: selectedPractitionerId,
       visitType,
+      selectedDate,
+      patientAddress: visitType === "home" ? patientAddress : undefined,
+      patientLatitude: visitType === "home" ? quoteLocation.latitude : undefined,
+      patientLongitude: visitType === "home" ? quoteLocation.longitude : undefined,
       sessionsCount,
       recurrence,
-      step,
+      step: Math.min(step, 3) as WizardStep,
     });
-  }, [selectedProvider, selectedService?.id, selectedPractitionerId, visitType, sessionsCount, recurrence, step]);
+  }, [
+    selectedProvider,
+    selectedService?.id,
+    selectedPractitionerId,
+    visitType,
+    selectedDate,
+    patientAddress,
+    quoteLocation.latitude,
+    quoteLocation.longitude,
+    sessionsCount,
+    recurrence,
+    step,
+    initialProviderId,
+  ]);
 
   /* ── Real-time slot WebSocket ──────────────────────────────────── */
   useEffect(() => {
@@ -852,17 +896,42 @@ export default function BookWizard() {
     if (match) {
       setSelectedProvider(match);
       if (resumeDraftTarget && resumeDraftTarget.providerId === match.id) {
+        userModifiedRef.current = true;
         if (resumeDraftTarget.visitType) setVisitType(resumeDraftTarget.visitType);
         if (resumeDraftTarget.practitionerId !== undefined) {
           setSelectedPractitionerId(resumeDraftTarget.practitionerId);
+        }
+        if (
+          resumeDraftTarget.selectedDate &&
+          /^\d{4}-\d{2}-\d{2}$/.test(resumeDraftTarget.selectedDate) &&
+          resumeDraftTarget.selectedDate >= todayStr
+        ) {
+          setSelectedDate(resumeDraftTarget.selectedDate);
+        }
+        if (resumeDraftTarget.patientAddress) {
+          setPatientAddress(resumeDraftTarget.patientAddress);
+          defaultAddressAutoFilledRef.current = true;
+        }
+        if (
+          typeof resumeDraftTarget.patientLatitude === "number" &&
+          typeof resumeDraftTarget.patientLongitude === "number"
+        ) {
+          setQuoteLocation({
+            latitude: resumeDraftTarget.patientLatitude,
+            longitude: resumeDraftTarget.patientLongitude,
+          });
         }
         if (resumeDraftTarget.sessionsCount && resumeDraftTarget.sessionsCount >= 1) {
           setSessionsCount(Math.min(6, resumeDraftTarget.sessionsCount));
         }
         if (resumeDraftTarget.recurrence) setRecurrence(resumeDraftTarget.recurrence);
+        if (resumeDraftTarget.step && resumeDraftTarget.step >= 1 && resumeDraftTarget.step <= 3) {
+          setStep(resumeDraftTarget.step);
+          setMaxReachedStep(resumeDraftTarget.step);
+        }
       }
     }
-  }, [targetProviderId, providers, deepLinkedProvider, selectedProvider, resumeDraftTarget]);
+  }, [targetProviderId, providers, deepLinkedProvider, selectedProvider, resumeDraftTarget, todayStr]);
 
   const { data: providerDetails, isLoading: loadingServices } = useQuery<any>({
     queryKey: QK.provider(selectedProvider?.id ?? ""),
@@ -986,11 +1055,15 @@ export default function BookWizard() {
     }
   }, []);
 
-  // Pre-fill default saved address when user switches to home visit
+  // Pre-fill default saved address only once when user switches to home visit,
+  // so clearing the address afterwards doesn't snap it straight back in.
   useEffect(() => {
-    if (visitType !== "home" || patientAddress.trim() || savedAddresses.length === 0) return;
+    if (visitType !== "home" || defaultAddressAutoFilledRef.current || patientAddress.trim() || savedAddresses.length === 0) {
+      return;
+    }
     const def = savedAddresses.find((a) => a.isDefault) || savedAddresses[0];
     if (!def) return;
+    defaultAddressAutoFilledRef.current = true;
     const display = formatSavedAddress(def);
     const lat =
       typeof def.latitude === "number" && Number.isFinite(def.latitude) ? def.latitude : undefined;
@@ -1112,7 +1185,7 @@ export default function BookWizard() {
       quoteLocation.latitude,
       quoteLocation.longitude,
     ),
-    queryFn: () => {
+    queryFn: async () => {
       const params = new URLSearchParams({ date: selectedDate });
       if (effectivePractitionerId) params.set("practitionerId", effectivePractitionerId);
       if (selectedService?.id) params.set("serviceId", selectedService.id);
@@ -1121,16 +1194,17 @@ export default function BookWizard() {
         params.set("patientLatitude", String(quoteLocation.latitude));
       if (Number.isFinite(quoteLocation.longitude))
         params.set("patientLongitude", String(quoteLocation.longitude));
-      return fetch(`/api/providers/${selectedProvider!.id}/available-slots?${params}`).then((r) =>
-        r.json(),
-      );
+      const res = await fetch(`/api/providers/${selectedProvider!.id}/available-slots?${params}`);
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => []);
+      return Array.isArray(data) ? data : Array.isArray(data?.slots) ? data.slots : [];
     },
     enabled: !!selectedProvider && !!selectedDate && !!selectedService && step >= 3,
     staleTime: 0,
   });
 
   const nowMs = Date.now();
-  const availableSlots = slots.filter((s) => {
+  const availableSlots = (Array.isArray(slots) ? slots : []).filter((s) => {
     if (s.isBooked || s.isBlocked || s.status === "BOOKED") return false;
     const key = `${selectedProvider?.id ?? ""}|${s.date}|${s.startTime}`;
     const override = slotOverrides.get(key);
@@ -1216,8 +1290,14 @@ export default function BookWizard() {
   const walletIsFrozen = Boolean(walletData?.isFrozen);
 
   /* ── Live Revenue Engine pricing quote ─────────────────────────── */
+  // Only apply "wallet" fee rules when the wallet actually covers the full booking;
+  // partial wallet payments still charge the remainder via payMethod.
   const effectiveQuotePayMethod =
-    useWalletCredit && !walletIsFrozen && walletBalanceUsd > 0 ? "wallet" : payMethod;
+    !walletIsFrozen && useWalletCredit && walletBalanceUsd > 0 && payMethod === "wallet"
+      ? "wallet"
+      : payMethod === "wallet"
+        ? "card"
+        : payMethod;
 
   const { data: quote, isFetching: quoteFetching } = useQuery<any>({
     queryKey: QK.pricingQuote(
@@ -1288,6 +1368,13 @@ export default function BookWizard() {
   /* ── Slot hold mutation (triggered ONLY when moving Step 4 → Step 5) ── */
   const createHoldMut = useMutation({
     mutationFn: async (slot: TimeSlot) => {
+      const extraSlotsPayload =
+        sessionsCount > 1
+          ? additionalSessions
+              .map((s) => s.slot)
+              .filter((s): s is TimeSlot => Boolean(s))
+              .map((s) => ({ date: s.date, startTime: s.startTime, endTime: s.endTime }))
+          : [];
       const res = await apiRequest("POST", "/api/slot-holds", {
         providerId: selectedProvider!.id,
         serviceId: selectedService?.id ?? null,
@@ -1295,17 +1382,11 @@ export default function BookWizard() {
         date: slot.date,
         startTime: slot.startTime,
         endTime: slot.endTime,
+        additionalSlots: extraSlotsPayload.length > 0 ? extraSlotsPayload : undefined,
         visitType,
         patientLatitude: visitType === "home" ? quoteLocation.latitude ?? null : null,
         patientLongitude: visitType === "home" ? quoteLocation.longitude ?? null : null,
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(
-          body?.message ||
-            t("patient_sweep.booking_slot_unavailable_desc", "This slot was just taken. Please choose another."),
-        );
-      }
       return res.json();
     },
     onSuccess: (data: any) => {
@@ -1324,6 +1405,8 @@ export default function BookWizard() {
       const expiry = new Date(Date.now() + safeDurationMs);
       setHoldExpiresAt(expiry);
       setHoldId(data?.id ?? null);
+      setHoldIds(Array.isArray(data?.holdIds) ? data.holdIds : data?.id ? [data.id] : []);
+      idempotencyKeyRef.current = null;
       setHoldExpiredModalOpen(false);
       prevExpiredRef.current = false;
       setStep(5);
@@ -1339,30 +1422,25 @@ export default function BookWizard() {
         variant: "destructive",
       });
       setSelectedSlot(null);
+      setMaxReachedStep(3);
       setStep(3);
     },
   });
 
   /* ── Final booking mutation ────────────────────────────────────── */
   const bookMut = useMutation({
-    mutationFn: async (payload: any) => {
-      const res = await apiRequest("POST", "/api/appointments", payload);
-      if (res.status === 409) {
-        const body = await res.json().catch(() => ({}));
-        const err: any = new Error(body?.message || "Slot conflict");
-        err.isConflict = true;
-        throw err;
-      }
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body?.message || t("patient_sweep.booking_try_again", "Please try again."));
-      }
+    mutationFn: async ({ payload, idempotencyKey }: { payload: any; idempotencyKey: string }) => {
+      const res = await apiRequest("POST", "/api/appointments", payload, {
+        "Idempotency-Key": idempotencyKey,
+      });
       return res.json();
     },
-    onSuccess: async (data: any, variables: any) => {
+    onSuccess: async (data: any, variables: { payload: any; idempotencyKey: string }) => {
       clearDraft();
       setHoldId(null);
+      setHoldIds([]);
       setHoldExpiresAt(null);
+      idempotencyKeyRef.current = null;
       queryClient.invalidateQueries({ queryKey: QK.patientAppointments() });
       queryClient.invalidateQueries({ queryKey: QK.providerAppointments() });
       queryClient.invalidateQueries({ queryKey: QK.wallet() });
@@ -1370,8 +1448,10 @@ export default function BookWizard() {
       queryClient.invalidateQueries({ queryKey: ["/api/slot-holds"] });
 
       const bookingMobile =
-        typeof variables?.contactMobile === "string" ? variables.contactMobile.trim() : "";
-      if (!variables?.familyMemberId && bookingMobile) {
+        typeof variables?.payload?.contactMobile === "string"
+          ? variables.payload.contactMobile.trim()
+          : "";
+      if (!variables?.payload?.familyMemberId && bookingMobile) {
         try {
           await apiRequest("PATCH", "/api/auth/profile", { mobileNumber: bookingMobile });
           await refreshUser();
@@ -1385,11 +1465,14 @@ export default function BookWizard() {
       else navigate("/patient-dashboard");
     },
     onError: (e: any) => {
-      if (e?.isConflict) {
+      if (e?.status === 409) {
         setConflictModalOpen(true);
         setSelectedSlot(null);
         setHoldId(null);
+        setHoldIds([]);
         setHoldExpiresAt(null);
+        idempotencyKeyRef.current = null;
+        setMaxReachedStep(3);
         setStep(3);
         queryClient.invalidateQueries({
           queryKey: QK.providerSlots(
@@ -1412,11 +1495,12 @@ export default function BookWizard() {
 
   /* ── Step navigation helpers ───────────────────────────────────── */
   const goToStep = async (target: WizardStep) => {
-    if (step === 5 && target < 5 && holdId) {
+    if (target === 5 && step < 5) return;
+    if (step === 5 && target < 5 && holdIdsRef.current.length > 0) {
       await releaseHold();
     }
     setStep(target);
-    setMaxReachedStep((prev) => (target > prev ? target : prev));
+    setMaxReachedStep((prev) => (target < 5 && target > prev ? target : prev));
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -1427,6 +1511,12 @@ export default function BookWizard() {
       : quoteCurrency === "IRR"
         ? "IR"
         : selectedProvider?.countryCode?.toUpperCase() || undefined;
+  const mobilePlaceholder =
+    countryHint === "HU"
+      ? "+36 20 123 4567"
+      : countryHint === "IR"
+        ? "+98 912 345 6789"
+        : "+1 555 234 5678";
 
   const isMobileValid = Boolean(
     contactMobile.trim() && isValidPhoneNumber(contactMobile, countryHint),
@@ -1451,7 +1541,7 @@ export default function BookWizard() {
     selectedProvider &&
       selectedService &&
       !homeCoverageIneligible &&
-      (visitType !== "home" || patientAddress.trim().length > 0),
+      (visitType !== "home" || (patientAddress.trim().length > 0 && hasPatientCoords)),
   );
   const allAdditionalSlotsPicked =
     sessionsCount <= 1 ||
@@ -1475,10 +1565,13 @@ export default function BookWizard() {
       return;
     }
 
-    const idemKey =
-      typeof crypto?.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current =
+        typeof crypto?.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    }
+    const idemKey = idempotencyKeyRef.current;
 
     const usingWallet = !walletIsFrozen && useWalletCredit && effectiveWalletLocal > 0;
     const fullWalletCover = usingWallet && effectiveWalletLocal >= totalDue && totalDue > 0;
@@ -1496,30 +1589,32 @@ export default function BookWizard() {
         : [];
 
     bookMut.mutate({
-      providerId: selectedProvider.id,
-      serviceId: selectedService.id,
-      practitionerId: effectivePractitionerId || undefined,
-      date: selectedSlot.date,
-      startTime: selectedSlot.startTime,
-      endTime: selectedSlot.endTime,
-      additionalSlots: additionalSlotsPayload.length > 0 ? additionalSlotsPayload : undefined,
-      visitType,
-      sessions: Math.max(1, 1 + additionalSlotsPayload.length),
-      paymentMethod: submitPayMethod,
-      walletAmountUsed: walletAmountUsedLocal,
-      notes: [reason.trim(), notes.trim()].filter(Boolean).join("\n\n"),
-      contactName: contactName.trim(),
-      contactMobile: contactMobile.trim(),
-      totalAmount: ((quote as any)?.patientPayable ?? quote?.total)?.toString(),
-      patientAddress: visitType === "online" ? null : patientAddress.trim() || null,
-      patientLatitude: visitType === "home" ? quoteLocation.latitude : undefined,
-      patientLongitude: visitType === "home" ? quoteLocation.longitude : undefined,
       idempotencyKey: idemKey,
-      familyMemberId: selectedFor === "self" ? undefined : selectedFor,
-      intakeResponses: Object.keys(intakeResponses).length > 0 ? intakeResponses : undefined,
-      promoCode: promoCode ?? undefined,
-      consentTerms,
-      consentData,
+      payload: {
+        providerId: selectedProvider.id,
+        serviceId: selectedService.id,
+        practitionerId: effectivePractitionerId || undefined,
+        date: selectedSlot.date,
+        startTime: selectedSlot.startTime,
+        endTime: selectedSlot.endTime,
+        additionalSlots: additionalSlotsPayload.length > 0 ? additionalSlotsPayload : undefined,
+        visitType,
+        sessions: Math.max(1, 1 + additionalSlotsPayload.length),
+        paymentMethod: submitPayMethod,
+        walletAmountUsed: walletAmountUsedLocal,
+        notes: [reason.trim(), notes.trim()].filter(Boolean).join("\n\n"),
+        contactName: contactName.trim(),
+        contactMobile: contactMobile.trim(),
+        totalAmount: ((quote as any)?.patientPayable ?? quote?.total)?.toString(),
+        patientAddress: visitType === "home" ? patientAddress.trim() || null : null,
+        patientLatitude: visitType === "home" ? quoteLocation.latitude : undefined,
+        patientLongitude: visitType === "home" ? quoteLocation.longitude : undefined,
+        familyMemberId: selectedFor === "self" ? undefined : selectedFor,
+        intakeResponses: Object.keys(intakeResponses).length > 0 ? intakeResponses : undefined,
+        promoCode: promoCode ?? undefined,
+        consentTerms,
+        consentData,
+      },
     });
   };
 
@@ -1784,11 +1879,14 @@ export default function BookWizard() {
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
+                                  userModifiedRef.current = true;
+                                  defaultAddressAutoFilledRef.current = false;
                                   setSelectedProvider(p);
                                   setSelectedService(null);
                                   setSelectedPractitionerId(null);
                                   setSelectedSlot(null);
                                   setAdditionalSessions([]);
+                                  setMaxReachedStep(1);
                                   deepLinkServiceSyncedRef.current = null;
                                 }}
                                 data-testid={`provider-card-${p.id}`}
@@ -1899,11 +1997,14 @@ export default function BookWizard() {
                           variant="ghost"
                           size="sm"
                           onClick={() => {
+                            userModifiedRef.current = true;
+                            defaultAddressAutoFilledRef.current = false;
                             setSelectedProvider(null);
                             setSelectedService(null);
                             setSelectedPractitionerId(null);
                             setSelectedSlot(null);
                             setAdditionalSessions([]);
+                            setMaxReachedStep(1);
                             deepLinkServiceSyncedRef.current = null;
                           }}
                           className="text-xs text-muted-foreground hover:text-foreground shrink-0"
@@ -1965,10 +2066,12 @@ export default function BookWizard() {
                                   key={svc.id}
                                   type="button"
                                   onClick={() => {
+                                    userModifiedRef.current = true;
                                     setSelectedService(svc);
                                     setSelectedPractitionerId(null);
                                     setSelectedSlot(null);
                                     setAdditionalSessions([]);
+                                    setMaxReachedStep(1);
                                   }}
                                   data-testid={`service-card-${svc.id}`}
                                   className={cn(
@@ -2066,9 +2169,11 @@ export default function BookWizard() {
                         <button
                           type="button"
                           onClick={() => {
+                            userModifiedRef.current = true;
                             setSelectedPractitionerId(null);
                             setSelectedSlot(null);
                             setAdditionalSessions((prev) => prev.map((s) => ({ ...s, slot: null })));
+                            setMaxReachedStep(2);
                           }}
                           data-testid="practitioner-any"
                           className={cn(
@@ -2113,11 +2218,13 @@ export default function BookWizard() {
                               key={row.practitionerId}
                               type="button"
                               onClick={() => {
+                                userModifiedRef.current = true;
                                 setSelectedPractitionerId(row.practitionerId);
                                 setSelectedSlot(null);
                                 setAdditionalSessions((prev) =>
                                   prev.map((s) => ({ ...s, slot: null })),
                                 );
+                                setMaxReachedStep(2);
                               }}
                               data-testid={`practitioner-card-${row.practitionerId}`}
                               className={cn(
@@ -2180,9 +2287,11 @@ export default function BookWizard() {
                             key={vt}
                             type="button"
                             onClick={() => {
+                              userModifiedRef.current = true;
                               setVisitType(vt);
                               setSelectedSlot(null);
                               setAdditionalSessions((prev) => prev.map((s) => ({ ...s, slot: null })));
+                              setMaxReachedStep(2);
                             }}
                             data-testid={`visit-type-${vt}`}
                             className={cn(
@@ -2394,6 +2503,16 @@ export default function BookWizard() {
                         </div>
                       )}
 
+                      {patientAddress.trim().length > 0 && !hasPatientCoords && !geocodingAddr && !geocodeFailed && (
+                        <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          {t(
+                            "booking.wizard.verify_address_coords",
+                            "Please pick an address suggestion, verify the manual fields, or use your current location so we can confirm coverage and travel fee.",
+                          )}
+                        </p>
+                      )}
+
                       {/* Map Preview when coordinates exist */}
                       {hasPatientCoords && (
                         <GoogleMapEmbed
@@ -2465,8 +2584,10 @@ export default function BookWizard() {
                           key={day}
                           type="button"
                           onClick={() => {
+                            userModifiedRef.current = true;
                             setSelectedDate(day);
                             setSelectedSlot(null);
+                            setMaxReachedStep((prev) => (prev > 3 ? 3 : prev));
                             if (sessionsCount > 1) {
                               syncAdditionalSessions(sessionsCount, recurrence, day);
                             }
@@ -2518,7 +2639,10 @@ export default function BookWizard() {
                       holdId={holdId}
                       holdExpiresAt={holdExpiresAt}
                       selectedSlot={selectedSlot}
-                      onSelectSlot={(slot) => setSelectedSlot(slot)}
+                      onSelectSlot={(slot) => {
+                        userModifiedRef.current = true;
+                        setSelectedSlot(slot);
+                      }}
                       isCreatingHold={false}
                       price={sessionsCount > 1 ? totalDue / sessionsCount : totalDue}
                       currency={quoteCurrency}
@@ -2542,7 +2666,9 @@ export default function BookWizard() {
                             key={num}
                             type="button"
                             onClick={() => {
+                              userModifiedRef.current = true;
                               setSessionsCount(num);
+                              setMaxReachedStep((prev) => (prev > 3 ? 3 : prev));
                               syncAdditionalSessions(num, recurrence, selectedDate);
                             }}
                             data-testid={`btn-sessions-${num}`}
@@ -2579,7 +2705,9 @@ export default function BookWizard() {
                               key={opt.key}
                               type="button"
                               onClick={() => {
+                                userModifiedRef.current = true;
                                 setRecurrence(opt.key);
+                                setMaxReachedStep((prev) => (prev > 3 ? 3 : prev));
                                 syncAdditionalSessions(sessionsCount, opt.key, selectedDate);
                               }}
                               data-testid={`btn-recurrence-${opt.key}`}
@@ -2621,6 +2749,8 @@ export default function BookWizard() {
                                 excludedKeys={excluded}
                                 minDate={selectedDate}
                                 onDateChange={(nextDate) => {
+                                  userModifiedRef.current = true;
+                                  setMaxReachedStep((prev) => (prev > 3 ? 3 : prev));
                                   setAdditionalSessions((prev) =>
                                     prev.map((item, j) =>
                                       j === idx ? { date: nextDate, slot: null } : item,
@@ -2628,6 +2758,7 @@ export default function BookWizard() {
                                   );
                                 }}
                                 onSelectSlot={(slot) => {
+                                  userModifiedRef.current = true;
                                   setAdditionalSessions((prev) =>
                                     prev.map((item, j) =>
                                       j === idx ? { ...item, slot } : item,
@@ -2881,7 +3012,7 @@ export default function BookWizard() {
                         value={contactMobile}
                         onChange={(e) => setContactMobile(e.target.value)}
                         onBlur={() => setMobileTouched(true)}
-                        placeholder="+36 20 123 4567"
+                        placeholder={mobilePlaceholder}
                         className="tabular-nums"
                         data-testid="input-contact-mobile"
                       />
@@ -3238,7 +3369,16 @@ export default function BookWizard() {
                 disabled={createHoldMut.isPending}
                 onClick={() => {
                   setDetailsSubmitAttempted(true);
-                  if (!canLeaveStep4 || !selectedSlot) return;
+                  if (!canLeaveStep4 || !selectedSlot) {
+                    toast({
+                      title: t(
+                        "booking.wizard.complete_details_first",
+                        "Please complete the required details above.",
+                      ),
+                      variant: "destructive",
+                    });
+                    return;
+                  }
                   createHoldMut.mutate(selectedSlot);
                 }}
                 className="min-h-[40px] px-4 shrink-0"

@@ -37,6 +37,7 @@ import { checkHomeVisitCoverage, isValidCoordinates } from "../services/location
 import { dispatchNotification, notify } from "../services/notification-dispatcher";
 import { trackEvent } from "../services/analyticsTracker";
 import { broadcastSlotMutation } from "../lib/slotEvents";
+import { localToUTC, getProviderTimezone } from "../lib/tzUtils";
 import {
   getStripe,
   isStripeConfigured,
@@ -191,12 +192,29 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
         visitType: z.enum(["clinic", "home", "online"]).default("clinic"),
         patientLatitude: z.number().finite().optional().nullable(),
         patientLongitude: z.number().finite().optional().nullable(),
+        additionalSlots: z
+          .array(
+            z.object({
+              date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+              startTime: z.string().regex(/^\d{2}:\d{2}$/),
+              endTime: z.string().regex(/^\d{2}:\d{2}$/),
+            }),
+          )
+          .max(5)
+          .optional(),
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message });
+      const extraSlots = parsed.data.additionalSlots ?? [];
+      const allSlots = [
+        { date: parsed.data.date, startTime: parsed.data.startTime, endTime: parsed.data.endTime },
+        ...extraSlots,
+      ];
+
       // Load service-level buffer settings so the hold respects service padding.
       let holdSvcBufBefore = 0;
       let holdSvcBufAfter = 0;
+      const providerRecord = await storage.getProvider(parsed.data.providerId).catch(() => null);
       if (parsed.data.serviceId) {
         try {
           const svc = await storage.getService(parsed.data.serviceId);
@@ -207,13 +225,12 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
             return res.status(400).json({ message: "This service is not available for the selected visit type." });
           }
           if (parsed.data.visitType === "home") {
-            const provider = await storage.getProvider(parsed.data.providerId);
             const radiusKm =
-              parseInt(String((provider as any)?.maxTravelDistanceKm ?? "0")) ||
-              parseInt(String((provider as any)?.serviceRadiusKm ?? "0")) ||
+              parseInt(String((providerRecord as any)?.maxTravelDistanceKm ?? "0")) ||
+              parseInt(String((providerRecord as any)?.serviceRadiusKm ?? "0")) ||
               0;
-            const providerLat = Number((provider as any)?.latitude);
-            const providerLng = Number((provider as any)?.longitude);
+            const providerLat = Number((providerRecord as any)?.latitude);
+            const providerLng = Number((providerRecord as any)?.longitude);
             if (
               radiusKm > 0 &&
               isValidCoordinates(providerLat, providerLng) &&
@@ -234,72 +251,77 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
         } catch { /* non-fatal; fall back to 0 */ }
       }
 
-      // Part 1 (M-07): Validate against all conflict sources BEFORE creating hold.
-      // This prevents double-booking before payment — we check appointments,
-      // manual blocks, and any existing active slot holds simultaneously.
-      // Home coordinates are optional at this stage because the hold is created
-      // before BookingCanvas collects the patient's address. Final appointment
-      // creation still requires the home address and performs coverage/travel
-      // validation with the submitted coordinates.
-      // Now also passes service-level buffers so holds cannot land inside padding windows.
-      const preConflict = await checkConflict({
-        providerId: parsed.data.providerId,
-        practitionerId: parsed.data.practitionerId,
-        date: parsed.data.date,
-        startTime: parsed.data.startTime,
-        endTime: parsed.data.endTime,
-        visitType: parsed.data.visitType,
-        patientLatitude: parsed.data.patientLatitude ?? null,
-        patientLongitude: parsed.data.patientLongitude ?? null,
-        serviceBufferBefore: holdSvcBufBefore,
-        serviceBufferAfter:  holdSvcBufAfter,
-        // If this patient already has an active hold on this exact slot (e.g.
-        // they navigated back and re-selected it), their own hold must not
-        // block them from re-claiming it.
-        excludePatientId: userId,
-      });
-      if (preConflict.result.hasConflict) {
-        return res.status(409).json({
-          message: preConflict.result.message,
-          conflictType: preConflict.result.conflictType,
-          conflictId: preConflict.result.conflictId,
-        });
-      }
+      const provTz = providerRecord
+        ? await getProviderTimezone(parsed.data.providerId, (providerRecord as any).userId).catch(() => "UTC")
+        : "UTC";
 
-      // C21.0 — Admin schedule block-out override check.
-      // If an admin has blocked any time window covering this slot, reject immediately.
-      try {
-        const slotStart = new Date(`${parsed.data.date}T${parsed.data.startTime}:00`);
-        const slotEnd   = new Date(`${parsed.data.date}T${parsed.data.endTime}:00`);
-        const overrideRes = await pool.query(
-          `SELECT id, override_reason FROM provider_schedule_overrides
-           WHERE provider_id = $1
-             AND start_time < $3
-             AND end_time   > $2
-           LIMIT 1`,
-          [parsed.data.providerId, slotStart.toISOString(), slotEnd.toISOString()],
-        );
-        if (overrideRes.rows.length > 0) {
-          const reason = overrideRes.rows[0].override_reason ?? "administrative block-out";
+      // Validate every requested slot (primary + any additional multi-session slots)
+      // against conflict engine and admin schedule overrides BEFORE creating holds.
+      for (let i = 0; i < allSlots.length; i++) {
+        const s = allSlots[i];
+        const preConflict = await checkConflict({
+          providerId: parsed.data.providerId,
+          practitionerId: parsed.data.practitionerId,
+          date: s.date,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          visitType: parsed.data.visitType,
+          patientLatitude: parsed.data.patientLatitude ?? null,
+          patientLongitude: parsed.data.patientLongitude ?? null,
+          serviceBufferBefore: holdSvcBufBefore,
+          serviceBufferAfter:  holdSvcBufAfter,
+          excludePatientId: userId,
+        });
+        if (preConflict.result.hasConflict) {
           return res.status(409).json({
-            message: `This time slot is blocked by an administrative schedule override: ${reason}`,
-            conflictType: "schedule_override",
-            conflictId: overrideRes.rows[0].id,
+            message:
+              allSlots.length > 1
+                ? `Session #${i + 1} (${s.date} ${s.startTime}): ${preConflict.result.message}`
+                : preConflict.result.message,
+            conflictType: preConflict.result.conflictType,
+            conflictId: preConflict.result.conflictId,
+            sessionIndex: i,
           });
         }
-      } catch (ovErr: any) {
-        console.warn("[slot-holds] override check failed (non-fatal):", ovErr?.message);
+
+        // C21.0 — Admin schedule block-out override check in provider's timezone.
+        try {
+          const slotStart = localToUTC(s.date, s.startTime, provTz);
+          const slotEnd   = localToUTC(s.date, s.endTime, provTz);
+          if (!isNaN(slotStart.getTime()) && !isNaN(slotEnd.getTime())) {
+            const overrideRes = await pool.query(
+              `SELECT id, override_reason FROM provider_schedule_overrides
+               WHERE provider_id = $1
+                 AND start_time < $3
+                 AND end_time   > $2
+               LIMIT 1`,
+              [parsed.data.providerId, slotStart.toISOString(), slotEnd.toISOString()],
+            );
+            if (overrideRes.rows.length > 0) {
+              const reason = overrideRes.rows[0].override_reason ?? "administrative block-out";
+              return res.status(409).json({
+                message: `This time slot is blocked by an administrative schedule override: ${reason}`,
+                conflictType: "schedule_override",
+                conflictId: overrideRes.rows[0].id,
+                sessionIndex: i,
+              });
+            }
+          }
+        } catch (ovErr: any) {
+          console.warn("[slot-holds] override check failed (non-fatal):", ovErr?.message);
+        }
       }
 
-      // L-07: Per-user active hold limit — prevents slot hoarding / abuse.
-      // Configurable via MAX_ACTIVE_HOLDS_PER_USER env var (default 3).
+      // L-07: Per-user active hold limit — allow up to max(MAX_ACTIVE_HOLDS, allSlots.length)
+      // when creating a single bundled multi-session reservation.
       const MAX_ACTIVE_HOLDS = parseInt(process.env.MAX_ACTIVE_HOLDS_PER_USER ?? "3", 10);
+      const effectiveLimit = Math.max(MAX_ACTIVE_HOLDS, allSlots.length);
       const activeHoldsRes = await pool.query(
         `SELECT COUNT(*) FROM appointment_slot_holds WHERE patient_id = $1 AND expires_at > NOW()`,
         [userId],
       );
       const activeHoldCount = parseInt(activeHoldsRes.rows[0]?.count ?? "0", 10);
-      if (activeHoldCount >= MAX_ACTIVE_HOLDS) {
+      if (activeHoldCount >= effectiveLimit && extraSlots.length === 0) {
         return res.status(429).json({
           message: `You can hold at most ${MAX_ACTIVE_HOLDS} appointment slot${MAX_ACTIVE_HOLDS === 1 ? "" : "s"} at a time. Please complete or cancel an existing hold before creating a new one.`,
           activeHolds: activeHoldCount,
@@ -307,98 +329,110 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
         });
       }
 
-      // Part 4: Clean up any expired holds for this exact slot so the unique
-      // index (idx_slot_holds_unique_slot) doesn't block new valid requests.
-      await pool.query(
-        `DELETE FROM appointment_slot_holds
-         WHERE provider_id = $1
-           AND COALESCE(practitioner_id, '') = $2
-           AND date = $3
-           AND start_time = $4
-           AND end_time = $5
-           AND expires_at < NOW()`,
-        [
-          parsed.data.providerId,
-          parsed.data.practitionerId ?? "",
-          parsed.data.date,
-          parsed.data.startTime,
-          parsed.data.endTime,
-        ],
-      );
-
-      // Release any previous holds this patient has on the same provider+date
-      await storage.deletePatientSlotHolds(userId, parsed.data.providerId, parsed.data.date);
+      // Clean up expired holds for each target slot & release previous holds for this patient on target dates
+      const uniqueDates = Array.from(new Set(allSlots.map((s) => s.date)));
+      for (const s of allSlots) {
+        await pool.query(
+          `DELETE FROM appointment_slot_holds
+           WHERE provider_id = $1
+             AND COALESCE(practitioner_id, '') = $2
+             AND date = $3
+             AND start_time = $4
+             AND end_time = $5
+             AND expires_at < NOW()`,
+          [
+            parsed.data.providerId,
+            parsed.data.practitionerId ?? "",
+            s.date,
+            s.startTime,
+            s.endTime,
+          ],
+        );
+      }
+      for (const d of uniqueDates) {
+        await storage.deletePatientSlotHolds(userId, parsed.data.providerId, d);
+      }
 
       const expiresAt = new Date(Date.now() + 3 * 60 * 1000);
-      let hold: any;
+      const createdHolds: any[] = [];
       try {
-        // Store the service on the hold so service-specific buffers are
-        // available when availability and checkout evaluate this hold later.
-        // Fall back to the legacy Drizzle insert if an older process receives
-        // a request before the additive startup migration has run.
-        try {
-          const inserted = await pool.query(
-            `INSERT INTO appointment_slot_holds
-              (provider_id, practitioner_id, patient_id, service_id, date, start_time, end_time, visit_type, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-             RETURNING id, provider_id, practitioner_id, patient_id, service_id,
-                       date, start_time, end_time, visit_type, expires_at, created_at`,
-            [
-              parsed.data.providerId,
-              parsed.data.practitionerId ?? null,
-              userId,
-              parsed.data.serviceId ?? null,
-              parsed.data.date,
-              parsed.data.startTime,
-              parsed.data.endTime,
-              parsed.data.visitType,
+        for (let i = 0; i < allSlots.length; i++) {
+          const s = allSlots[i];
+          let holdRow: any;
+          try {
+            const inserted = await pool.query(
+              `INSERT INTO appointment_slot_holds
+                (provider_id, practitioner_id, patient_id, service_id, date, start_time, end_time, visit_type, expires_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+               RETURNING id, provider_id, practitioner_id, patient_id, service_id,
+                         date, start_time, end_time, visit_type, expires_at, created_at`,
+              [
+                parsed.data.providerId,
+                parsed.data.practitionerId ?? null,
+                userId,
+                parsed.data.serviceId ?? null,
+                s.date,
+                s.startTime,
+                s.endTime,
+                parsed.data.visitType,
+                expiresAt,
+              ],
+            );
+            const row = inserted.rows[0];
+            holdRow = {
+              id: row.id,
+              providerId: row.provider_id,
+              practitionerId: row.practitioner_id,
+              patientId: row.patient_id,
+              serviceId: row.service_id,
+              date: row.date,
+              startTime: row.start_time,
+              endTime: row.end_time,
+              visitType: row.visit_type,
+              expiresAt: row.expires_at,
+              createdAt: row.created_at,
+            };
+          } catch (legacyInsertErr: any) {
+            const legacyCode = legacyInsertErr?.code ?? legacyInsertErr?.cause?.code;
+            if (legacyCode !== "42703" && legacyCode !== "42P01") throw legacyInsertErr;
+            holdRow = await storage.createSlotHold({
+              providerId: parsed.data.providerId,
+              practitionerId: parsed.data.practitionerId ?? null,
+              patientId: userId,
+              date: s.date,
+              startTime: s.startTime,
+              endTime: s.endTime,
+              visitType: parsed.data.visitType as "clinic" | "home" | "online",
               expiresAt,
-            ],
-          );
-          const row = inserted.rows[0];
-          hold = {
-            id: row.id,
-            providerId: row.provider_id,
-            practitionerId: row.practitioner_id,
-            patientId: row.patient_id,
-            serviceId: row.service_id,
-            date: row.date,
-            startTime: row.start_time,
-            endTime: row.end_time,
-            visitType: row.visit_type,
-            expiresAt: row.expires_at,
-            createdAt: row.created_at,
-          };
-        } catch (legacyInsertErr: any) {
-          const legacyCode = legacyInsertErr?.code ?? legacyInsertErr?.cause?.code;
-          if (legacyCode !== "42703" && legacyCode !== "42P01") throw legacyInsertErr;
-          hold = await storage.createSlotHold({
-            providerId: parsed.data.providerId,
-            practitionerId: parsed.data.practitionerId ?? null,
-            patientId: userId,
-            date: parsed.data.date,
-            startTime: parsed.data.startTime,
-            endTime: parsed.data.endTime,
-            visitType: parsed.data.visitType as "clinic" | "home" | "online",
-            expiresAt,
-          });
+            });
+          }
+          createdHolds.push(holdRow);
         }
       } catch (insertErr: any) {
-        // Unique index violation means another patient just took this slot.
-        // Drizzle ORM wraps the underlying pg error, so check both the direct
-        // code and the nested cause (pg error is at insertErr.cause when Drizzle wraps it).
+        // Roll back any holds created earlier in this multi-session batch
+        for (const h of createdHolds) {
+          try {
+            await storage.deleteSlotHold(h.id);
+            broadcastSlotMutation(h.providerId, h.date, h.startTime, true);
+          } catch {}
+        }
         const pgCode = insertErr?.code ?? insertErr?.cause?.code;
         if (pgCode === "23505") {
           return res.status(409).json({
-            message: "This slot was just reserved by another member. Please choose a different time.",
+            message: "One of the selected slots was just reserved by another member. Please choose a different time.",
             conflictType: "slot_hold",
           });
         }
         throw insertErr;
       }
-      // Broadcast to all /ws/slots clients: this slot is now held
-      broadcastSlotMutation(parsed.data.providerId, parsed.data.date, parsed.data.startTime, false);
-      return res.status(201).json(hold);
+
+      for (const h of createdHolds) {
+        broadcastSlotMutation(parsed.data.providerId, h.date, h.startTime, false);
+      }
+      return res.status(201).json({
+        ...createdHolds[0],
+        holdIds: createdHolds.map((h) => h.id),
+      });
     } catch (e: any) {
       return res.status(500).json({ message: e.message });
     }
@@ -450,6 +484,23 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
   });
 
   app.post("/api/appointments/release-hold", authenticateToken, async (req: AuthRequest, res: Response) => {
+    const rawIds = Array.isArray(req.body?.holdIds)
+      ? (req.body.holdIds as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
+      : [];
+    if (rawIds.length > 0) {
+      try {
+        for (const id of rawIds) {
+          const hold = await storage.getSlotHold(id);
+          if (hold && hold.patientId === req.user!.id) {
+            await storage.deleteSlotHold(id);
+            broadcastSlotMutation(hold.providerId, hold.date, hold.startTime, true);
+          }
+        }
+        return res.status(204).send();
+      } catch (e: any) {
+        return res.status(500).json({ message: e.message });
+      }
+    }
     const holdId = (req.body?.holdId ?? req.query.holdId) as string | undefined;
     if (!holdId) return res.status(400).json({ message: "holdId required" });
     return handleReleaseHold(holdId, req.user!.id, res);
