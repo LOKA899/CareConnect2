@@ -658,9 +658,9 @@ function OverviewPanel({
                   {[
                     provider?.displayTitle ? localizeMedicalTerm(provider.displayTitle, t, i18n.language) : null,
                     provider?.providerSubcategory
-                      ? getGroupLabel(provider.providerSubcategory, findDbCategory(provider?.providerCategory))
+                      ? localizeCatalogGroup(t, provider.providerSubcategory)
                       : provider?.providerCategory
-                        ? getCategoryLabel(provider.providerCategory)
+                        ? localizeCatalogCategory(t, provider.providerCategory, provider.providerCategory)
                         : null,
                   ].filter(Boolean).join(" · ")}
                 </p>
@@ -2214,6 +2214,9 @@ export function ProviderProfileTab({
               </Badge>
             )}
           </div>
+          <p className="text-xs text-muted-foreground mt-2">
+            {t("provider_dashboard.travel_fee_per_service_note", "Note: Per-service travel / home visit fees are configured on each service inside the Services tab (Home Visit / Travel Fee field).")}
+          </p>
         </div>
 
         <Separator />

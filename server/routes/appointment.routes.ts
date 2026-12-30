@@ -798,6 +798,24 @@ export function registerAppointmentRoutes(app: Express): void {
         }
       }
 
+      // Mandatory contact mobile number validation
+      const reqMobile = typeof contactMobile === "string" ? contactMobile.trim() : "";
+      const existingMobile = (user.mobileNumber || user.phone || "").trim();
+      const effectiveMobile = reqMobile || existingMobile;
+      if (!effectiveMobile) {
+        return res.status(400).json({
+          message: "A contact mobile number is required to book an appointment.",
+        });
+      }
+      const validatedMobile = reqMobile
+        ? (normalizePhoneNumber(reqMobile) || normalizePhoneNumber(reqMobile, "HU") || normalizePhoneNumber(reqMobile, "IR"))
+        : effectiveMobile;
+      if (reqMobile && !validatedMobile) {
+        return res.status(400).json({
+          message: "Please provide a valid contact mobile number.",
+        });
+      }
+
       // Reject malformed date/time (format-only validation — TZ-aware past check
       // runs below after the provider is loaded so we know their timezone).
       try {
@@ -1501,7 +1519,7 @@ export function registerAppointmentRoutes(app: Express): void {
       // a newly entered mobile number. Family-member bookings must not
       // overwrite the account holder's number.
       const bookingContactMobile =
-        typeof contactMobile === "string" ? contactMobile.trim() : "";
+        validatedMobile || (typeof contactMobile === "string" ? contactMobile.trim() : "");
       if (!validatedFamilyMemberId && bookingContactMobile) {
         try {
           if ((user.mobileNumber || "").trim() !== bookingContactMobile) {

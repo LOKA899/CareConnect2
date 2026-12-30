@@ -99,8 +99,8 @@ const NOTIF_TAB_MAP: Record<string, { tab: string; useProvider?: boolean }> = {
   credential_unverified:      { tab: "verification-queue", useProvider: true },
   kyc_submitted:              { tab: "verification-queue", useProvider: true },
   kyc_resubmitted:            { tab: "verification-queue", useProvider: true },
-  // Finance
-  referral_qualified:         { tab: "wallets" },
+  // Finance & Growth
+  referral_qualified:         { tab: "referrals" },
   payout_requested:           { tab: "payouts" },
   payout_overdue:             { tab: "payouts" },
   bank_account_pending:       { tab: "bank-accounts", useProvider: true },
@@ -108,7 +108,7 @@ const NOTIF_TAB_MAP: Record<string, { tab: string; useProvider?: boolean }> = {
   // Support / Disputes
   support_ticket:             { tab: "support" },
   bug_report:                 { tab: "support" },
-  dispute_opened:             { tab: "support" },
+  dispute_opened:             { tab: "disputes" },
   // Providers & Category Requests
   provider_suspended:         { tab: "providers", useProvider: true },
   provider_deactivated:       { tab: "providers", useProvider: true },

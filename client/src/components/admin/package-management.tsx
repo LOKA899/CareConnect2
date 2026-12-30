@@ -1,10 +1,10 @@
 import { formatDate } from "@/lib/datetime";
 import { useState, useMemo, useEffect } from "react";
-import { useTranslation } from "react-i18next";
-import { useAdminCurrency } from "@/lib/currency";
+import { useAdminCurrency, useCurrency, formatInCurrency, getCurrencySymbol } from "@/lib/currency";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -182,6 +182,8 @@ function PackageFormDialog({
   const { toast } = useToast();
   const qc = useQueryClient();
   const { t } = useTranslation();
+  const { code: adminSelectedCurrency } = useCurrency();
+
   const [form, setForm] = useState<PackageFormData>(() =>
     initial
       ? {
@@ -197,8 +199,33 @@ function PackageFormDialog({
           sortOrder: initial.sortOrder,
           benefits: initial.benefits.map(b => ({ ...b })),
         }
-      : { ...DEFAULT_FORM },
+      : { ...DEFAULT_FORM, currency: adminSelectedCurrency || "USD" },
   );
+
+  useEffect(() => {
+    if (open) {
+      if (initial) {
+        setForm({
+          name: initial.name,
+          description: initial.description ?? "",
+          countryCode: initial.countryCode ?? "",
+          durationDays: initial.durationDays,
+          price: String(initial.price),
+          currency: initial.currency,
+          targetUserType: initial.targetUserType,
+          isActive: initial.isActive,
+          maxPurchases: initial.maxPurchases != null ? String(initial.maxPurchases) : "",
+          sortOrder: initial.sortOrder,
+          benefits: initial.benefits.map(b => ({ ...b })),
+        });
+      } else {
+        setForm({
+          ...DEFAULT_FORM,
+          currency: adminSelectedCurrency || "USD",
+        });
+      }
+    }
+  }, [open, initial, adminSelectedCurrency]);
   const [loading, setLoading] = useState(false);
 
   function setField<K extends keyof PackageFormData>(k: K, v: PackageFormData[K]) {
@@ -260,18 +287,32 @@ function PackageFormDialog({
               <Textarea data-testid="input-pkg-desc" value={form.description} onChange={e => setField("description", e.target.value)} placeholder={configText(t, "package_description_placeholder", "What does this package offer?")} rows={2} />
             </div>
             <div className="space-y-1">
-              <Label>{configText(t, "price", "Price")}</Label>
-              <Input data-testid="input-pkg-price" type="number" min="0" step="0.01" value={form.price} onChange={e => setField("price", e.target.value)} />
+              <Label>{configText(t, "price", "Price")} ({getCurrencySymbol(form.currency)})</Label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm font-semibold">
+                  {getCurrencySymbol(form.currency)}
+                </span>
+                <Input
+                  data-testid="input-pkg-price"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.price}
+                  onChange={e => setField("price", e.target.value)}
+                  className="pl-8"
+                />
+              </div>
             </div>
             <div className="space-y-1">
               <Label>{configText(t, "currency", "Currency")}</Label>
               <Select value={form.currency} onValueChange={v => setField("currency", v)}>
                 <SelectTrigger data-testid="select-pkg-currency"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="USD">USD</SelectItem>
-                  <SelectItem value="EUR">EUR</SelectItem>
-                  <SelectItem value="HUF">HUF</SelectItem>
-                  <SelectItem value="IRR">IRR</SelectItem>
+                  <SelectItem value="USD">USD ($)</SelectItem>
+                  <SelectItem value="EUR">EUR (€)</SelectItem>
+                  <SelectItem value="HUF">HUF (Ft)</SelectItem>
+                  <SelectItem value="IRR">IRR (﷼)</SelectItem>
+                  <SelectItem value="GBP">GBP (£)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -664,7 +705,7 @@ export default function PackageManagement() {
                           <Badge variant="outline" className="text-xs capitalize">{pkg.targetUserType}</Badge>
                         </TableCell>
                         <TableCell className="font-medium text-sm tabular-nums">
-                           {Number(pkg.price) === 0 ? <span className="text-green-600">{c("free", "Free")}</span> : fmtMoney(pkg.price)}
+                           {Number(pkg.price) === 0 ? <span className="text-green-600">{c("free", "Free")}</span> : formatInCurrency(pkg.price, pkg.currency)}
                         </TableCell>
                         <TableCell className="text-sm">{pkg.durationDays}d</TableCell>
                         <TableCell>
@@ -672,12 +713,15 @@ export default function PackageManagement() {
                             {pkg.benefits.length === 0
                                ? <span className="text-xs text-muted-foreground">{c("none", "None")}</span>
                               : pkg.benefits.map((b, i) => {
-                                  const meta = BENEFIT_KEYS.find(bk => bk.key === b.benefitKey);
-                                  return (
-                                    <span key={i} className="text-xs bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-100">
-                                      {meta?.label.split(" ")[0] ?? b.benefitKey}: {b.benefitValue}{meta?.unit === "%" ? "%" : ""}
-                                    </span>
-                                  );
+                              const meta = BENEFIT_KEYS.find(bk => bk.key === b.benefitKey);
+                              const clean = String(b.benefitValue ?? "").replace(/%/g, "").trim();
+                              const num = Number(clean);
+                              const displayVal = !isNaN(num) ? (Number.isInteger(num) ? String(num) : String(parseFloat(num.toFixed(2)))) : clean;
+                              return (
+                                <span key={i} className="text-xs bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-100">
+                                  {meta?.label.split(" ")[0] ?? b.benefitKey}: {displayVal}{meta?.unit === "%" ? "%" : ""}
+                                </span>
+                              );
                                 })
                             }
                           </div>
@@ -764,7 +808,7 @@ export default function PackageManagement() {
                           </div>
                         </TableCell>
                         <TableCell className="text-sm font-medium">{p.package_name}</TableCell>
-                        <TableCell className="text-sm tabular-nums">{Number(p.price_paid) === 0 ? c("free", "Free") : fmtMoney(p.price_paid)}</TableCell>
+                        <TableCell className="text-sm tabular-nums">{Number(p.price_paid) === 0 ? c("free", "Free") : formatInCurrency(p.price_paid, (p as any).currency || "USD")}</TableCell>
                         <TableCell>{statusBadge(p.status)}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">{fmtDate(p.purchased_at)}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">{fmtDate(p.expires_at)}</TableCell>

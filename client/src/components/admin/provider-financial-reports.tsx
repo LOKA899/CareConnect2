@@ -262,9 +262,17 @@ function ProviderDetail({ providerId, onBack }: { providerId: string; onBack: ()
 
   const { data, isLoading, refetch } = useQuery<ProviderReport>({
     queryKey: ["/api/admin/financial/providers", providerId],
-    queryFn: () => fetch(`/api/admin/financial/providers/${providerId}/detail`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` },
-    }).then(r => r.json()),
+    queryFn: async () => {
+      const token = localStorage.getItem("token") || "";
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const res = await fetch(`/api/admin/financial/providers/${providerId}/detail`, {
+        headers,
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to fetch provider financial detail");
+      return res.json();
+    },
   });
 
   const cc = data?.provider.country_code ?? null;
@@ -600,11 +608,18 @@ function OverviewTable({ onSelect }: { onSelect: (id: string) => void }) {
 
   const { data: rows = [], isLoading, refetch } = useQuery<ProviderOverviewRow[]>({
     queryKey: ["/api/admin/financial/providers-overview", filterCountry],
-    queryFn: () => {
+    queryFn: async () => {
       const q = filterCountry !== "all" ? `?countryCode=${filterCountry}` : "";
-      return fetch(`/api/admin/financial/providers-overview${q}`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` },
-      }).then(r => r.json()).then(d => Array.isArray(d) ? d : (d?.providers ?? []));
+      const token = localStorage.getItem("token") || "";
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const res = await fetch(`/api/admin/financial/providers-overview${q}`, {
+        headers,
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to fetch provider financial overview");
+      const d = await res.json();
+      return Array.isArray(d) ? d : (d?.providers ?? []);
     },
   });
 

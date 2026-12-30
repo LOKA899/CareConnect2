@@ -99,8 +99,7 @@ export function Footer() {
                     </Link>
                   </li>
                   <li>
-                    <Link href="/health-records" className="hover:text-foreground transition-colors flex items-center gap-1.5">
-                      <Activity className="h-3 w-3" />
+                    <Link href="/health-records" className="hover:text-foreground transition-colors">
                       {t("common.health_records", "Health Records")}
                     </Link>
                   </li>

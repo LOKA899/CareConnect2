@@ -324,7 +324,7 @@ export function Header() {
                     {t("common.support_tickets", "My support tickets")}
                   </Link>
                 </DropdownMenuItem>
-                {!isAdminRole(user?.role) && (
+                {user?.role === "provider" && (
                   <DropdownMenuItem asChild>
                     <Link href="/packages" className="cursor-pointer" data-testid="link-packages-menu">
                       <Gift className="me-2 h-4 w-4 text-violet-500" />

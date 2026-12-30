@@ -70,6 +70,7 @@ import { WalletTopUpModal } from "@/components/patient/WalletTopUpModal";
 import { useToast } from "@/hooks/use-toast";
 import { QK } from "@/lib/query-keys";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
+import { isValidPhoneNumber } from "@shared/phone";
 
 /* ── Types ───────────────────────────────────────────────────────── */
 export interface BookingCanvasSlot {
@@ -377,6 +378,17 @@ export function BookingCanvas({
   });
   const [geocodingManual, setGeocodingManual] = useState(false);
   const [geocodeFailed, setGeocodeFailed] = useState(false);
+  const [mobileTouched, setMobileTouched] = useState(false);
+
+  const countryHint =
+    nativeCurrency === "HUF" || currency === "HUF"
+      ? "HU"
+      : nativeCurrency === "IRR" || currency === "IRR"
+        ? "IR"
+        : undefined;
+  const isMobileValid = Boolean(
+    values.contactMobile.trim() && isValidPhoneNumber(values.contactMobile, countryHint)
+  );
 
   /* ── Family member selector state ────────────────────────────── */
   // "self" = primary account holder; any other string = family member ID
@@ -633,6 +645,7 @@ export function BookingCanvas({
       setShowManualFields(false);
       setManualAddr({ addressLine1: "", addressLine2: "", city: "", state: "", postalCode: "", country: "" });
       setGeocodeFailed(false);
+      setMobileTouched(false);
       setValues(v => ({
         ...v,
         reason: "",
@@ -709,7 +722,14 @@ export function BookingCanvas({
       }
       return true;
     }
-    if (s === 1) return values.consentTerms && values.consentData && values.contactName.trim().length >= 2;
+    if (s === 1) {
+      return Boolean(
+        values.consentTerms &&
+        values.consentData &&
+        values.contactName.trim().length >= 2 &&
+        isMobileValid
+      );
+    }
     return true;
   };
 
@@ -1541,14 +1561,32 @@ export function BookingCanvas({
           </div>
           <div>
             <Label className="text-xs text-muted-foreground mb-1 block">
-              {t("patient_sweep.booking_mobile_number", "Mobile number")}
+              {t("patient_sweep.booking_mobile_number", "Mobile number")} <span className="text-destructive">*</span>
             </Label>
             <Input
+              type="tel"
               placeholder="+1 555 000 0000"
               value={values.contactMobile}
-              onChange={e => setValues(v => ({ ...v, contactMobile: e.target.value }))}
+              onChange={e => {
+                setMobileTouched(true);
+                setValues(v => ({ ...v, contactMobile: e.target.value }));
+              }}
+              onBlur={() => setMobileTouched(true)}
+              className={cn(
+                mobileTouched && !isMobileValid && "border-destructive focus-visible:ring-destructive"
+              )}
               data-testid="input-contact-mobile"
             />
+            {mobileTouched && !values.contactMobile.trim() && (
+              <p className="text-[11px] text-destructive mt-1">
+                {t("patient_sweep.mobile_required", "Mobile number is required.")}
+              </p>
+            )}
+            {mobileTouched && values.contactMobile.trim() && !isMobileValid && (
+              <p className="text-[11px] text-destructive mt-1">
+                {t("patient_sweep.mobile_invalid", "Please enter a valid mobile number with country code.")}
+              </p>
+            )}
           </div>
         </div>
         {selectedFor !== "self" && (

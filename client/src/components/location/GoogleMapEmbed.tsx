@@ -132,6 +132,12 @@ export function GoogleMapEmbed({
     return null;
   }
 
+  // If there is no embedUrl (e.g. no Maps API key) and showFallbackAddress is disabled,
+  // do not render duplicate fallback content or orphan action links.
+  if (!embedUrl && !showFallbackAddress) {
+    return null;
+  }
+
   return (
     <div className={cn("space-y-2", className)} data-testid={testId}>
       {embedUrl ? (
