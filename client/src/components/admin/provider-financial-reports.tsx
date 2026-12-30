@@ -1,6 +1,13 @@
 import { formatDate } from "@/lib/datetime";
 import { useState, useMemo, useCallback } from "react";
-import { formatCurrencyForCountry, useAdminCurrency } from "@/lib/currency";
+import {
+  formatCurrencyForCountry,
+  useAdminCurrency,
+  nativeCurrencyForCountry,
+  resolveBookingCurrency,
+  formatDualUsdWithNative,
+  formatNativeWithUsd,
+} from "@/lib/currency";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -61,6 +68,10 @@ interface EarningRecord {
   service_name: string | null;
   promo_discount: string;
   tax_amount: string;
+  booking_currency?: string | null;
+  booking_total_amount?: string | null;
+  booking_final_total_usd?: string | null;
+  booking_exchange_rate_used?: string | null;
 }
 
 interface ProviderReport {
@@ -135,8 +146,8 @@ function visitTypeLabel(vt: string, t: (key: string) => string) {
   return map[vt] ?? vt;
 }
 
-function StatCard({ icon: Icon, label, value, sub, color = "text-foreground" }: {
-  icon: any; label: string; value: string; sub?: string; color?: string;
+function StatCard({ icon: Icon, label, value, sub, secondary, color = "text-foreground" }: {
+  icon: any; label: string; value: string; sub?: string; secondary?: string | null; color?: string;
 }) {
   return (
     <Card>
@@ -145,6 +156,7 @@ function StatCard({ icon: Icon, label, value, sub, color = "text-foreground" }: 
           <div className="flex-1 min-w-0">
             <p className="text-xs text-muted-foreground">{label}</p>
             <p className={`text-xl font-bold tabular-nums truncate ${color}`}>{value}</p>
+            {secondary && <p className="text-xs font-medium text-muted-foreground tabular-nums mt-0.5 truncate">≈ {secondary}</p>}
             {sub && <p className="text-xs text-muted-foreground mt-0.5">{sub}</p>}
           </div>
           <Icon className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
@@ -276,6 +288,7 @@ function ProviderDetail({ providerId, onBack }: { providerId: string; onBack: ()
   });
 
   const cc = data?.provider.country_code ?? null;
+  const nativeCcy = nativeCurrencyForCountry(cc);
   const s  = data?.summary;
 
   const visibleEarnings = useMemo(() => {
@@ -376,6 +389,11 @@ function ProviderDetail({ providerId, onBack }: { providerId: string; onBack: ()
                    : "admin.provider_financials.pending_payout_alert_plural",
                  { amount: fmtCurr(s?.pending_payout, cc), count: s?.pending_records },
                )}
+               {nativeCcy !== "USD" && (
+                 <span className="ms-1.5 text-xs opacity-80">
+                   (≈ {formatDualUsdWithNative(s?.pending_payout, nativeCcy).native})
+                 </span>
+               )}
             </span>
           </div>
           <Button
@@ -392,12 +410,12 @@ function ProviderDetail({ providerId, onBack }: { providerId: string; onBack: ()
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-         <StatCard icon={TrendingUp}   label={t("admin.provider_financials.gross_revenue")} value={fmtCurr(s?.gross_revenue, cc)}   sub={t("admin.provider_financials.sessions", { count: s?.completed_count ?? 0 })} />
-         <StatCard icon={Receipt}      label={t("admin.provider_financials.platform_fees")} value={fmtCurr(s?.platform_fees, cc)}   color="text-blue-600" />
-         <StatCard icon={DollarSign}   label={t("admin.provider_financials.net_earnings")} value={fmtCurr(s?.net_earnings, cc)}    color="text-green-600" />
-         <StatCard icon={Clock}        label={t("admin.provider_financials.pending_payout")} value={fmtCurr(s?.pending_payout, cc)}  color="text-amber-600" sub={t("admin.provider_financials.records", { count: s?.pending_records ?? 0 })} />
-         <StatCard icon={Wallet}       label={t("admin.provider_financials.total_paid_out")} value={fmtCurr(s?.paid_payout, cc)}     color="text-emerald-600" sub={t("admin.provider_financials.records", { count: s?.paid_records ?? 0 })} />
-         <StatCard icon={FileText}     label={t("admin.provider_financials.refunds_issued")} value={fmtCurr(s?.refunds_issued, cc)}  color="text-red-500" sub={t("admin.provider_financials.cancelled", { count: s?.cancelled_count ?? 0 })} />
+         <StatCard icon={TrendingUp} label={t("admin.provider_financials.gross_revenue")} value={fmtCurr(s?.gross_revenue, cc)} secondary={formatDualUsdWithNative(s?.gross_revenue, nativeCcy).native} sub={t("admin.provider_financials.sessions", { count: s?.completed_count ?? 0 })} />
+         <StatCard icon={Receipt}    label={t("admin.provider_financials.platform_fees")} value={fmtCurr(s?.platform_fees, cc)} secondary={formatDualUsdWithNative(s?.platform_fees, nativeCcy).native} color="text-blue-600" />
+         <StatCard icon={DollarSign} label={t("admin.provider_financials.net_earnings")} value={fmtCurr(s?.net_earnings, cc)} secondary={formatDualUsdWithNative(s?.net_earnings, nativeCcy).native} color="text-green-600" />
+         <StatCard icon={Clock}      label={t("admin.provider_financials.pending_payout")} value={fmtCurr(s?.pending_payout, cc)} secondary={formatDualUsdWithNative(s?.pending_payout, nativeCcy).native} color="text-amber-600" sub={t("admin.provider_financials.records", { count: s?.pending_records ?? 0 })} />
+         <StatCard icon={Wallet}     label={t("admin.provider_financials.total_paid_out")} value={fmtCurr(s?.paid_payout, cc)} secondary={formatDualUsdWithNative(s?.paid_payout, nativeCcy).native} color="text-emerald-600" sub={t("admin.provider_financials.records", { count: s?.paid_records ?? 0 })} />
+         <StatCard icon={FileText}   label={t("admin.provider_financials.refunds_issued")} value={fmtCurr(s?.refunds_issued, cc)} secondary={n(s?.refunds_issued) > 0 ? formatDualUsdWithNative(s?.refunds_issued, nativeCcy).native : null} color="text-red-500" sub={t("admin.provider_financials.cancelled", { count: s?.cancelled_count ?? 0 })} />
       </div>
 
       <Tabs value={innerTab} onValueChange={setInnerTab}>
@@ -505,55 +523,85 @@ function ProviderDetail({ providerId, onBack }: { providerId: string; onBack: ()
                     {visibleEarnings.length === 0 && (
                        <TableRow><TableCell colSpan={10} className="text-center text-muted-foreground py-10">{t("admin.provider_financials.no_records")}</TableCell></TableRow>
                     )}
-                    {visibleEarnings.map(e => (
-                      <TableRow key={e.id} data-testid={`row-earning-${e.id}`} className={e.status === "paid" ? "opacity-70" : ""}>
-                        <TableCell>
-                          {e.status === "pending" && (
-                            <Checkbox
-                              checked={selectedIds.has(e.id)}
-                              onCheckedChange={() => toggleOne(e.id)}
-                              data-testid={`checkbox-earning-${e.id}`}
-                            />
-                          )}
-                        </TableCell>
-                        <TableCell className="text-xs font-mono text-muted-foreground">
-                          {e.appointment_number ?? "—"}
-                        </TableCell>
-                        <TableCell className="text-xs">{fmtDate(e.appointment_date)}</TableCell>
-                        <TableCell className="text-xs max-w-[120px] truncate">{e.service_name ?? "—"}</TableCell>
-                        <TableCell>
-                           <Badge variant="outline" className="text-[10px]">{visitTypeLabel(e.visit_type, t)}</Badge>
-                        </TableCell>
-                        <TableCell className="text-right text-sm font-medium tabular-nums">{fmtCurr(e.total_amount, cc)}</TableCell>
-                        <TableCell className="text-right text-sm text-muted-foreground tabular-nums">{fmtCurr(e.platform_fee, cc)}</TableCell>
-                        <TableCell className="text-right text-sm font-semibold tabular-nums text-green-700 dark:text-green-400">{fmtCurr(e.provider_net_earnings_usd, cc)}</TableCell>
-                        <TableCell>
-                          {e.status === "paid"
-                             ? <span className="flex items-center gap-1 text-xs text-emerald-600"><CheckCircle className="h-3.5 w-3.5" />{t("admin.provider_financials.paid")}</span>
-                             : <span className="flex items-center gap-1 text-xs text-amber-600"><Clock className="h-3.5 w-3.5" />{t("admin.provider_financials.pending")}</span>
-                          }
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {e.paid_at ? (
-                            <div>
-                              <p>{fmtDate(e.paid_at)}</p>
-                              {e.payout_reference && <p className="font-mono text-[10px] truncate max-w-[80px]">{e.payout_reference}</p>}
-                            </div>
-                          ) : "—"}
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {visibleEarnings.map(e => {
+                      const rowCcy = resolveBookingCurrency({ booking_currency: e.booking_currency, country_code: cc });
+                      const lockedRate = n(e.booking_exchange_rate_used) > 0 ? n(e.booking_exchange_rate_used) : null;
+                      const grossDual = e.booking_total_amount != null && rowCcy !== "USD"
+                        ? formatNativeWithUsd(e.booking_total_amount, rowCcy, e.total_amount, lockedRate)
+                        : null;
+                      const feeDual = formatDualUsdWithNative(e.platform_fee, rowCcy, lockedRate);
+                      const netDual = formatDualUsdWithNative(e.provider_net_earnings_usd, rowCcy, lockedRate);
+                      return (
+                        <TableRow key={e.id} data-testid={`row-earning-${e.id}`} className={e.status === "paid" ? "opacity-70" : ""}>
+                          <TableCell>
+                            {e.status === "pending" && (
+                              <Checkbox
+                                checked={selectedIds.has(e.id)}
+                                onCheckedChange={() => toggleOne(e.id)}
+                                data-testid={`checkbox-earning-${e.id}`}
+                              />
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs font-mono text-muted-foreground">
+                            {e.appointment_number ?? "—"}
+                          </TableCell>
+                          <TableCell className="text-xs">{fmtDate(e.appointment_date)}</TableCell>
+                          <TableCell className="text-xs max-w-[120px] truncate">{e.service_name ?? "—"}</TableCell>
+                          <TableCell>
+                             <Badge variant="outline" className="text-[10px]">{visitTypeLabel(e.visit_type, t)}</Badge>
+                          </TableCell>
+                          <TableCell className="text-right text-sm font-medium tabular-nums">
+                            {grossDual ? (
+                              <div>
+                                <span>{grossDual.primary}</span>
+                                <div className="text-[10px] text-muted-foreground">≈ {fmtCurr(e.total_amount, cc)}</div>
+                              </div>
+                            ) : fmtCurr(e.total_amount, cc)}
+                          </TableCell>
+                          <TableCell className="text-right text-sm text-muted-foreground tabular-nums">
+                            <div>{fmtCurr(e.platform_fee, cc)}</div>
+                            {feeDual.native && <div className="text-[10px]">≈ {feeDual.native}</div>}
+                          </TableCell>
+                          <TableCell className="text-right text-sm font-semibold tabular-nums text-green-700 dark:text-green-400">
+                            <div>{fmtCurr(e.provider_net_earnings_usd, cc)}</div>
+                            {netDual.native && <div className="text-[10px] font-normal text-muted-foreground">≈ {netDual.native}</div>}
+                          </TableCell>
+                          <TableCell>
+                            {e.status === "paid"
+                               ? <span className="flex items-center gap-1 text-xs text-emerald-600"><CheckCircle className="h-3.5 w-3.5" />{t("admin.provider_financials.paid")}</span>
+                               : <span className="flex items-center gap-1 text-xs text-amber-600"><Clock className="h-3.5 w-3.5" />{t("admin.provider_financials.pending")}</span>
+                            }
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {e.paid_at ? (
+                              <div>
+                                <p>{fmtDate(e.paid_at)}</p>
+                                {e.payout_reference && <p className="font-mono text-[10px] truncate max-w-[80px]">{e.payout_reference}</p>}
+                              </div>
+                            ) : "—"}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>
               {/* Footer totals */}
-              {visibleEarnings.length > 0 && (
-                <div className="flex items-center justify-end gap-6 px-4 py-3 border-t text-sm font-medium">
-                   <span>{t("admin.provider_financials.gross")}: <strong className="tabular-nums">{fmtCurr(visibleEarnings.reduce((a, e) => a + n(e.total_amount), 0), cc)}</strong></span>
-                   <span>{t("admin.provider_financials.platform")}: <strong className="tabular-nums text-blue-600">{fmtCurr(visibleEarnings.reduce((a, e) => a + n(e.platform_fee), 0), cc)}</strong></span>
-                   <span>{t("admin.provider_financials.net")}: <strong className="tabular-nums text-green-700 dark:text-green-400">{fmtCurr(visibleEarnings.reduce((a, e) => a + n(e.provider_net_earnings_usd), 0), cc)}</strong></span>
-                </div>
-              )}
+              {visibleEarnings.length > 0 && (() => {
+                const totGross = visibleEarnings.reduce((a, e) => a + n(e.total_amount), 0);
+                const totFee = visibleEarnings.reduce((a, e) => a + n(e.platform_fee), 0);
+                const totNet = visibleEarnings.reduce((a, e) => a + n(e.provider_net_earnings_usd), 0);
+                const gDual = formatDualUsdWithNative(totGross, nativeCcy);
+                const fDual = formatDualUsdWithNative(totFee, nativeCcy);
+                const nDual = formatDualUsdWithNative(totNet, nativeCcy);
+                return (
+                  <div className="flex flex-wrap items-center justify-end gap-6 px-4 py-3 border-t text-sm font-medium">
+                     <span>{t("admin.provider_financials.gross")}: <strong className="tabular-nums">{fmtCurr(totGross, cc)}</strong>{gDual.native && <span className="text-xs text-muted-foreground ms-1">(≈ {gDual.native})</span>}</span>
+                     <span>{t("admin.provider_financials.platform")}: <strong className="tabular-nums text-blue-600">{fmtCurr(totFee, cc)}</strong>{fDual.native && <span className="text-xs text-muted-foreground ms-1">(≈ {fDual.native})</span>}</span>
+                     <span>{t("admin.provider_financials.net")}: <strong className="tabular-nums text-green-700 dark:text-green-400">{fmtCurr(totNet, cc)}</strong>{nDual.native && <span className="text-xs text-muted-foreground ms-1">(≈ {nDual.native})</span>}</span>
+                  </div>
+                );
+              })()}
             </CardContent>
           </Card>
         </TabsContent>
@@ -561,16 +609,20 @@ function ProviderDetail({ providerId, onBack }: { providerId: string; onBack: ()
         {/* Visit type breakdown */}
         <TabsContent value="breakdown" className="pt-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {(data.byVisitType ?? []).map(vt => (
-              <Card key={vt.visit_type}>
-                <CardContent className="pt-5 pb-4">
-                   <p className="text-sm font-medium text-muted-foreground mb-1">{visitTypeLabel(vt.visit_type, t)}</p>
-                  <p className="text-2xl font-bold tabular-nums">{fmtCurr(vt.net_earnings, cc)}</p>
-                   <p className="text-xs text-muted-foreground">{t("admin.provider_financials.net_earnings")}</p>
-                   <p className="text-xs text-muted-foreground mt-1">{t(vt.completed === "1" ? "admin.provider_financials.completed_appointments" : "admin.provider_financials.completed_appointments_plural", { count: vt.completed })}</p>
-                </CardContent>
-              </Card>
-            ))}
+            {(data.byVisitType ?? []).map(vt => {
+              const vtDual = formatDualUsdWithNative(vt.net_earnings, nativeCcy);
+              return (
+                <Card key={vt.visit_type}>
+                  <CardContent className="pt-5 pb-4">
+                     <p className="text-sm font-medium text-muted-foreground mb-1">{visitTypeLabel(vt.visit_type, t)}</p>
+                    <p className="text-2xl font-bold tabular-nums">{fmtCurr(vt.net_earnings, cc)}</p>
+                    {vtDual.native && <p className="text-xs font-medium text-muted-foreground tabular-nums">≈ {vtDual.native}</p>}
+                     <p className="text-xs text-muted-foreground">{t("admin.provider_financials.net_earnings")}</p>
+                     <p className="text-xs text-muted-foreground mt-1">{t(vt.completed === "1" ? "admin.provider_financials.completed_appointments" : "admin.provider_financials.completed_appointments_plural", { count: vt.completed })}</p>
+                  </CardContent>
+                </Card>
+              );
+            })}
             {(data.byVisitType ?? []).length === 0 && (
                <p className="text-muted-foreground text-sm col-span-3 py-8 text-center">{t("admin.provider_financials.no_visit_data")}</p>
             )}
@@ -714,51 +766,72 @@ function OverviewTable({ onSelect }: { onSelect: (id: string) => void }) {
                 {!isLoading && filtered.length === 0 && (
                    <TableRow><TableCell colSpan={10} className="text-center text-muted-foreground py-10">{t("admin.provider_financials.no_providers")}</TableCell></TableRow>
                 )}
-                {filtered.map(r => (
-                  <TableRow key={r.provider_id} data-testid={`row-fin-${r.provider_id}`} className="cursor-pointer hover:bg-muted/50" onClick={() => onSelect(r.provider_id)}>
-                    <TableCell>
-                      <div>
-                        <p className="font-medium text-sm">{r.provider_name}</p>
-                        <p className="text-xs text-muted-foreground">{r.provider_email}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="text-xs">{r.provider_type ? reportProviderTypeLabel(t, r.provider_type) : "—"}</Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="text-sm tabular-nums">
-                        <span className="text-green-600">{r.completed_appointments}</span>
-                        <span className="text-muted-foreground"> / {r.total_appointments}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right text-sm font-medium tabular-nums">
-                      {fmtMoney(r.gross_revenue)}
-                    </TableCell>
-                    <TableCell className="text-right text-sm text-blue-600 tabular-nums">
-                      {fmtMoney(r.total_platform_fees)}
-                    </TableCell>
-                    <TableCell className="text-right text-sm font-semibold text-green-700 dark:text-green-400 tabular-nums">
-                      {fmtMoney(r.net_earnings)}
-                    </TableCell>
-                    <TableCell className="text-right text-sm text-amber-600 tabular-nums">
-                      {n(r.pending_payout) > 0
-                        ? <span className="flex items-center justify-end gap-1">{fmtMoney(r.pending_payout)} <Clock className="h-3 w-3" /></span>
-                        : <span className="text-muted-foreground">—</span>
-                      }
-                    </TableCell>
-                    <TableCell className="text-right text-sm text-emerald-600 tabular-nums">
-                      {n(r.paid_payout) > 0 ? fmtMoney(r.paid_payout) : <span className="text-muted-foreground">—</span>}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {fmtDate(r.last_appointment_date)}
-                    </TableCell>
-                    <TableCell>
-                      <Button size="sm" variant="ghost" onClick={e => { e.stopPropagation(); onSelect(r.provider_id); }} data-testid={`button-view-report-${r.provider_id}`}>
-                        <ArrowUpRight className="h-4 w-4" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {filtered.map(r => {
+                  const rowCcy = nativeCurrencyForCountry(r.country_code);
+                  const grossNative = formatDualUsdWithNative(r.gross_revenue, rowCcy).native;
+                  const feeNative = formatDualUsdWithNative(r.total_platform_fees, rowCcy).native;
+                  const netNative = formatDualUsdWithNative(r.net_earnings, rowCcy).native;
+                  const pendingNative = n(r.pending_payout) > 0 ? formatDualUsdWithNative(r.pending_payout, rowCcy).native : null;
+                  const paidNative = n(r.paid_payout) > 0 ? formatDualUsdWithNative(r.paid_payout, rowCcy).native : null;
+                  return (
+                    <TableRow key={r.provider_id} data-testid={`row-fin-${r.provider_id}`} className="cursor-pointer hover:bg-muted/50" onClick={() => onSelect(r.provider_id)}>
+                      <TableCell>
+                        <div>
+                          <p className="font-medium text-sm">{r.provider_name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {r.provider_email}
+                            {r.country_code && <span className="ms-1.5 font-mono">· {r.country_code} ({rowCcy})</span>}
+                          </p>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="text-xs">{r.provider_type ? reportProviderTypeLabel(t, r.provider_type) : "—"}</Badge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="text-sm tabular-nums">
+                          <span className="text-green-600">{r.completed_appointments}</span>
+                          <span className="text-muted-foreground"> / {r.total_appointments}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right text-sm font-medium tabular-nums">
+                        <div>{fmtMoney(r.gross_revenue)}</div>
+                        {grossNative && <div className="text-[10px] font-normal text-muted-foreground">≈ {grossNative}</div>}
+                      </TableCell>
+                      <TableCell className="text-right text-sm text-blue-600 tabular-nums">
+                        <div>{fmtMoney(r.total_platform_fees)}</div>
+                        {feeNative && <div className="text-[10px] text-muted-foreground">≈ {feeNative}</div>}
+                      </TableCell>
+                      <TableCell className="text-right text-sm font-semibold text-green-700 dark:text-green-400 tabular-nums">
+                        <div>{fmtMoney(r.net_earnings)}</div>
+                        {netNative && <div className="text-[10px] font-normal text-muted-foreground">≈ {netNative}</div>}
+                      </TableCell>
+                      <TableCell className="text-right text-sm text-amber-600 tabular-nums">
+                        {n(r.pending_payout) > 0 ? (
+                          <div>
+                            <span className="flex items-center justify-end gap-1">{fmtMoney(r.pending_payout)} <Clock className="h-3 w-3" /></span>
+                            {pendingNative && <div className="text-[10px] text-muted-foreground">≈ {pendingNative}</div>}
+                          </div>
+                        ) : <span className="text-muted-foreground">—</span>}
+                      </TableCell>
+                      <TableCell className="text-right text-sm text-emerald-600 tabular-nums">
+                        {n(r.paid_payout) > 0 ? (
+                          <div>
+                            <div>{fmtMoney(r.paid_payout)}</div>
+                            {paidNative && <div className="text-[10px] text-muted-foreground">≈ {paidNative}</div>}
+                          </div>
+                        ) : <span className="text-muted-foreground">—</span>}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {fmtDate(r.last_appointment_date)}
+                      </TableCell>
+                      <TableCell>
+                        <Button size="sm" variant="ghost" onClick={e => { e.stopPropagation(); onSelect(r.provider_id); }} data-testid={`button-view-report-${r.provider_id}`}>
+                          <ArrowUpRight className="h-4 w-4" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>

@@ -9,8 +9,25 @@
 import type { Express, Request, Response } from "express";
 import { pool } from "../../db";
 import { z } from "zod";
-import { authenticateToken, AuthRequest } from "../../middleware/auth";
-import { requireAdmin } from "../../middleware/auth";
+import { authenticateToken, AuthRequest, requireGlobalAdmin } from "../../middleware/auth";
+import { requirePermission, PERMISSIONS } from "../../middleware/rbac";
+
+const SECRET_CREDENTIAL_KEYS = new Set(["secretKey", "webhookSecret", "keySecret", "clientSecret"]);
+
+function maskProviderCredentials(raw: Record<string, string> | null | undefined): Record<string, string> {
+  if (!raw || typeof raw !== "object") return {};
+  const masked: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v !== "string" || !v) {
+      masked[k] = "";
+    } else if (SECRET_CREDENTIAL_KEYS.has(k)) {
+      masked[k] = v.length > 4 ? `••••${v.slice(-4)}` : "••••";
+    } else {
+      masked[k] = v;
+    }
+  }
+  return masked;
+}
 
 // ── Public endpoint: available providers for patient's country ────────────────
 // Called by booking checkout to build the dynamic payment method list.
@@ -64,37 +81,48 @@ export function registerAdminPaymentProviderRoutes(app: Express): void {
 
   /**
    * GET /api/admin/payment-providers
-   * Returns ALL providers (including disabled) for the admin console.
+   * Returns ALL providers (including disabled) for the global admin console with secret keys masked.
    */
-  app.get("/api/admin/payment-providers", authenticateToken, requireAdmin, async (_req: Request, res: Response) => {
-    try {
-      const { rows } = await pool.query(`
-        SELECT
-          id,
-          provider_key        AS key,
-          display_name        AS label,
-          description,
-          is_enabled          AS "isEnabled",
-          environment,
-          priority,
-          country_codes       AS "countryCodes",
-          currency_codes      AS "currencyCodes",
-          credentials,
-          feature_flags       AS "featureFlags",
-          maintenance_mode    AS "maintenanceMode",
-          health_status       AS "healthStatus",
-          last_health_check   AS "lastHealthCheck",
-          last_test_result    AS "lastTestResult",
-          created_at          AS "createdAt",
-          updated_at          AS "updatedAt"
-        FROM payment_providers
-        ORDER BY priority ASC
-      `);
-      res.json(rows);
-    } catch (err: any) {
-      res.status(500).json({ message: "Failed to load payment providers" });
-    }
-  });
+  app.get(
+    "/api/admin/payment-providers",
+    authenticateToken,
+    requireGlobalAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (_req: Request, res: Response) => {
+      try {
+        const { rows } = await pool.query(`
+          SELECT
+            id,
+            provider_key        AS key,
+            display_name        AS label,
+            description,
+            is_enabled          AS "isEnabled",
+            environment,
+            priority,
+            country_codes       AS "countryCodes",
+            currency_codes      AS "currencyCodes",
+            credentials,
+            feature_flags       AS "featureFlags",
+            maintenance_mode    AS "maintenanceMode",
+            health_status       AS "healthStatus",
+            last_health_check   AS "lastHealthCheck",
+            last_test_result    AS "lastTestResult",
+            created_at          AS "createdAt",
+            updated_at          AS "updatedAt"
+          FROM payment_providers
+          ORDER BY priority ASC
+        `);
+        res.json(
+          rows.map((r: any) => ({
+            ...r,
+            credentials: maskProviderCredentials(r.credentials),
+          })),
+        );
+      } catch (err: any) {
+        res.status(500).json({ message: "Failed to load payment providers" });
+      }
+    },
+  );
 
   const updateSchema = z.object({
     isEnabled: z.boolean().optional(),
@@ -111,61 +139,87 @@ export function registerAdminPaymentProviderRoutes(app: Express): void {
 
   /**
    * PUT /api/admin/payment-providers/:key
-   * Update a provider's config (any subset of fields).
+   * Update a provider's config (any subset of fields). Preserves stored secrets if masked values are submitted.
    */
-  app.put("/api/admin/payment-providers/:key", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
-    try {
-      const key = req.params.key;
-      const updates = updateSchema.parse(req.body);
+  app.put(
+    "/api/admin/payment-providers/:key",
+    authenticateToken,
+    requireGlobalAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const key = req.params.key;
+        const updates = updateSchema.parse(req.body);
 
-      const sets: string[] = ["updated_at = NOW()"];
-      const vals: unknown[] = [key];
-      let idx = 2;
+        const sets: string[] = ["updated_at = NOW()"];
+        const vals: unknown[] = [key];
+        let idx = 2;
 
-      if (updates.isEnabled !== undefined)       { sets.push(`is_enabled = $${idx++}`);       vals.push(updates.isEnabled); }
-      if (updates.environment !== undefined)      { sets.push(`environment = $${idx++}`);      vals.push(updates.environment); }
-      if (updates.priority !== undefined)         { sets.push(`priority = $${idx++}`);         vals.push(updates.priority); }
-      if (updates.countryCodes !== undefined)     { sets.push(`country_codes = $${idx++}`);    vals.push(updates.countryCodes); }
-      if (updates.currencyCodes !== undefined)    { sets.push(`currency_codes = $${idx++}`);   vals.push(updates.currencyCodes); }
-      if (updates.credentials !== undefined)      { sets.push(`credentials = $${idx++}`);      vals.push(JSON.stringify(updates.credentials)); }
-      if (updates.featureFlags !== undefined)     { sets.push(`feature_flags = $${idx++}`);    vals.push(JSON.stringify(updates.featureFlags)); }
-      if (updates.maintenanceMode !== undefined)  { sets.push(`maintenance_mode = $${idx++}`); vals.push(updates.maintenanceMode); }
-      if (updates.displayName !== undefined)      { sets.push(`display_name = $${idx++}`);     vals.push(updates.displayName); }
-      if (updates.description !== undefined)      { sets.push(`description = $${idx++}`);      vals.push(updates.description); }
+        if (updates.isEnabled !== undefined)       { sets.push(`is_enabled = $${idx++}`);       vals.push(updates.isEnabled); }
+        if (updates.environment !== undefined)      { sets.push(`environment = $${idx++}`);      vals.push(updates.environment); }
+        if (updates.priority !== undefined)         { sets.push(`priority = $${idx++}`);         vals.push(updates.priority); }
+        if (updates.countryCodes !== undefined)     { sets.push(`country_codes = $${idx++}`);    vals.push(updates.countryCodes); }
+        if (updates.currencyCodes !== undefined)    { sets.push(`currency_codes = $${idx++}`);   vals.push(updates.currencyCodes); }
+        if (updates.credentials !== undefined) {
+          const existingQ = await pool.query<{ credentials: Record<string, string> | null }>(
+            `SELECT credentials FROM payment_providers WHERE provider_key = $1 LIMIT 1`,
+            [key],
+          );
+          const existingCreds = existingQ.rows[0]?.credentials ?? {};
+          const mergedCreds: Record<string, string> = { ...existingCreds };
+          for (const [ck, cv] of Object.entries(updates.credentials)) {
+            if (SECRET_CREDENTIAL_KEYS.has(ck) && (!cv || cv.startsWith("••••"))) {
+              continue; // preserve existing secret unless replaced
+            }
+            mergedCreds[ck] = cv;
+          }
+          sets.push(`credentials = $${idx++}`);
+          vals.push(JSON.stringify(mergedCreds));
+        }
+        if (updates.featureFlags !== undefined)     { sets.push(`feature_flags = $${idx++}`);    vals.push(JSON.stringify(updates.featureFlags)); }
+        if (updates.maintenanceMode !== undefined)  { sets.push(`maintenance_mode = $${idx++}`); vals.push(updates.maintenanceMode); }
+        if (updates.displayName !== undefined)      { sets.push(`display_name = $${idx++}`);     vals.push(updates.displayName); }
+        if (updates.description !== undefined)      { sets.push(`description = $${idx++}`);      vals.push(updates.description); }
 
-      if (sets.length === 1) return res.status(400).json({ message: "No fields to update" });
+        if (sets.length === 1) return res.status(400).json({ message: "No fields to update" });
 
-      const { rows } = await pool.query(`
-        UPDATE payment_providers
-           SET ${sets.join(", ")}
-         WHERE provider_key = $1
-         RETURNING
-           id,
-           provider_key   AS key,
-           display_name   AS label,
-           is_enabled     AS "isEnabled",
-           environment,
-           priority,
-           country_codes  AS "countryCodes",
-           currency_codes AS "currencyCodes",
-           maintenance_mode AS "maintenanceMode",
-           health_status  AS "healthStatus",
-           updated_at     AS "updatedAt"
-      `, vals);
+        const { rows } = await pool.query(`
+          UPDATE payment_providers
+             SET ${sets.join(", ")}
+           WHERE provider_key = $1
+           RETURNING
+             id,
+             provider_key   AS key,
+             display_name   AS label,
+             is_enabled     AS "isEnabled",
+             environment,
+             priority,
+             country_codes  AS "countryCodes",
+             currency_codes AS "currencyCodes",
+             maintenance_mode AS "maintenanceMode",
+             health_status  AS "healthStatus",
+             updated_at     AS "updatedAt"
+        `, vals);
 
-      if (rows.length === 0) return res.status(404).json({ message: "Provider not found" });
-      res.json(rows[0]);
-    } catch (err: any) {
-      if (err?.name === "ZodError") return res.status(400).json({ message: "Invalid input", errors: err.errors });
-      res.status(500).json({ message: "Failed to update provider" });
-    }
-  });
+        if (rows.length === 0) return res.status(404).json({ message: "Provider not found" });
+        res.json(rows[0]);
+      } catch (err: any) {
+        if (err?.name === "ZodError") return res.status(400).json({ message: "Invalid input", errors: err.errors });
+        res.status(500).json({ message: "Failed to update provider" });
+      }
+    },
+  );
 
   /**
    * POST /api/admin/payment-providers/:key/test
    * Runs a health / connectivity test for a provider.
    */
-  app.post("/api/admin/payment-providers/:key/test", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.post(
+    "/api/admin/payment-providers/:key/test",
+    authenticateToken,
+    requireGlobalAdmin,
+    requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
+    async (req: AuthRequest, res: Response) => {
     try {
       const key = req.params.key;
 

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency } from "@/lib/currency";
 import { QK } from "@/lib/query-keys";
 import { formatMonthLabel } from "@/lib/datetime";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
@@ -33,6 +33,8 @@ import {
 
 interface AnalyticsData {
   canonical_currency: string;
+  native_currency?: string;
+  has_local_revenue?: boolean;
   serviceBreakdown: Array<{
     name: string;
     bookings: number;
@@ -47,6 +49,7 @@ interface AnalyticsData {
   monthlyTrend: Array<{
     month: string;
     revenue: number;
+    revenueLocal?: number | null;
     bookings: number;
     cancellations: number;
     noShows: number;
@@ -147,6 +150,10 @@ export function ProviderAnalyticsTabContent() {
   const monthlyTrend = data.monthlyTrend.map((m) => ({ ...m, month: formatMonthLabel(m.month) }));
 
   const totalRevenue = monthlyTrend.reduce((s, m) => s + m.revenue, 0);
+  const useNativeRevenue = Boolean(data.has_local_revenue && data.native_currency && data.native_currency !== "USD");
+  const totalRevenueLocal = useNativeRevenue
+    ? monthlyTrend.reduce((s, m) => s + (m.revenueLocal ?? 0), 0)
+    : 0;
   const totalBookings = monthlyTrend.reduce((s, m) => s + m.bookings, 0);
   const totalCancellations = monthlyTrend.reduce((s, m) => s + m.cancellations, 0);
   const maxRatingCount = Math.max(...Object.values(ratingDistribution.dist), 1);
@@ -158,8 +165,10 @@ export function ProviderAnalyticsTabContent() {
         <KpiCard
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           label={t("provider_dashboard.analytics_revenue_12mo", "12-month Revenue")}
-          value={fmt(totalRevenue)}
-          sub={t("provider_dashboard.analytics_completed_only", "completed sessions only")}
+          value={useNativeRevenue ? formatInCurrency(totalRevenueLocal, data.native_currency!) : fmt(totalRevenue)}
+          sub={useNativeRevenue
+            ? `≈ ${formatInCurrency(totalRevenue, "USD")} · ${t("provider_dashboard.analytics_completed_only", "completed sessions only")}`
+            : t("provider_dashboard.analytics_completed_only", "completed sessions only")}
         />
         <KpiCard
           icon={<CalendarCheck2 className="h-3.5 w-3.5" />}

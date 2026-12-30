@@ -3,6 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizeClinicName, localizePersonName, localizePlace } from "@shared/display-localization";
+import { isValidPhoneNumber } from "@shared/phone";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/hooks/use-toast";
@@ -14,6 +15,16 @@ import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -23,14 +34,22 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import {
   Loader2,
   Users,
+  User,
+  UserPlus,
   Layers,
   Calendar,
   Star,
-  MapPin,
   Clock,
   ChevronRight,
+  ChevronLeft,
   CheckCircle2,
   Building2,
   Video,
@@ -41,22 +60,36 @@ import {
   AlertCircle,
   Timer,
   Search,
+  LocateFixed,
+  RefreshCw,
+  ReceiptText,
+  X,
+  RotateCcw,
 } from "lucide-react";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
-import {
-  BookingCanvas,
-  type BookingCanvasValues,
-  type BookingCanvasProvider as CanvasProvider,
-} from "@/components/booking/booking-canvas";
 import { SlotAvailabilityWidget } from "@/components/booking/SlotAvailabilityWidget";
 import { BookingAwarenessPanel } from "@/components/appointment/AppointmentTimingCard";
+import {
+  BookingSummarySidebar,
+  type SummaryLineItem,
+} from "@/components/booking/BookingSummarySidebar";
+import {
+  BookingPaymentStep,
+  type PaymentMethodKey,
+} from "@/components/booking/BookingPaymentStep";
 import {
   SavedAddressesPicker,
   formatSavedAddress,
   type SavedAddress,
 } from "@/components/location/SavedAddressesPicker";
 import { PlacesAutocomplete, type StructuredAddress } from "@/components/location/PlacesAutocomplete";
+import {
+  StandardAddressFields,
+  EMPTY_STANDARD_ADDRESS,
+  type StandardAddressValue,
+} from "@/components/location/StandardAddressFields";
+import { GoogleMapEmbed } from "@/components/location/GoogleMapEmbed";
 
 /* ── Types ───────────────────────────────────────────────────────── */
 interface Provider {
@@ -121,13 +154,18 @@ interface TimeSlot {
   status?: "AVAILABLE" | "HELD" | "BOOKED";
 }
 
-interface Practitioner {
+interface ServicePractitionerRow {
   id: string;
-  firstName?: string;
-  lastName?: string;
-  name?: string;
-  title?: string;
-  photoUrl?: string;
+  practitionerId: string;
+  fee?: string | number | null;
+  practitioner: {
+    id: string;
+    firstName?: string;
+    lastName?: string;
+    title?: string | null;
+    specialization?: string | null;
+    photoUrl?: string | null;
+  };
 }
 
 interface CoverageResult {
@@ -139,13 +177,82 @@ interface CoverageResult {
   providerCoordsMissing?: boolean;
 }
 
+interface FamilyMember {
+  id: string;
+  firstName: string;
+  lastName: string;
+  relationship: string;
+  phone?: string | null;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+}
+
+interface NewMemberForm {
+  firstName: string;
+  lastName: string;
+  dateOfBirth: string;
+  gender: string;
+  relationship: string;
+}
+
+interface IntakeField {
+  id: string;
+  type: "text" | "textarea" | "select" | "checkbox" | "number";
+  label: string;
+  required?: boolean;
+  options?: string[];
+  placeholder?: string;
+}
+
+interface AdditionalSessionChoice {
+  date: string;
+  slot: TimeSlot | null;
+}
+
+type BookingVisitType = "clinic" | "home" | "online";
+type RecurrenceType = "none" | "weekly" | "biweekly";
+type WizardStep = 1 | 2 | 3 | 4 | 5;
+
+const BLANK_NEW_MEMBER: NewMemberForm = {
+  firstName: "",
+  lastName: "",
+  dateOfBirth: "",
+  gender: "",
+  relationship: "spouse",
+};
+
 /* ── Draft persistence ───────────────────────────────────────────── */
 const DRAFT_KEY = "booking_wizard_v2_draft";
-function saveDraft(data: object) {
+
+interface BookingDraft {
+  providerId: string;
+  serviceId?: string;
+  practitionerId?: string | null;
+  visitType?: BookingVisitType;
+  sessionsCount?: number;
+  recurrence?: RecurrenceType;
+  step?: WizardStep;
+  savedAt?: number;
+}
+
+function readDraft(): BookingDraft | null {
   try {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(data));
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.providerId !== "string") return null;
+    return parsed as BookingDraft;
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft(data: BookingDraft) {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...data, savedAt: Date.now() }));
   } catch {}
 }
+
 function clearDraft() {
   try {
     sessionStorage.removeItem(DRAFT_KEY);
@@ -165,8 +272,15 @@ function providerAvatarUrl(p?: Provider | null): string | undefined {
   return p?.avatarUrl ?? p?.user?.avatarUrl ?? undefined;
 }
 
+function practitionerDisplayName(
+  pr?: { firstName?: string; lastName?: string } | null,
+  lang = "en",
+): string {
+  if (!pr) return "";
+  return localizePersonName(`${pr.firstName ?? ""} ${pr.lastName ?? ""}`.trim(), lang);
+}
+
 const VISIT_ICONS = { clinic: Building2, home: Home, online: Video };
-type BookingVisitType = "clinic" | "home" | "online";
 
 function serviceVisitTypes(value: unknown): BookingVisitType[] {
   const mode = String(value ?? "both").trim().toLowerCase();
@@ -195,7 +309,7 @@ function serviceVisitTypes(value: unknown): BookingVisitType[] {
 
 function serviceModeLabel(
   value: unknown,
-  t: (key: string, fallback: string) => string
+  t: (key: string, fallback: string) => string,
 ): string {
   const modes = serviceVisitTypes(value);
   if (modes.length === 1) {
@@ -220,53 +334,249 @@ function toLocalDateStr(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-/* ── Express 2-Step Indicator ────────────────────────────────────── */
-function ExpressStepBar({
-  isReviewStep,
+function addDays(dateStr: string, days: number): string {
+  const d = new Date(`${dateStr}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  return toLocalDateStr(d);
+}
+
+function computeRemainingSecs(target: Date | null): number {
+  if (!target) return 0;
+  const ms = target.getTime();
+  if (!Number.isFinite(ms)) return 0;
+  return Math.max(0, Math.ceil((ms - Date.now()) / 1000));
+}
+
+function useCountdown(target: Date | null): number {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!target) return;
+    const id = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [target]);
+  return computeRemainingSecs(target);
+}
+
+/* ── 5-Step Progress Indicator ───────────────────────────────────── */
+function WizardStepBar({
+  currentStep,
+  maxReachedStep,
+  onStepClick,
   t,
 }: {
-  isReviewStep: boolean;
+  currentStep: WizardStep;
+  maxReachedStep: WizardStep;
+  onStepClick: (step: WizardStep) => void;
   t: (key: string, fallback: string) => string;
 }) {
-  const stepIndex = isReviewStep ? 1 : 0;
-  const labels = [
-    t("booking.express.step1_label", "Service, Visit & Slot"),
-    t("booking.express.step2_label", "Review & Confirm"),
+  const steps: Array<{ step: WizardStep; label: string }> = [
+    { step: 1, label: t("booking.wizard.step_1_label", "Service") },
+    { step: 2, label: t("booking.wizard.step_2_label", "Practitioner & Visit") },
+    { step: 3, label: t("booking.wizard.step_3_label", "Time & Sessions") },
+    { step: 4, label: t("booking.wizard.step_4_label", "Details & Intake") },
+    { step: 5, label: t("booking.wizard.step_5_label", "Payment & Review") },
   ];
+
   return (
-    <div className="flex items-center gap-2 mb-6">
-      {labels.map((label, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <div
-            className={cn(
-              "w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold border transition-all shrink-0 tabular-nums",
-              i < stepIndex
-                ? "bg-emerald-600 text-white border-emerald-600"
-                : i === stepIndex
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : "border-border text-muted-foreground"
-            )}
-          >
-            {i < stepIndex ? <CheckCircle2 className="h-3.5 w-3.5" /> : i + 1}
-          </div>
-          <span
-            className={cn(
-              "text-xs sm:text-sm transition-colors whitespace-nowrap",
-              i === stepIndex ? "font-semibold text-foreground" : "text-muted-foreground"
-            )}
-          >
-            {label}
+    <nav aria-label="Booking progress" className="mb-8 overflow-x-auto pb-1">
+      <ol className="flex items-center gap-1 sm:gap-2 min-w-max">
+        {steps.map(({ step, label }, idx) => {
+          const isCompleted = step < currentStep;
+          const isActive = step === currentStep;
+          const isClickable = step < currentStep || step <= maxReachedStep;
+
+          return (
+            <li key={step} className="flex items-center gap-1 sm:gap-2">
+              <button
+                type="button"
+                disabled={!isClickable}
+                onClick={() => isClickable && onStepClick(step)}
+                data-testid={`wizard-step-${step}`}
+                className={cn(
+                  "flex items-center gap-2 rounded-lg px-2 py-1.5 text-start transition-colors",
+                  isClickable ? "cursor-pointer hover:bg-muted/60" : "cursor-default",
+                )}
+              >
+                <span
+                  className={cn(
+                    "w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold border transition-colors shrink-0 tabular-nums",
+                    isCompleted
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : isActive
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "border-border text-muted-foreground bg-background",
+                  )}
+                >
+                  {isCompleted ? <CheckCircle2 className="h-3.5 w-3.5" /> : step}
+                </span>
+                <span
+                  className={cn(
+                    "text-xs sm:text-sm whitespace-nowrap",
+                    isActive
+                      ? "font-semibold text-foreground"
+                      : isCompleted
+                        ? "font-medium text-foreground"
+                        : "text-muted-foreground",
+                  )}
+                >
+                  {label}
+                </span>
+              </button>
+              {idx < steps.length - 1 && (
+                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0 rtl:rotate-180" />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/* ── Additional Session Live Slot Picker ─────────────────────────── */
+function AdditionalSessionSlotPicker({
+  sessionNumber,
+  providerId,
+  serviceId,
+  practitionerId,
+  visitType,
+  latitude,
+  longitude,
+  date,
+  selectedSlot,
+  excludedKeys,
+  minDate,
+  onDateChange,
+  onSelectSlot,
+}: {
+  sessionNumber: number;
+  providerId: string;
+  serviceId: string;
+  practitionerId?: string;
+  visitType: BookingVisitType;
+  latitude?: number;
+  longitude?: number;
+  date: string;
+  selectedSlot: TimeSlot | null;
+  excludedKeys: Set<string>;
+  minDate: string;
+  onDateChange: (nextDate: string) => void;
+  onSelectSlot: (slot: TimeSlot | null) => void;
+}) {
+  const { t } = useTranslation();
+
+  const { data: rawSlots = [], isLoading } = useQuery<TimeSlot[]>({
+    queryKey: QK.providerSlots(
+      providerId,
+      date,
+      practitionerId ?? "any",
+      serviceId,
+      visitType,
+      latitude,
+      longitude,
+    ),
+    queryFn: () => {
+      const params = new URLSearchParams({ date });
+      if (practitionerId) params.set("practitionerId", practitionerId);
+      if (serviceId) params.set("serviceId", serviceId);
+      params.set("visitType", visitType);
+      if (Number.isFinite(latitude)) params.set("patientLatitude", String(latitude));
+      if (Number.isFinite(longitude)) params.set("patientLongitude", String(longitude));
+      return fetch(`/api/providers/${providerId}/available-slots?${params}`).then((r) => r.json());
+    },
+    enabled: !!providerId && !!serviceId && !!date,
+    staleTime: 15_000,
+  });
+
+  const nowMs = Date.now();
+  const options = rawSlots.filter((s) => {
+    if (s.isBooked || s.isBlocked || s.status === "BOOKED" || s.status === "HELD") return false;
+    const key = `${s.date}|${s.startTime}`;
+    const isSelf = selectedSlot?.date === s.date && selectedSlot?.startTime === s.startTime;
+    if (!isSelf && excludedKeys.has(key)) return false;
+    try {
+      const slotMs = s.startAtUtc
+        ? new Date(s.startAtUtc).getTime()
+        : new Date(`${s.date}T${s.startTime}:00`).getTime();
+      if (Number.isFinite(slotMs) && slotMs <= nowMs) return false;
+    } catch {}
+    return true;
+  });
+
+  return (
+    <div
+      className="rounded-xl border border-border bg-card p-4 space-y-3"
+      data-testid={`extra-session-${sessionNumber}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold text-foreground tabular-nums">
+            {t("booking.wizard.session_number", "Session #{{num}}", { num: sessionNumber })}
           </span>
-          {i < labels.length - 1 && (
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground mx-1 rtl:rotate-180" />
+          {selectedSlot && (
+            <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-1 tabular-nums">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {selectedSlot.startTime} – {selectedSlot.endTime}
+            </span>
           )}
         </div>
-      ))}
+        <div className="flex items-center gap-2">
+          <Label htmlFor={`extra-date-${sessionNumber}`} className="text-xs text-muted-foreground">
+            {t("booking.wizard.date_label", "Date")}
+          </Label>
+          <Input
+            id={`extra-date-${sessionNumber}`}
+            type="date"
+            min={minDate}
+            value={date}
+            onChange={(e) => {
+              onDateChange(e.target.value);
+              onSelectSlot(null);
+            }}
+            className="h-9 w-40 text-xs tabular-nums"
+            data-testid={`input-extra-date-${sessionNumber}`}
+          />
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground py-3">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          <span>{t("booking.wizard.loading_slots", "Loading slots…")}</span>
+        </div>
+      ) : options.length === 0 ? (
+        <p className="text-xs text-muted-foreground py-2">
+          {t("booking.wizard.no_slots_date", "No available slots for this date. Try picking another day.")}
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {options.slice(0, 18).map((slot) => {
+            const active =
+              selectedSlot?.date === slot.date && selectedSlot?.startTime === slot.startTime;
+            return (
+              <button
+                key={`${slot.date}-${slot.startTime}`}
+                type="button"
+                onClick={() => onSelectSlot(slot)}
+                data-testid={`extra-slot-${sessionNumber}-${slot.startTime}`}
+                className={cn(
+                  "rounded-lg border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors",
+                  active
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-background text-foreground hover:border-primary/50",
+                )}
+              >
+                {slot.startTime}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
-/* ── Main ────────────────────────────────────────────────────────── */
+/* ── Main 5-Step Booking Wizard ──────────────────────────────────── */
 export default function BookWizard() {
   const { t, i18n } = useTranslation();
   const activeLng = (i18n.language || "en").split("-")[0];
@@ -279,13 +589,18 @@ export default function BookWizard() {
   const { formatConverted, convert: convertToLocal, code: preferredCurrencyCode } = useCurrency();
   const { user, isAuthenticated, isLoading: authLoading, refreshUser } = useAuth();
 
+  // Deep-link params
   const initialProviderId = queryParams.get("providerId");
   const initialServiceId = queryParams.get("serviceId");
-  const initialVisitType = (queryParams.get("visitType") || queryParams.get("mode") || "clinic") as
-    | "clinic"
-    | "home"
-    | "online";
+  const initialVisitTypeParam = queryParams.get("visitType") || queryParams.get("mode");
+  const initialVisitType = (
+    initialVisitTypeParam === "home" || initialVisitTypeParam === "online"
+      ? initialVisitTypeParam
+      : "clinic"
+  ) as BookingVisitType;
   const initialDateParam = queryParams.get("date");
+  const initialFamilyMemberId = queryParams.get("familyMemberId");
+  const isFollowUp = queryParams.get("followUp") === "true";
 
   const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
   const calendarDays = useMemo(
@@ -295,37 +610,75 @@ export default function BookWizard() {
         d.setDate(d.getDate() + i);
         return toLocalDateStr(d);
       }),
-    []
+    [],
   );
 
-  /* ── Selection state ───────────────────────────────────────────── */
+  /* ── Wizard navigation state ───────────────────────────────────── */
+  const [step, setStep] = useState<WizardStep>(1);
+  const [maxReachedStep, setMaxReachedStep] = useState<WizardStep>(1);
+  const [mobileSummaryOpen, setMobileSummaryOpen] = useState(false);
+
+  /* ── Draft restore state (only when no ?providerId override) ───── */
+  const [pendingDraft, setPendingDraft] = useState<BookingDraft | null>(() => {
+    if (initialProviderId) return null;
+    return readDraft();
+  });
+  const [resumeDraftTarget, setResumeDraftTarget] = useState<BookingDraft | null>(null);
+
+  /* ── Step 1: Provider & Service ────────────────────────────────── */
   const [providerSearch, setProviderSearch] = useState("");
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
   const [selectedService, setSelectedService] = useState<ProviderService | null>(null);
-  const [visitType, setVisitType] = useState<"clinic" | "home" | "online">(initialVisitType);
-  const [quotePaymentMethod, setQuotePaymentMethod] = useState<
-    "card" | "wallet" | "cash" | "bank_transfer"
-  >("wallet");
-  const [quotePromoCode, setQuotePromoCode] = useState("");
 
-  // Home visit saved-address & location state directly in Step 1
+  /* ── Step 2: Practitioner, Visit Type & Home Address ───────────── */
+  const [selectedPractitionerId, setSelectedPractitionerId] = useState<string | null>(null);
+  const [visitType, setVisitType] = useState<BookingVisitType>(initialVisitType);
   const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string | null>(null);
   const [patientAddress, setPatientAddress] = useState("");
   const [quoteLocation, setQuoteLocation] = useState<{ latitude?: number; longitude?: number }>({});
+  const [showManualFields, setShowManualFields] = useState(false);
+  const [manualAddr, setManualAddr] = useState<StandardAddressValue>(EMPTY_STANDARD_ADDRESS);
   const [geocodingAddr, setGeocodingAddr] = useState(false);
+  const [geocodeFailed, setGeocodeFailed] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
 
+  /* ── Step 3: Date, Time & Sessions ─────────────────────────────── */
   const [selectedDate, setSelectedDate] = useState<string>(initialDateParam || todayStr);
   const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
-  const [autoPractitioner, setAutoPractitioner] = useState<Practitioner | null>(null);
-
+  const [sessionsCount, setSessionsCount] = useState<number>(1);
+  const [recurrence, setRecurrence] = useState<RecurrenceType>("weekly");
+  const [additionalSessions, setAdditionalSessions] = useState<AdditionalSessionChoice[]>([]);
   const [slotOverrides, setSlotOverrides] = useState<Map<string, boolean>>(new Map());
 
-  /* ── Step 2 (Checkout Drawer) state ────────────────────────────── */
-  const [canvasOpen, setCanvasOpen] = useState(false);
+  /* ── Step 4: Details & Intake ──────────────────────────────────── */
+  const [selectedFor, setSelectedFor] = useState<"self" | string>("self");
+  const [contactName, setContactName] = useState("");
+  const [contactMobile, setContactMobile] = useState("");
+  const [mobileTouched, setMobileTouched] = useState(false);
+  const [reason, setReason] = useState("");
+  const [notes, setNotes] = useState("");
+  const [intakeResponses, setIntakeResponses] = useState<Record<string, unknown>>({});
+  const [detailsSubmitAttempted, setDetailsSubmitAttempted] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newMember, setNewMember] = useState<NewMemberForm>(BLANK_NEW_MEMBER);
+  const [addMemberError, setAddMemberError] = useState("");
+
+  /* ── Step 5: Payment, Hold & Consents ──────────────────────────── */
+  const [payMethod, setPayMethod] = useState<PaymentMethodKey>("card");
+  const [useWalletCredit, setUseWalletCredit] = useState(false);
+  const [walletCreditLocal, setWalletCreditLocal] = useState(0);
+  const [promoCode, setPromoCode] = useState<string | null>(null);
+  const [consentTerms, setConsentTerms] = useState(false);
+  const [consentData, setConsentData] = useState(false);
+  const [paymentSubmitAttempted, setPaymentSubmitAttempted] = useState(false);
+
   const [holdExpiresAt, setHoldExpiresAt] = useState<Date | null>(null);
   const [holdId, setHoldId] = useState<string | null>(null);
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
   const [holdExpiredModalOpen, setHoldExpiredModalOpen] = useState(false);
+
+  const secsLeft = useCountdown(holdExpiresAt);
+  const holdExpired = holdExpiresAt !== null && secsLeft <= 0;
 
   const holdIdRef = useRef<string | null>(null);
   holdIdRef.current = holdId;
@@ -336,65 +689,100 @@ export default function BookWizard() {
       try {
         navigator.sendBeacon(
           "/api/appointments/release-hold",
-          new Blob([JSON.stringify({ holdId: hid })], { type: "application/json" })
+          new Blob([JSON.stringify({ holdId: hid })], { type: "application/json" }),
         );
       } catch {}
     };
   }, []);
 
-  const effectivePractitionerId = autoPractitioner?.id ?? undefined;
+  const releaseHold = useCallback(async () => {
+    const hid = holdIdRef.current;
+    setHoldId(null);
+    setHoldExpiresAt(null);
+    if (hid) {
+      try {
+        await apiRequest("DELETE", `/api/slot-holds/${hid}`);
+      } catch {}
+    }
+  }, []);
 
+  // Show hold-expired modal only when an active hold actually counts down to 0 on Step 5
+  const prevExpiredRef = useRef(false);
+  useEffect(() => {
+    if (step === 5 && holdExpiresAt !== null && holdExpired && !prevExpiredRef.current) {
+      prevExpiredRef.current = true;
+      setHoldExpiredModalOpen(true);
+    }
+    if (!holdExpired || holdExpiresAt === null) {
+      prevExpiredRef.current = false;
+    }
+  }, [step, holdExpiresAt, holdExpired]);
+
+  // Auth redirect
   useEffect(() => {
     if (!authLoading && !isAuthenticated) navigate(buildLoginRedirectUrl(), { replace: true });
   }, [authLoading, isAuthenticated, navigate]);
 
-  /* ── Visit-type compatibility when service changes ─────────────── */
+  // Seed default contact info from logged-in user
+  const defaultContactSeededRef = useRef(false);
   useEffect(() => {
-    if (!selectedService) return;
-    const locMode =
-      (selectedService as any).locationMode ??
-      (selectedService.subService as any)?.locationMode ??
-      "both";
-    const supported = serviceVisitTypes(locMode);
-    if (!supported.includes(visitType)) {
-      setVisitType(supported[0]);
+    if (!user || defaultContactSeededRef.current) return;
+    defaultContactSeededRef.current = true;
+    const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
+    const mobile = (user as any)?.mobileNumber || (user as any)?.phone || "";
+    setContactName((prev) => prev || fullName);
+    setContactMobile((prev) => prev || mobile);
+  }, [user]);
+
+  // Handle return from Stripe Wallet top-up
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("topup");
+    if (status === "success") {
+      toast({
+        title: t("patient_sweep.booking_wallet_topped_up", "Wallet topped up!"),
+        description: t(
+          "patient_sweep.booking_balance_updated",
+          "Your balance has been updated. You can now pay with your wallet.",
+        ),
+      });
+      [800, 2500, 5000].forEach((ms) =>
+        setTimeout(() => {
+          queryClient.invalidateQueries({ queryKey: QK.wallet() });
+          queryClient.invalidateQueries({ queryKey: QK.walletTransactions() });
+        }, ms),
+      );
+      const clean =
+        window.location.pathname +
+        window.location.search.replace(/[?&]topup=[^&]*/g, "").replace(/\?$/, "");
+      window.history.replaceState({}, "", clean);
+    } else if (status === "cancelled") {
+      toast({
+        title: t("patient_sweep.booking_topup_cancelled", "Top-up cancelled"),
+        description: t("patient_sweep.booking_no_charge", "No charge was made."),
+        variant: "destructive",
+      });
+      const clean =
+        window.location.pathname +
+        window.location.search.replace(/[?&]topup=[^&]*/g, "").replace(/\?$/, "");
+      window.history.replaceState({}, "", clean);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedService?.id]);
+  }, []);
 
-  useEffect(() => {
-    if (visitType === "online" && quotePaymentMethod === "cash") {
-      setQuotePaymentMethod("card");
-    }
-  }, [visitType, quotePaymentMethod]);
-
-  /* ── Auto-practitioner background fetch ─────────────────────────── */
-  useEffect(() => {
-    if (!selectedService?.id || autoPractitioner) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/services/${selectedService.id}/auto-practitioner`, {
-          credentials: "include",
-        });
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        if (!cancelled && data?.practitioner) setAutoPractitioner(data.practitioner);
-      } catch {}
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedService?.id, autoPractitioner]);
-
+  // Persist draft when provider is selected
   useEffect(() => {
     if (!selectedProvider) return;
     saveDraft({
       providerId: selectedProvider.id,
       serviceId: selectedService?.id,
+      practitionerId: selectedPractitionerId,
       visitType,
+      sessionsCount,
+      recurrence,
+      step,
     });
-  }, [selectedProvider, selectedService?.id, visitType]);
+  }, [selectedProvider, selectedService?.id, selectedPractitionerId, visitType, sessionsCount, recurrence, step]);
 
   /* ── Real-time slot WebSocket ──────────────────────────────────── */
   useEffect(() => {
@@ -451,19 +839,30 @@ export default function BookWizard() {
     },
   });
 
-  // Direct provider fetch when deep-linked via ?providerId=...
+  // Resolve deep-linked provider or resumed draft provider
+  const targetProviderId = initialProviderId || resumeDraftTarget?.providerId || null;
   const { data: deepLinkedProvider } = useQuery<Provider>({
-    queryKey: QK.provider(initialProviderId ?? ""),
-    enabled: !!initialProviderId && !selectedProvider,
+    queryKey: QK.provider(targetProviderId ?? ""),
+    enabled: !!targetProviderId && !selectedProvider,
   });
 
   useEffect(() => {
-    if (!initialProviderId || selectedProvider) return;
-    const match = providers.find((p) => p.id === initialProviderId) || deepLinkedProvider;
+    if (!targetProviderId || selectedProvider) return;
+    const match = providers.find((p) => p.id === targetProviderId) || deepLinkedProvider;
     if (match) {
       setSelectedProvider(match);
+      if (resumeDraftTarget && resumeDraftTarget.providerId === match.id) {
+        if (resumeDraftTarget.visitType) setVisitType(resumeDraftTarget.visitType);
+        if (resumeDraftTarget.practitionerId !== undefined) {
+          setSelectedPractitionerId(resumeDraftTarget.practitionerId);
+        }
+        if (resumeDraftTarget.sessionsCount && resumeDraftTarget.sessionsCount >= 1) {
+          setSessionsCount(Math.min(6, resumeDraftTarget.sessionsCount));
+        }
+        if (resumeDraftTarget.recurrence) setRecurrence(resumeDraftTarget.recurrence);
+      }
     }
-  }, [initialProviderId, providers, deepLinkedProvider, selectedProvider]);
+  }, [targetProviderId, providers, deepLinkedProvider, selectedProvider, resumeDraftTarget]);
 
   const { data: providerDetails, isLoading: loadingServices } = useQuery<any>({
     queryKey: QK.provider(selectedProvider?.id ?? ""),
@@ -472,29 +871,86 @@ export default function BookWizard() {
 
   const providerServices: ProviderService[] = useMemo(
     () => providerDetails?.services?.filter((s: any) => s.isActive !== false) ?? [],
-    [providerDetails?.services]
+    [providerDetails?.services],
   );
 
-  // Auto-select initialServiceId or default to first active service so Step 1 shows slots instantly
-  const lastProviderServiceSyncRef = useRef<string | null>(null);
+  // Sync service ONLY from explicit ?serviceId deep-link or explicitly resumed draft (never silently auto-select first service!)
+  const deepLinkServiceSyncedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedProvider || providerServices.length === 0) return;
-    if (selectedService && lastProviderServiceSyncRef.current === selectedProvider.id) return;
+    if (deepLinkServiceSyncedRef.current === selectedProvider.id) return;
 
-    const preferred =
-      (initialServiceId &&
-        providerServices.find(
-          (s) => s.subServiceId === initialServiceId || s.id === initialServiceId
-        )) ||
-      providerServices[0];
+    const explicitSvcId =
+      initialServiceId ||
+      (resumeDraftTarget?.providerId === selectedProvider.id ? resumeDraftTarget.serviceId : null);
 
-    if (preferred) {
-      setSelectedService(preferred);
-      lastProviderServiceSyncRef.current = selectedProvider.id;
+    if (explicitSvcId) {
+      const match = providerServices.find(
+        (s) => s.subServiceId === explicitSvcId || s.id === explicitSvcId,
+      );
+      if (match) {
+        setSelectedService(match);
+      }
+      deepLinkServiceSyncedRef.current = selectedProvider.id;
     }
-  }, [selectedProvider, providerServices, initialServiceId, selectedService]);
+  }, [selectedProvider, providerServices, initialServiceId, resumeDraftTarget]);
 
-  /* ── Saved addresses preload for instant home-visit selection ──── */
+  // Keep visitType compatible with selected service
+  useEffect(() => {
+    if (!selectedService) return;
+    const locMode =
+      (selectedService as any).locationMode ??
+      (selectedService.subService as any)?.locationMode ??
+      "both";
+    const supported = serviceVisitTypes(locMode);
+    if (!supported.includes(visitType)) {
+      setVisitType(supported[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedService?.id]);
+
+  // Auto-disable cash for online visits and keep wallet/payment method contract consistent
+  useEffect(() => {
+    if (visitType === "online" && payMethod === "cash") {
+      setPayMethod("card");
+    }
+  }, [visitType, payMethod]);
+
+  /* ── Practitioners for selected service (Step 2) ───────────────── */
+  const { data: servicePractitioners = [], isLoading: loadingPractitioners } = useQuery<
+    ServicePractitionerRow[]
+  >({
+    queryKey: [
+      "/api/providers",
+      selectedProvider?.id,
+      "services",
+      selectedService?.id,
+      "practitioners",
+    ],
+    queryFn: async () => {
+      if (!selectedProvider?.id || !selectedService?.id) return [];
+      const res = await fetch(
+        `/api/providers/${selectedProvider.id}/services/${selectedService.id}/practitioners`,
+        { credentials: "include" },
+      );
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data) ? data : [];
+    },
+    enabled: !!selectedProvider?.id && !!selectedService?.id,
+    staleTime: 60_000,
+  });
+
+  const effectivePractitionerId = selectedPractitionerId ?? undefined;
+  const selectedPractitionerRow = useMemo(
+    () =>
+      selectedPractitionerId
+        ? servicePractitioners.find((r) => r.practitionerId === selectedPractitionerId) ?? null
+        : null,
+    [servicePractitioners, selectedPractitionerId],
+  );
+
+  /* ── Saved addresses & coverage check ──────────────────────────── */
   const { data: savedAddresses = [] } = useQuery<SavedAddress[]>({
     queryKey: ["/api/locations/saved-addresses"],
     enabled: isAuthenticated,
@@ -504,6 +960,7 @@ export default function BookWizard() {
     const trimmed = queryText.trim();
     if (trimmed.length < 4) return;
     setGeocodingAddr(true);
+    setGeocodeFailed(false);
     try {
       const res = await fetch("/api/locations/geocode", {
         method: "POST",
@@ -511,26 +968,34 @@ export default function BookWizard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address: trimmed }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        setGeocodeFailed(true);
+        return;
+      }
       const geo = await res.json();
       if (typeof geo?.latitude === "number" && typeof geo?.longitude === "number") {
         setQuoteLocation({ latitude: geo.latitude, longitude: geo.longitude });
+        setGeocodeFailed(false);
+      } else {
+        setGeocodeFailed(true);
       }
     } catch {
-      /* non-fatal */
+      setGeocodeFailed(true);
     } finally {
       setGeocodingAddr(false);
     }
   }, []);
 
-  // Auto-pick default saved address when user switches to home visit and hasn't chosen one yet
+  // Pre-fill default saved address when user switches to home visit
   useEffect(() => {
     if (visitType !== "home" || patientAddress.trim() || savedAddresses.length === 0) return;
     const def = savedAddresses.find((a) => a.isDefault) || savedAddresses[0];
     if (!def) return;
     const display = formatSavedAddress(def);
-    const lat = typeof def.latitude === "number" && Number.isFinite(def.latitude) ? def.latitude : undefined;
-    const lng = typeof def.longitude === "number" && Number.isFinite(def.longitude) ? def.longitude : undefined;
+    const lat =
+      typeof def.latitude === "number" && Number.isFinite(def.latitude) ? def.latitude : undefined;
+    const lng =
+      typeof def.longitude === "number" && Number.isFinite(def.longitude) ? def.longitude : undefined;
     setSelectedSavedAddressId(def.id);
     setPatientAddress(display);
     setQuoteLocation({ latitude: lat, longitude: lng });
@@ -538,6 +1003,60 @@ export default function BookWizard() {
       void geocodeInlineAddress(display);
     }
   }, [visitType, patientAddress, savedAddresses, geocodeInlineAddress]);
+
+  const handleUseCurrentLocation = useCallback(() => {
+    if (!navigator.geolocation) {
+      toast({
+        title: t("booking.wizard.gps_unavailable", "Location unavailable"),
+        description: t(
+          "booking.wizard.gps_unavailable_desc",
+          "Your browser does not support location detection. Please enter your address manually.",
+        ),
+        variant: "destructive",
+      });
+      return;
+    }
+    setLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude, longitude } = pos.coords;
+        setSelectedSavedAddressId(null);
+        setQuoteLocation({ latitude, longitude });
+        setGeocodeFailed(false);
+        try {
+          const res = await fetch("/api/locations/geocode", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ address: `${latitude},${longitude}` }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const formatted =
+              data?.formattedAddress || data?.address || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+            setPatientAddress(formatted);
+          } else {
+            setPatientAddress(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+          }
+        } catch {
+          setPatientAddress(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+        } finally {
+          setLocatingGps(false);
+        }
+      },
+      (err) => {
+        setLocatingGps(false);
+        toast({
+          title: t("booking.wizard.gps_denied", "Could not detect location"),
+          description:
+            err?.message ||
+            t("booking.wizard.gps_denied_desc", "Please allow location access or enter your address."),
+          variant: "destructive",
+        });
+      },
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
+  }, [toast, t]);
 
   const hasPatientCoords =
     typeof quoteLocation.latitude === "number" &&
@@ -563,7 +1082,26 @@ export default function BookWizard() {
     staleTime: 30_000,
   });
 
-  /* ── Slots query (live right on Step 1!) ──────────────────────── */
+  /* ── Keep additional session dates synced with sessionsCount & recurrence ── */
+  const syncAdditionalSessions = useCallback(
+    (count: number, rec: RecurrenceType, anchorDate: string) => {
+      const needed = Math.max(0, count - 1);
+      const stepDays = rec === "weekly" ? 7 : rec === "biweekly" ? 14 : 1;
+      setAdditionalSessions((prev) =>
+        Array.from({ length: needed }, (_, i) => {
+          const suggested = addDays(anchorDate, stepDays * (i + 1));
+          const existing = prev[i];
+          if (existing && existing.date >= anchorDate && rec === "none") {
+            return existing;
+          }
+          return { date: suggested, slot: existing?.date === suggested ? existing.slot : null };
+        }),
+      );
+    },
+    [],
+  );
+
+  /* ── Primary slots query (Step 3) ──────────────────────────────── */
   const { data: slots = [], isLoading: loadingSlots } = useQuery<TimeSlot[]>({
     queryKey: QK.providerSlots(
       selectedProvider?.id ?? "",
@@ -572,7 +1110,7 @@ export default function BookWizard() {
       selectedService?.id ?? "any",
       visitType,
       quoteLocation.latitude,
-      quoteLocation.longitude
+      quoteLocation.longitude,
     ),
     queryFn: () => {
       const params = new URLSearchParams({ date: selectedDate });
@@ -584,10 +1122,10 @@ export default function BookWizard() {
       if (Number.isFinite(quoteLocation.longitude))
         params.set("patientLongitude", String(quoteLocation.longitude));
       return fetch(`/api/providers/${selectedProvider!.id}/available-slots?${params}`).then((r) =>
-        r.json()
+        r.json(),
       );
     },
-    enabled: !!selectedProvider && !!selectedDate && !!selectedService,
+    enabled: !!selectedProvider && !!selectedDate && !!selectedService && step >= 3,
     staleTime: 0,
   });
 
@@ -606,32 +1144,102 @@ export default function BookWizard() {
     return true;
   });
 
+  /* ── Family members, Intake schema, Active membership & Wallet ─── */
+  const { data: familyMembers = [], isLoading: familyLoading } = useQuery<FamilyMember[]>({
+    queryKey: ["/api/family-members"],
+    enabled: isAuthenticated,
+  });
+
+  // Honor ?familyMemberId=... deep-link once family members load
+  const familyDeepLinkAppliedRef = useRef(false);
+  useEffect(() => {
+    if (!initialFamilyMemberId || familyDeepLinkAppliedRef.current || familyMembers.length === 0) {
+      return;
+    }
+    const found = familyMembers.find((m) => m.id === initialFamilyMemberId);
+    if (found) {
+      familyDeepLinkAppliedRef.current = true;
+      setSelectedFor(found.id);
+      setContactName(`${found.firstName} ${found.lastName}`.trim());
+      if (found.phone) setContactMobile(found.phone);
+    }
+  }, [initialFamilyMemberId, familyMembers]);
+
+  const addMemberMut = useMutation({
+    mutationFn: (data: NewMemberForm) =>
+      apiRequest("POST", "/api/family-members", data).then((r) => r.json()),
+    onSuccess: (created: FamilyMember) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/family-members"] });
+      setSelectedFor(created.id);
+      setContactName(`${created.firstName} ${created.lastName}`.trim());
+      if (created.phone) setContactMobile(created.phone);
+      setShowAddForm(false);
+      setNewMember(BLANK_NEW_MEMBER);
+      setAddMemberError("");
+    },
+    onError: (e: any) => {
+      setAddMemberError(
+        e?.message ??
+          t("patient_sweep.booking_failed_add_member", "Failed to add family member. Please try again."),
+      );
+    },
+  });
+
+  const { data: intakeSchemaData } = useQuery<{ schema: IntakeField[] }>({
+    queryKey: ["/api/services", selectedService?.subServiceId, "intake-schema"],
+    queryFn: async () => {
+      if (!selectedService?.subServiceId) return { schema: [] };
+      const res = await fetch(`/api/services/${selectedService.subServiceId}/intake-schema`, {
+        credentials: "include",
+      });
+      if (!res.ok) return { schema: [] };
+      return res.json();
+    },
+    enabled: !!selectedService?.subServiceId,
+    staleTime: 5 * 60 * 1000,
+  });
+  const intakeFields: IntakeField[] = intakeSchemaData?.schema ?? [];
+
+  const { data: activePkgs } = useQuery<
+    { id: string; packageName: string; benefits: Array<{ key: string; value: string }> }[]
+  >({
+    queryKey: ["/api/patient/package-summary"],
+    enabled: isAuthenticated,
+    staleTime: 60_000,
+  });
+
   const { data: walletData } = useQuery<{ balance: string | number; isFrozen?: boolean }>({
     queryKey: QK.wallet(),
     enabled: !!user,
   });
-  const walletBalance = Number(walletData?.balance ?? 0) || 0;
+  const walletBalanceUsd = Number(walletData?.balance ?? 0) || 0;
+  const walletIsFrozen = Boolean(walletData?.isFrozen);
+
+  /* ── Live Revenue Engine pricing quote ─────────────────────────── */
+  const effectiveQuotePayMethod =
+    useWalletCredit && !walletIsFrozen && walletBalanceUsd > 0 ? "wallet" : payMethod;
 
   const { data: quote, isFetching: quoteFetching } = useQuery<any>({
     queryKey: QK.pricingQuote(
       selectedService?.id,
       visitType,
-      1,
-      quotePromoCode,
+      sessionsCount,
+      promoCode ?? "",
       effectivePractitionerId ?? "none",
-      quotePaymentMethod,
+      effectiveQuotePayMethod,
       quoteLocation.latitude,
-      quoteLocation.longitude
+      quoteLocation.longitude,
     ),
     queryFn: async () => {
       const res = await apiRequest("POST", "/api/pricing/quote", {
         serviceId: selectedService?.id,
+        subServiceId: selectedService?.subServiceId,
         providerId: selectedProvider?.id,
         practitionerId: effectivePractitionerId,
         visitType,
-        sessions: 1,
-        promoCode: quotePromoCode || undefined,
-        paymentMethod: quotePaymentMethod,
+        sessions: sessionsCount,
+        promoCode: promoCode || undefined,
+        paymentMethod: effectiveQuotePayMethod,
         patientLatitude: quoteLocation.latitude,
         patientLongitude: quoteLocation.longitude,
       });
@@ -641,10 +1249,43 @@ export default function BookWizard() {
   });
 
   const totalDue = Number((quote as any)?.patientPayable ?? quote?.total ?? 0) || 0;
-  const quoteCurrency: string = (quote as any)?.bookingCurrency ?? preferredCurrencyCode ?? "USD";
-  const isNativePricing = quoteCurrency !== "USD";
+  const quoteCurrency: string =
+    (quote as any)?.bookingCurrency ??
+    selectedService?.currency ??
+    getCurrencyConfigForCountry(selectedProvider?.countryCode)?.code ??
+    preferredCurrencyCode ??
+    "USD";
+  const quoteFinalTotalUsd = Number((quote as any)?.finalTotalUsd ?? 0) || 0;
+  const quoteLines: SummaryLineItem[] = Array.isArray((quote as any)?.lines)
+    ? (quote as any).lines
+    : [];
+  const quoteDiscount = Number((quote as any)?.discount ?? 0) || 0;
+  const quoteMembershipDiscount = Number((quote as any)?.membershipDiscount ?? 0) || 0;
 
-  /* ── Slot hold mutation ────────────────────────────────────────── */
+  // Keep wallet credit clamped to live quote total
+  const localPerUsd =
+    quoteCurrency === "USD"
+      ? 1
+      : quoteFinalTotalUsd > 0 && totalDue > 0
+        ? totalDue / quoteFinalTotalUsd
+        : convertToLocal(1);
+  const walletAvailableLocal = Math.max(0, walletBalanceUsd * (localPerUsd > 0 ? localPerUsd : 1));
+  const maxApplicableWalletLocal = Math.min(walletAvailableLocal, Math.max(0, totalDue));
+  const effectiveWalletLocal =
+    !walletIsFrozen && useWalletCredit && walletBalanceUsd > 0 && totalDue > 0
+      ? Math.min(Math.max(0, walletCreditLocal), maxApplicableWalletLocal)
+      : 0;
+
+  // When user switches payment method to cash or bank_transfer, disable wallet credit so backend contract matches
+  const handlePayMethodChange = useCallback((nextMethod: PaymentMethodKey) => {
+    setPayMethod(nextMethod);
+    if (nextMethod === "cash" || nextMethod === "bank_transfer") {
+      setUseWalletCredit(false);
+      setWalletCreditLocal(0);
+    }
+  }, []);
+
+  /* ── Slot hold mutation (triggered ONLY when moving Step 4 → Step 5) ── */
   const createHoldMut = useMutation({
     mutationFn: async (slot: TimeSlot) => {
       const res = await apiRequest("POST", "/api/slot-holds", {
@@ -658,15 +1299,36 @@ export default function BookWizard() {
         patientLatitude: visitType === "home" ? quoteLocation.latitude ?? null : null,
         patientLongitude: visitType === "home" ? quoteLocation.longitude ?? null : null,
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(
+          body?.message ||
+            t("patient_sweep.booking_slot_unavailable_desc", "This slot was just taken. Please choose another."),
+        );
+      }
       return res.json();
     },
     onSuccess: (data: any) => {
-      const expiry = data?.expiresAt
-        ? new Date(data.expiresAt)
-        : new Date(Date.now() + 3 * 60 * 1000);
+      // Derive countdown duration from server timestamps so client/server clock skew
+      // can never make a brand-new 3-minute hold appear immediately expired.
+      const expiresAtMs = data?.expiresAt ? new Date(data.expiresAt).getTime() : NaN;
+      const createdAtMs = data?.createdAt ? new Date(data.createdAt).getTime() : NaN;
+      const serverDurationMs =
+        Number.isFinite(expiresAtMs) && Number.isFinite(createdAtMs)
+          ? expiresAtMs - createdAtMs
+          : NaN;
+      const safeDurationMs =
+        Number.isFinite(serverDurationMs) && serverDurationMs >= 10_000 && serverDurationMs <= 15 * 60_000
+          ? serverDurationMs
+          : 3 * 60 * 1000;
+      const expiry = new Date(Date.now() + safeDurationMs);
       setHoldExpiresAt(expiry);
       setHoldId(data?.id ?? null);
-      setCanvasOpen(true);
+      setHoldExpiredModalOpen(false);
+      prevExpiredRef.current = false;
+      setStep(5);
+      setMaxReachedStep((prev) => (prev < 5 ? 5 : prev));
+      window.scrollTo({ top: 0, behavior: "smooth" });
     },
     onError: (e: any) => {
       toast({
@@ -677,10 +1339,11 @@ export default function BookWizard() {
         variant: "destructive",
       });
       setSelectedSlot(null);
+      setStep(3);
     },
   });
 
-  /* ── Booking mutation ──────────────────────────────────────────── */
+  /* ── Final booking mutation ────────────────────────────────────── */
   const bookMut = useMutation({
     mutationFn: async (payload: any) => {
       const res = await apiRequest("POST", "/api/appointments", payload);
@@ -690,10 +1353,16 @@ export default function BookWizard() {
         err.isConflict = true;
         throw err;
       }
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.message || t("patient_sweep.booking_try_again", "Please try again."));
+      }
       return res.json();
     },
     onSuccess: async (data: any, variables: any) => {
       clearDraft();
+      setHoldId(null);
+      setHoldExpiresAt(null);
       queryClient.invalidateQueries({ queryKey: QK.patientAppointments() });
       queryClient.invalidateQueries({ queryKey: QK.providerAppointments() });
       queryClient.invalidateQueries({ queryKey: QK.wallet() });
@@ -704,9 +1373,7 @@ export default function BookWizard() {
         typeof variables?.contactMobile === "string" ? variables.contactMobile.trim() : "";
       if (!variables?.familyMemberId && bookingMobile) {
         try {
-          await apiRequest("PATCH", "/api/auth/profile", {
-            mobileNumber: bookingMobile,
-          });
+          await apiRequest("PATCH", "/api/auth/profile", { mobileNumber: bookingMobile });
           await refreshUser();
         } catch (profileError) {
           console.warn("[booking] mobile profile sync failed", profileError);
@@ -720,17 +1387,17 @@ export default function BookWizard() {
     onError: (e: any) => {
       if (e?.isConflict) {
         setConflictModalOpen(true);
-        setCanvasOpen(false);
         setSelectedSlot(null);
         setHoldId(null);
         setHoldExpiresAt(null);
+        setStep(3);
         queryClient.invalidateQueries({
           queryKey: QK.providerSlots(
             selectedProvider?.id ?? "",
             selectedDate,
             effectivePractitionerId ?? "any",
             selectedService?.id ?? "any",
-            visitType
+            visitType,
           ),
         });
         return;
@@ -743,25 +1410,91 @@ export default function BookWizard() {
     },
   });
 
-  const handleCanvasConfirm = (cv: BookingCanvasValues) => {
+  /* ── Step navigation helpers ───────────────────────────────────── */
+  const goToStep = async (target: WizardStep) => {
+    if (step === 5 && target < 5 && holdId) {
+      await releaseHold();
+    }
+    setStep(target);
+    setMaxReachedStep((prev) => (target > prev ? target : prev));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  /* ── Validation flags ──────────────────────────────────────────── */
+  const countryHint =
+    quoteCurrency === "HUF"
+      ? "HU"
+      : quoteCurrency === "IRR"
+        ? "IR"
+        : selectedProvider?.countryCode?.toUpperCase() || undefined;
+
+  const isMobileValid = Boolean(
+    contactMobile.trim() && isValidPhoneNumber(contactMobile, countryHint),
+  );
+  const isReasonValid = reason.trim().length >= 3;
+  const missingRequiredIntake = intakeFields.some((f) => {
+    if (!f.required) return false;
+    const val = intakeResponses[f.id];
+    if (f.type === "checkbox") return !val;
+    return val === undefined || val === null || String(val).trim().length === 0;
+  });
+
+  const homeCoverageIneligible = Boolean(
+    visitType === "home" &&
+      coverageResult &&
+      !coverageResult.isEligible &&
+      coverageResult.providerRadiusKm > 0,
+  );
+
+  const canLeaveStep1 = Boolean(selectedProvider && selectedService);
+  const canLeaveStep2 = Boolean(
+    selectedProvider &&
+      selectedService &&
+      !homeCoverageIneligible &&
+      (visitType !== "home" || patientAddress.trim().length > 0),
+  );
+  const allAdditionalSlotsPicked =
+    sessionsCount <= 1 ||
+    (additionalSessions.length === sessionsCount - 1 &&
+      additionalSessions.every((s) => s.slot !== null));
+  const canLeaveStep3 = Boolean(selectedSlot && allAdditionalSlotsPicked);
+  const canLeaveStep4 = Boolean(contactName.trim() && isMobileValid && isReasonValid && !missingRequiredIntake);
+
+  const handleConfirmBooking = () => {
+    setPaymentSubmitAttempted(true);
     if (!selectedProvider || !selectedSlot || !selectedService) return;
+    if (holdExpired) {
+      setHoldExpiredModalOpen(true);
+      return;
+    }
+    if (!consentTerms || !consentData) {
+      toast({
+        title: t("patient_sweep.consent_required", "Please accept both required consent agreements to confirm."),
+        variant: "destructive",
+      });
+      return;
+    }
+
     const idemKey =
       typeof crypto?.randomUUID === "function"
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const quoteFinalTotalUsd = Number((quote as any)?.finalTotalUsd ?? 0) || 0;
-    const totalDueLocal = totalDue;
-    const localPerUsd =
-      quoteFinalTotalUsd > 0 && totalDueLocal > 0
-        ? totalDueLocal / quoteFinalTotalUsd
-        : isNativePricing
-          ? convertToLocal(1)
-          : 1;
-    const walletAvailableLocal = walletBalance * localPerUsd;
-    const walletApplied =
-      cv.payMethod === "wallet" ? Math.min(walletAvailableLocal, totalDueLocal) : 0;
-    const walletIsPartial =
-      cv.payMethod === "wallet" && walletApplied > 0 && walletApplied < totalDueLocal;
+
+    const usingWallet = !walletIsFrozen && useWalletCredit && effectiveWalletLocal > 0;
+    const fullWalletCover = usingWallet && effectiveWalletLocal >= totalDue && totalDue > 0;
+    const partialWallet = usingWallet && !fullWalletCover;
+
+    const submitPayMethod: PaymentMethodKey = usingWallet ? "wallet" : payMethod;
+    const walletAmountUsedLocal = partialWallet ? effectiveWalletLocal : undefined;
+
+    const additionalSlotsPayload =
+      sessionsCount > 1
+        ? additionalSessions
+            .map((s) => s.slot)
+            .filter((s): s is TimeSlot => Boolean(s))
+            .map((s) => ({ date: s.date, startTime: s.startTime, endTime: s.endTime }))
+        : [];
+
     bookMut.mutate({
       providerId: selectedProvider.id,
       serviceId: selectedService.id,
@@ -769,105 +1502,28 @@ export default function BookWizard() {
       date: selectedSlot.date,
       startTime: selectedSlot.startTime,
       endTime: selectedSlot.endTime,
-      visitType: cv.visitType,
-      sessions: 1,
-      paymentMethod: cv.payMethod,
-      walletAmountUsed: walletIsPartial ? walletApplied : undefined,
-      notes: [cv.reason, cv.notes].filter(Boolean).join("\n\n"),
-      contactName: cv.contactName,
-      contactMobile: cv.contactMobile,
+      additionalSlots: additionalSlotsPayload.length > 0 ? additionalSlotsPayload : undefined,
+      visitType,
+      sessions: Math.max(1, 1 + additionalSlotsPayload.length),
+      paymentMethod: submitPayMethod,
+      walletAmountUsed: walletAmountUsedLocal,
+      notes: [reason.trim(), notes.trim()].filter(Boolean).join("\n\n"),
+      contactName: contactName.trim(),
+      contactMobile: contactMobile.trim(),
       totalAmount: ((quote as any)?.patientPayable ?? quote?.total)?.toString(),
-      patientAddress: cv.visitType === "online" ? null : cv.patientAddress.trim() || null,
-      patientLatitude: cv.visitType === "home" ? cv.patientLatitude : undefined,
-      patientLongitude: cv.visitType === "home" ? cv.patientLongitude : undefined,
+      patientAddress: visitType === "online" ? null : patientAddress.trim() || null,
+      patientLatitude: visitType === "home" ? quoteLocation.latitude : undefined,
+      patientLongitude: visitType === "home" ? quoteLocation.longitude : undefined,
       idempotencyKey: idemKey,
-      familyMemberId: cv.familyMemberId ?? undefined,
-      intakeResponses: Object.keys(cv.intakeResponses).length > 0 ? cv.intakeResponses : undefined,
-      promoCode: cv.promoCode ?? undefined,
-      consentTerms: cv.consentTerms,
-      consentData: cv.consentData,
+      familyMemberId: selectedFor === "self" ? undefined : selectedFor,
+      intakeResponses: Object.keys(intakeResponses).length > 0 ? intakeResponses : undefined,
+      promoCode: promoCode ?? undefined,
+      consentTerms,
+      consentData,
     });
   };
 
-  const handleCanvasVisitTypeChange = (nextVisitType: "clinic" | "home" | "online") => {
-    if (nextVisitType === visitType) return;
-    const hid = holdId;
-    setVisitType(nextVisitType);
-    setCanvasOpen(false);
-    setSelectedSlot(null);
-    setHoldId(null);
-    setHoldExpiresAt(null);
-    if (hid) {
-      apiRequest("DELETE", `/api/slot-holds/${hid}`).catch(() => {});
-    }
-    queryClient.invalidateQueries({
-      queryKey: QK.providerSlots(
-        selectedProvider?.id ?? "",
-        selectedDate,
-        effectivePractitionerId ?? "any",
-        selectedService?.id ?? "any",
-        nextVisitType,
-        quoteLocation.latitude,
-        quoteLocation.longitude
-      ),
-    });
-    toast({
-      title: t("patient_sweep.booking_visit_type_changed", "Visit type changed"),
-      description: t(
-        "patient_sweep.booking_visit_type_changed_desc",
-        "Please choose a new time that is available for this visit type."
-      ),
-    });
-  };
-
-  const handleCanvasClose = async () => {
-    setCanvasOpen(false);
-    const hid = holdId;
-    setHoldId(null);
-    setHoldExpiresAt(null);
-    if (hid) {
-      try {
-        await apiRequest("DELETE", `/api/slot-holds/${hid}`);
-      } catch {}
-    }
-  };
-
-  const canvasProvider: CanvasProvider | undefined = selectedProvider
-    ? {
-        id: selectedProvider.id,
-        displayName: providerDisplayName(selectedProvider, activeLng),
-        title: selectedProvider.professionalTitle ? localize(selectedProvider.professionalTitle) : undefined,
-        specialization: selectedProvider.specialization
-          ? localize(selectedProvider.specialization)
-          : undefined,
-        rating: selectedProvider.rating ?? undefined,
-        reviewCount: selectedProvider.totalReviews ?? undefined,
-        providerType: selectedProvider.providerType ?? undefined,
-        avatarUrl: providerAvatarUrl(selectedProvider),
-      }
-    : undefined;
-
-  const defaultContactName = [user?.firstName, user?.lastName].filter(Boolean).join(" ");
-  const defaultContactMobile = (user as any)?.mobileNumber || (user as any)?.phone || "";
-  const selectedServiceName = selectedService
-    ? localize(selectedService.subService?.name ?? selectedService.name ?? t("booking.service", "Service"))
-    : null;
-
-  const homeCoverageIneligible = Boolean(
-    visitType === "home" &&
-      coverageResult &&
-      !coverageResult.isEligible &&
-      coverageResult.providerRadiusKm > 0
-  );
-
-  const canProceedToReview = Boolean(
-    selectedProvider &&
-      selectedService &&
-      selectedSlot &&
-      !homeCoverageIneligible &&
-      (visitType !== "home" || patientAddress.trim().length > 0)
-  );
-
+  /* ── Derived display values ────────────────────────────────────── */
   const visibleVisitTypes = useMemo(() => {
     if (!selectedService) return [];
     const spModes: string[] = selectedProvider?.serviceModes ?? [];
@@ -876,10 +1532,25 @@ export default function BookWizard() {
       (selectedService?.subService as any)?.locationMode ??
       "both";
     const supported = serviceVisitTypes(svcLoc);
-    const vtMap: { vt: BookingVisitType; key: string; label: string }[] = [
-      { vt: "clinic", key: "clinic_visit", label: t("booking.wizard.visit_clinic", "In-clinic") },
-      { vt: "home", key: "home_visit", label: t("booking.wizard.visit_home", "Home visit") },
-      { vt: "online", key: "telemedicine", label: t("booking.wizard.visit_online", "Online") },
+    const vtMap: { vt: BookingVisitType; key: string; label: string; desc: string }[] = [
+      {
+        vt: "clinic",
+        key: "clinic_visit",
+        label: t("booking.wizard.visit_clinic", "In-clinic"),
+        desc: t("booking.wizard.visit_clinic_desc", "Visit the provider at their clinic"),
+      },
+      {
+        vt: "home",
+        key: "home_visit",
+        label: t("booking.wizard.visit_home", "Home visit"),
+        desc: t("booking.wizard.visit_home_desc", "The provider comes to your address"),
+      },
+      {
+        vt: "online",
+        key: "telemedicine",
+        label: t("booking.wizard.visit_online", "Online"),
+        desc: t("booking.wizard.visit_online_desc", "Secure video consultation"),
+      },
     ];
     return vtMap.filter((m) => {
       if (!supported.includes(m.vt)) return false;
@@ -890,7 +1561,7 @@ export default function BookWizard() {
             (mode === "clinic_visit" && m.vt === "clinic") ||
             (mode === "home_visit" && m.vt === "home") ||
             (mode === "telemedicine" && m.vt === "online") ||
-            mode === m.key
+            mode === m.key,
         )
       ) {
         return false;
@@ -899,17 +1570,80 @@ export default function BookWizard() {
     });
   }, [selectedService, selectedProvider?.serviceModes, t]);
 
+  const selectedServiceName = selectedService
+    ? localize(selectedService.subService?.name ?? selectedService.name ?? t("booking.service", "Service"))
+    : null;
+  const selectedServiceDuration =
+    selectedService?.subService?.durationMinutes ?? selectedService?.duration ?? null;
+  const selectedPractitionerName = selectedPractitionerRow
+    ? practitionerDisplayName(selectedPractitionerRow.practitioner, activeLng)
+    : null;
+
+  const attendingForLabel =
+    selectedFor === "self"
+      ? t("patient_sweep.booking_myself", "Myself")
+      : (() => {
+          const fm = familyMembers.find((m) => m.id === selectedFor);
+          return fm ? `${fm.firstName} ${fm.lastName}`.trim() : null;
+        })();
+
+  const payMethodLabel = useMemo(() => {
+    if (!walletIsFrozen && useWalletCredit && effectiveWalletLocal > 0) {
+      if (effectiveWalletLocal >= totalDue && totalDue > 0) {
+        return t("booking.wizard.pay_wallet", "Wallet credit");
+      }
+      const remLabel =
+        payMethod === "bank_transfer"
+          ? t("booking.wizard.pay_bank_transfer", "Bank Transfer")
+          : payMethod === "cash"
+            ? t("booking.wizard.pay_cash", "Cash")
+            : t("booking.wizard.pay_card", "Card");
+      return `${t("booking.wizard.pay_wallet", "Wallet")} + ${remLabel}`;
+    }
+    if (step < 5) return null;
+    if (payMethod === "cash") return t("booking.wizard.pay_cash", "Cash");
+    if (payMethod === "bank_transfer") return t("booking.wizard.pay_bank_transfer", "Bank Transfer");
+    return t("booking.wizard.pay_card", "Card");
+  }, [walletIsFrozen, useWalletCredit, effectiveWalletLocal, totalDue, payMethod, step, t]);
+
+  const activePackageName = activePkgs?.[0]?.packageName ?? null;
+  const summaryAdditionalSlots = additionalSessions
+    .map((s) => s.slot)
+    .filter((s): s is TimeSlot => Boolean(s))
+    .map((s) => ({ date: s.date, startTime: s.startTime, endTime: s.endTime }));
+
+  const summaryProps = {
+    providerName: selectedProvider ? providerDisplayName(selectedProvider, activeLng) : null,
+    serviceName: selectedServiceName,
+    serviceDuration: selectedServiceDuration,
+    practitionerName: selectedPractitionerName,
+    visitType,
+    patientAddress,
+    selectedDate: selectedSlot?.date ?? null,
+    selectedStartTime: selectedSlot?.startTime ?? null,
+    selectedEndTime: selectedSlot?.endTime ?? null,
+    sessionsCount,
+    additionalSlots: summaryAdditionalSlots,
+    attendingForLabel: step >= 4 ? attendingForLabel : null,
+    payMethodLabel,
+    walletAppliedLocal: step >= 5 ? effectiveWalletLocal : 0,
+    currency: quoteCurrency,
+    totalDue,
+    fallbackPrice: selectedService?.price ? Number(selectedService.price) : null,
+    fallbackCurrency: selectedService?.currency ?? quoteCurrency,
+    lines: quoteLines,
+    quoteLoading: quoteFetching && !quote,
+    discount: quoteDiscount,
+    membershipDiscount: quoteMembershipDiscount,
+    activePackageName,
+  };
+
   return (
     <>
-      <div
-        className={cn(
-          "min-h-screen bg-background pb-24 lg:pb-12",
-          canvasOpen && "pointer-events-none select-none"
-        )}
-      >
-        {/* Top bar */}
-        <div className="border-b bg-gradient-to-b from-primary/[0.06] via-background to-background sticky top-0 z-20 backdrop-blur-sm">
-          <div className="max-w-5xl mx-auto px-4 py-3">
+      <div className="min-h-screen bg-background pb-28 lg:pb-16">
+        {/* Top breadcrumb bar */}
+        <div className="border-b border-border/80 bg-background/95 sticky top-0 z-20 backdrop-blur-sm">
+          <div className="max-w-6xl mx-auto px-4 py-3">
             <PageBreadcrumbs
               items={[
                 { label: t("common.home", "Home"), href: "/" },
@@ -930,288 +1664,515 @@ export default function BookWizard() {
           </div>
         </div>
 
-        <div className="max-w-5xl mx-auto px-4 pt-6">
-          <ExpressStepBar isReviewStep={canvasOpen} t={t} />
+        <div className="max-w-6xl mx-auto px-4 pt-6 sm:pt-8">
+          <WizardStepBar
+            currentStep={step}
+            maxReachedStep={maxReachedStep}
+            onStepClick={(s) => void goToStep(s)}
+            t={t}
+          />
 
-          {/* ── If no provider selected yet: quick picker ────────────── */}
-          {!selectedProvider ? (
-            <div className="max-w-3xl mx-auto space-y-5">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-primary mb-1">
-                  {t("booking.express.pick_provider_eyebrow", "Express Booking")}
-                </p>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-                  {t("booking.wizard.choose_provider", "Choose a provider")}
-                </h1>
-                <p className="text-sm text-muted-foreground mt-1">
-                  {t(
-                    "booking.wizard.choose_provider_desc",
-                    "Search for a doctor, therapist, nurse, dentist or specialist."
-                  )}
-                </p>
-              </div>
-
-              <div className="relative">
-                <Search className="absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                <Input
-                  placeholder={t(
-                    "booking.wizard.search_provider_placeholder",
-                    "Search by name or specialty…"
-                  )}
-                  value={providerSearch}
-                  onChange={(e) => setProviderSearch(e.target.value)}
-                  className="ps-10 h-11 rounded-xl"
-                  data-testid="input-provider-search"
-                />
-              </div>
-
-              {loadingProviders ? (
-                <div className="flex justify-center py-16">
-                  <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                </div>
-              ) : providers.length === 0 ? (
-                <div className="text-center py-16 text-muted-foreground border-2 border-dashed rounded-2xl">
-                  <Users className="h-10 w-10 mx-auto mb-3 opacity-30" />
-                  <p>{t("booking.wizard.no_providers", "No providers found.")}</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {providers.map((p) => {
-                    const name = providerDisplayName(p, activeLng);
-                    const avatar = providerAvatarUrl(p);
-                    const feeVal = Number((p as any).minServicePrice ?? 0);
-                    const provCurrCode =
-                      getCurrencyConfigForCountry((p as any).countryCode)?.code ?? "USD";
-                    const fee = feeVal > 0 ? formatConverted(feeVal, provCurrCode) : null;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedProvider(p);
-                          setSelectedService(null);
-                          setSelectedSlot(null);
-                          setAutoPractitioner(null);
-                          lastProviderServiceSyncRef.current = null;
-                        }}
-                        data-testid={`provider-card-${p.id}`}
-                        className="w-full text-start rounded-2xl border border-border/80 bg-card p-4 flex items-center gap-3.5 transition-all hover:border-primary/40 hover:shadow-sm"
-                      >
-                        <div className="relative shrink-0">
-                          {avatar ? (
-                            <img
-                              src={avatar}
-                              alt={name}
-                              loading="lazy"
-                              className="w-12 h-12 rounded-full object-cover border border-border"
-                            />
-                          ) : (
-                            <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
-                              <UserCircle2 className="h-7 w-7 text-muted-foreground" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-sm text-foreground truncate">
-                              {name}
-                            </span>
-                            {p.isVerified && (
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                            )}
-                          </div>
-                          {(p.displayTitle || p.specialization || p.providerSubcategory) && (
-                            <p className="text-xs text-muted-foreground truncate mt-0.5">
-                              {localize(p.displayTitle || p.providerSubcategory || p.specialization)}
-                            </p>
-                          )}
-                          <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground tabular-nums">
-                            {p.rating && (
-                              <span className="inline-flex items-center gap-0.5 text-foreground font-medium">
-                                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                                {Number(p.rating).toFixed(1)}
-                              </span>
-                            )}
-                            {p.city && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="truncate">{localizePlace(p.city, activeLng)}</span>
-                              </>
-                            )}
-                            {fee && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-semibold text-primary">{fee}</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                        <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0 rtl:rotate-180" />
-                      </button>
-                    );
-                  })}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            {/* Main step column */}
+            <div className="lg:col-span-8 space-y-6">
+              {/* Draft resume banner */}
+              {pendingDraft && !selectedProvider && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm"
+                  data-testid="banner-resume-draft"
+                >
+                  <div className="flex items-center gap-2 text-foreground">
+                    <RotateCcw className="h-4 w-4 text-primary shrink-0" />
+                    <span>
+                      {t(
+                        "booking.wizard.resume_draft_prompt",
+                        "You have an unfinished booking draft. Would you like to continue where you left off?",
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setResumeDraftTarget(pendingDraft);
+                        setPendingDraft(null);
+                      }}
+                      data-testid="button-resume-draft"
+                    >
+                      {t("booking.wizard.resume", "Resume")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        clearDraft();
+                        setPendingDraft(null);
+                      }}
+                      aria-label={t("common.dismiss", "Dismiss")}
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
               )}
-            </div>
-          ) : (
-            /* ── Express Step 1: Service + Visit/Saved Address + Instant Slot ── */
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-              <div className="lg:col-span-7 space-y-6">
-                {/* Selected Provider Banner */}
-                <div className="rounded-2xl border border-border/80 bg-card p-4 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {providerAvatarUrl(selectedProvider) ? (
-                      <img
-                        src={providerAvatarUrl(selectedProvider)}
-                        alt={providerDisplayName(selectedProvider, activeLng)}
-                        className="w-12 h-12 rounded-full object-cover border border-border shrink-0"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                        <Stethoscope className="h-5 w-5" />
+
+              {/* Follow-up context notice */}
+              {isFollowUp && step === 1 && (
+                <p className="text-sm text-muted-foreground flex items-center gap-2">
+                  <RefreshCw className="h-4 w-4 text-primary shrink-0" />
+                  {t(
+                    "booking.wizard.follow_up_context",
+                    "Follow-up visit — pick your service and preferred time to continue care.",
+                  )}
+                </p>
+              )}
+
+              {/* ══════════════════ STEP 1: Provider & Service ══════════════════ */}
+              {step === 1 && (
+                <section className="space-y-6">
+                  {!selectedProvider ? (
+                    <>
+                      <div>
+                        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                          {t("booking.wizard.choose_provider", "Choose a provider")}
+                        </h1>
+                        <p className="text-sm text-muted-foreground mt-1">
+                          {t(
+                            "booking.wizard.choose_provider_desc",
+                            "Search for a doctor, therapist, nurse, dentist or specialist.",
+                          )}
+                        </p>
                       </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <h2 className="font-semibold text-base text-foreground truncate">
-                          {providerDisplayName(selectedProvider, activeLng)}
-                        </h2>
-                        {selectedProvider.isVerified && (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+
+                      <div className="relative">
+                        <Search className="absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                        <Input
+                          placeholder={t(
+                            "booking.wizard.search_provider_placeholder",
+                            "Search by name or specialty…",
+                          )}
+                          value={providerSearch}
+                          onChange={(e) => setProviderSearch(e.target.value)}
+                          className="ps-10 h-11 rounded-xl"
+                          data-testid="input-provider-search"
+                        />
+                      </div>
+
+                      {loadingProviders ? (
+                        <div className="flex justify-center py-16">
+                          <Loader2 className="h-7 w-7 animate-spin text-primary" />
+                        </div>
+                      ) : providers.length === 0 ? (
+                        <div className="text-center py-16 text-muted-foreground border border-dashed rounded-2xl">
+                          <Users className="h-9 w-9 mx-auto mb-3 opacity-30" />
+                          <p className="text-sm">{t("booking.wizard.no_providers", "No providers found.")}</p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          {providers.map((p) => {
+                            const name = providerDisplayName(p, activeLng);
+                            const avatar = providerAvatarUrl(p);
+                            const feeVal = Number((p as any).minServicePrice ?? 0);
+                            const provCurrCode =
+                              getCurrencyConfigForCountry((p as any).countryCode)?.code ?? "USD";
+                            const fee = feeVal > 0 ? formatConverted(feeVal, provCurrCode) : null;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedProvider(p);
+                                  setSelectedService(null);
+                                  setSelectedPractitionerId(null);
+                                  setSelectedSlot(null);
+                                  setAdditionalSessions([]);
+                                  deepLinkServiceSyncedRef.current = null;
+                                }}
+                                data-testid={`provider-card-${p.id}`}
+                                className="w-full text-start rounded-xl border border-border bg-card p-4 flex items-center gap-3.5 transition-colors hover:border-primary/50"
+                              >
+                                <div className="shrink-0">
+                                  {avatar ? (
+                                    <img
+                                      src={avatar}
+                                      alt={name}
+                                      loading="lazy"
+                                      className="w-12 h-12 rounded-full object-cover border border-border"
+                                    />
+                                  ) : (
+                                    <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
+                                      <UserCircle2 className="h-6 w-6 text-muted-foreground" />
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-semibold text-sm text-foreground truncate">
+                                      {name}
+                                    </span>
+                                    {p.isVerified && (
+                                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                    )}
+                                  </div>
+                                  {(p.displayTitle || p.specialization || p.providerSubcategory) && (
+                                    <p className="text-xs text-muted-foreground truncate mt-0.5">
+                                      {localize(
+                                        p.displayTitle || p.providerSubcategory || p.specialization,
+                                      )}
+                                    </p>
+                                  )}
+                                  <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground tabular-nums">
+                                    {p.rating && (
+                                      <span className="inline-flex items-center gap-0.5 text-foreground font-medium">
+                                        <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                                        {Number(p.rating).toFixed(1)}
+                                      </span>
+                                    )}
+                                    {p.city && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="truncate">{localizePlace(p.city, activeLng)}</span>
+                                      </>
+                                    )}
+                                    {fee && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-semibold text-foreground">{fee}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                                <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0 rtl:rotate-180" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {/* Selected Provider Header */}
+                      <div className="rounded-xl border border-border bg-card p-4 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          {providerAvatarUrl(selectedProvider) ? (
+                            <img
+                              src={providerAvatarUrl(selectedProvider)}
+                              alt={providerDisplayName(selectedProvider, activeLng)}
+                              className="w-12 h-12 rounded-full object-cover border border-border shrink-0"
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                              <Stethoscope className="h-5 w-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <h2 className="font-semibold text-base text-foreground truncate">
+                                {providerDisplayName(selectedProvider, activeLng)}
+                              </h2>
+                              {selectedProvider.isVerified && (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground truncate">
+                              {[
+                                selectedProvider.specialization
+                                  ? localize(selectedProvider.specialization)
+                                  : null,
+                                selectedProvider.city || selectedProvider.user?.city
+                                  ? localizePlace(
+                                      (selectedProvider.city || selectedProvider.user?.city)!,
+                                      activeLng,
+                                    )
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setSelectedProvider(null);
+                            setSelectedService(null);
+                            setSelectedPractitionerId(null);
+                            setSelectedSlot(null);
+                            setAdditionalSessions([]);
+                            deepLinkServiceSyncedRef.current = null;
+                          }}
+                          className="text-xs text-muted-foreground hover:text-foreground shrink-0"
+                          data-testid="button-change-provider"
+                        >
+                          {t("booking.wizard.change_provider", "Change provider")}
+                        </Button>
+                      </div>
+
+                      <div className="space-y-4">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div>
+                            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                              {t("booking.wizard.select_a_service", "Select a service")}
+                            </h1>
+                            <p className="text-sm text-muted-foreground mt-0.5">
+                              {t(
+                                "booking.wizard.select_a_service_desc",
+                                "Choose the exact service you want to book before continuing.",
+                              )}
+                            </p>
+                          </div>
+                          {providerServices.length > 0 && (
+                            <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                              {providerServices.length} {t("services_browse.services", "available")}
+                            </span>
+                          )}
+                        </div>
+
+                        {loadingServices ? (
+                          <div className="flex justify-center py-12">
+                            <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                          </div>
+                        ) : providerServices.length === 0 ? (
+                          <div className="text-center py-12 text-muted-foreground border border-dashed rounded-2xl">
+                            <Layers className="h-8 w-8 mx-auto mb-2 opacity-30" />
+                            <p className="text-sm">
+                              {t("booking.wizard.no_services", "No services available.")}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {providerServices.map((svc) => {
+                              const isSelected = selectedService?.id === svc.id;
+                              const name = localize(
+                                svc.subService?.name ?? svc.name ?? t("booking.service", "Service"),
+                              );
+                              const svcCurrency = svc.currency ?? quoteCurrency ?? "USD";
+                              const price = svc.price
+                                ? formatConverted(Number(svc.price), svcCurrency)
+                                : null;
+                              const duration = svc.subService?.durationMinutes ?? svc.duration;
+                              const svcLocMode =
+                                svc.locationMode ?? svc.subService?.locationMode ?? "both";
+                              const modeLabel = serviceModeLabel(svcLocMode, t);
+
+                              return (
+                                <button
+                                  key={svc.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedService(svc);
+                                    setSelectedPractitionerId(null);
+                                    setSelectedSlot(null);
+                                    setAdditionalSessions([]);
+                                  }}
+                                  data-testid={`service-card-${svc.id}`}
+                                  className={cn(
+                                    "w-full text-start rounded-xl border p-4 sm:p-5 flex items-start justify-between gap-4 transition-colors",
+                                    isSelected
+                                      ? "border-primary bg-primary/[0.04]"
+                                      : "border-border bg-card hover:border-primary/40",
+                                  )}
+                                >
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-semibold text-base text-foreground">
+                                        {name}
+                                      </span>
+                                      {isSelected && (
+                                        <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />
+                                      )}
+                                    </div>
+                                    {svc.subService?.description && (
+                                      <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
+                                        {localize(svc.subService.description)}
+                                      </p>
+                                    )}
+                                    <div className="flex flex-wrap items-center gap-2 mt-2.5 text-xs text-muted-foreground tabular-nums">
+                                      {duration ? (
+                                        <span className="inline-flex items-center gap-1">
+                                          <Clock className="h-3.5 w-3.5" />
+                                          {duration} {t("provider_dashboard.minutes_short", "min")}
+                                        </span>
+                                      ) : null}
+                                      {duration ? <span aria-hidden="true">·</span> : null}
+                                      <span>{modeLabel}</span>
+                                    </div>
+                                  </div>
+                                  {price && (
+                                    <span className="font-bold text-lg text-foreground shrink-0 tabular-nums">
+                                      {price}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {[
-                          selectedProvider.specialization
-                            ? localize(selectedProvider.specialization)
-                            : null,
-                          selectedProvider.city || selectedProvider.user?.city
-                            ? localizePlace(
-                                (selectedProvider.city || selectedProvider.user?.city)!,
-                                activeLng
-                              )
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setSelectedProvider(null);
-                      setSelectedService(null);
-                      setSelectedSlot(null);
-                      lastProviderServiceSyncRef.current = null;
-                    }}
-                    className="text-xs text-muted-foreground hover:text-foreground shrink-0"
-                    data-testid="button-change-provider"
-                  >
-                    {t("booking.express.change_provider", "Change")}
-                  </Button>
-                </div>
 
-                {/* 1. Service Picker */}
-                <section className="space-y-3">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h3 className="text-base font-semibold text-foreground">
-                      {t("booking.wizard.choose_service", "1. Choose a service")}
-                    </h3>
-                    {providerServices.length > 0 && (
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {providerServices.length} {t("services_browse.services", "available")}
-                      </span>
+                      {/* Step 1 Footer */}
+                      <div className="flex items-center justify-end pt-4 border-t border-border/70">
+                        <Button
+                          type="button"
+                          size="lg"
+                          disabled={!canLeaveStep1}
+                          onClick={() => void goToStep(2)}
+                          className="min-w-[160px]"
+                          data-testid="button-step1-next"
+                        >
+                          {t("booking.wizard.continue", "Continue")}
+                          <ChevronRight className="h-4 w-4 ms-1.5 rtl:rotate-180" />
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </section>
+              )}
+
+              {/* ══════════════════ STEP 2: Practitioner & Visit ══════════════════ */}
+              {step === 2 && selectedProvider && selectedService && (
+                <section className="space-y-8">
+                  <div>
+                    <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                      {t("booking.wizard.step_2_heading", "Choose practitioner & visit type")}
+                    </h1>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {t(
+                        "booking.wizard.step_2_desc",
+                        "Pick a specific practitioner or let us assign the first available specialist, then select where you want to meet.",
+                      )}
+                    </p>
+                  </div>
+
+                  {/* Practitioner Picker */}
+                  <div className="space-y-3">
+                    <h2 className="text-sm font-semibold text-foreground">
+                      {t("booking.wizard.choose_practitioner", "Practitioner")}
+                    </h2>
+
+                    {loadingPractitioners ? (
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
+                        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        <span>{t("common.loading", "Loading…")}</span>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {/* Any available option */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPractitionerId(null);
+                            setSelectedSlot(null);
+                            setAdditionalSessions((prev) => prev.map((s) => ({ ...s, slot: null })));
+                          }}
+                          data-testid="practitioner-any"
+                          className={cn(
+                            "rounded-xl border p-4 text-start flex items-center gap-3 transition-colors",
+                            selectedPractitionerId === null
+                              ? "border-primary bg-primary/[0.04]"
+                              : "border-border bg-card hover:border-primary/40",
+                          )}
+                        >
+                          <div className="w-11 h-11 rounded-full bg-muted flex items-center justify-center shrink-0">
+                            <Users className="h-5 w-5 text-muted-foreground" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-sm font-semibold text-foreground">
+                                {t("booking.wizard.any_practitioner", "Any available practitioner")}
+                              </span>
+                              {selectedPractitionerId === null && (
+                                <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {t("booking.wizard.auto_assign_desc", "Fastest available opening")}
+                            </p>
+                          </div>
+                        </button>
+
+                        {servicePractitioners.map((row) => {
+                          const pr = row.practitioner;
+                          const name = practitionerDisplayName(pr, activeLng);
+                          const isSelected = selectedPractitionerId === row.practitionerId;
+                          const feeOverride =
+                            row.fee !== null && row.fee !== undefined && Number(row.fee) > 0
+                              ? formatConverted(
+                                  Number(row.fee),
+                                  selectedService.currency ?? quoteCurrency ?? "USD",
+                                )
+                              : null;
+
+                          return (
+                            <button
+                              key={row.practitionerId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedPractitionerId(row.practitionerId);
+                                setSelectedSlot(null);
+                                setAdditionalSessions((prev) =>
+                                  prev.map((s) => ({ ...s, slot: null })),
+                                );
+                              }}
+                              data-testid={`practitioner-card-${row.practitionerId}`}
+                              className={cn(
+                                "rounded-xl border p-4 text-start flex items-center gap-3 transition-colors",
+                                isSelected
+                                  ? "border-primary bg-primary/[0.04]"
+                                  : "border-border bg-card hover:border-primary/40",
+                              )}
+                            >
+                              {pr.photoUrl ? (
+                                <img
+                                  src={pr.photoUrl}
+                                  alt={name}
+                                  className="w-11 h-11 rounded-full object-cover border border-border shrink-0"
+                                />
+                              ) : (
+                                <div className="w-11 h-11 rounded-full bg-primary/10 text-primary flex items-center justify-center text-sm font-semibold shrink-0">
+                                  {(pr.firstName?.[0] ?? "").toUpperCase()}
+                                  {(pr.lastName?.[0] ?? "").toUpperCase()}
+                                </div>
+                              )}
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-sm font-semibold text-foreground truncate">
+                                    {name}
+                                  </span>
+                                  {isSelected && (
+                                    <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />
+                                  )}
+                                </div>
+                                <p className="text-xs text-muted-foreground truncate mt-0.5 tabular-nums">
+                                  {[
+                                    pr.title || pr.specialization
+                                      ? localize(pr.title || pr.specialization)
+                                      : null,
+                                    feeOverride,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
 
-                  {loadingServices ? (
-                    <div className="flex justify-center py-8">
-                      <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                    </div>
-                  ) : providerServices.length === 0 ? (
-                    <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-2xl">
-                      <Layers className="h-8 w-8 mx-auto mb-2 opacity-30" />
-                      <p className="text-sm">{t("booking.wizard.no_services", "No services available.")}</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {providerServices.map((svc) => {
-                        const isSelected = selectedService?.id === svc.id;
-                        const name = localize(
-                          svc.subService?.name ?? svc.name ?? t("booking.service", "Service")
-                        );
-                        const svcCurrency = svc.currency ?? quoteCurrency ?? "USD";
-                        const price = svc.price
-                          ? formatConverted(Number(svc.price), svcCurrency)
-                          : null;
-                        const duration = svc.subService?.durationMinutes ?? svc.duration;
-                        const svcLocMode =
-                          svc.locationMode ?? svc.subService?.locationMode ?? "both";
-                        const modeLabel = serviceModeLabel(svcLocMode, t);
-                        return (
-                          <button
-                            key={svc.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedService(svc);
-                              setSelectedSlot(null);
-                              setAutoPractitioner(null);
-                            }}
-                            data-testid={`service-card-${svc.id}`}
-                            className={cn(
-                              "w-full text-start rounded-2xl border p-4 flex items-start justify-between gap-4 transition-all",
-                              isSelected
-                                ? "border-primary bg-primary/[0.04] ring-1 ring-primary/20"
-                                : "border-border/80 bg-card hover:border-primary/40"
-                            )}
-                          >
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-semibold text-sm text-foreground">{name}</span>
-                                {isSelected && <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />}
-                              </div>
-                              {svc.subService?.description && (
-                                <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
-                                  {localize(svc.subService.description)}
-                                </p>
-                              )}
-                              <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-muted-foreground tabular-nums">
-                                {duration ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <Clock className="h-3.5 w-3.5" />
-                                    {duration} {t("provider_dashboard.minutes_short", "min")}
-                                  </span>
-                                ) : null}
-                                <span className="inline-flex items-center gap-1">
-                                  <Layers className="h-3.5 w-3.5" />
-                                  {modeLabel}
-                                </span>
-                              </div>
-                            </div>
-                            {price && (
-                              <span className="font-bold text-base text-foreground shrink-0 tabular-nums">
-                                {price}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-
-                {/* 2. Visit Mode & Saved Addresses (for Home Visit) */}
-                {selectedService && (
-                  <section className="space-y-3 pt-2 border-t border-border/60">
-                    <h3 className="text-base font-semibold text-foreground">
-                      {t("booking.wizard.visit_type", "2. Visit type")}
-                    </h3>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {visibleVisitTypes.map(({ vt, label }) => {
+                  {/* Visit Type Selector */}
+                  <div className="space-y-3 border-t border-border/70 pt-6">
+                    <h2 className="text-sm font-semibold text-foreground">
+                      {t("booking.wizard.visit_type", "Visit type")}
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {visibleVisitTypes.map(({ vt, label, desc }) => {
                         const Icon = VISIT_ICONS[vt];
                         const active = visitType === vt;
                         return (
@@ -1221,89 +2182,188 @@ export default function BookWizard() {
                             onClick={() => {
                               setVisitType(vt);
                               setSelectedSlot(null);
+                              setAdditionalSessions((prev) => prev.map((s) => ({ ...s, slot: null })));
                             }}
                             data-testid={`visit-type-${vt}`}
                             className={cn(
-                              "rounded-xl border py-2.5 px-3 min-h-[44px] flex items-center justify-center gap-2 text-sm font-medium transition-all",
+                              "rounded-xl border p-4 text-start space-y-1.5 transition-colors",
                               active
-                                ? "border-primary bg-primary/10 text-primary ring-1 ring-primary/20"
-                                : "border-border/80 bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                                ? "border-primary bg-primary/[0.04]"
+                                : "border-border bg-card hover:border-primary/40",
                             )}
                           >
-                            <Icon className="h-4 w-4 shrink-0" />
-                            <span>{label}</span>
+                            <div className="flex items-center justify-between">
+                              <Icon
+                                className={cn(
+                                  "h-4 w-4",
+                                  active ? "text-primary" : "text-muted-foreground",
+                                )}
+                              />
+                              {active && <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />}
+                            </div>
+                            <p className="text-sm font-semibold text-foreground">{label}</p>
+                            <p className="text-xs text-muted-foreground">{desc}</p>
                           </button>
                         );
                       })}
                     </div>
+                  </div>
 
-                    {/* Inline Saved Addresses Picker for Home Visits */}
-                    {visitType === "home" && (
-                      <div
-                        className="rounded-2xl border border-border/80 bg-muted/20 p-4 space-y-3 mt-2"
-                        data-testid="step1-saved-addresses-panel"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-foreground">
-                            {t("patient_sweep.booking_home_address", "Home visit address")}
-                          </p>
-                          {(geocodingAddr || coverageChecking) && (
-                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                              {t("patient_sweep.booking_checking_coverage", "Checking coverage…")}
-                            </span>
+                  {/* Full Inline Home Visit Address Flow */}
+                  {visitType === "home" && (
+                    <div
+                      className="rounded-xl border border-border bg-card p-5 space-y-4"
+                      data-testid="step2-home-address-panel"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-foreground">
+                          {t("patient_sweep.booking_home_address", "Home visit address")}
+                        </h3>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleUseCurrentLocation}
+                          disabled={locatingGps}
+                          className="h-8 text-xs"
+                          data-testid="button-use-current-location"
+                        >
+                          {locatingGps ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin me-1.5" />
+                          ) : (
+                            <LocateFixed className="h-3.5 w-3.5 me-1.5" />
                           )}
-                        </div>
+                          {t("booking.wizard.use_current_location", "Use my current location")}
+                        </Button>
+                      </div>
 
-                        <SavedAddressesPicker
-                          selectedId={selectedSavedAddressId}
-                          onSelect={(addr: SavedAddress | null) => {
-                            setSelectedSavedAddressId(addr?.id ?? null);
-                            if (addr) {
-                              const display = formatSavedAddress(addr);
-                              const lat =
-                                typeof addr.latitude === "number" && Number.isFinite(addr.latitude)
-                                  ? addr.latitude
-                                  : undefined;
-                              const lng =
-                                typeof addr.longitude === "number" && Number.isFinite(addr.longitude)
-                                  ? addr.longitude
-                                  : undefined;
-                              setPatientAddress(display);
-                              setQuoteLocation({ latitude: lat, longitude: lng });
-                              if (lat === undefined && lng === undefined && display.length >= 4) {
-                                void geocodeInlineAddress(display);
-                              }
-                            } else {
-                              setPatientAddress("");
-                              setQuoteLocation({});
+                      <SavedAddressesPicker
+                        selectedId={selectedSavedAddressId}
+                        onSelect={(addr: SavedAddress | null) => {
+                          setSelectedSavedAddressId(addr?.id ?? null);
+                          if (addr) {
+                            const display = formatSavedAddress(addr);
+                            const lat =
+                              typeof addr.latitude === "number" && Number.isFinite(addr.latitude)
+                                ? addr.latitude
+                                : undefined;
+                            const lng =
+                              typeof addr.longitude === "number" && Number.isFinite(addr.longitude)
+                                ? addr.longitude
+                                : undefined;
+                            setPatientAddress(display);
+                            setQuoteLocation({ latitude: lat, longitude: lng });
+                            setGeocodeFailed(false);
+                            if (lat === undefined && lng === undefined && display.length >= 4) {
+                              void geocodeInlineAddress(display);
                             }
-                          }}
-                        />
-
-                        <PlacesAutocomplete
-                          value={selectedSavedAddressId ? "" : patientAddress}
-                          onChange={(text, structured?: StructuredAddress) => {
-                            setSelectedSavedAddressId(null);
-                            setPatientAddress(text);
-                            setQuoteLocation({
-                              latitude: structured?.latitude,
-                              longitude: structured?.longitude,
-                            });
-                          }}
-                          placeholder={
-                            selectedSavedAddressId
-                              ? t("patient_sweep.booking_different_address", "Or search a different address…")
-                              : t("patient_sweep.booking_full_home_address", "Search full address for home visit")
+                          } else {
+                            setPatientAddress("");
+                            setQuoteLocation({});
                           }
-                          data-testid="input-step1-patient-address"
-                        />
+                        }}
+                      />
 
-                        {/* Coverage banner */}
-                        {hasPatientCoords && !coverageChecking && coverageResult && coverageResult.isEligible && !coverageResult.providerCoordsMissing && (
+                      <PlacesAutocomplete
+                        value={selectedSavedAddressId ? "" : patientAddress}
+                        onChange={(text, structured?: StructuredAddress) => {
+                          setSelectedSavedAddressId(null);
+                          setPatientAddress(text);
+                          setGeocodeFailed(false);
+                          setQuoteLocation({
+                            latitude: structured?.latitude,
+                            longitude: structured?.longitude,
+                          });
+                        }}
+                        placeholder={
+                          selectedSavedAddressId
+                            ? t("patient_sweep.booking_different_address", "Or search a different address…")
+                            : t("patient_sweep.booking_full_home_address", "Search full address for home visit")
+                        }
+                        data-testid="input-home-address-search"
+                      />
+
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setShowManualFields((prev) => !prev)}
+                          className="text-xs font-medium text-primary hover:underline"
+                          data-testid="btn-toggle-manual-address-fields"
+                        >
+                          {showManualFields
+                            ? t("saved_addresses.hide_fields", "Hide manual address fields")
+                            : t("saved_addresses.enter_fields", "Enter full address fields manually")}
+                        </button>
+                      </div>
+
+                      {showManualFields && (
+                        <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3">
+                          <StandardAddressFields
+                            idPrefix="wizard-home-addr"
+                            value={{
+                              ...manualAddr,
+                              latitude: quoteLocation.latitude,
+                              longitude: quoteLocation.longitude,
+                            }}
+                            onChange={(next) => {
+                              setManualAddr(next);
+                              setSelectedSavedAddressId(null);
+                              setPatientAddress(formatSavedAddress(next as SavedAddress));
+                              setQuoteLocation({});
+                              setGeocodeFailed(false);
+                            }}
+                            showSearch={false}
+                            compact
+                            requiredFields={{ addressLine1: true, city: true, country: true }}
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={
+                              geocodingAddr ||
+                              !manualAddr.addressLine1.trim() ||
+                              !manualAddr.city.trim()
+                            }
+                            onClick={() =>
+                              void geocodeInlineAddress(formatSavedAddress(manualAddr as SavedAddress))
+                            }
+                            data-testid="btn-verify-manual-address"
+                          >
+                            {geocodingAddr ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin me-1.5" />
+                            ) : null}
+                            {t("saved_addresses.verify_distance", "Verify location & distance")}
+                          </Button>
+                        </div>
+                      )}
+
+                      {geocodeFailed && (
+                        <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          {t(
+                            "booking.wizard.geocode_failed",
+                            "Could not verify exact coordinates for this address. Try picking a suggestion from search or using your current location.",
+                          )}
+                        </p>
+                      )}
+
+                      {/* Live coverage check status */}
+                      {(geocodingAddr || coverageChecking) && (
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                          <span>{t("patient_sweep.booking_checking_coverage", "Checking coverage…")}</span>
+                        </div>
+                      )}
+
+                      {hasPatientCoords &&
+                        !coverageChecking &&
+                        coverageResult &&
+                        coverageResult.isEligible &&
+                        !coverageResult.providerCoordsMissing && (
                           <div
-                            className="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400 tabular-nums"
-                            data-testid="step1-coverage-eligible"
+                            className="flex items-center gap-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-400 tabular-nums"
+                            data-testid="coverage-eligible-banner"
                           >
                             <CheckCircle2 className="h-4 w-4 shrink-0" />
                             <span>
@@ -1315,255 +2375,904 @@ export default function BookWizard() {
                           </div>
                         )}
 
-                        {hasPatientCoords && !coverageChecking && coverageResult && !coverageResult.isEligible && coverageResult.providerRadiusKm > 0 && (
-                          <div
-                            className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-xs text-destructive tabular-nums"
-                            data-testid="step1-coverage-ineligible"
-                          >
-                            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                            <span>
-                              {t(
-                                "patient_sweep.booking_outside_area_desc",
-                                "You are {{distance}} km away — this provider covers up to {{radius}} km.",
-                                {
-                                  distance: coverageResult.distanceKm.toFixed(1),
-                                  radius: coverageResult.providerRadiusKm,
-                                }
-                              )}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </section>
-                )}
+                      {homeCoverageIneligible && coverageResult && (
+                        <div
+                          className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive tabular-nums"
+                          data-testid="coverage-ineligible-banner"
+                        >
+                          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>
+                            {t(
+                              "patient_sweep.booking_outside_area_desc",
+                              "You are {{distance}} km away — this provider covers up to {{radius}} km.",
+                              {
+                                distance: coverageResult.distanceKm.toFixed(1),
+                                radius: coverageResult.providerRadiusKm,
+                              },
+                            )}
+                          </span>
+                        </div>
+                      )}
 
-                {/* 3. Instant Slot Picker */}
-                {selectedService && (
-                  <section className="space-y-4 pt-2 border-t border-border/60">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-base font-semibold text-foreground">
-                        {t("booking.wizard.pick_time", "3. Pick an instant time slot")}
-                      </h3>
-                      <p className="text-xs text-muted-foreground flex items-center gap-1.5 tabular-nums">
-                        <Timer className="h-3.5 w-3.5 shrink-0" />
-                        <span>
-                          {t("booking.wizard.current_time", "Current time")}:{" "}
-                          <strong className="font-mono text-foreground">
-                            {formatTime(new Date(), { hour: "2-digit", minute: "2-digit" })}
-                          </strong>
-                        </span>
+                      {/* Map Preview when coordinates exist */}
+                      {hasPatientCoords && (
+                        <GoogleMapEmbed
+                          latitude={quoteLocation.latitude}
+                          longitude={quoteLocation.longitude}
+                          address={patientAddress}
+                          title={t("patient_sweep.booking_home_address", "Home visit address")}
+                          height={220}
+                          showActions={false}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {/* Step 2 Footer */}
+                  <div className="flex items-center justify-between gap-3 pt-4 border-t border-border/70">
+                    <Button type="button" variant="outline" onClick={() => void goToStep(1)}>
+                      <ChevronLeft className="h-4 w-4 me-1 rtl:rotate-180" />
+                      {t("common.back", "Back")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="lg"
+                      disabled={!canLeaveStep2}
+                      onClick={() => void goToStep(3)}
+                      className="min-w-[160px]"
+                      data-testid="button-step2-next"
+                    >
+                      {t("booking.wizard.continue", "Continue")}
+                      <ChevronRight className="h-4 w-4 ms-1.5 rtl:rotate-180" />
+                    </Button>
+                  </div>
+                </section>
+              )}
+
+              {/* ══════════════════ STEP 3: Time & Sessions ══════════════════ */}
+              {step === 3 && selectedProvider && selectedService && (
+                <section className="space-y-8">
+                  <div className="flex flex-wrap items-end justify-between gap-2">
+                    <div>
+                      <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                        {t("booking.wizard.step_3_heading", "Pick date, time & sessions")}
+                      </h1>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        {t(
+                          "booking.wizard.step_3_desc",
+                          "Book a single visit or schedule up to 6 recurring sessions in one go.",
+                        )}
                       </p>
                     </div>
-
-                    {/* Date strip */}
-                    <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
-                      {calendarDays.map((day) => {
-                        const isSelected = selectedDate === day;
-                        const isToday = day === todayStr;
-                        return (
-                          <button
-                            key={day}
-                            type="button"
-                            onClick={() => {
-                              setSelectedDate(day);
-                              setSelectedSlot(null);
-                            }}
-                            data-testid={`date-btn-${day}`}
-                            className={cn(
-                              "shrink-0 min-w-[3.75rem] px-2.5 py-2 rounded-xl border text-center transition-all tabular-nums",
-                              isSelected
-                                ? "bg-primary text-primary-foreground border-primary shadow-sm"
-                                : "border-border/80 bg-card hover:border-primary/40"
-                            )}
-                          >
-                            <div className="text-[10px] uppercase font-medium opacity-75 whitespace-nowrap">
-                              {formatDate(day, { weekday: "short" })}
-                            </div>
-                            <div className="text-base font-bold">
-                              {formatDate(day, { day: "numeric" })}
-                            </div>
-                            <div className="text-[10px] opacity-75 whitespace-nowrap">
-                              {formatDate(day, { month: "short" })}
-                            </div>
-                            {isToday && !isSelected && (
-                              <div className="w-1.5 h-1.5 rounded-full bg-primary mx-auto mt-0.5" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Slots matrix */}
-                    {loadingSlots ? (
-                      <div className="flex items-center gap-2 py-10 justify-center text-muted-foreground rounded-2xl border border-border/60 bg-card">
-                        <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                        <span className="text-sm">
-                          {t("booking.wizard.loading_slots", "Loading slots…")}
-                        </span>
-                      </div>
-                    ) : availableSlots.length === 0 ? (
-                      <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-2xl bg-muted/15">
-                        <Calendar className="h-9 w-9 mx-auto mb-2.5 opacity-30" />
-                        <p className="text-sm font-medium text-foreground">
-                          {t("booking.wizard.no_slots_date", "No available slots for this date.")}
-                        </p>
-                        <p className="text-xs mt-1">
-                          {t("booking.wizard.try_another_date", "Select another day above to check openings.")}
-                        </p>
-                      </div>
-                    ) : (
-                      <SlotAvailabilityWidget
-                        slots={availableSlots}
-                        holdId={holdId}
-                        holdExpiresAt={holdExpiresAt}
-                        selectedSlot={selectedSlot}
-                        onSelectSlot={(slot) => setSelectedSlot(slot)}
-                        isCreatingHold={createHoldMut.isPending}
-                        price={totalDue}
-                        currency={quoteCurrency}
-                      />
-                    )}
-                  </section>
-                )}
-              </div>
-
-              {/* Right Column: Sticky Express Summary */}
-              <div className="lg:col-span-5">
-                <div className="lg:sticky lg:top-20 rounded-2xl border border-border/80 bg-card overflow-hidden shadow-sm">
-                  <div className="bg-gradient-to-b from-primary/[0.06] to-transparent px-5 py-4 border-b border-border/60">
-                    <h3 className="text-base font-semibold text-foreground">
-                      {t("booking.express.summary_title", "Appointment summary")}
-                    </h3>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {t("booking.express.summary_subtitle", "Review live pricing and reserve your time")}
+                    <p className="text-xs text-muted-foreground flex items-center gap-1.5 tabular-nums">
+                      <Timer className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {t("booking.wizard.current_time", "Current time")}:{" "}
+                        <strong className="font-mono text-foreground">
+                          {formatTime(new Date(), { hour: "2-digit", minute: "2-digit" })}
+                        </strong>
+                      </span>
                     </p>
                   </div>
 
-                  <div className="p-5 space-y-4">
-                    <div className="space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-muted-foreground">{t("patient_sweep.booking_provider", "Provider")}</span>
-                        <span className="font-semibold text-foreground truncate">
-                          {providerDisplayName(selectedProvider, activeLng)}
-                        </span>
-                      </div>
-                      {selectedServiceName && (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-muted-foreground">{t("booking.service", "Service")}</span>
-                          <span className="font-semibold text-foreground truncate">
-                            {selectedServiceName}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-muted-foreground">{t("patient_sweep.booking_visit_type", "Visit type")}</span>
-                        <span className="font-semibold text-foreground capitalize">
-                          {visitType === "clinic"
-                            ? t("booking.wizard.visit_clinic", "In-clinic")
-                            : visitType === "home"
-                              ? t("booking.wizard.visit_home", "Home visit")
-                              : t("booking.wizard.visit_online", "Online")}
-                        </span>
-                      </div>
-                      {visitType === "home" && patientAddress.trim() && (
-                        <div className="flex items-start justify-between gap-3">
-                          <span className="text-muted-foreground shrink-0">
-                            {t("patient_sweep.booking_home_address", "Address")}
-                          </span>
-                          <span className="font-medium text-foreground text-end line-clamp-2">
-                            {patientAddress}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl border border-border/70 bg-muted/25 p-3.5 flex items-baseline justify-between gap-2">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t("booking.express.estimated_total", "Estimated total")}
-                      </span>
-                      <span className="text-xl font-bold text-foreground tabular-nums">
-                        {quoteFetching && !totalDue
-                          ? "…"
-                          : totalDue > 0
-                            ? formatConverted(totalDue, quoteCurrency)
-                            : selectedService?.price
-                              ? formatConverted(
-                                  Number(selectedService.price),
-                                  selectedService.currency ?? quoteCurrency
-                                )
-                              : "—"}
-                      </span>
-                    </div>
-
-                    {selectedSlot && !canvasOpen ? (
-                      <BookingAwarenessPanel
-                        slot={selectedSlot}
-                        onBeginCheckout={() => {
-                          if (!canProceedToReview) return;
-                          createHoldMut.mutate(selectedSlot);
-                        }}
-                        isLoading={createHoldMut.isPending}
-                      />
-                    ) : (
-                      <div className="space-y-2">
-                        <Button
+                  {/* Date strip */}
+                  <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
+                    {calendarDays.map((day) => {
+                      const isSelected = selectedDate === day;
+                      const isToday = day === todayStr;
+                      return (
+                        <button
+                          key={day}
                           type="button"
-                          size="lg"
-                          disabled
-                          className="w-full rounded-xl min-h-[46px]"
-                          data-testid="button-wizard-next"
+                          onClick={() => {
+                            setSelectedDate(day);
+                            setSelectedSlot(null);
+                            if (sessionsCount > 1) {
+                              syncAdditionalSessions(sessionsCount, recurrence, day);
+                            }
+                          }}
+                          data-testid={`date-btn-${day}`}
+                          className={cn(
+                            "shrink-0 min-w-[3.75rem] px-2.5 py-2 rounded-xl border text-center transition-colors tabular-nums",
+                            isSelected
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "border-border bg-card hover:border-primary/40",
+                          )}
                         >
-                          {t("booking.express.select_slot_cta", "Select a time slot to continue")}
-                          <ChevronRight className="h-4 w-4 ms-1.5 rtl:rotate-180" />
-                        </Button>
-                        <p className="text-center text-xs text-muted-foreground">
-                          {visitType === "home" && !patientAddress.trim()
-                            ? t("booking.express.add_home_address_hint", "Choose or enter a home address and pick a time slot.")
-                            : t("booking.wizard.click_slot_hint", "Tap any open time slot on the left.")}
+                          <div className="text-[10px] uppercase font-medium opacity-75 whitespace-nowrap">
+                            {formatDate(day, { weekday: "short" })}
+                          </div>
+                          <div className="text-base font-bold">
+                            {formatDate(day, { day: "numeric" })}
+                          </div>
+                          <div className="text-[10px] opacity-75 whitespace-nowrap">
+                            {formatDate(day, { month: "short" })}
+                          </div>
+                          {isToday && !isSelected && (
+                            <div className="w-1 h-1 rounded-full bg-primary mx-auto mt-0.5" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Live slot matrix */}
+                  {loadingSlots ? (
+                    <div className="flex items-center gap-2 py-12 justify-center text-muted-foreground rounded-xl border border-border bg-card">
+                      <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                      <span className="text-sm">{t("booking.wizard.loading_slots", "Loading slots…")}</span>
+                    </div>
+                  ) : availableSlots.length === 0 ? (
+                    <div className="text-center py-12 text-muted-foreground border border-dashed rounded-xl bg-muted/10">
+                      <Calendar className="h-9 w-9 mx-auto mb-2 opacity-30" />
+                      <p className="text-sm font-medium text-foreground">
+                        {t("booking.wizard.no_slots_date", "No available slots for this date.")}
+                      </p>
+                      <p className="text-xs mt-1">
+                        {t("booking.wizard.try_another_date", "Select another day above to check openings.")}
+                      </p>
+                    </div>
+                  ) : (
+                    <SlotAvailabilityWidget
+                      slots={availableSlots}
+                      holdId={holdId}
+                      holdExpiresAt={holdExpiresAt}
+                      selectedSlot={selectedSlot}
+                      onSelectSlot={(slot) => setSelectedSlot(slot)}
+                      isCreatingHold={false}
+                      price={sessionsCount > 1 ? totalDue / sessionsCount : totalDue}
+                      currency={quoteCurrency}
+                    />
+                  )}
+
+                  {/* Multi-session & Recurrence controls */}
+                  <div className="border-t border-border/70 pt-6 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <h2 className="text-sm font-semibold text-foreground">
+                          {t("booking.wizard.sessions_heading", "Number of sessions")}
+                        </h2>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {t("booking.wizard.sessions_desc", "Book multiple follow-up sessions together.")}
                         </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {[1, 2, 3, 4, 5, 6].map((num) => (
+                          <button
+                            key={num}
+                            type="button"
+                            onClick={() => {
+                              setSessionsCount(num);
+                              syncAdditionalSessions(num, recurrence, selectedDate);
+                            }}
+                            data-testid={`btn-sessions-${num}`}
+                            className={cn(
+                              "w-9 h-9 rounded-lg border text-sm font-semibold tabular-nums transition-colors",
+                              sessionsCount === num
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-border bg-card text-foreground hover:border-primary/40",
+                            )}
+                          >
+                            {num}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {sessionsCount > 1 && (
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-medium text-muted-foreground me-1">
+                            {t("booking.wizard.recurrence_label", "Schedule")}:
+                          </span>
+                          {(
+                            [
+                              { key: "none", label: t("booking.wizard.recurrence_none", "One-off") },
+                              { key: "weekly", label: t("booking.wizard.recurrence_weekly", "Weekly") },
+                              {
+                                key: "biweekly",
+                                label: t("booking.wizard.recurrence_biweekly", "Every 2 weeks"),
+                              },
+                            ] as Array<{ key: RecurrenceType; label: string }>
+                          ).map((opt) => (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => {
+                                setRecurrence(opt.key);
+                                syncAdditionalSessions(sessionsCount, opt.key, selectedDate);
+                              }}
+                              data-testid={`btn-recurrence-${opt.key}`}
+                              className={cn(
+                                "rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+                                recurrence === opt.key
+                                  ? "border-primary bg-primary/[0.06] text-primary"
+                                  : "border-border bg-card text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="space-y-3">
+                          {additionalSessions.map((entry, idx) => {
+                            const excluded = new Set<string>();
+                            if (selectedSlot) {
+                              excluded.add(`${selectedSlot.date}|${selectedSlot.startTime}`);
+                            }
+                            additionalSessions.forEach((other, j) => {
+                              if (j !== idx && other.slot) {
+                                excluded.add(`${other.slot.date}|${other.slot.startTime}`);
+                              }
+                            });
+                            return (
+                              <AdditionalSessionSlotPicker
+                                key={idx}
+                                sessionNumber={idx + 2}
+                                providerId={selectedProvider.id}
+                                serviceId={selectedService.id}
+                                practitionerId={effectivePractitionerId}
+                                visitType={visitType}
+                                latitude={quoteLocation.latitude}
+                                longitude={quoteLocation.longitude}
+                                date={entry.date}
+                                selectedSlot={entry.slot}
+                                excludedKeys={excluded}
+                                minDate={selectedDate}
+                                onDateChange={(nextDate) => {
+                                  setAdditionalSessions((prev) =>
+                                    prev.map((item, j) =>
+                                      j === idx ? { date: nextDate, slot: null } : item,
+                                    ),
+                                  );
+                                }}
+                                onSelectSlot={(slot) => {
+                                  setAdditionalSessions((prev) =>
+                                    prev.map((item, j) =>
+                                      j === idx ? { ...item, slot } : item,
+                                    ),
+                                  );
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </div>
-                </div>
-              </div>
+
+                  {/* Timing awareness panel (advances to Step 4 without locking 3-min hold yet) */}
+                  {selectedSlot && allAdditionalSlotsPicked && (
+                    <BookingAwarenessPanel
+                      slot={selectedSlot}
+                      onBeginCheckout={() => void goToStep(4)}
+                      isLoading={false}
+                    />
+                  )}
+
+                  {/* Step 3 Footer */}
+                  <div className="flex items-center justify-between gap-3 pt-4 border-t border-border/70">
+                    <Button type="button" variant="outline" onClick={() => void goToStep(2)}>
+                      <ChevronLeft className="h-4 w-4 me-1 rtl:rotate-180" />
+                      {t("common.back", "Back")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="lg"
+                      disabled={!canLeaveStep3}
+                      onClick={() => void goToStep(4)}
+                      className="min-w-[180px]"
+                      data-testid="button-step3-next"
+                    >
+                      {t("booking.wizard.continue_details", "Continue to Details")}
+                      <ChevronRight className="h-4 w-4 ms-1.5 rtl:rotate-180" />
+                    </Button>
+                  </div>
+                </section>
+              )}
+
+              {/* ══════════════════ STEP 4: Details & Intake ══════════════════ */}
+              {step === 4 && selectedProvider && selectedService && selectedSlot && (
+                <section className="space-y-8">
+                  <div>
+                    <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                      {t("booking.wizard.step_4_heading", "Patient details & intake")}
+                    </h1>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {t(
+                        "booking.wizard.step_4_desc",
+                        "Tell us who this visit is for and share any helpful context before reviewing payment.",
+                      )}
+                    </p>
+                  </div>
+
+                  {/* Who is this appointment for? */}
+                  <div className="space-y-3">
+                    <h2 className="text-sm font-semibold text-foreground">
+                      {t("booking.wizard.who_is_for", "Who is this appointment for?")}
+                    </h2>
+                    <div className="flex flex-wrap gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFor("self");
+                          const fullName = [user?.firstName, user?.lastName]
+                            .filter(Boolean)
+                            .join(" ")
+                            .trim();
+                          const mobile = (user as any)?.mobileNumber || (user as any)?.phone || "";
+                          setContactName(fullName);
+                          if (mobile) setContactMobile(mobile);
+                        }}
+                        data-testid="btn-for-self"
+                        className={cn(
+                          "rounded-xl border px-4 py-2.5 text-sm font-medium inline-flex items-center gap-2 transition-colors",
+                          selectedFor === "self"
+                            ? "border-primary bg-primary/[0.06] text-primary"
+                            : "border-border bg-card text-foreground hover:border-primary/40",
+                        )}
+                      >
+                        <User className="h-4 w-4" />
+                        {t("patient_sweep.booking_myself", "Myself")}
+                      </button>
+
+                      {familyLoading ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground self-center mx-2" />
+                      ) : (
+                        familyMembers.map((fm) => {
+                          const active = selectedFor === fm.id;
+                          return (
+                            <button
+                              key={fm.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedFor(fm.id);
+                                setContactName(`${fm.firstName} ${fm.lastName}`.trim());
+                                setContactMobile(fm.phone || "");
+                              }}
+                              data-testid={`btn-for-member-${fm.id}`}
+                              className={cn(
+                                "rounded-xl border px-4 py-2.5 text-sm font-medium inline-flex items-center gap-2 transition-colors",
+                                active
+                                  ? "border-primary bg-primary/[0.06] text-primary"
+                                  : "border-border bg-card text-foreground hover:border-primary/40",
+                              )}
+                            >
+                              <Users className="h-4 w-4" />
+                              <span>{`${fm.firstName} ${fm.lastName}`.trim()}</span>
+                              <span className="text-xs text-muted-foreground">({fm.relationship})</span>
+                            </button>
+                          );
+                        })
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setShowAddForm((prev) => !prev)}
+                        data-testid="btn-toggle-add-family"
+                        className="rounded-xl border border-dashed border-border px-4 py-2.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:border-primary/50 inline-flex items-center gap-2 transition-colors"
+                      >
+                        <UserPlus className="h-4 w-4" />
+                        {t("patient_sweep.booking_add_family", "Add family member")}
+                      </button>
+                    </div>
+
+                    {/* Inline add family member form */}
+                    {showAddForm && (
+                      <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-4">
+                        <h3 className="text-sm font-semibold text-foreground">
+                          {t("patient_sweep.booking_new_family_member", "New family member")}
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <Label className="text-xs">{t("common.first_name", "First name")}</Label>
+                            <Input
+                              value={newMember.firstName}
+                              onChange={(e) =>
+                                setNewMember((m) => ({ ...m, firstName: e.target.value }))
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">{t("common.last_name", "Last name")}</Label>
+                            <Input
+                              value={newMember.lastName}
+                              onChange={(e) =>
+                                setNewMember((m) => ({ ...m, lastName: e.target.value }))
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">{t("common.relationship", "Relationship")}</Label>
+                            <Select
+                              value={newMember.relationship}
+                              onValueChange={(v) => setNewMember((m) => ({ ...m, relationship: v }))}
+                            >
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="spouse">
+                                  {t("patient_sweep.booking_spouse", "Spouse")}
+                                </SelectItem>
+                                <SelectItem value="child">
+                                  {t("patient_sweep.booking_child", "Child")}
+                                </SelectItem>
+                                <SelectItem value="parent">
+                                  {t("patient_sweep.booking_parent", "Parent")}
+                                </SelectItem>
+                                <SelectItem value="dependent">
+                                  {t("patient_sweep.booking_dependent", "Dependent")}
+                                </SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">{t("common.dob", "Date of birth")}</Label>
+                            <Input
+                              type="date"
+                              value={newMember.dateOfBirth}
+                              onChange={(e) =>
+                                setNewMember((m) => ({ ...m, dateOfBirth: e.target.value }))
+                              }
+                            />
+                          </div>
+                        </div>
+                        {addMemberError && (
+                          <p className="text-xs text-destructive">{addMemberError}</p>
+                        )}
+                        <div className="flex justify-end gap-2">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setShowAddForm(false)}
+                          >
+                            {t("common.cancel", "Cancel")}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={
+                              addMemberMut.isPending ||
+                              !newMember.firstName.trim() ||
+                              !newMember.lastName.trim()
+                            }
+                            onClick={() => addMemberMut.mutate(newMember)}
+                          >
+                            {addMemberMut.isPending && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin me-1.5" />
+                            )}
+                            {t("common.save", "Save")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Contact Name & Mandatory Validated Mobile */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-border/70 pt-6">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="wizard-contact-name" className="text-sm font-medium">
+                        {t("booking.wizard.contact_name", "Full name")} *
+                      </Label>
+                      <Input
+                        id="wizard-contact-name"
+                        value={contactName}
+                        onChange={(e) => setContactName(e.target.value)}
+                        placeholder={t("booking.wizard.contact_name_placeholder", "Full name")}
+                        data-testid="input-contact-name"
+                      />
+                      {detailsSubmitAttempted && !contactName.trim() && (
+                        <p className="text-xs text-destructive">
+                          {t("booking.wizard.name_required", "Please enter a contact name.")}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="wizard-contact-mobile" className="text-sm font-medium">
+                        {t("booking.wizard.contact_mobile", "Mobile number")} *
+                      </Label>
+                      <Input
+                        id="wizard-contact-mobile"
+                        type="tel"
+                        value={contactMobile}
+                        onChange={(e) => setContactMobile(e.target.value)}
+                        onBlur={() => setMobileTouched(true)}
+                        placeholder="+36 20 123 4567"
+                        className="tabular-nums"
+                        data-testid="input-contact-mobile"
+                      />
+                      {(mobileTouched || detailsSubmitAttempted) && !isMobileValid && (
+                        <p className="text-xs text-destructive" data-testid="text-mobile-error">
+                          {t(
+                            "booking.wizard.mobile_invalid",
+                            "Please enter a valid mobile number with country code.",
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Reason for Visit */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="wizard-reason" className="text-sm font-medium">
+                        {t("booking.wizard.reason_label", "Reason for visit")} *
+                      </Label>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {reason.trim().length} / 3 {t("booking.wizard.min_chars", "min chars")}
+                      </span>
+                    </div>
+                    <Textarea
+                      id="wizard-reason"
+                      rows={3}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder={t(
+                        "booking.wizard.reason_placeholder",
+                        "Briefly describe your symptoms or what you'd like to discuss…",
+                      )}
+                      data-testid="input-visit-reason"
+                    />
+                    {detailsSubmitAttempted && !isReasonValid && (
+                      <p className="text-xs text-destructive">
+                        {t(
+                          "booking.wizard.reason_required",
+                          "Please provide at least 3 characters describing the reason for your visit.",
+                        )}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Dynamic Service Intake Questions */}
+                  {intakeFields.length > 0 && (
+                    <div className="space-y-4 border-t border-border/70 pt-6">
+                      <h2 className="text-sm font-semibold text-foreground">
+                        {t("booking.wizard.intake_questions", "Additional intake questions")}
+                      </h2>
+                      <div className="space-y-4">
+                        {intakeFields.map((field) => {
+                          const val = intakeResponses[field.id];
+                          return (
+                            <div key={field.id} className="space-y-1.5">
+                              {field.type !== "checkbox" && (
+                                <Label className="text-sm font-medium">
+                                  {localize(field.label)}
+                                  {field.required ? " *" : ""}
+                                </Label>
+                              )}
+
+                              {field.type === "textarea" ? (
+                                <Textarea
+                                  rows={2}
+                                  placeholder={field.placeholder}
+                                  value={String(val ?? "")}
+                                  onChange={(e) =>
+                                    setIntakeResponses((prev) => ({
+                                      ...prev,
+                                      [field.id]: e.target.value,
+                                    }))
+                                  }
+                                />
+                              ) : field.type === "select" ? (
+                                <Select
+                                  value={String(val ?? "")}
+                                  onValueChange={(v) =>
+                                    setIntakeResponses((prev) => ({ ...prev, [field.id]: v }))
+                                  }
+                                >
+                                  <SelectTrigger>
+                                    <SelectValue
+                                      placeholder={field.placeholder || t("common.select", "Select…")}
+                                    />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {(field.options ?? []).map((opt) => (
+                                      <SelectItem key={opt} value={opt}>
+                                        {localize(opt)}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              ) : field.type === "checkbox" ? (
+                                <label className="flex items-center gap-2.5 cursor-pointer text-sm">
+                                  <Checkbox
+                                    checked={!!val}
+                                    onCheckedChange={(checked) =>
+                                      setIntakeResponses((prev) => ({
+                                        ...prev,
+                                        [field.id]: !!checked,
+                                      }))
+                                    }
+                                  />
+                                  <span>
+                                    {localize(field.label)}
+                                    {field.required ? " *" : ""}
+                                  </span>
+                                </label>
+                              ) : (
+                                <Input
+                                  type={field.type === "number" ? "number" : "text"}
+                                  placeholder={field.placeholder}
+                                  value={String(val ?? "")}
+                                  onChange={(e) =>
+                                    setIntakeResponses((prev) => ({
+                                      ...prev,
+                                      [field.id]: e.target.value,
+                                    }))
+                                  }
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {detailsSubmitAttempted && missingRequiredIntake && (
+                        <p className="text-xs text-destructive">
+                          {t(
+                            "booking.wizard.intake_required",
+                            "Please complete all required intake questions.",
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Optional Notes */}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="wizard-notes" className="text-sm font-medium">
+                      {t("booking.wizard.notes_optional", "Notes for provider (optional)")}
+                    </Label>
+                    <Textarea
+                      id="wizard-notes"
+                      rows={2}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder={t(
+                        "booking.wizard.notes_placeholder",
+                        "Parking instructions, accessibility needs, or anything else…",
+                      )}
+                      data-testid="input-booking-notes"
+                    />
+                  </div>
+
+                  {/* Step 4 Footer — locks the 3-minute slot hold ONLY when entering Step 5 */}
+                  <div className="flex items-center justify-between gap-3 pt-4 border-t border-border/70">
+                    <Button type="button" variant="outline" onClick={() => void goToStep(3)}>
+                      <ChevronLeft className="h-4 w-4 me-1 rtl:rotate-180" />
+                      {t("common.back", "Back")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="lg"
+                      disabled={createHoldMut.isPending}
+                      onClick={() => {
+                        setDetailsSubmitAttempted(true);
+                        if (!canLeaveStep4) {
+                          toast({
+                            title: t(
+                              "booking.wizard.complete_details_first",
+                              "Please complete the required details above.",
+                            ),
+                            variant: "destructive",
+                          });
+                          return;
+                        }
+                        createHoldMut.mutate(selectedSlot);
+                      }}
+                      className="min-w-[210px]"
+                      data-testid="button-step4-next"
+                    >
+                      {createHoldMut.isPending ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin me-2" />
+                          {t("member_time.reserving_slot", "Reserving slot…")}
+                        </>
+                      ) : (
+                        <>
+                          {t("booking.wizard.continue_payment", "Continue to Payment & Review")}
+                          <ChevronRight className="h-4 w-4 ms-1.5 rtl:rotate-180" />
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </section>
+              )}
+
+              {/* ══════════════════ STEP 5: Payment & Review ══════════════════ */}
+              {step === 5 && selectedProvider && selectedService && selectedSlot && (
+                <section className="space-y-8">
+                  <div>
+                    <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                      {t("booking.wizard.step_5_heading", "Payment & review")}
+                    </h1>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {t(
+                        "booking.wizard.step_5_desc",
+                        "Apply a promo code, gift card, or wallet credit, accept the agreements, and confirm your booking.",
+                      )}
+                    </p>
+                  </div>
+
+                  <BookingPaymentStep
+                    providerId={selectedProvider.id}
+                    visitType={visitType}
+                    currency={quoteCurrency}
+                    totalDue={totalDue}
+                    taxableSubtotal={(quote as any)?.taxableSubtotal}
+                    finalTotalUsd={quoteFinalTotalUsd}
+                    walletBalanceUsd={walletBalanceUsd}
+                    walletIsFrozen={walletIsFrozen}
+                    payMethod={payMethod}
+                    onPayMethodChange={handlePayMethodChange}
+                    useWalletCredit={useWalletCredit}
+                    onUseWalletCreditChange={(enabled) => {
+                      setUseWalletCredit(enabled);
+                      if (enabled && (payMethod === "cash" || payMethod === "bank_transfer")) {
+                        setPayMethod("card");
+                      }
+                    }}
+                    walletCreditLocal={walletCreditLocal}
+                    onWalletCreditLocalChange={setWalletCreditLocal}
+                    promoCode={promoCode}
+                    promoDiscount={quoteDiscount}
+                    onPromoCodeChange={setPromoCode}
+                    consentTerms={consentTerms}
+                    consentData={consentData}
+                    onConsentTermsChange={setConsentTerms}
+                    onConsentDataChange={setConsentData}
+                    submitAttempted={paymentSubmitAttempted}
+                    holdExpiresAt={holdExpiresAt}
+                    secsLeft={secsLeft}
+                    holdExpired={holdExpired}
+                    onPickNewSlot={() => void goToStep(3)}
+                  />
+
+                  {/* Step 5 Footer */}
+                  <div className="flex items-center justify-between gap-3 pt-4 border-t border-border/70">
+                    <Button type="button" variant="outline" onClick={() => void goToStep(4)}>
+                      <ChevronLeft className="h-4 w-4 me-1 rtl:rotate-180" />
+                      {t("common.back", "Back")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="lg"
+                      disabled={bookMut.isPending || holdExpired}
+                      onClick={handleConfirmBooking}
+                      className="min-w-[190px]"
+                      data-testid="button-confirm-booking"
+                    >
+                      {bookMut.isPending ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin me-2" />
+                          {t("booking.wizard.confirming", "Confirming…")}
+                        </>
+                      ) : (
+                        t("booking.wizard.confirm_booking", "Confirm booking")
+                      )}
+                    </Button>
+                  </div>
+                </section>
+              )}
             </div>
-          )}
+
+            {/* Right Sticky Sidebar (Desktop) */}
+            <div className="hidden lg:block lg:col-span-4 lg:sticky lg:top-20">
+              <BookingSummarySidebar {...summaryProps} />
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Mobile Sticky CTA Bar when provider & service are selected */}
-      {selectedProvider && selectedService && !canvasOpen && (
+      {/* Mobile Sticky Bottom Bar + Summary Sheet */}
+      {selectedProvider && (
         <div
-          className="lg:hidden fixed bottom-0 inset-x-0 z-20 border-t border-border/80 bg-background/95 backdrop-blur-sm px-4 py-2.5 shadow-lg"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-20 border-t border-border bg-background/95 backdrop-blur-sm px-4 py-2.5 shadow-lg"
           data-testid="mobile-booking-summary-bar"
         >
           <div className="flex items-center justify-between gap-3 max-w-xl mx-auto">
-            <div className="min-w-0">
-              <p className="text-[11px] text-muted-foreground truncate tabular-nums">
-                {selectedSlot
-                  ? `${formatDate(selectedSlot.date, { month: "short", day: "numeric" })} · ${selectedSlot.startTime}`
-                  : t("booking.express.pick_slot_short", "Pick a time slot")}
-              </p>
-              <p className="text-base font-bold text-foreground tabular-nums truncate">
-                {totalDue > 0 ? formatConverted(totalDue, quoteCurrency) : selectedServiceName}
-              </p>
-            </div>
-            <Button
+            <button
               type="button"
-              size="default"
-              disabled={!canProceedToReview || createHoldMut.isPending}
-              onClick={() => selectedSlot && createHoldMut.mutate(selectedSlot)}
-              className="rounded-xl px-5 min-h-[44px] font-semibold whitespace-nowrap shrink-0"
-              data-testid="button-begin-checkout-mobile"
+              onClick={() => setMobileSummaryOpen(true)}
+              className="text-start min-w-0 flex items-center gap-2"
+              data-testid="button-open-mobile-summary"
             >
-              {createHoldMut.isPending
-                ? t("member_time.reserving_slot", "Reserving…")
-                : t("booking.express.continue_review", "Review & Confirm")}
-            </Button>
+              <ReceiptText className="h-4 w-4 text-primary shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[11px] text-muted-foreground truncate">
+                  {t("booking.wizard.view_summary", "View summary")}
+                </p>
+                <p className="text-sm font-bold text-foreground tabular-nums truncate">
+                  {totalDue > 0
+                    ? formatConverted(
+                        step >= 5 && effectiveWalletLocal > 0
+                          ? Math.max(0, totalDue - effectiveWalletLocal)
+                          : totalDue,
+                        quoteCurrency,
+                      )
+                    : selectedServiceName || providerDisplayName(selectedProvider, activeLng)}
+                </p>
+              </div>
+            </button>
+
+            {step === 1 && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canLeaveStep1}
+                onClick={() => void goToStep(2)}
+                className="min-h-[40px] px-4 shrink-0"
+              >
+                {t("booking.wizard.continue", "Continue")}
+              </Button>
+            )}
+            {step === 2 && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canLeaveStep2}
+                onClick={() => void goToStep(3)}
+                className="min-h-[40px] px-4 shrink-0"
+              >
+                {t("booking.wizard.continue", "Continue")}
+              </Button>
+            )}
+            {step === 3 && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canLeaveStep3}
+                onClick={() => void goToStep(4)}
+                className="min-h-[40px] px-4 shrink-0"
+              >
+                {t("booking.wizard.continue", "Continue")}
+              </Button>
+            )}
+            {step === 4 && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={createHoldMut.isPending}
+                onClick={() => {
+                  setDetailsSubmitAttempted(true);
+                  if (!canLeaveStep4 || !selectedSlot) return;
+                  createHoldMut.mutate(selectedSlot);
+                }}
+                className="min-h-[40px] px-4 shrink-0"
+              >
+                {createHoldMut.isPending
+                  ? t("member_time.reserving_slot", "Reserving…")
+                  : t("booking.wizard.review_pay", "Review & Pay")}
+              </Button>
+            )}
+            {step === 5 && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={bookMut.isPending || holdExpired}
+                onClick={handleConfirmBooking}
+                className="min-h-[40px] px-4 shrink-0"
+              >
+                {bookMut.isPending
+                  ? t("booking.wizard.confirming", "Confirming…")
+                  : t("booking.wizard.confirm_booking", "Confirm")}
+              </Button>
+            )}
           </div>
         </div>
       )}
+
+      <Sheet open={mobileSummaryOpen} onOpenChange={setMobileSummaryOpen}>
+        <SheetContent side="bottom" className="max-h-[85vh] overflow-y-auto rounded-t-2xl">
+          <SheetHeader className="mb-3">
+            <SheetTitle>{t("booking.wizard.sidebar_your_booking", "Your booking")}</SheetTitle>
+          </SheetHeader>
+          <BookingSummarySidebar {...summaryProps} className="border-0 rounded-none" />
+        </SheetContent>
+      </Sheet>
 
       {/* ── 409 Concurrency Conflict Modal ─────────────────────────── */}
       <Dialog open={conflictModalOpen} onOpenChange={setConflictModalOpen}>
@@ -1576,7 +3285,7 @@ export default function BookWizard() {
             <DialogDescription>
               {t(
                 "patient_sweep.booking_reservation_closed_desc",
-                "Your slot hold expired and someone else just claimed it. Pick a new available time to continue booking."
+                "Your slot hold expired and someone else just claimed it. Pick a new available time to continue booking.",
               )}
             </DialogDescription>
           </DialogHeader>
@@ -1593,19 +3302,24 @@ export default function BookWizard() {
         <DialogContent data-testid="dialog-hold-expired-modal" className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-red-500" />
+              <AlertTriangle className="h-5 w-5 text-destructive" />
               {t("patient_sweep.booking_reservation_expired", "Your reservation has expired")}
             </DialogTitle>
             <DialogDescription>
               {t(
                 "patient_sweep.booking_reservation_expired_desc",
-                "Your 3-minute slot hold has timed out and the time has been released. Pick a fresh slot to continue with your booking."
+                "Your 3-minute slot hold has timed out and the time has been released. Pick a fresh slot to continue with your booking.",
               )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button
-              onClick={() => setHoldExpiredModalOpen(false)}
+              onClick={() => {
+                setHoldExpiredModalOpen(false);
+                setSelectedSlot(null);
+                void releaseHold();
+                setStep(3);
+              }}
               data-testid="button-hold-expired-pick-new"
             >
               {t("patient_sweep.booking_pick_new_slot", "Pick a new slot")}
@@ -1613,45 +3327,6 @@ export default function BookWizard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* ── Step 2: Review & Confirm Express Checkout Drawer ─────────── */}
-      {canvasProvider && (
-        <BookingCanvas
-          open={canvasOpen}
-          onClose={handleCanvasClose}
-          provider={canvasProvider}
-          slot={selectedSlot}
-          holdExpiresAt={holdExpiresAt}
-          walletBalance={walletBalance}
-          totalDue={totalDue}
-          currency={quoteCurrency}
-          initialVisitType={visitType}
-          initialPatientAddress={patientAddress}
-          initialPatientLatitude={quoteLocation.latitude}
-          initialPatientLongitude={quoteLocation.longitude}
-          initialSavedAddressId={selectedSavedAddressId}
-          serviceName={selectedServiceName}
-          defaultContactName={defaultContactName}
-          defaultContactMobile={defaultContactMobile}
-          onConfirm={handleCanvasConfirm}
-          isSubmitting={bookMut.isPending}
-          subServiceId={selectedService?.subServiceId ?? null}
-          breakdown={quote ?? null}
-          quoteLoading={quoteFetching || !quote}
-          onVisitTypeChange={handleCanvasVisitTypeChange}
-          onLocationChange={setQuoteLocation}
-          onPaymentMethodChange={setQuotePaymentMethod}
-          onPromoCodeChange={(code) => setQuotePromoCode(code ?? "")}
-          serviceLocationMode={(selectedService as any)?.locationMode ?? null}
-          onHoldExpired={() => {
-            setCanvasOpen(false);
-            setSelectedSlot(null);
-            setHoldId(null);
-            setHoldExpiresAt(null);
-            setHoldExpiredModalOpen(true);
-          }}
-        />
-      )}
     </>
   );
 }

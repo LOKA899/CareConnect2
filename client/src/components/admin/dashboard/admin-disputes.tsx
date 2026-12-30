@@ -49,6 +49,11 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { formatDateTime } from "@/lib/datetime";
 import { useTranslation } from "react-i18next";
+import {
+  useAdminCurrency,
+  resolveBookingCurrency,
+  formatNativeWithUsd,
+} from "@/lib/currency";
 
 export interface DisputeRow {
   id: string;
@@ -67,6 +72,13 @@ export interface DisputeRow {
   resolved_at: string | null;
   appointment_number: string | null;
   total_amount: string | number | null;
+  booking_currency?: string | null;
+  display_currency?: string | null;
+  final_total_usd?: string | number | null;
+  exchange_rate_used?: string | number | null;
+  appointment_country_code?: string | null;
+  paid_amount_usd?: string | number | null;
+  payment_refunded_amount?: string | number | null;
   appointment_status: string | null;
   appointment_date: string | null;
   service_name: string | null;
@@ -133,6 +145,7 @@ function getStatusBadge(status: DisputeRow["status"], t: any) {
 export function AdminDisputesPanel() {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const { format: fmtUsd } = useAdminCurrency();
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -200,11 +213,19 @@ export function AdminDisputesPanel() {
     setResolveStatus(dispute.status === "open" ? "under_review" : dispute.status === "under_review" ? "resolved" : dispute.status);
     setResolutionText(dispute.resolution || "");
     setIssueRefund(dispute.refund_issued || false);
+    const maxUsd =
+      dispute.paid_amount_usd != null
+        ? Math.max(0, Number(dispute.paid_amount_usd) - Number(dispute.payment_refunded_amount || 0))
+        : dispute.final_total_usd != null
+        ? Number(dispute.final_total_usd)
+        : resolveBookingCurrency(dispute) === "USD" && dispute.total_amount != null
+        ? Number(dispute.total_amount)
+        : null;
     setRefundAmount(
       dispute.refund_amount != null
         ? String(dispute.refund_amount)
-        : dispute.total_amount != null
-        ? String(dispute.total_amount)
+        : maxUsd != null
+        ? String(Number(maxUsd.toFixed(2)))
         : ""
     );
   };
@@ -350,8 +371,9 @@ export function AdminDisputesPanel() {
             {t("admin.refunds_issued", "Total Refunded")}
           </div>
           <div className="text-2xl font-bold text-purple-900 dark:text-purple-300 mt-1">
-            ${kpis.totalRefunds.toFixed(2)}
+            {fmtUsd(kpis.totalRefunds)}
           </div>
+          <div className="text-[11px] text-muted-foreground mt-0.5">USD</div>
         </Card>
       </div>
 
@@ -489,7 +511,7 @@ export function AdminDisputesPanel() {
                         <TableCell>
                           {dispute.refund_issued || Number(dispute.refund_amount) > 0 ? (
                             <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                              ${Number(dispute.refund_amount || 0).toFixed(2)}
+                              {fmtUsd(Number(dispute.refund_amount || 0))} USD
                             </span>
                           ) : (
                             <span className="text-xs text-muted-foreground">—</span>
@@ -557,9 +579,25 @@ export function AdminDisputesPanel() {
                   </div>
                   <div>
                     <span className="text-muted-foreground font-medium">{t("admin.booking_total", "Booking Total")}: </span>
-                    <span className="font-semibold">
-                      ${Number(selectedDispute.total_amount || 0).toFixed(2)} USD
-                    </span>
+                    {(() => {
+                      const cur = resolveBookingCurrency(selectedDispute);
+                      const dual = formatNativeWithUsd(
+                        selectedDispute.total_amount ?? 0,
+                        cur,
+                        selectedDispute.final_total_usd,
+                        selectedDispute.exchange_rate_used,
+                      );
+                      return (
+                        <span className="font-semibold">
+                          {dual.primary}
+                          {dual.usd && (
+                            <span className="text-muted-foreground font-normal ms-1">
+                              (≈ {dual.usd} USD{dual.rateLabel ? ` ${dual.rateLabel}` : ""})
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <div>
                     <span className="text-muted-foreground font-medium">{t("admin.member", "Member")}: </span>
@@ -653,36 +691,52 @@ export function AdminDisputesPanel() {
                   />
                 </div>
 
-                {issueRefund && (
-                  <div className="pt-2 border-t space-y-2">
-                    <Label htmlFor="refund-amount">
-                      {t("admin.refund_amount_usd", "Refund Amount (USD)")}
-                    </Label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">
-                        $
-                      </span>
-                      <Input
-                        id="refund-amount"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max={Number(selectedDispute.total_amount || 0)}
-                        placeholder="0.00"
-                        value={refundAmount}
-                        onChange={(e) => setRefundAmount(e.target.value)}
-                        className="pl-7"
-                        data-testid="input-refund-amount"
-                      />
+                {issueRefund && (() => {
+                  const cur = resolveBookingCurrency(selectedDispute);
+                  const dual = formatNativeWithUsd(
+                    selectedDispute.total_amount ?? 0,
+                    cur,
+                    selectedDispute.final_total_usd,
+                    selectedDispute.exchange_rate_used,
+                  );
+                  const maxRefundUsd =
+                    selectedDispute.paid_amount_usd != null
+                      ? Math.max(0, Number(selectedDispute.paid_amount_usd) - Number(selectedDispute.payment_refunded_amount || 0))
+                      : selectedDispute.final_total_usd != null
+                      ? Number(selectedDispute.final_total_usd)
+                      : cur === "USD"
+                      ? Number(selectedDispute.total_amount || 0)
+                      : undefined;
+                  return (
+                    <div className="pt-2 border-t space-y-2">
+                      <Label htmlFor="refund-amount">
+                        {t("admin.refund_amount_usd", "Refund Amount (USD)")}
+                      </Label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">
+                          $
+                        </span>
+                        <Input
+                          id="refund-amount"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max={maxRefundUsd != null ? Number(maxRefundUsd.toFixed(2)) : undefined}
+                          placeholder="0.00"
+                          value={refundAmount}
+                          onChange={(e) => setRefundAmount(e.target.value)}
+                          className="pl-7"
+                          data-testid="input-refund-amount"
+                        />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {maxRefundUsd != null
+                          ? `${t("admin.max_refundable_label", "Max refundable")}: ${fmtUsd(maxRefundUsd)} USD · ${t("admin.booking_total", "Booking Total")}: ${dual.primary}`
+                          : `${t("admin.booking_total", "Booking Total")}: ${dual.primary}${dual.usd ? ` (≈ ${dual.usd} USD)` : ""}`}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      {t("admin.max_refundable_notice", {
-                        max: Number(selectedDispute.total_amount || 0).toFixed(2),
-                        defaultValue: `Original booking total: $${Number(selectedDispute.total_amount || 0).toFixed(2)} USD`,
-                      })}
-                    </p>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             </div>
           )}

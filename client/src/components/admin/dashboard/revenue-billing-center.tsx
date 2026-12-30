@@ -1483,7 +1483,7 @@ function RevenueSimulatorPanel() {
                   {activePlatformFee.map((r: any) => (
                     <RulePill key={r.id}
                       name={`${r.name} (${r.targetScope})`}
-                      value={r.feeType === "percent" ? `${r.percentValue}%` : formatInCurrency(Number(r.fixedAmount), "USD")}
+                      value={r.feeType === "percent" ? `${r.percentValue}%` : `${formatInCurrency(Number(r.fixedAmount), "USD")}${currency !== "USD" ? " USD" : ""}`}
                     />
                   ))}
                 </div>
@@ -1504,12 +1504,12 @@ function RevenueSimulatorPanel() {
                   const surcharge = r.surchargeType === "percent" && r.surchargeValue > 0
                     ? `+${r.surchargeValue}%`
                     : r.surchargeType === "fixed" && r.surchargeValue > 0
-                    ? `+$${r.surchargeValue}`
+                    ? `+${formatInCurrency(Number(r.surchargeValue), currency)}`
                     : null;
                   const discount = r.discountType === "percent" && r.discountValue > 0
                     ? `-${r.discountValue}%`
                     : r.discountType === "fixed" && r.discountValue > 0
-                    ? `-$${r.discountValue}`
+                    ? `-${formatInCurrency(Number(r.discountValue), currency)}`
                     : null;
                   return (
                     <RulePill key={r.id}
@@ -1539,7 +1539,7 @@ function RevenueSimulatorPanel() {
                   {activeTravelFee.map((r: any) => (
                     <RulePill key={r.id}
                       name={r.name}
-                      value={r.perKmRate > 0 ? `${r.perKmRate}/km` : r.baseFee > 0 ? `base $${r.baseFee}` : "—"}
+                      value={r.perKmRate > 0 ? `${formatInCurrency(Number(r.perKmRate), currency)}/km` : r.flatAmount > 0 ? `flat ${formatInCurrency(Number(r.flatAmount), currency)}` : r.baseFee > 0 ? `base ${formatInCurrency(Number(r.baseFee), currency)}` : "—"}
                     />
                   ))}
                 </div>

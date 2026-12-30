@@ -1,7 +1,8 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
-import { useCurrency, formatInCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency, resolveBookingCurrency } from "@/lib/currency";
+import { CURRENCY_CONFIGS, SUPPORTED_CURRENCY_CODES } from "@shared/currency";
 import { useTranslation } from "react-i18next";
 import { reportPaymentMethodLabel } from "@/lib/report-localization";
 import { Header } from "@/components/header";
@@ -36,6 +37,7 @@ interface RichEarning {
   paidAt: string | null;
   paidByUserId: string | null;
   payoutReference: string | null;
+  bookingCurrency?: string | null;
   displayCurrency: string | null;
   exchangeRateUsed: string | null;
   createdAt: string;
@@ -87,10 +89,11 @@ type ProviderTranslator = (key: string, fallback: string, options?: Record<strin
 
 const CURRENCY_OPTIONS = [
   { value: "all", labelKey: "provider_sweep.earnings.all_currencies", fallback: "All currencies" },
-  { value: "USD", labelKey: "provider_sweep.earnings.usd", fallback: "USD — US Dollar" },
-  { value: "HUF", labelKey: "provider_sweep.earnings.huf", fallback: "HUF — Hungarian Forint" },
-  { value: "IRR", labelKey: "provider_sweep.earnings.irr", fallback: "IRR — Iranian Rial" },
-  { value: "EUR", labelKey: "provider_sweep.earnings.eur", fallback: "EUR — Euro" },
+  ...SUPPORTED_CURRENCY_CODES.map((code) => ({
+    value: code,
+    labelKey: `provider_sweep.earnings.${code.toLowerCase()}`,
+    fallback: `${code} — ${CURRENCY_CONFIGS[code].name}`,
+  })),
 ];
 
 const STATUS_OPTIONS = [
@@ -148,12 +151,13 @@ function resolveEarningDisplay(
   e: RichEarning,
   fmtUsd: (n: number) => string,
 ): EarningDisplay {
-  const displayCurrency = e.displayCurrency ?? "USD";
+  const displayCurrency = resolveBookingCurrency(e);
   const localGross = Number(e.providerGrossEarningsLocal ?? e.providerGrossEarningsSnapshot ?? 0);
   const localNet = Number(e.providerNetEarningsLocal ?? e.providerNetEarningsSnapshot ?? 0);
   const hasLocal = displayCurrency !== "USD" && (localGross > 0 || localNet > 0);
-  const usdToLocal = Number(e.exchangeRateUsed ?? 0) > 0
-    ? 1 / Number(e.exchangeRateUsed)
+  const rawRate = Number(e.exchangeRateUsed ?? 0);
+  const usdToLocal = rawRate > 0
+    ? (["HUF", "IRR", "JPY", "KRW"].includes(displayCurrency) && rawRate > 1 ? rawRate : 1 / rawRate)
     : 1;
   const toDisplay = (usd: number) => hasLocal ? usd * usdToLocal : usd;
   const grossUsd = Number(e.providerGrossEarningsUsd ?? e.grossProviderPayoutUsd ?? 0);
@@ -287,7 +291,7 @@ export default function ProviderEarnings() {
     if (statusFilter !== "all") list = list.filter((e) => e.paymentStatus === statusFilter);
     if (currencyFilter !== "all") {
       list = list.filter((e) => {
-        const cur = e.displayCurrency ?? "USD";
+        const cur = resolveBookingCurrency(e);
         return cur === currencyFilter;
       });
     }
@@ -299,9 +303,27 @@ export default function ProviderEarnings() {
   // Earnings are canonical net economics; settlement amount is the separate
   // amount actually paid/withdrawable from the provider wallet.
   const netPayoutUsd = (e: RichEarning) => Number(e.providerNetEarningsUsd ?? 0);
+  const netPayoutLocal = (e: RichEarning) =>
+    e.providerNetEarningsLocal != null ? Number(e.providerNetEarningsLocal) : null;
+  const uniqueCurrencies = useMemo(() => {
+    const s = new Set<string>();
+    for (const e of filteredEarnings) s.add(resolveBookingCurrency(e));
+    return [...s];
+  }, [filteredEarnings]);
+  const singleLocalCurrency =
+    uniqueCurrencies.length === 1 && uniqueCurrencies[0] !== "USD" ? uniqueCurrencies[0] : null;
+  const allHaveLocal =
+    singleLocalCurrency != null &&
+    filteredEarnings.length > 0 &&
+    filteredEarnings.every((e) => netPayoutLocal(e) != null);
+
   const filteredTotal = filteredEarnings.reduce((s, e) => s + netPayoutUsd(e), 0);
   const filteredPending = filteredEarnings.filter((e) => e.status !== "paid").reduce((s, e) => s + netPayoutUsd(e), 0);
   const filteredPaid = filteredEarnings.filter((e) => e.status === "paid").reduce((s, e) => s + netPayoutUsd(e), 0);
+
+  const filteredTotalLocal = allHaveLocal ? filteredEarnings.reduce((s, e) => s + (netPayoutLocal(e) ?? 0), 0) : null;
+  const filteredPendingLocal = allHaveLocal ? filteredEarnings.filter((e) => e.status !== "paid").reduce((s, e) => s + (netPayoutLocal(e) ?? 0), 0) : null;
+  const filteredPaidLocal = allHaveLocal ? filteredEarnings.filter((e) => e.status === "paid").reduce((s, e) => s + (netPayoutLocal(e) ?? 0), 0) : null;
 
   const isFiltered = statusFilter !== "all" || currencyFilter !== "all" || !!dateFrom || !!dateTo;
   const clearFilters = () => { setStatusFilter("all"); setCurrencyFilter("all"); setDateFrom(""); setDateTo(""); };
@@ -310,6 +332,19 @@ export default function ProviderEarnings() {
   const summaryPending = isFiltered ? filteredPending : Number(data?.summary?.pendingAmount || 0);
   const summaryPaid = isFiltered ? filteredPaid : Number(data?.summary?.paidAmount || 0);
   const summaryCount = isFiltered ? filteredEarnings.length : (data?.summary?.count || 0);
+  const renderSummaryAmt = (usdVal: number, localVal: number | null) => {
+    if (singleLocalCurrency && localVal != null) {
+      return (
+        <>
+          <span>{formatInCurrency(localVal, singleLocalCurrency)}</span>
+          <span className="block text-xs font-normal text-muted-foreground mt-0.5">
+            ≈ {formatInCurrency(usdVal, "USD")} USD
+          </span>
+        </>
+      );
+    }
+    return fmtMoney(usdVal);
+  };
 
   async function handleExport() {
     setExporting(true);
@@ -455,7 +490,7 @@ export default function ProviderEarnings() {
             <CardContent>
               {isLoading ? <Skeleton className="h-8 w-32" /> : (
                 <div className="text-2xl font-bold" data-testid="text-summary-total">
-                  {fmtMoney(summaryTotal)}
+                  {renderSummaryAmt(summaryTotal, filteredTotalLocal)}
                 </div>
               )}
               <p className="text-xs text-muted-foreground mt-1">
@@ -475,7 +510,7 @@ export default function ProviderEarnings() {
             <CardContent>
               {isLoading ? <Skeleton className="h-8 w-32" /> : (
                 <div className="text-2xl font-bold text-amber-600 dark:text-amber-400" data-testid="text-summary-pending">
-                  {fmtMoney(summaryPending)}
+                  {renderSummaryAmt(summaryPending, filteredPendingLocal)}
                 </div>
               )}
                <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.awaiting_payout_admin", "Awaiting payout from admin")}</p>
@@ -493,7 +528,7 @@ export default function ProviderEarnings() {
             <CardContent>
               {isLoading ? <Skeleton className="h-8 w-32" /> : (
                 <div className="text-2xl font-bold text-green-600 dark:text-green-400" data-testid="text-summary-paid">
-                  {fmtMoney(summaryPaid)}
+                  {renderSummaryAmt(summaryPaid, filteredPaidLocal)}
                 </div>
               )}
                <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.already_received", "Already received")}</p>

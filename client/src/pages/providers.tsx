@@ -41,7 +41,7 @@ import {
   Stethoscope,
 } from "lucide-react";
 import type { ProviderWithUser, Category } from "@shared/schema";
-import { useCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency, getDynamicMarketDefaults } from "@/lib/currency";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { useRecommendedProviders } from "@/hooks/use-recommended-providers";
 import { ProviderMapView } from "@/components/location/ProviderMapView";
@@ -103,7 +103,10 @@ export default function Providers() {
   const { t } = useTranslation();
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
   usePageTitle(t("providers.meta_title", "Find a Provider"));
-  const { symbol: currencySymbol } = useCurrency();
+  const { code: currencyCode } = useCurrency();
+  const marketDefaults = getDynamicMarketDefaults(currencyCode);
+  const maxPrice = marketDefaults.priceFilterMax;
+  const priceStep = marketDefaults.priceFilterStep;
 
   const searchParams = useSearch();
   const urlParams = new URLSearchParams(searchParams);
@@ -123,7 +126,7 @@ export default function Providers() {
     type: typeParam,
     location: locationParam,
     minRating: 0,
-    priceRange: [0, 500] as [number, number],
+    priceRange: [0, maxPrice] as [number, number],
     homeVisit: false,
     online: false,
     verifiedOnly: false,
@@ -151,9 +154,14 @@ export default function Providers() {
     homeVisit: false,
     online: false,
     priceMin: 0,
-    priceMax: 500,
+    priceMax: maxPrice,
   });
   const [sortBy, setSortBy] = useState("rating");
+
+  useEffect(() => {
+    setFilters((f) => ({ ...f, priceRange: [0, maxPrice] }));
+    setDebouncedQuery((d) => ({ ...d, priceMin: 0, priceMax: maxPrice }));
+  }, [currencyCode, maxPrice]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -198,8 +206,12 @@ export default function Providers() {
     if (debouncedQuery.minRating > 0) sp.set("minRating", String(debouncedQuery.minRating));
     if (debouncedQuery.homeVisit) sp.set("homeVisit", "true");
     if (debouncedQuery.online) sp.set("online", "true");
-    if (debouncedQuery.priceMin > 0) sp.set("priceMin", String(debouncedQuery.priceMin));
-    if (debouncedQuery.priceMax < 500) sp.set("priceMax", String(debouncedQuery.priceMax));
+    const hasPriceFilter = debouncedQuery.priceMin > 0 || debouncedQuery.priceMax < maxPrice;
+    if (hasPriceFilter) {
+      if (debouncedQuery.priceMin > 0) sp.set("priceMin", String(debouncedQuery.priceMin));
+      if (debouncedQuery.priceMax < maxPrice) sp.set("priceMax", String(debouncedQuery.priceMax));
+      sp.set("priceCurrency", currencyCode);
+    }
     sp.set("page", String(page));
     sp.set("limit", String(PAGE_SIZE));
     const s = sp.toString();
@@ -217,7 +229,8 @@ export default function Providers() {
       debouncedQuery.online,
       debouncedQuery.priceMin,
       debouncedQuery.priceMax,
-      page
+      page,
+      currencyCode
     ),
     queryFn: async () => {
       const res = await fetch(`/api/providers${queryString}`, { credentials: "include" });
@@ -302,7 +315,7 @@ export default function Providers() {
       type: "",
       location: "",
       minRating: 0,
-      priceRange: [0, 500],
+      priceRange: [0, maxPrice],
       homeVisit: false,
       online: false,
       verifiedOnly: false,
@@ -393,14 +406,14 @@ export default function Providers() {
 
       <div className="space-y-2.5">
         <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground tabular-nums">
-          {t("providers.price_range")}: {currencySymbol}{filters.priceRange[0]} – {currencySymbol}{filters.priceRange[1]}
+          {t("providers.price_range")}: {formatInCurrency(filters.priceRange[0], currencyCode)} – {formatInCurrency(filters.priceRange[1], currencyCode)}
         </Label>
         <Slider
           value={filters.priceRange}
           onValueChange={(value) => setFilters({ ...filters, priceRange: value as [number, number] })}
           min={0}
-          max={500}
-          step={10}
+          max={maxPrice}
+          step={priceStep}
           className="w-full"
           data-testid="filter-price-range"
         />
@@ -608,7 +621,7 @@ export default function Providers() {
                   if (filters.homeVisit) chips.push({ label: t("providers.home_visit_available", "Home visit"), key: "homeVisit", onRemove: () => setFilters((f) => ({ ...f, homeVisit: false })) });
                   if (filters.online) chips.push({ label: t("providers.online_consultation", "Online"), key: "online", onRemove: () => setFilters((f) => ({ ...f, online: false })) });
                   if (filters.verifiedOnly) chips.push({ label: t("providers.verified_only", "Verified only"), key: "verified", onRemove: () => setFilters((f) => ({ ...f, verifiedOnly: false })) });
-                  if (filters.priceRange[0] > 0 || filters.priceRange[1] < 500) chips.push({ label: `${currencySymbol}${filters.priceRange[0]}–${currencySymbol}${filters.priceRange[1]}`, key: "price", onRemove: () => setFilters((f) => ({ ...f, priceRange: [0, 500] })) });
+                  if (filters.priceRange[0] > 0 || filters.priceRange[1] < maxPrice) chips.push({ label: `${formatInCurrency(filters.priceRange[0], currencyCode)}–${formatInCurrency(filters.priceRange[1], currencyCode)}`, key: "price", onRemove: () => setFilters((f) => ({ ...f, priceRange: [0, maxPrice] })) });
                   if (chips.length === 0) return null;
                   return (
                     <div className="flex flex-wrap items-center gap-2 mb-5" data-testid="active-filter-chips">
@@ -666,7 +679,7 @@ export default function Providers() {
                               filters.homeVisit,
                               filters.online,
                               filters.verifiedOnly,
-                              filters.priceRange[0] > 0 || filters.priceRange[1] < 500,
+                              filters.priceRange[0] > 0 || filters.priceRange[1] < maxPrice,
                             ].filter(Boolean).length;
                             return count > 0 ? (
                               <span

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -12,25 +12,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CreditCard, Loader2, Shield, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useCurrency } from "@/lib/currency";
-import { formatInCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency, getDynamicMarketDefaults } from "@/lib/currency";
+import { currencyFractionDigits } from "@shared/currency";
 import { useTranslation } from "react-i18next";
-
-const LOCAL_PRESETS_BY_CURRENCY: Record<string, number[]> = {
-  HUF: [2000, 5000, 10000, 25000],
-  IRR: [500_000, 1_000_000, 2_500_000, 5_000_000],
-  USD: [5, 10, 25, 50],
-  GBP: [5, 10, 25, 50],
-  EUR: [5, 10, 25, 50],
-};
-
-const DEFAULT_PRESETS = [5, 10, 25, 50];
 
 interface WalletTopUpModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onTopUp: (amountUSD: number) => void;
   isPending: boolean;
+  initialLocalAmount?: number | null;
 }
 
 export function WalletTopUpModal({
@@ -38,15 +29,31 @@ export function WalletTopUpModal({
   onOpenChange,
   onTopUp,
   isPending,
+  initialLocalAmount,
 }: WalletTopUpModalProps) {
   const { t } = useTranslation();
   const { code, symbol, convert } = useCurrency();
 
-  const presets = LOCAL_PRESETS_BY_CURRENCY[code] ?? DEFAULT_PRESETS;
+  const presets = getDynamicMarketDefaults(code).walletPresets;
+  const fractionDigits = currencyFractionDigits(code);
   const rateFromUSD = convert(1);
 
-  const [selectedLocal, setSelectedLocal] = useState<number | null>(presets[1]);
+  const [selectedLocal, setSelectedLocal] = useState<number | null>(initialLocalAmount ?? presets[1]);
   const [customLocal, setCustomLocal] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    if (initialLocalAmount != null && presets.includes(initialLocalAmount)) {
+      setSelectedLocal(initialLocalAmount);
+      setCustomLocal("");
+    } else if (initialLocalAmount != null && initialLocalAmount > 0) {
+      setSelectedLocal(null);
+      setCustomLocal(String(initialLocalAmount));
+    } else {
+      setSelectedLocal(presets[1]);
+      setCustomLocal("");
+    }
+  }, [open, code, initialLocalAmount]);
 
   const effectiveLocal = customLocal
     ? parseFloat(customLocal) || 0
@@ -109,8 +116,8 @@ export function WalletTopUpModal({
               <Input
                 id="topup-custom"
                 type="number"
-                min="1"
-                step="1"
+                min={fractionDigits > 0 ? "0.50" : "1"}
+                step={fractionDigits > 0 ? "0.01" : "1"}
                 placeholder="0"
                 className="ps-7"
                 value={customLocal}
@@ -122,11 +129,20 @@ export function WalletTopUpModal({
 
           {valid && (
             <div
-              className="rounded-xl bg-muted/40 border px-4 py-3 flex items-center justify-between text-sm"
+              className="rounded-xl bg-muted/40 border px-4 py-3 space-y-1 text-sm"
               data-testid="topup-summary"
             >
-              <span className="text-muted-foreground">{t("patient_ui.wallet_top_up.youll_add", "You'll add")}</span>
-              <span className="font-bold text-primary text-base">{fmtLocal(effectiveLocal)}</span>
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">{t("patient_ui.wallet_top_up.youll_add", "You'll add")}</span>
+                <span className="font-bold text-primary text-base">{fmtLocal(effectiveLocal)}</span>
+              </div>
+              {code !== "USD" && (
+                <p className="text-[11px] text-muted-foreground text-end tabular-nums">
+                  {t("patient_ui.wallet_top_up.settled_in_usd", "Credited as {{usd}} in your USD wallet", {
+                    usd: formatInCurrency(Math.round(effectiveUSD * 100) / 100, "USD"),
+                  })}
+                </p>
+              )}
             </div>
           )}
 

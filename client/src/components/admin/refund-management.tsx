@@ -6,7 +6,13 @@ import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizePersonName, localizeDisplayName } from "@shared/display-localization";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
+import {
+  useAdminCurrency,
+  formatInCurrency,
+  resolveBookingCurrency,
+  formatNativeWithUsd,
+} from "@/lib/currency";
+import { currencyFractionDigits } from "@shared/currency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,7 +44,10 @@ interface RefundRow {
   cancelled_at: string | null;
   appt_status: string;
   country_code: string;
+  booking_currency?: string | null;
   display_currency: string | null;
+  final_total_usd?: string | number | null;
+  exchange_rate_used?: string | number | null;
   payment_status: string | null;
   payment_method?: string | null;
   visit_type: string | null;
@@ -134,6 +143,9 @@ function ProcessRefundDialog({
 
   const totalPaid = Number(refund.total_amount || 0);
   const suggestedRefund = Number(refund.refund_amount || 0);
+  const refundCurrency = resolveBookingCurrency(refund);
+  const totalDual = formatNativeWithUsd(totalPaid, refundCurrency, refund.final_total_usd, refund.exchange_rate_used);
+  const suggestedDual = formatNativeWithUsd(suggestedRefund, refundCurrency, null, refund.exchange_rate_used);
   const patientName = [refund.patient_first, refund.patient_last].filter(Boolean).join(" ") || refund.patient_email || t("admin_refunds.unknown_member");
 
   return (
@@ -150,9 +162,15 @@ function ProcessRefundDialog({
           {/* Summary */}
           <div className="grid grid-cols-2 gap-2 text-sm rounded-lg bg-muted/50 p-3">
             <span className="text-muted-foreground">{t("admin_refunds.paid")}</span>
-            <span className="font-medium text-right">{fmtMoney(totalPaid)}</span>
+            <span className="font-medium text-right">
+              {totalDual.primary}
+              {totalDual.usd && <span className="block text-[11px] font-normal text-muted-foreground">≈ {totalDual.usd} USD</span>}
+            </span>
             <span className="text-muted-foreground">{t("admin_refunds.policy_refund")}</span>
-            <span className="font-medium text-right">{fmtMoney(suggestedRefund)}</span>
+            <span className="font-medium text-right">
+              {suggestedDual.primary}
+              {suggestedDual.usd && <span className="block text-[11px] font-normal text-muted-foreground">≈ {suggestedDual.usd} USD</span>}
+            </span>
             <span className="text-muted-foreground">{t("admin_refunds.payment_mode", "Payment mode")}</span>
             <span className="font-medium text-right">{formatPaymentMethodLabel(refund.payment_method)}</span>
             <span className="text-muted-foreground">{t("admin_refunds.cancelled_by")}</span>
@@ -194,21 +212,24 @@ function ProcessRefundDialog({
           {/* Amount override (partial / manual) */}
           {(action === "partial" || action === "manual") && (
             <div className="space-y-1.5">
-              <Label>{t("admin_refunds.refund_amount")}</Label>
+              <Label>{t("admin_refunds.refund_amount")} ({refundCurrency})</Label>
               <div className="relative">
-                <DollarSign className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                <span className="absolute left-3 top-2.5 text-xs font-medium text-muted-foreground">{refundCurrency}</span>
                 <Input
                   type="number"
                   min={0}
                   max={totalPaid}
-                  step={0.01}
+                  step={currencyFractionDigits(refundCurrency) > 0 ? 0.01 : 1}
                   value={amount}
                   onChange={e => setAmount(e.target.value)}
-                  className="pl-9"
+                  className="pl-12"
                   data-testid="input-refund-amount-override"
                 />
               </div>
-              <p className="text-xs text-muted-foreground">{t("admin_refunds.maximum", { amount: fmtMoney(totalPaid) })}</p>
+              <p className="text-xs text-muted-foreground">
+                {t("admin_refunds.maximum", { amount: totalDual.primary })}
+                {totalDual.usd ? ` (≈ ${totalDual.usd} USD)` : ""}
+              </p>
             </div>
           )}
 
@@ -386,8 +407,30 @@ export function RefundManagementPanel() {
                         </td>
                         <td className="px-4 py-3 text-xs truncate max-w-[120px]">{r.provider_name ? localizeDisplayName(r.provider_name, i18n.language) : "—"}</td>
                         <td className="px-4 py-3 text-xs truncate max-w-[120px]">{r.service_name ? localizeMedicalTerm(r.service_name, t, i18n.language) : "—"}</td>
-                        <td className="px-4 py-3 text-right font-mono">{formatInCurrency(Number(r.total_amount), r.display_currency ?? (r.country_code === "IR" ? "IRR" : "HUF"))}</td>
-                        <td className="px-4 py-3 text-right font-mono">{r.refund_amount && Number(r.refund_amount) > 0 ? formatInCurrency(Number(r.refund_amount), r.display_currency ?? (r.country_code === "IR" ? "IRR" : "HUF")) : "—"}</td>
+                        {(() => {
+                          const rowCur = resolveBookingCurrency(r);
+                          const paidDual = formatNativeWithUsd(Number(r.total_amount), rowCur, r.final_total_usd, r.exchange_rate_used);
+                          const hasRefund = r.refund_amount && Number(r.refund_amount) > 0;
+                          const refDual = hasRefund
+                            ? formatNativeWithUsd(Number(r.refund_amount), rowCur, null, r.exchange_rate_used)
+                            : null;
+                          return (
+                            <>
+                              <td className="px-4 py-3 text-right font-mono">
+                                <div>{paidDual.primary}</div>
+                                {paidDual.usd && <div className="text-[10px] text-muted-foreground">≈ {paidDual.usd} USD</div>}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono">
+                                {refDual ? (
+                                  <>
+                                    <div>{refDual.primary}</div>
+                                    {refDual.usd && <div className="text-[10px] text-muted-foreground">≈ {refDual.usd} USD</div>}
+                                  </>
+                                ) : "—"}
+                              </td>
+                            </>
+                          );
+                        })()}
                         <td className="px-4 py-3 text-center">
                           <div className="flex flex-col items-center gap-1">
                             <RefundStatusBadge status={r.refund_status} />

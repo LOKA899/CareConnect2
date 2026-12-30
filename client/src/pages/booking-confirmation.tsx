@@ -51,7 +51,12 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { buildLoginRedirectUrl, getRoleHomePath } from "@/lib/navigation";
 import { formatDate } from "@/lib/datetime";
-import { useCurrency, formatInCurrency } from "@/lib/currency";
+import {
+  useCurrency,
+  formatInCurrency,
+  resolveBookingCurrency,
+  formatNativeWithUsd,
+} from "@/lib/currency";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { AppointmentActionDialog, type AppointmentAction } from "@/components/appointment/AppointmentActionDialog";
 import { GoogleMapEmbed } from "@/components/location/GoogleMapEmbed";
@@ -416,10 +421,21 @@ export default function BookingConfirmation() {
   const serviceTaxAmount = Number(appt?.serviceTaxAmount ?? 0) || 0;
   const platformTaxAmount = Number(appt?.platformTaxAmount ?? 0) || 0;
 
-  // All appointment amounts (total, priceLines) are in booking currency (HUF/IRR/USD),
-  // NOT in USD. Use formatInCurrency so we never double-multiply by the exchange rate.
-  const bookingCurrency = appt?.displayCurrency ?? (appt as any)?.payment?.displayCurrency ?? "USD";
-  const fmtAmt = (n: number) => formatConverted(n, bookingCurrency);
+  const isAdminViewer = Boolean(
+    user && ["admin", "global_admin", "regional_admin", "country_admin", "finance_admin"].includes(String(user.role)),
+  );
+  // All appointment amounts (total, priceLines) are in booking currency (HUF/IRR/USD).
+  // Admins always see native booking currency directly; members see converted to display preference.
+  const bookingCurrency = resolveBookingCurrency({
+    bookingCurrency: (appt as any)?.bookingCurrency,
+    displayCurrency: appt?.displayCurrency ?? (appt as any)?.payment?.displayCurrency,
+    countryCode: (appt as any)?.countryCode ?? (appt as any)?.provider?.countryCode,
+  });
+  const fmtAmt = (n: number) =>
+    isAdminViewer ? formatInCurrency(n, bookingCurrency) : formatConverted(n, bookingCurrency);
+  const totalDualUsd = isAdminViewer
+    ? formatNativeWithUsd(total, bookingCurrency, (appt as any)?.finalTotalUsd, (appt as any)?.exchangeRateUsed)
+    : null;
   const canonicalPayment = (appt as any)?.payment;
   const displayPaymentStatus = canonicalPayment?.status as string | undefined;
   const displayPaymentMethod = String(canonicalPayment?.paymentMethod || "").toLowerCase();
@@ -725,6 +741,11 @@ export default function BookingConfirmation() {
                     <div className="rounded-xl bg-background/90 border border-amber-200 dark:border-amber-700 p-3">
                       <p className="text-xs text-amber-700 dark:text-amber-400 uppercase tracking-wide font-medium mb-1">{t("booking_confirmation.amount_due", "Amount due")}</p>
                       <p className="font-bold text-amber-900 dark:text-amber-200 text-xl tabular-nums">{fmtAmt(total)}</p>
+                      {totalDualUsd?.usd && (
+                        <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 tabular-nums mt-0.5">
+                          ≈ {totalDualUsd.usd} USD{totalDualUsd.rateLabel ? ` ${totalDualUsd.rateLabel}` : ""}
+                        </p>
+                      )}
                     </div>
                     <div className="rounded-xl bg-background/90 border border-amber-200 dark:border-amber-700 p-3">
                       <p className="text-xs text-amber-700 dark:text-amber-400 uppercase tracking-wide font-medium mb-1">{t("booking_confirmation.reference_number", "Reference number")}</p>
@@ -885,7 +906,14 @@ export default function BookingConfirmation() {
               <Separator className="my-3" />
               <div className="flex justify-between font-bold text-base">
                 <span>{t("patient_sweep.confirmation_total", "Total")}</span>
-                <span data-testid="price-total" className="text-primary tabular-nums">{fmtAmt(total)}</span>
+                <div className="text-right">
+                  <span data-testid="price-total" className="text-primary tabular-nums">{fmtAmt(total)}</span>
+                  {totalDualUsd?.usd && (
+                    <div className="text-[11px] font-normal text-muted-foreground tabular-nums">
+                      ≈ {totalDualUsd.usd} USD{totalDualUsd.rateLabel ? ` ${totalDualUsd.rateLabel}` : ""}
+                    </div>
+                  )}
+                </div>
               </div>
               {displayPaymentStatus && (
                 <div className="pt-3">

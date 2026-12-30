@@ -13,6 +13,7 @@ import { validateEnvironment } from "./config/env";
 validateEnvironment();
 
 import express, { type Request, Response, NextFunction } from "express";
+import { createHash } from "crypto";
 import helmet from "helmet";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
@@ -154,13 +155,15 @@ app.use(express.urlencoded({ limit: "50mb", extended: false }));
 
 import { localizeErrorMessage, normalizeErrorLang } from "@shared/error-localization";
 
-// Serve locally-uploaded avatar images (fallback when Cloudinary is not configured)
+// Serve locally-uploaded avatar images only (fallback when Cloudinary is not configured).
+// Private chat attachments under ./uploads/chat are served through an authenticated,
+// participant-authorized endpoint rather than unauthenticated static hosting.
 import pathMod from "path";
 import fsMod from "fs";
-import { createHash } from "crypto";
 const _uploadsDir = pathMod.join(process.cwd(), "uploads");
-if (!fsMod.existsSync(_uploadsDir)) fsMod.mkdirSync(_uploadsDir, { recursive: true });
-app.use("/uploads", express.static(_uploadsDir));
+const _avatarsDir = pathMod.join(_uploadsDir, "avatars");
+if (!fsMod.existsSync(_avatarsDir)) fsMod.mkdirSync(_avatarsDir, { recursive: true });
+app.use("/uploads/avatars", express.static(_avatarsDir, { dotfiles: "ignore", fallthrough: false }));
 
 // Prevent browsers/CDNs (e.g. Cloudflare) from serving stale 304 cached
 // responses for private user data across logins or after updates.

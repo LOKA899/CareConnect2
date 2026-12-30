@@ -140,6 +140,11 @@ export function registerAdminUsersRoutes(app: Express): void {
 
   app.patch("/api/admin/providers/:id", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PROVIDERS_VERIFY), async (req: AuthRequest, res: Response) => {
     try {
+      const existingProvider = await storage.getProvider(req.params.id);
+      if (!existingProvider) return res.status(404).json({ message: "Provider not found" });
+      if (!canAccessCountry(req.user!, (existingProvider as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       const filteredBody: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(req.body)) {
         if (ADMIN_PROVIDER_WRITABLE_FIELDS.has(k)) filteredBody[k] = v;
@@ -168,6 +173,9 @@ export function registerAdminUsersRoutes(app: Express): void {
     try {
       const target = await storage.getUser(req.params.id);
       if (!target) return res.status(404).json({ message: "User not found" });
+      if (!canAccessCountry(req.user!, target.countryCode as any)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       if (target.role === "global_admin") {
         return res.status(403).json({ message: "Global admin accounts cannot be deleted via this endpoint" });
       }
@@ -255,6 +263,11 @@ export function registerAdminUsersRoutes(app: Express): void {
   // ── Admin provider delete ─────────────────────────────────────────────────
   app.delete("/api/admin/providers/:id", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PROVIDERS_DELETE), async (req: AuthRequest, res: Response) => {
     try {
+      const existingProvider = await storage.getProvider(req.params.id);
+      if (!existingProvider) return res.status(404).json({ message: "Provider not found" });
+      if (!canAccessCountry(req.user!, (existingProvider as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       await storage.deleteProvider(req.params.id);
       providerListCache.clear();
       providerSearchCache.clear();
@@ -271,6 +284,9 @@ export function registerAdminUsersRoutes(app: Express): void {
       if (!title || !body) return res.status(400).json({ message: "title and body are required" });
       const targetUser = await storage.getUser(req.params.id);
       if (!targetUser) return res.status(404).json({ message: "User not found" });
+      if (!canAccessCountry(req.user!, targetUser.countryCode as any)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       await dispatchNotification({
         userId: req.params.id,
         title,
@@ -304,6 +320,14 @@ export function registerAdminUsersRoutes(app: Express): void {
   // ── Admin: suspend/unsuspend user ─────────────────────────────────────────
   app.patch("/api/admin/users/:id/suspend", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.USERS_SUSPEND), async (req: AuthRequest, res: Response) => {
     try {
+      const target = await storage.getUser(req.params.id);
+      if (!target) return res.status(404).json({ message: "User not found" });
+      if (!canAccessCountry(req.user!, target.countryCode as any)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      if (isAdminRole(target.role) && !isGlobalAdmin(req.user!.role)) {
+        return res.status(403).json({ message: "Only global admins can suspend admin accounts" });
+      }
       const { isSuspended, suspensionReason } = req.body;
       const user = await storage.updateUser(req.params.id, {
         isSuspended,
@@ -598,35 +622,41 @@ export function registerAdminUsersRoutes(app: Express): void {
     }
   });
 
-  app.get("/api/admin/admin-users/:id/permissions", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.get("/api/admin/admin-users/:id/permissions", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.ADMINS_MANAGE), async (req: AuthRequest, res: Response) => {
     try {
       const { perms, country, roleName } = await loadUserPermissions(req.params.id);
+      if (!canAccessCountry(req.user!, country as any)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       return res.json({ permissions: Array.from(perms), country, roleName });
     } catch (e: any) {
       return res.status(500).json({ message: e.message });
     }
   });
 
-  app.get("/api/admin/rbac/audit-log", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.get("/api/admin/rbac/audit-log", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.AUDIT_VIEW), async (req: AuthRequest, res: Response) => {
     try {
-      const limit = Math.min(Number(req.query.limit) || 50, 200);
-      const offset = Number(req.query.offset) || 0;
+      const limit = Math.max(1, Math.min(Number(req.query.limit) || 50, 200));
+      const offset = Math.max(0, Number(req.query.offset) || 0);
       const entityType = req.query.entityType as string | undefined;
       const userId = req.query.userId as string | undefined;
+      const countryFilter = listingCountryFilter(req.user!, req.query as any);
 
       let where = "WHERE (entity_type LIKE 'admin%' OR action = 'login' OR action = 'logout')";
       const params: any[] = [];
+      if (countryFilter) { params.push(countryFilter); where += ` AND al.country_code = $${params.length}`; }
       if (entityType) { params.push(entityType); where += ` AND entity_type = $${params.length}`; }
       if (userId) { params.push(userId); where += ` AND al.user_id = $${params.length}`; }
 
+      const listParams = [...params, limit, offset];
       const result = await pool.query(
         `SELECT al.*, u.email AS actor_email, u.first_name || ' ' || u.last_name AS actor_name
          FROM audit_logs al
          LEFT JOIN users u ON u.id = al.user_id
          ${where}
          ORDER BY al.created_at DESC
-         LIMIT ${limit} OFFSET ${offset}`,
-        params,
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        listParams,
       );
       const countResult = await pool.query(
         `SELECT COUNT(*) FROM audit_logs al ${where}`,

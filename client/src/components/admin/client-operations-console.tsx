@@ -1,5 +1,10 @@
 import { useState, useMemo, useCallback } from "react";
-import { useAdminCurrency } from "@/lib/currency";
+import {
+  useAdminCurrency,
+  formatInCurrency,
+  formatDualUsdWithNative,
+  nativeCurrencyForCountry,
+} from "@/lib/currency";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -268,6 +273,7 @@ function ClientWorkspace({
     String(t(`admin_extra.member.${key}`, { defaultValue: fallback, ...options }));
   const { toast } = useToast();
   const { format: fmtUSD } = useAdminCurrency();
+  const nativeCcy = nativeCurrencyForCountry(client.countryCode);
   const fullName = clientName(client);
 
   const { data: walletData, isLoading: walletLoading } = useQuery<WalletData>({
@@ -378,7 +384,13 @@ function ClientWorkspace({
              { icon: CheckCircle, label: tr("completed", "Completed"), value: completedCount },
              { icon: Activity, label: tr("active", "Active"), value: activeCount },
              { icon: XCircle, label: tr("cancelled", "Cancelled"), value: cancelledCount },
-             { icon: Wallet, label: tr("balance", "Balance"), value: walletData ? fmtUSD(walletData.balance) : "—" },
+             {
+               icon: Wallet,
+               label: tr("balance", "Balance"),
+               value: walletData
+                 ? (nativeCcy !== "USD" ? `${fmtUSD(walletData.balance)} (≈ ${formatDualUsdWithNative(walletData.balance, nativeCcy).native})` : fmtUSD(walletData.balance))
+                 : "—",
+             },
              { icon: Receipt, label: tr("transactions", "Transactions"), value: transactions.length },
           ].map(({ icon: Icon, label, value }) => (
             <div key={label} className="bg-slate-50 dark:bg-slate-900 rounded-lg p-2.5 text-center">
@@ -499,7 +511,7 @@ function ClientWorkspace({
                   </div>
                   {b.totalPrice && (
                     <span className="text-sm font-medium text-slate-700 dark:text-slate-300 flex-shrink-0">
-                      {b.totalPrice} {b.currency}
+                      {formatInCurrency(Number(b.totalPrice), b.currency || nativeCcy)}
                     </span>
                   )}
                 </div>
@@ -519,6 +531,11 @@ function ClientWorkspace({
                     <p className="text-3xl font-bold text-slate-900 dark:text-slate-100 mt-1">
                       {fmtUSD(walletData.balance)}
                     </p>
+                    {nativeCcy !== "USD" && (
+                      <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+                        ≈ {formatDualUsdWithNative(walletData.balance, nativeCcy).native}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-col items-end gap-2">
                     <Wallet className="h-8 w-8 text-teal-400" />
@@ -565,7 +582,12 @@ function ClientWorkspace({
                         )}
                       </div>
                       <div className="text-right flex-shrink-0">
-                        <div className={`text-sm font-bold ${color}`}>{tx.amount}</div>
+                        <div className={`text-sm font-bold ${color}`}>{fmtUSD(tx.amount)}</div>
+                        {nativeCcy !== "USD" && (
+                          <div className="text-[11px] text-slate-500">
+                            ≈ {formatDualUsdWithNative(tx.amount, nativeCcy).native}
+                          </div>
+                        )}
                         {tx.createdAt && (
                           <div className="text-[10px] text-slate-400">{formatAdminDate(tx.createdAt, "short")}</div>
                         )}

@@ -572,7 +572,7 @@ export function PromoCodeManagement({
                     <p className="text-lg font-bold text-primary leading-none">
                       {promo.discountType === "percentage"
                         ? `${Number(promo.discountValue)}%`
-                        : fmtMoney(promo.discountValue)}
+                        : `${fmtMoney(promo.discountValue)} USD`}
                     </p>
                     <p className="text-[10px] text-muted-foreground uppercase tracking-wide mt-0.5">
                       {promo.discountType === "percentage"
@@ -594,7 +594,7 @@ export function PromoCodeManagement({
                     <div className="flex items-center gap-1">
                       <Tag className="h-3 w-3" />
                       {t("admin_dashboard.promo_min", "Min")}{" "}
-                      {fmtMoney(promo.minAmount)}
+                      {fmtMoney(promo.minAmount)} USD
                     </div>
                   )}
                   {promo.applicableProviders &&

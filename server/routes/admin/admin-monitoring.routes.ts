@@ -113,7 +113,21 @@ export function registerAdminMonitoringRoutes(app: Express): void {
         }
         updated = txRes.appointment;
       } else {
-        updated = await storage.updateAppointment(req.params.id, req.body);
+        const adminBookingNotePatchSchema = z.object({
+          notes: z.string().max(4000).nullable().optional(),
+          privateNote: z.string().max(4000).nullable().optional(),
+          outcomeNote: z.string().max(4000).nullable().optional(),
+          followUpRecommended: z.boolean().optional(),
+          referralNeeded: z.boolean().optional(),
+        }).strip();
+        const parsedNotes = adminBookingNotePatchSchema.safeParse(req.body || {});
+        if (!parsedNotes.success) {
+          return res.status(400).json({ message: parsedNotes.error.errors[0]?.message || "Invalid booking update fields" });
+        }
+        if (Object.keys(parsedNotes.data).length === 0) {
+          return res.status(400).json({ message: "No valid editable booking fields provided" });
+        }
+        updated = await storage.updateAppointment(req.params.id, parsedNotes.data);
       }
       if (!updated) return res.status(404).json({ message: "Booking not found" });
 

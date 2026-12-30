@@ -1,6 +1,10 @@
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
+import {
+  useAdminCurrency,
+  formatInCurrency,
+  formatDualUsdWithNative,
+} from "@/lib/currency";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -1573,7 +1577,11 @@ function ProviderCommandHeader({
           <DollarSign className="h-5 w-5 text-green-500 flex-shrink-0" />
           <div>
             <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">{fmtUSD(financials.revenueUsd)}</p>
-             <p className="text-[11px] text-slate-400">{d("earnings_usd", "Earnings (USD)")}</p>
+            {(() => {
+              const nat = formatDualUsdWithNative(financials.revenueUsd, currencyForCountry(prov.countryCode)).native;
+              return nat ? <p className="text-[10px] text-slate-500">≈ {nat}</p> : null;
+            })()}
+            <p className="text-[11px] text-slate-400">{d("earnings_usd", "Earnings (USD)")}</p>
           </div>
         </div>
         {/* Appointments */}
@@ -2041,14 +2049,16 @@ function ProviderCommandCenter({
                 {(() => {
                   const nativeCcy = currencyForCountry(prov.countryCode);
                   const walletCcy = financials.walletCurrency || "USD";
+                  const walletNat = formatDualUsdWithNative(financials.walletBalance, nativeCcy).native;
+                  const revNat = formatDualUsdWithNative(financials.revenueUsd, nativeCcy).native;
                   return [
                     { label: d("native_currency", "Native Currency"), value: d(nativeCcy, humanLabel(nativeCcy)), note: d("provider_pricing_currency", "Provider pricing currency") },
                     { label: d("country_currency", "Country Currency"), value: d(nativeCcy, humanLabel(nativeCcy)), note: d("based_on_country", "Based on {{country}}", { country: d(String(prov.countryCode), humanLabel(prov.countryCode)) }) },
                     { label: d("wallet_currency", "Wallet Currency"), value: d(walletCcy, humanLabel(walletCcy)), note: d("wallet_stored_in", "Wallet stored in") },
                     { label: d("payment_methods", "Payment Methods"), value: (prov.paymentMethods || []).map((method: string) => d(method, humanLabel(method))).join(", ") || d("no_value", "—") },
                     { label: d("insurance_accepted", "Insurance Accepted"), value: (prov.insuranceAccepted || []).map((insurance: string) => d(insurance, humanLabel(insurance))).join(", ") || d("no_value", "—") },
-                    { label: d("wallet_balance", "Wallet Balance"), value: fmtUSD(financials.walletBalance), note: d("admin_usd", "Admin (USD)") },
-                    { label: d("provider_earnings", "Provider Earnings"), value: fmtUSD(financials.revenueUsd), note: d("lifetime_usd", "Lifetime (USD)") },
+                    { label: d("wallet_balance", "Wallet Balance"), value: walletNat ? `${fmtUSD(financials.walletBalance)} (≈ ${walletNat})` : fmtUSD(financials.walletBalance), note: d("admin_usd", "Admin (USD)") },
+                    { label: d("provider_earnings", "Provider Earnings"), value: revNat ? `${fmtUSD(financials.revenueUsd)} (≈ ${revNat})` : fmtUSD(financials.revenueUsd), note: d("lifetime_usd", "Lifetime (USD)") },
                   ].map(({ label, value, note }) => (
                     <div key={label} className="flex items-start gap-2 text-sm">
                       <div className="w-36 flex-shrink-0">
@@ -2374,36 +2384,54 @@ function ProviderCommandCenter({
           <TabsContent value="financial" className="p-5 space-y-4 mt-0">
             {mountedTabs.has("financial") ? (
               <>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-5 text-center space-y-1">
-                    <DollarSign className="h-6 w-6 text-green-500 mx-auto" />
-                    {/* Canonical provider net earnings are already USD. */}
-                    <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">{fmtUSD(financials.revenueUsd)}</div>
-                    <div className="text-xs text-slate-400">{d("lifetime_earnings_usd", "Lifetime Earnings (USD)")}</div>
-                  </div>
-                  <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-5 text-center space-y-1">
-                    <Wallet className="h-6 w-6 text-blue-500 mx-auto" />
-                    <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">{fmtUSD(financials.walletBalance)}</div>
-                    <div className="text-xs text-slate-400">{d("wallet_balance_usd", "Wallet Balance (USD)")}</div>
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-4 space-y-3">
-                  <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">{d("financial_summary", "Financial Summary")}</h3>
-                  <div className="space-y-2 text-sm">
-                    {[
-                      { label: d("completed_appointments", "Completed appointments"), value: appointments.completed },
-                      { label: d("cancellation_rate", "Cancellation rate"), value: `${appointments.cancellationRate}%` },
-                      { label: d("avg_earnings_appt", "Avg earnings / appt"), value: appointments.completed > 0 ? fmtUSD(Number(financials.revenueUsd) / appointments.completed) : "—" },
-                      { label: d("native_currency", "Native currency"), value: d(currencyForCountry(prov.countryCode), humanLabel(currencyForCountry(prov.countryCode))) },
-                      { label: d("wallet_currency", "Wallet currency"), value: d(financials.walletCurrency || "USD", humanLabel(financials.walletCurrency || "USD")) },
-                    ].map(({ label, value }) => (
-                      <div key={label} className="flex items-center justify-between">
-                        <span className="text-slate-500">{label}</span>
-                        <span className="font-medium text-slate-700 dark:text-slate-300">{value}</span>
+                {(() => {
+                  const nativeCcy = currencyForCountry(prov.countryCode);
+                  const revDual = formatDualUsdWithNative(financials.revenueUsd, nativeCcy);
+                  const walletDual = formatDualUsdWithNative(financials.walletBalance, nativeCcy);
+                  const avgUsd = appointments.completed > 0 ? Number(financials.revenueUsd) / appointments.completed : null;
+                  const avgDual = avgUsd != null ? formatDualUsdWithNative(avgUsd, nativeCcy) : null;
+                  return (
+                    <>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-5 text-center space-y-1">
+                          <DollarSign className="h-6 w-6 text-green-500 mx-auto" />
+                          {/* Canonical provider net earnings are already USD. */}
+                          <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">{fmtUSD(financials.revenueUsd)}</div>
+                          {revDual.native && <div className="text-xs text-slate-500">≈ {revDual.native}</div>}
+                          <div className="text-xs text-slate-400">{d("lifetime_earnings_usd", "Lifetime Earnings (USD)")}</div>
+                        </div>
+                        <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-5 text-center space-y-1">
+                          <Wallet className="h-6 w-6 text-blue-500 mx-auto" />
+                          <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">{fmtUSD(financials.walletBalance)}</div>
+                          {walletDual.native && <div className="text-xs text-slate-500">≈ {walletDual.native}</div>}
+                          <div className="text-xs text-slate-400">{d("wallet_balance_usd", "Wallet Balance (USD)")}</div>
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
+                      <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+                        <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">{d("financial_summary", "Financial Summary")}</h3>
+                        <div className="space-y-2 text-sm">
+                          {[
+                            { label: d("completed_appointments", "Completed appointments"), value: appointments.completed },
+                            { label: d("cancellation_rate", "Cancellation rate"), value: `${appointments.cancellationRate}%` },
+                            {
+                              label: d("avg_earnings_appt", "Avg earnings / appt"),
+                              value: avgUsd != null
+                                ? (avgDual?.native ? `${fmtUSD(avgUsd)} (≈ ${avgDual.native})` : fmtUSD(avgUsd))
+                                : "—",
+                            },
+                            { label: d("native_currency", "Native currency"), value: d(nativeCcy, humanLabel(nativeCcy)) },
+                            { label: d("wallet_currency", "Wallet currency"), value: d(financials.walletCurrency || "USD", humanLabel(financials.walletCurrency || "USD")) },
+                          ].map(({ label, value }) => (
+                            <div key={label} className="flex items-center justify-between">
+                              <span className="text-slate-500">{label}</span>
+                              <span className="font-medium text-slate-700 dark:text-slate-300">{value}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
               </>
             ) : null}
           </TabsContent>

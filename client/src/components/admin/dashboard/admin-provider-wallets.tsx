@@ -38,6 +38,11 @@ import { fmtBalance } from "./utils";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { reportLedgerEntryTypeLabel, reportProviderTypeLabel, reportRoleLabel } from "@/lib/report-localization";
+import {
+  formatDualUsdWithNative,
+  nativeCurrencyForCountry,
+  useAdminCurrency,
+} from "@/lib/currency";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface AdminWallet {
@@ -119,6 +124,8 @@ function LedgerHistorySheet({
       : key, options));
   const [page, setPage] = useState(0);
   const pageSize = 25;
+  useAdminCurrency();
+  const walletNativeCcy = nativeCurrencyForCountry(wallet?.country_code);
 
   const { data, isLoading } = useQuery<{
     entries: LedgerEntry[];
@@ -159,42 +166,64 @@ function LedgerHistorySheet({
           {/* Balance summary strip */}
           {wallet && (
             <div className="flex gap-3 pt-2">
-              <div className="flex-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 px-3 py-2">
-                 <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">{t("admin.provider_wallets.available")}</p>
-                <p className="text-base font-bold text-emerald-700 dark:text-emerald-300">
-                  {fmtBalance(wallet.available_balance, wallet.currency)}
-                </p>
-              </div>
-              <div className="flex-1 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 px-3 py-2">
-                 <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">{t("admin.provider_wallets.held")}</p>
-                <p className="text-base font-bold text-amber-700 dark:text-amber-300">
-                  {fmtBalance(wallet.held_balance, wallet.currency)}
-                </p>
-              </div>
-              <div className="flex-1 rounded-lg bg-muted/50 border border-border/60 px-3 py-2">
-                 <p className="text-xs text-muted-foreground font-medium">{t("admin.provider_wallets.lifetime")}</p>
-                <p className="text-base font-bold text-foreground">
-                  {fmtBalance(wallet.lifetime_earnings, wallet.currency)}
-                </p>
-              </div>
+              {[
+                {
+                  label: t("admin.provider_wallets.available"),
+                  val: wallet.available_balance,
+                  boxCls: "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50",
+                  lblCls: "text-emerald-600 dark:text-emerald-400",
+                  valCls: "text-emerald-700 dark:text-emerald-300",
+                },
+                {
+                  label: t("admin.provider_wallets.held"),
+                  val: wallet.held_balance,
+                  boxCls: "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/50",
+                  lblCls: "text-amber-600 dark:text-amber-400",
+                  valCls: "text-amber-700 dark:text-amber-300",
+                },
+                {
+                  label: t("admin.provider_wallets.lifetime"),
+                  val: wallet.lifetime_earnings,
+                  boxCls: "bg-muted/50 border-border/60",
+                  lblCls: "text-muted-foreground",
+                  valCls: "text-foreground",
+                },
+              ].map((tile) => {
+                const nat = walletNativeCcy !== "USD" ? formatDualUsdWithNative(tile.val, walletNativeCcy).native : null;
+                return (
+                  <div key={tile.label} className={cn("flex-1 rounded-lg border px-3 py-2", tile.boxCls)}>
+                    <p className={cn("text-xs font-medium", tile.lblCls)}>{tile.label}</p>
+                    <p className={cn("text-base font-bold", tile.valCls)}>
+                      {fmtBalance(tile.val, wallet.currency)}
+                    </p>
+                    {nat && <p className="text-[11px] text-muted-foreground">≈ {nat}</p>}
+                  </div>
+                );
+              })}
             </div>
           )}
         </SheetHeader>
 
         {/* Page stats */}
-        {!isLoading && entries.length > 0 && (
-          <div className="flex items-center gap-4 px-6 py-2.5 bg-muted/30 border-b text-xs text-muted-foreground">
-            <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-              <TrendingUp className="h-3 w-3" />
-              {t("admin.provider_wallets.credits")}: {fmtBalance(String(creditTotal), "USD")}
-            </span>
-            <span className="flex items-center gap-1 text-red-600 dark:text-red-400 font-medium">
-              <TrendingDown className="h-3 w-3" />
-              {t("admin.provider_wallets.debits")}: {fmtBalance(String(debitTotal), "USD")}
-            </span>
-            <span className="ml-auto">{t("admin.provider_wallets.total_entries", { count: total })}</span>
-          </div>
-        )}
+        {!isLoading && entries.length > 0 && (() => {
+          const creditDual = formatDualUsdWithNative(creditTotal, walletNativeCcy);
+          const debitDual = formatDualUsdWithNative(debitTotal, walletNativeCcy);
+          return (
+            <div className="flex flex-wrap items-center gap-4 px-6 py-2.5 bg-muted/30 border-b text-xs text-muted-foreground">
+              <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                <TrendingUp className="h-3 w-3" />
+                {t("admin.provider_wallets.credits")}: {fmtBalance(String(creditTotal), "USD")}
+                {creditDual.native && <span className="text-[11px] font-normal text-muted-foreground">(≈ {creditDual.native})</span>}
+              </span>
+              <span className="flex items-center gap-1 text-red-600 dark:text-red-400 font-medium">
+                <TrendingDown className="h-3 w-3" />
+                {t("admin.provider_wallets.debits")}: {fmtBalance(String(debitTotal), "USD")}
+                {debitDual.native && <span className="text-[11px] font-normal text-muted-foreground">(≈ {debitDual.native})</span>}
+              </span>
+              <span className="ml-auto">{t("admin.provider_wallets.total_entries", { count: total })}</span>
+            </div>
+          );
+        })()}
 
         {/* Entries list */}
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-2">
@@ -285,9 +314,15 @@ function LedgerHistorySheet({
                           {kind === "credit" ? "+" : kind === "debit" ? "−" : ""}
                           {fmtBalance(entry.amount, entry.currency)}
                         </p>
+                        {walletNativeCcy !== "USD" && (
+                          <p className="text-[11px] text-muted-foreground tabular-nums" title={t("admin.provider_wallets.live_fx_hint", "Approximate equivalent at current live exchange rate (wallet is stored in USD)")}>
+                            ≈ {formatDualUsdWithNative(entry.amount, walletNativeCcy).native} {t("admin.provider_wallets.live_rate_tag", "live")}
+                          </p>
+                        )}
                         {entry.balanceAfter != null && (
                           <p className="text-[11px] text-muted-foreground mt-0.5">
                              {t("admin.provider_wallets.balance")}: {fmtBalance(entry.balanceAfter, entry.currency)}
+                             {walletNativeCcy !== "USD" ? ` (≈ ${formatDualUsdWithNative(entry.balanceAfter, walletNativeCcy).native} ${t("admin.provider_wallets.live_rate_tag", "live")})` : ""}
                           </p>
                         )}
                         <p className="text-[11px] text-muted-foreground">
@@ -343,6 +378,7 @@ export function AdminProviderWalletsPanel() {
       ? key.replace(/^admin\./, "admin_dashboard.")
       : key, options));
   const { toast } = useToast();
+  useAdminCurrency();
   const [search, setSearch] = useState("");
 
   const [selectedWallet, setSelectedWallet]   = useState<AdminWallet | null>(null);
@@ -522,7 +558,12 @@ export function AdminProviderWalletsPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {wallets.map((w) => (
+                  {wallets.map((w) => {
+                    const nativeCcy = nativeCurrencyForCountry(w.country_code);
+                    const availDual = formatDualUsdWithNative(w.available_balance, nativeCcy);
+                    const heldDual = formatDualUsdWithNative(w.held_balance, nativeCcy);
+                    const lifeDual = formatDualUsdWithNative(w.lifetime_earnings, nativeCcy);
+                    return (
                     <tr
                       key={w.id}
                       className="border-b last:border-0 hover:bg-muted/30"
@@ -532,16 +573,20 @@ export function AdminProviderWalletsPanel() {
                         <div className="font-medium">{w.provider_name}</div>
                         <div className="text-xs text-muted-foreground">
                           {w.provider_email} · {reportProviderTypeLabel(t, w.provider_type)}
+                          {w.country_code ? ` · ${w.country_code}` : ""}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right font-semibold text-emerald-600">
-                        {fmtBalance(w.available_balance, w.currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right text-amber-600">
-                        {fmtBalance(w.held_balance, w.currency)}
+                      <td className="px-4 py-3 text-right">
+                        <div className="font-semibold text-emerald-600">{fmtBalance(w.available_balance, w.currency)}</div>
+                        {availDual.native && <div className="text-[11px] text-muted-foreground">≈ {availDual.native}</div>}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {fmtBalance(w.lifetime_earnings, w.currency)}
+                        <div className="text-amber-600">{fmtBalance(w.held_balance, w.currency)}</div>
+                        {heldDual.native && <div className="text-[11px] text-muted-foreground">≈ {heldDual.native}</div>}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div>{fmtBalance(w.lifetime_earnings, w.currency)}</div>
+                        {lifeDual.native && <div className="text-[11px] text-muted-foreground">≈ {lifeDual.native}</div>}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <div className="flex flex-col items-center gap-1">
@@ -621,7 +666,8 @@ export function AdminProviderWalletsPanel() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -19,6 +19,7 @@ import { type CountryCode, countryCurrency } from "../middleware/country";
 import { authenticateToken, type AuthRequest } from "../middleware/auth";
 import { round2, roundToCents } from "../lib/math";
 import { applyWalletAllocation } from "../services/payment.service";
+import { getAppUrl, sanitizeInternalRedirect } from "../lib/google-oauth";
 
 export function registerWalletRoutes(app: Express): void {
 
@@ -68,12 +69,12 @@ export function registerWalletRoutes(app: Express): void {
       if (!user) return res.status(404).json({ message: "User not found" });
 
       const wallet = await storage.getOrCreateWallet(req.user.id);
-      const origin = (req.headers.origin as string) || `${req.protocol}://${req.get("host")}`;
-      // Allow callers (e.g. booking canvas) to provide a custom return path so
-      // Stripe redirects back to the originating page instead of /wallet.
-      const rawReturnPath: string = typeof req.body?.returnPath === "string" ? req.body.returnPath : "/wallet";
-      // Strip any existing topup query param before appending ours
-      const cleanReturnPath = rawReturnPath.replace(/[?&]topup=[^&]*/g, "").replace(/\?$/, "");
+      const origin = getAppUrl(req);
+      // Allow callers (e.g. booking canvas) to provide a safe internal return path.
+      const safeReturnPath = sanitizeInternalRedirect(
+        typeof req.body?.returnPath === "string" ? req.body.returnPath : "/wallet",
+      );
+      const cleanReturnPath = safeReturnPath.replace(/[?&]topup=[^&]*/g, "").replace(/\?$/, "") || "/wallet";
       const sep = cleanReturnPath.includes("?") ? "&" : "?";
       const successUrl = `${origin}${cleanReturnPath}${sep}topup=success`;
       const cancelUrl  = `${origin}${cleanReturnPath}${sep}topup=cancelled`;

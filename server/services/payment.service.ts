@@ -244,7 +244,7 @@ export async function createAppointmentPayment(input: {
         normalizedMethod,
         input.displayCurrency,
         round2(input.displayAmount).toFixed(displayDigits),
-        input.exchangeRateUsed.toFixed(6),
+        input.exchangeRateUsed.toFixed(12),
         input.countryCode,
       ],
     );

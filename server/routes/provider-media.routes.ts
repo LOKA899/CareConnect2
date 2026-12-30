@@ -643,9 +643,31 @@ export function registerProviderMediaRoutes(app: Express): void {
 
       const publicId = (req.query.publicId as string | undefined)?.trim();
       const resourceType = req.query.resourceType === "image" ? "image" : "raw";
-      if (!publicId) return res.status(400).json({ message: "publicId is required" });
+      if (!publicId || publicId.includes("..") || !/^[a-zA-Z0-9/_-]+$/.test(publicId)) {
+        return res.status(400).json({ message: "Valid publicId is required" });
+      }
 
       const isAdmin = isAdminRole(req.user.role);
+
+      if (isAdmin && !isGlobalAdmin(req.user.role)) {
+        // Country admins can only access documents owned by providers or patients in their own country
+        const { rows: countryRows } = await pool.query<{ country_code: string | null }>(
+          `SELECT p.country_code FROM provider_documents d
+             JOIN providers p ON p.id = d.provider_id WHERE d.cloudinary_public_id = $1
+           UNION ALL
+           SELECT p.country_code FROM provider_credentials c
+             JOIN providers p ON p.id = c.provider_id WHERE c.cloudinary_public_id = $1
+           UNION ALL
+           SELECT u.country_code FROM patient_documents pd
+             JOIN users u ON u.id = pd.patient_id WHERE pd.cloudinary_public_id = $1
+           LIMIT 1`,
+          [publicId],
+        );
+        const docCountry = (countryRows[0]?.country_code as CountryCode | undefined) ?? null;
+        if (!docCountry || !canAccessCountry(req.user, docCountry)) {
+          return res.status(403).json({ message: "Cross-country access denied" });
+        }
+      }
 
       if (!isAdmin) {
         if (req.user.role === "provider") {

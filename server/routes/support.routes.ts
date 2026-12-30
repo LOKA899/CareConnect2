@@ -27,12 +27,13 @@ import { z } from "zod";
 import { storage } from "../storage";
 import { pool } from "../db";
 import { insertSupportTicketSchema } from "@shared/schema";
-import { isAdminRole, canAccessCountry, listingCountryFilter } from "../middleware/country";
+import { isAdminRole, isGlobalAdmin, canAccessCountry, listingCountryFilter } from "../middleware/country";
 import { classifyTicket, recommendFaqs, autoCategorizePendingTickets } from "../services/ticketAutomation";
 import { uploadDocumentFile, isCloudinaryConfigured } from "../services/cloudinary";
 import { dispatchNotification, notify } from "../services/notification-dispatcher";
-import { requireAdmin, authenticateToken, optionalAuth, type AuthRequest } from "../middleware/auth";
+import { requireAdmin, requireGlobalAdmin, authenticateToken, optionalAuth, type AuthRequest } from "../middleware/auth";
 import { fireAdminNotification } from "./shared/helpers";
+import { publicApiLimiter } from "../middleware/rateLimiter";
 
 // Screenshot multer — memory-only, 5 MB cap, image + PDF
 const bugScreenshotUpload = multer({
@@ -48,7 +49,7 @@ export function registerSupportRoutes(app: Express): void {
 
   // ── POST /api/support/tickets ───────────────────────────────────────────
   // Guest or logged-in users can submit a ticket.
-  app.post("/api/support/tickets", optionalAuth, async (req: AuthRequest, res: Response) => {
+  app.post("/api/support/tickets", publicApiLimiter, optionalAuth, async (req: AuthRequest, res: Response) => {
     try {
       const result = insertSupportTicketSchema.safeParse(req.body);
       if (!result.success) {
@@ -81,7 +82,23 @@ export function registerSupportRoutes(app: Express): void {
   app.get("/api/support/tickets", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       const all = await storage.getAllSupportTickets();
-      const mine = isAdminRole(req.user!.role) ? all : all.filter(t => t.userId === req.user!.id);
+      let mine: typeof all;
+      if (isAdminRole(req.user!.role)) {
+        const countryFilter = listingCountryFilter(req.user!, req.query as any);
+        if (!countryFilter) {
+          mine = all;
+        } else {
+          const userIds = Array.from(new Set(all.map(t => t.userId).filter(Boolean))) as string[];
+          const owners = userIds.length ? await storage.getUsersByIds(userIds) : [];
+          const countryByUserId = new Map(owners.map((u: any) => [u.id, u.countryCode]));
+          mine = all.filter((t: any) => {
+            const ticketCountry = t.countryCode || (t.userId ? countryByUserId.get(t.userId) : null);
+            return ticketCountry === countryFilter;
+          });
+        }
+      } else {
+        mine = all.filter(t => t.userId === req.user!.id);
+      }
 
       // Batch-fetch all messages in one query instead of N individual queries
       const ticketIds = mine.map(t => t.id);
@@ -122,6 +139,13 @@ export function registerSupportRoutes(app: Express): void {
       if (!t) return res.status(404).json({ message: "Not found" });
       const isAdmin = isAdminRole(req.user!.role);
       if (!isAdmin && t.userId !== req.user!.id) return res.status(403).json({ message: "Forbidden" });
+      if (isAdmin && !isGlobalAdmin(req.user!.role)) {
+        const owner = t.userId ? await storage.getUser(t.userId) : undefined;
+        const ticketCountry = (t as any).countryCode || owner?.countryCode || null;
+        if (!canAccessCountry(req.user!, ticketCountry as any)) {
+          return res.status(403).json({ message: "Cross-country access denied" });
+        }
+      }
       const allMessages = await storage.getTicketMessages(req.params.id);
       const messages = isAdmin ? allMessages : allMessages.filter(m => !m.isInternal);
       const msgSenderIds = [...new Set(messages.map((m: any) => m.userId).filter(Boolean))] as string[];
@@ -147,12 +171,23 @@ export function registerSupportRoutes(app: Express): void {
       if (!t) return res.status(404).json({ message: "Not found" });
       const isAdmin = isAdminRole(req.user!.role);
       if (!isAdmin && t.userId !== req.user!.id) return res.status(403).json({ message: "Forbidden" });
-      if (!req.body?.message) return res.status(400).json({ message: "Message required" });
+      if (isAdmin && !isGlobalAdmin(req.user!.role)) {
+        const owner = t.userId ? await storage.getUser(t.userId) : undefined;
+        const ticketCountry = (t as any).countryCode || owner?.countryCode || null;
+        if (!canAccessCountry(req.user!, ticketCountry as any)) {
+          return res.status(403).json({ message: "Cross-country access denied" });
+        }
+      }
+      const parsed = z.object({
+        message: z.string().trim().min(1, "Message required").max(5000),
+        isInternal: z.boolean().optional(),
+      }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Message required" });
       const m = await storage.createTicketMessage({
         ticketId: req.params.id,
         userId: req.user!.id,
-        message: req.body.message,
-        isInternal: !!req.body.isInternal && isAdmin,
+        message: parsed.data.message,
+        isInternal: Boolean(parsed.data.isInternal && isAdmin),
       } as any);
       const otherUserId = isAdmin ? t.userId : (t.assignedTo || null);
       if (otherUserId && !m.isInternal) {
@@ -208,7 +243,7 @@ export function registerSupportRoutes(app: Express): void {
 
   // ── POST /api/support/classify ──────────────────────────────────────────
   // AI-assisted ticket classification (no auth required).
-  app.post("/api/support/classify", async (req: Request, res: Response) => {
+  app.post("/api/support/classify", publicApiLimiter, async (req: Request, res: Response) => {
     try {
       const { subject, description } = z.object({
         subject: z.string().min(1).max(300),
@@ -225,7 +260,7 @@ export function registerSupportRoutes(app: Express): void {
   });
 
   // ── POST /api/admin/support/auto-categorize ─────────────────────────────
-  app.post("/api/admin/support/auto-categorize", authenticateToken, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  app.post("/api/admin/support/auto-categorize", authenticateToken, requireGlobalAdmin, async (_req: AuthRequest, res: Response) => {
     try {
       const updated = await autoCategorizePendingTickets();
       res.json({ updated, message: `Auto-categorized ${updated} ticket(s)` });
@@ -243,11 +278,31 @@ export function registerSupportRoutes(app: Express): void {
     async (req: AuthRequest, res: Response) => {
       try {
         const user = req.user!;
-        const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
-
-        if (!body.title || !body.description) {
+        let rawBody: unknown = req.body;
+        if (typeof req.body === "string") {
+          try {
+            rawBody = JSON.parse(req.body);
+          } catch {
+            return res.status(400).json({ message: "Invalid JSON payload" });
+          }
+        }
+        const bugParsed = z.object({
+          title: z.string().trim().min(1).max(200),
+          description: z.string().trim().min(1).max(5000),
+          stepsToReproduce: z.string().trim().max(5000).optional().nullable(),
+          category: z.string().trim().min(1).max(64).optional(),
+          severity: z.enum(["low", "medium", "high", "critical"]).optional(),
+          priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+          pageUrl: z.string().trim().max(500).optional().nullable(),
+          browserInfo: z.string().trim().max(500).optional().nullable(),
+          deviceInfo: z.string().trim().max(500).optional().nullable(),
+          correlationId: z.string().trim().max(128).optional().nullable(),
+          includeDiagnostics: z.union([z.boolean(), z.enum(["true", "false"])]).optional(),
+        }).strip().safeParse(rawBody);
+        if (!bugParsed.success) {
           return res.status(400).json({ message: "title and description are required" });
         }
+        const body = bugParsed.data;
 
         let screenshotUrl: string | null = null;
         let screenshotPublicId: string | null = null;
@@ -264,8 +319,8 @@ export function registerSupportRoutes(app: Express): void {
           countryCode: user.countryCode ?? "HU",
           reportedByUserId: user.id,
           reporterRole: user.role,
-          title: body.title.slice(0, 200),
-          description: body.description.slice(0, 5000),
+          title: body.title,
+          description: body.description,
           stepsToReproduce: body.stepsToReproduce ?? null,
           category: body.category ?? "bug",
           severity: body.severity ?? "medium",
@@ -276,7 +331,7 @@ export function registerSupportRoutes(app: Express): void {
           correlationId: body.correlationId ?? (req as any).correlationId ?? null,
           screenshotUrl,
           screenshotPublicId,
-          includeDiagnostics: body.includeDiagnostics === true,
+          includeDiagnostics: body.includeDiagnostics === true || body.includeDiagnostics === "true",
         } as any);
 
         await storage.createAuditLog({
@@ -327,8 +382,10 @@ export function registerSupportRoutes(app: Express): void {
   // ── GET /api/bug-reports/my ─────────────────────────────────────────────
   app.get("/api/bug-reports/my", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const limit = Math.min(parseInt(String(req.query.limit ?? "20")), 100);
-      const offset = parseInt(String(req.query.offset ?? "0"));
+      const rawLimit = parseInt(String(req.query.limit ?? "20"), 10);
+      const rawOffset = parseInt(String(req.query.offset ?? "0"), 10);
+      const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 20, 100));
+      const offset = Math.max(0, Number.isFinite(rawOffset) ? rawOffset : 0);
       const { reports, total } = await storage.getBugReportsByUser(req.user!.id, { limit, offset });
       return res.json({ reports, total, page: Math.floor(offset / limit) + 1, limit, totalPages: Math.ceil(total / limit) });
     } catch {
@@ -358,21 +415,36 @@ export function registerSupportRoutes(app: Express): void {
   // ── POST /api/bug-reports/:id/comments ─────────────────────────────────
   app.post("/api/bug-reports/:id/comments", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
-      const { message } = req.body;
-      if (!message?.trim()) return res.status(400).json({ message: "message is required" });
+      const parsed = z.object({
+        message: z.string().trim().min(1, "message is required").max(5000),
+        attachmentUrl: z.string().trim().max(1000).optional().nullable(),
+      }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "message is required" });
+      const { message, attachmentUrl } = parsed.data;
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
       const user = req.user!;
       const isAdmin = ["admin", "global_admin", "country_admin"].includes(user.role);
       const isOwner = report.reportedByUserId === user.id;
       if (!isOwner && !isAdmin) return res.status(403).json({ message: "Access denied" });
+      if (isAdmin && !canAccessCountry(user, report.countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      let safeAttachmentUrl: string | null = null;
+      if (attachmentUrl) {
+        if (attachmentUrl.startsWith("https://") || attachmentUrl.startsWith("/uploads/")) {
+          safeAttachmentUrl = attachmentUrl;
+        } else {
+          return res.status(400).json({ message: "Invalid attachmentUrl scheme" });
+        }
+      }
 
       const comment = await storage.createBugReportComment({
         bugReportId: report.id,
         userId: user.id,
         role: user.role,
-        message: message.trim().slice(0, 5000),
-        attachmentUrl: req.body.attachmentUrl ?? null,
+        message,
+        attachmentUrl: safeAttachmentUrl,
       } as any);
 
       await storage.createAuditLog({
@@ -409,9 +481,14 @@ export function registerSupportRoutes(app: Express): void {
       const user = req.user!;
       const isAdmin = ["admin", "global_admin", "country_admin"].includes(user.role);
       if (!isAdmin) return res.status(403).json({ message: "Admin only" });
-      const { status, resolutionNotes, adminNotes } = req.body;
-      const validStatuses = ["new", "triaged", "in_progress", "waiting_for_user", "resolved", "closed", "duplicate", "rejected"];
-      if (!validStatuses.includes(status)) return res.status(400).json({ message: "Invalid status" });
+      const validStatuses = ["new", "triaged", "in_progress", "waiting_for_user", "resolved", "closed", "duplicate", "rejected"] as const;
+      const parsed = z.object({
+        status: z.enum(validStatuses),
+        resolutionNotes: z.string().trim().max(4000).optional().nullable(),
+        adminNotes: z.string().trim().max(4000).optional().nullable(),
+      }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid status" });
+      const { status, resolutionNotes, adminNotes } = parsed.data;
 
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
@@ -456,7 +533,11 @@ export function registerSupportRoutes(app: Express): void {
       if (!report) return res.status(404).json({ message: "Report not found" });
       if (!canAccessCountry(user, report.countryCode)) return res.status(403).json({ message: "Cross-country access denied" });
 
-      const assignedTo = req.body.assignedTo ?? user.id;
+      const assignParsed = z.object({
+        assignedTo: z.string().trim().min(1).max(128).nullable().optional(),
+      }).safeParse(req.body ?? {});
+      if (!assignParsed.success) return res.status(400).json({ message: "Invalid assignedTo" });
+      const assignedTo = assignParsed.data.assignedTo === undefined ? user.id : assignParsed.data.assignedTo;
       const updated = await storage.updateBugReport(req.params.id, { assignedTo } as any);
 
       await storage.createAuditLog({
@@ -485,8 +566,11 @@ export function registerSupportRoutes(app: Express): void {
     try {
       const user = req.user!;
       if (!["admin", "global_admin", "country_admin"].includes(user.role)) return res.status(403).json({ message: "Admin only" });
-      const { priority } = req.body;
-      if (!["low", "medium", "high", "urgent"].includes(priority)) return res.status(400).json({ message: "Invalid priority" });
+      const prioParsed = z.object({
+        priority: z.enum(["low", "medium", "high", "urgent"]),
+      }).safeParse(req.body);
+      if (!prioParsed.success) return res.status(400).json({ message: "Invalid priority" });
+      const { priority } = prioParsed.data;
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
       if (!canAccessCountry(user, report.countryCode)) return res.status(403).json({ message: "Cross-country access denied" });
@@ -508,8 +592,10 @@ export function registerSupportRoutes(app: Express): void {
       const user = req.user!;
       if (!["admin", "global_admin", "country_admin"].includes(user.role)) return res.status(403).json({ message: "Admin only" });
       const countryFilter = listingCountryFilter(user, req.query);
-      const limit = Math.min(parseInt(String(req.query.limit ?? "20")), 100);
-      const offset = parseInt(String(req.query.offset ?? "0"));
+      const rawLimit = parseInt(String(req.query.limit ?? "20"), 10);
+      const rawOffset = parseInt(String(req.query.offset ?? "0"), 10);
+      const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 20, 100));
+      const offset = Math.max(0, Number.isFinite(rawOffset) ? rawOffset : 0);
       const { reports, total } = await storage.getAdminBugReports({
         countryCode: countryFilter,
         status: req.query.status as string,

@@ -90,40 +90,62 @@ export function registerProviderScheduleAdminRoutes(app: Express): void {
       if (req.user!.role !== "provider" && !isAdminRole(req.user!.role)) {
         return res.status(403).json({ message: "Provider only" });
       }
-      const allowed = ["weeklySchedule", "timezone", "autoReplyEnabled", "autoReplyMessage", "emergencyContact"];
+      const officeHoursSchema = z.object({
+        weeklySchedule: z.union([z.string().max(20000), z.record(z.unknown())]).optional(),
+        timezone: z.string().trim().max(100).optional(),
+        autoReplyEnabled: z.boolean().optional(),
+        autoReplyMessage: z.string().max(2000).nullable().optional(),
+        emergencyContact: z.string().max(500).nullable().optional(),
+        minimumNoticeMinutes: z.coerce.number().int().min(0).max(10080).optional(),
+        maximumBookingDays: z.coerce.number().int().min(1).max(730).optional(),
+        maxPatientsPerDay: z.union([z.null(), z.literal(""), z.coerce.number().int().min(0).max(100)]).optional(),
+        maxDailyAppointments: z.union([z.null(), z.literal(""), z.coerce.number().int().min(0).max(100)]).optional(),
+        minGapMinutes: z.coerce.number().int().min(0).max(120).optional(),
+        waitlistEnabled: z.boolean().optional(),
+        waitlistMaxSize: z.coerce.number().int().min(1).max(500).optional(),
+      }).strip();
+      const parsed = officeHoursSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid office hours payload" });
+      }
+      const body = parsed.data;
       const patch: Record<string, any> = {};
-      for (const k of allowed) if (req.body[k] !== undefined) patch[k] = req.body[k];
+      if (body.weeklySchedule !== undefined) patch.weeklySchedule = body.weeklySchedule;
+      if (body.timezone !== undefined) patch.timezone = body.timezone;
+      if (body.autoReplyEnabled !== undefined) patch.autoReplyEnabled = body.autoReplyEnabled;
+      if (body.autoReplyMessage !== undefined) patch.autoReplyMessage = body.autoReplyMessage;
+      if (body.emergencyContact !== undefined) patch.emergencyContact = body.emergencyContact;
       const updated = await storage.upsertProviderOfficeHours(req.user!.id, patch);
 
       // Provider scheduling constraint fields are stored directly on the
       // providers row. Accept them here so the frontend only needs one PATCH call.
       const scheduleConstraints: Record<string, any> = {};
-      const scheduleChanged = req.body.weeklySchedule !== undefined;
-      if (req.body.minimumNoticeMinutes !== undefined) {
-        scheduleConstraints.minimumNoticeMinutes = Math.max(0, Number(req.body.minimumNoticeMinutes) || 0);
+      const scheduleChanged = body.weeklySchedule !== undefined;
+      if (body.minimumNoticeMinutes !== undefined) {
+        scheduleConstraints.minimumNoticeMinutes = body.minimumNoticeMinutes;
       }
-      if (req.body.maximumBookingDays !== undefined) {
-        scheduleConstraints.maximumBookingDays = Math.max(1, Number(req.body.maximumBookingDays) || 1);
+      if (body.maximumBookingDays !== undefined) {
+        scheduleConstraints.maximumBookingDays = body.maximumBookingDays;
       }
       // Phase 8 — workload controls (accept both field names for backward compat)
-      const rawMaxDaily = req.body.maxPatientsPerDay ?? req.body.maxDailyAppointments;
+      const rawMaxDaily = body.maxPatientsPerDay ?? body.maxDailyAppointments;
       if (rawMaxDaily !== undefined) {
         const v = rawMaxDaily;
         scheduleConstraints.maxPatientsPerDay = (v === null || v === "" || Number(v) <= 0) ? null : Math.min(100, Math.max(1, Number(v)));
       }
-      if (req.body.minGapMinutes !== undefined) {
-        scheduleConstraints.minGapMinutes = Math.min(120, Math.max(0, Number(req.body.minGapMinutes) || 0));
+      if (body.minGapMinutes !== undefined) {
+        scheduleConstraints.minGapMinutes = body.minGapMinutes;
       }
       // Phase 5 — waitlist config
-      if (req.body.waitlistEnabled !== undefined) {
-        scheduleConstraints.waitlistEnabled = Boolean(req.body.waitlistEnabled);
+      if (body.waitlistEnabled !== undefined) {
+        scheduleConstraints.waitlistEnabled = body.waitlistEnabled;
       }
-      if (req.body.waitlistMaxSize !== undefined) {
-        scheduleConstraints.waitlistMaxSize = Math.min(500, Math.max(1, Number(req.body.waitlistMaxSize) || 10));
+      if (body.waitlistMaxSize !== undefined) {
+        scheduleConstraints.waitlistMaxSize = body.waitlistMaxSize;
       }
       // Phase 7 — provider timezone
-      if (req.body.timezone !== undefined) {
-        scheduleConstraints.timezone = String(req.body.timezone).trim() || "UTC";
+      if (body.timezone !== undefined) {
+        scheduleConstraints.timezone = body.timezone || "UTC";
       }
       if (Object.keys(scheduleConstraints).length > 0 || scheduleChanged) {
         const provider = await storage.getProviderByUserId(req.user!.id);
@@ -155,11 +177,16 @@ export function registerProviderScheduleAdminRoutes(app: Express): void {
     try {
       const provider = await storage.getProviderByUserId(req.user!.id);
       if (!provider) return res.status(403).json({ message: "Provider profile not found" });
-      const { date, reason } = req.body;
-      if (!date) return res.status(400).json({ message: "date is required" });
+      const parsed = z.object({
+        date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+        reason: z.string().trim().max(500).nullable().optional(),
+      }).safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid exception payload" });
+      }
       const result = await pool.query(
         `INSERT INTO availability_exceptions (provider_id, date, reason) VALUES ($1, $2, $3) RETURNING *`,
-        [provider.id, date, reason || null],
+        [provider.id, parsed.data.date, parsed.data.reason || null],
       );
       res.status(201).json(result.rows[0]);
     } catch (e: any) {
@@ -332,8 +359,18 @@ export function registerProviderScheduleAdminRoutes(app: Express): void {
     try {
       const provider = await storage.getProviderByUserId(req.user!.id);
       if (!provider) return res.status(403).json({ message: "Provider profile not found" });
-      const { patientId, content, appointmentId } = req.body;
-      if (!patientId || !content) return res.status(400).json({ message: "patientId and content required" });
+      const parsed = z.object({
+        patientId: z.string().trim().min(1).max(128),
+        content: z.string().trim().min(1, "content required").max(10000),
+        appointmentId: z.string().trim().min(1).max(128).nullable().optional(),
+      }).safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message || "patientId and content required" });
+      const { patientId, content, appointmentId } = parsed.data;
+      const { rows: apptCheck } = await pool.query(
+        `SELECT id FROM appointments WHERE provider_id = $1 AND patient_id = $2 LIMIT 1`,
+        [provider.id, patientId],
+      );
+      if (apptCheck.length === 0) return res.status(403).json({ message: "Access denied: no appointments with this member" });
       const result = await pool.query(
         `INSERT INTO patient_notes (provider_id, patient_id, appointment_id, content) VALUES ($1, $2, $3, $4) RETURNING *`,
         [provider.id, patientId, appointmentId || null, content],
@@ -346,8 +383,11 @@ export function registerProviderScheduleAdminRoutes(app: Express): void {
     try {
       const provider = await storage.getProviderByUserId(req.user!.id);
       if (!provider) return res.status(403).json({ message: "Provider profile not found" });
-      const { content } = req.body;
-      if (!content) return res.status(400).json({ message: "content required" });
+      const parsed = z.object({
+        content: z.string().trim().min(1, "content required").max(10000),
+      }).safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message || "content required" });
+      const { content } = parsed.data;
 
       // Fetch existing note for audit trail (previous state)
       const existing = await pool.query(

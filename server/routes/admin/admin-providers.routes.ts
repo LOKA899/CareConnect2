@@ -17,6 +17,8 @@ import {
   practitioners,
   providerDocuments,
   auditLogs,
+  insertProviderSchema,
+  insertServiceSchema,
   updateServiceSchema,
 } from "@shared/schema";
 import bcrypt from "bcrypt";
@@ -100,12 +102,23 @@ export function registerAdminProvidersRoutes(app: Express): void {
     }
   });
 
-  app.patch("/api/admin/provider-documents/:id/status", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+  app.patch("/api/admin/provider-documents/:id/status", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.DOCUMENTS_VERIFY), async (req: AuthRequest, res: Response) => {
     try {
       const { status, adminNote } = req.body;
       // Only canonical values are accepted; normalizeDocStatus() is a safety net for edge-case stragglers
       const acceptedStatuses = ["approved", "rejected", "reupload_required", "under_review", "pending", "expiring_soon", "expired"];
       if (!status || !acceptedStatuses.includes(status)) return res.status(400).json({ message: "Invalid status" });
+      const existingCheck = await pool.query<{ country_code: string | null }>(
+        `SELECT COALESCE(d.country_code, p.country_code) AS country_code
+           FROM provider_documents d
+           LEFT JOIN providers p ON p.id = d.provider_id
+          WHERE d.id = $1 LIMIT 1`,
+        [req.params.id],
+      );
+      if (!existingCheck.rows[0]) return res.status(404).json({ message: "Document not found" });
+      if (!canAccessCountry(req.user!, existingCheck.rows[0].country_code as any)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       const canonicalStatus = normalizeDocStatus(status);
       const doc = await storage.updateProviderDocumentStatus(req.params.id, canonicalStatus, adminNote, req.user?.id);
       if (!doc) return res.status(404).json({ message: "Document not found" });
@@ -461,7 +474,29 @@ export function registerAdminProvidersRoutes(app: Express): void {
   // ── Create provider ───────────────────────────────────────────────────────
   app.post("/api/admin/providers", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const { email, password, firstName, lastName, phone, countryCode: rawCountry, ...providerData } = req.body;
+      const adminCreateProviderSchema = z.object({
+        email: z.string().trim().email("Valid email is required").max(254),
+        password: z.string().min(8, "Password must be at least 8 characters").max(128),
+        firstName: z.string().trim().min(1, "First name is required").max(100),
+        lastName: z.string().trim().min(1, "Last name is required").max(100),
+        phone: z.string().trim().max(40).optional(),
+        countryCode: z.string().trim().optional(),
+      });
+      const rawBody = (req.body && typeof req.body === "object" && !Array.isArray(req.body)) ? req.body : {};
+      const userParsed = adminCreateProviderSchema.safeParse(rawBody);
+      if (!userParsed.success) {
+        return res.status(400).json({ message: userParsed.error.errors[0]?.message || "Invalid provider account fields" });
+      }
+      const { email, password, firstName, lastName, phone, countryCode: rawCountry } = userParsed.data;
+      const { email: _e, password: _p, firstName: _fn, lastName: _ln, phone: _ph, countryCode: _cc, ...restProviderInput } = rawBody as Record<string, unknown>;
+      const providerParsed = insertProviderSchema
+        .omit({ userId: true, countryCode: true, isVerified: true, isActive: true })
+        .partial()
+        .strip()
+        .safeParse(restProviderInput);
+      if (!providerParsed.success) {
+        return res.status(400).json({ message: providerParsed.error.errors[0]?.message || "Invalid provider profile fields" });
+      }
 
       let countryCode: CountryCode = req.user!.countryCode || "HU";
       if (isCountryCode(rawCountry)) {
@@ -471,10 +506,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
         } else countryCode = rawCountry;
       }
 
-      const normalizedEmail = String(email ?? "").trim().toLowerCase();
-      if (!normalizedEmail) {
-        return res.status(400).json({ message: "Email is required" });
-      }
+      const normalizedEmail = email.toLowerCase();
       const existingUser = await storage.getUserByEmail(normalizedEmail);
       if (existingUser) {
         return res.status(400).json({ message: "Email already registered" });
@@ -487,7 +519,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
       } as any);
 
       const provider = await storage.createProvider({
-        ...providerData,
+        ...providerParsed.data,
         userId: user.id,
         isVerified: true, isActive: true, countryCode,
       } as any);
@@ -574,7 +606,20 @@ export function registerAdminProvidersRoutes(app: Express): void {
 
   app.post("/api/admin/providers/:id/services", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const service = await storage.createService({ ...req.body, providerId: req.params.id });
+      const provider = await storage.getProvider(req.params.id);
+      if (!provider) return res.status(404).json({ message: "Provider not found" });
+      if (!canAccessCountry(req.user!, (provider as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const parsed = insertServiceSchema.safeParse({
+        ...(req.body && typeof req.body === "object" ? req.body : {}),
+        providerId: req.params.id,
+        countryCode: (provider as any).countryCode,
+      });
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid service payload" });
+      }
+      const service = await storage.createService(parsed.data);
       res.status(201).json(service);
     } catch (error) {
       console.error("[POST /api/admin/providers/:id/services]", error);
@@ -588,6 +633,9 @@ export function registerAdminProvidersRoutes(app: Express): void {
       const { subServiceIds } = schema.parse(req.body);
       const provider = await storage.getProvider(req.params.id);
       if (!provider) return res.status(404).json({ message: "Provider not found" });
+      if (!canAccessCountry(req.user!, (provider as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       const result = await storage.assignSubServicesToProvider(provider.id, subServiceIds);
       res.status(201).json({
         assignedCount: result.assigned.length,
@@ -604,11 +652,16 @@ export function registerAdminProvidersRoutes(app: Express): void {
 
   app.patch("/api/admin/services/:id", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const bufParse = updateServiceSchema.safeParse(req.body);
+      const existingSvc = await storage.getService(req.params.id);
+      if (!existingSvc) return res.status(404).json({ message: "Service not found" });
+      if (!canAccessCountry(req.user!, (existingSvc as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const bufParse = updateServiceSchema.omit({ providerId: true }).safeParse(req.body);
       if (!bufParse.success) {
         return res.status(400).json({ message: bufParse.error.errors[0]?.message || "Invalid payload" });
       }
-      const service = await storage.updateService(req.params.id, req.body);
+      const service = await storage.updateService(req.params.id, bufParse.data, { changedBy: req.user?.id });
       if (!service) return res.status(404).json({ message: "Service not found" });
       res.json(service);
     } catch (error) {
@@ -1124,18 +1177,38 @@ export function registerAdminProvidersRoutes(app: Express): void {
     try {
       const provider = await storage.getProvider(req.params.providerId);
       if (!provider) return res.status(404).json({ message: "Provider not found" });
-      const allowed = ["weeklySchedule", "timezone", "autoReplyEnabled", "autoReplyMessage", "emergencyContact"];
+      if (!canAccessCountry(req.user!, (provider as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const adminOfficeHoursSchema = z.object({
+        weeklySchedule: z.union([z.string().max(20000), z.record(z.unknown())]).optional(),
+        timezone: z.string().trim().max(100).optional(),
+        autoReplyEnabled: z.boolean().optional(),
+        autoReplyMessage: z.string().max(2000).nullable().optional(),
+        emergencyContact: z.string().max(500).nullable().optional(),
+        minimumNoticeMinutes: z.coerce.number().int().min(0).max(10080).optional(),
+        maximumBookingDays: z.coerce.number().int().min(1).max(730).optional(),
+      }).strip();
+      const parsed = adminOfficeHoursSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid office hours payload" });
+      }
+      const body = parsed.data;
       const patch: Record<string, any> = {};
-      for (const k of allowed) if (req.body[k] !== undefined) patch[k] = req.body[k];
+      if (body.weeklySchedule !== undefined) patch.weeklySchedule = body.weeklySchedule;
+      if (body.timezone !== undefined) patch.timezone = body.timezone;
+      if (body.autoReplyEnabled !== undefined) patch.autoReplyEnabled = body.autoReplyEnabled;
+      if (body.autoReplyMessage !== undefined) patch.autoReplyMessage = body.autoReplyMessage;
+      if (body.emergencyContact !== undefined) patch.emergencyContact = body.emergencyContact;
       const updated = await storage.upsertProviderOfficeHours(provider.userId, patch);
 
       const scheduleConstraints: Record<string, any> = {};
-      const scheduleChanged = req.body.weeklySchedule !== undefined;
-      if (req.body.minimumNoticeMinutes !== undefined) {
-        scheduleConstraints.minimumNoticeMinutes = Math.max(0, Number(req.body.minimumNoticeMinutes) || 0);
+      const scheduleChanged = body.weeklySchedule !== undefined;
+      if (body.minimumNoticeMinutes !== undefined) {
+        scheduleConstraints.minimumNoticeMinutes = body.minimumNoticeMinutes;
       }
-      if (req.body.maximumBookingDays !== undefined) {
-        scheduleConstraints.maximumBookingDays = Math.max(1, Number(req.body.maximumBookingDays) || 1);
+      if (body.maximumBookingDays !== undefined) {
+        scheduleConstraints.maximumBookingDays = body.maximumBookingDays;
       }
       if (Object.keys(scheduleConstraints).length > 0 || scheduleChanged) {
         const currentVersion: number = (provider as any).availabilityVersion ?? 1;
@@ -1867,7 +1940,12 @@ export function registerAdminProvidersRoutes(app: Express): void {
           COUNT(*) FILTER (WHERE status = 'confirmed')                                        AS confirmed,
           COUNT(*) FILTER (WHERE status = 'completed')                                        AS completed,
           COUNT(*) FILTER (WHERE status IN ('cancelled','cancelled_by_patient','cancelled_by_provider')) AS cancelled,
-          COALESCE(SUM(total_amount::numeric) FILTER (WHERE payment_status = 'completed'), 0) AS total_revenue
+          COALESCE(SUM(CASE
+            WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+            WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+            WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+            ELSE 0
+          END) FILTER (WHERE payment_status = 'completed'), 0) AS total_revenue
         FROM appointments
         WHERE provider_id = $1
       `, [providerId]);
@@ -1920,19 +1998,22 @@ export function registerAdminProvidersRoutes(app: Express): void {
 
   // POST /api/admin/providers/:id/notes
   app.post("/api/admin/providers/:id/notes", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
-    const { content } = req.body;
-    if (!content?.trim()) return res.status(400).json({ message: "Note content is required" });
+    const parsed = z.object({
+      content: z.string().trim().min(1, "Note content is required").max(5000),
+    }).safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message || "Note content is required" });
+    const content = parsed.data.content;
     try {
       const { rows } = await pool.query(`
         INSERT INTO provider_admin_notes (provider_id, admin_id, note)
         VALUES ($1, $2, $3)
         RETURNING id, note AS note_text, is_pinned, created_at, updated_at
-      `, [req.params.id, req.user!.id, content.trim()]);
+      `, [req.params.id, req.user!.id, content]);
       // Audit log
       await pool.query(
         `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
          VALUES ($1, $2, $3, $4, $5)`,
-        [req.user!.id, "provider.note_added", "provider", req.params.id, JSON.stringify({ preview: content.trim().slice(0, 80) })]
+        [req.user!.id, "provider.note_added", "provider", req.params.id, JSON.stringify({ preview: content.slice(0, 80) })]
       ).catch(() => {});
       const r = rows[0];
       res.json({ id: r.id, content: r.note_text, isPinned: r.is_pinned, createdAt: r.created_at, updatedAt: r.updated_at, adminName: "You", adminRole: req.user!.role });
@@ -1944,12 +2025,19 @@ export function registerAdminProvidersRoutes(app: Express): void {
 
   // PATCH /api/admin/providers/:id/notes/:noteId
   app.patch("/api/admin/providers/:id/notes/:noteId", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
-    const { content, isPinned } = req.body;
+    const parsed = z.object({
+      content: z.string().trim().min(1).max(5000).optional(),
+      isPinned: z.boolean().optional(),
+    }).safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid note update payload" });
+    }
+    const { content, isPinned } = parsed.data;
     try {
       const params: any[] = [req.params.noteId, req.params.id];
       const sets: string[] = ["updated_at = NOW()"];
       // Use "note" (the actual Supabase column name)
-      if (content !== undefined) { sets.push(`note = $${params.length + 1}`); params.push(content.trim()); }
+      if (content !== undefined) { sets.push(`note = $${params.length + 1}`); params.push(content); }
       if (isPinned !== undefined) { sets.push(`is_pinned = $${params.length + 1}`); params.push(isPinned); }
       if (sets.length === 1) return res.status(400).json({ message: "Nothing to update" });
       const { rows } = await pool.query(

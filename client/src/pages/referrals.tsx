@@ -47,7 +47,7 @@ export default function ReferralsPage() {
   const { t } = useTranslation();
   usePageTitle(`${t("patient_ui.referrals.title", "Refer a friend, earn wallet credit")} | Golden Life`);
   const { toast } = useToast();
-  const { format: fmtMoney } = useCurrency();
+  const { format: fmtMoney, formatConverted } = useCurrency();
   const [copied, setCopied] = useState<"code" | "link" | null>(null);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
 
@@ -83,7 +83,7 @@ export default function ReferralsPage() {
         await (navigator as any).share({
            title: "Join me on Golden Life",
            text: t("patient_ui.referrals.subtitle", "Share your code with a friend. When they finish their first appointment, you both earn {{amount}} in wallet credit.", {
-             amount: fmtMoney(data?.rewards.referrer ?? 0),
+             amount: formatConverted(data?.rewards.referrer ?? 0, data?.rewards.currency ?? "USD"),
            }),
           url: data.shareUrl,
         });
@@ -110,7 +110,7 @@ export default function ReferralsPage() {
           </h1>
           <p className="text-muted-foreground">
              {t("patient_ui.referrals.subtitle", "Share your code with a friend. When they finish their first appointment, you both earn {{amount}} in wallet credit.", {
-               amount: fmtMoney(data?.rewards.referrer ?? 0),
+               amount: formatConverted(data?.rewards.referrer ?? 0, data?.rewards.currency ?? "USD"),
              })}
           </p>
         </div>
@@ -164,7 +164,7 @@ export default function ReferralsPage() {
              <CardTitle>{t("patient_ui.referrals.your_code", "Your referral code")}</CardTitle>
             <CardDescription>
                {t("patient_ui.referrals.code_description", "Friends use this code at signup. They get {{amount}} as a welcome bonus.", {
-                 amount: fmtMoney(data?.rewards.referred ?? 0),
+                 amount: formatConverted(data?.rewards.referred ?? 0, data?.rewards.currency ?? "USD"),
                })}
             </CardDescription>
           </CardHeader>
@@ -256,7 +256,7 @@ export default function ReferralsPage() {
                     <div className="flex items-center gap-3">
                       {r.status === "qualified" && r.rewardAmount && (
                         <span className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-                          +{fmtMoney(r.rewardAmount ?? 0)}
+                          +{formatConverted(r.rewardAmount ?? 0, r.rewardCurrency ?? data?.rewards.currency ?? "USD")}
                         </span>
                       )}
                       <Badge

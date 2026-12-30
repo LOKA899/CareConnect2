@@ -6,7 +6,12 @@
  */
 import { Fragment, useState, useCallback, useRef, type ElementType, type ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
+import {
+  useAdminCurrency,
+  formatInCurrency,
+  resolveBookingCurrency,
+  formatDualUsdWithNative,
+} from "@/lib/currency";
 import { formatCount } from "@/lib/format-utils";
 import { formatDate, formatDateTime, formatTime } from "@/lib/datetime";
 import { useLocation } from "wouter";
@@ -65,6 +70,7 @@ interface BookingRow {
   // Financial
   total_amount: string;
   final_total_usd: string | null;
+  booking_currency?: string | null;
   display_currency: string | null;
   display_amount: string | null;
   exchange_rate_used: string | null;
@@ -273,7 +279,9 @@ function InvestigationDrawer({
   const { t } = useTranslation();
   if (!row) return null;
 
-  const cur = row.display_currency ?? "USD";
+  const cur = resolveBookingCurrency(row);
+  const rateNum = n(row.exchange_rate_used);
+  const explicitRate = rateNum > 0 ? rateNum : null;
   const fmtLocal = (v: number) => fmtBooking(v, cur);
   const enumLabel = (raw: string | null | undefined, prefix = "") => {
     if (!raw) return "—";
@@ -424,16 +432,44 @@ function InvestigationDrawer({
              {row.promo_code && <Row label={t("admin.promo_code", "Promo code")} value={row.promo_code} />}
              {n(row.refund_amount) > 0 && <Row label={t("admin.refund_amount", "Refund amount")} value={fmtLocal(n(row.refund_amount))} />}
              {row.exchange_rate_used && cur !== "USD" && <Row label={t("admin.exchange_rate", "Exchange rate")} value={`1 USD = ${row.exchange_rate_used} ${cur}`} />}
-             <Row label={t("admin.provider_net_earnings", "Provider net earnings (USD)")} value={row.provider_net_earnings_usd ? fmt(n(row.provider_net_earnings_usd)) : null} />
+             <Row label={t("admin.provider_net_earnings", "Provider net earnings (USD)")} value={
+               row.provider_net_earnings_usd ? (() => {
+                 const dual = formatDualUsdWithNative(row.provider_net_earnings_usd, cur, explicitRate);
+                 return (
+                   <span>
+                     {fmt(n(row.provider_net_earnings_usd))}
+                     {dual.native && <span className="text-xs text-muted-foreground ms-1.5">(≈ {dual.native})</span>}
+                   </span>
+                 );
+               })() : null
+             } />
               <Row label={t("admin.provider_side_commission", "Provider-side commission (USD)")} value={
-               row.provider_commission_usd != null ? fmt(n(row.provider_commission_usd)) : null
+               row.provider_commission_usd != null ? (() => {
+                 const dual = formatDualUsdWithNative(row.provider_commission_usd, cur, explicitRate);
+                 return (
+                   <span>
+                     {fmt(n(row.provider_commission_usd))}
+                     {dual.native && <span className="text-xs text-muted-foreground ms-1.5">(≈ {dual.native})</span>}
+                   </span>
+                 );
+               })() : null
              } />
           </Section>
 
           {/* G: Payment */}
            <Section title={`G · ${t("admin.payment", "Payment")}`} icon={CreditCard}>
              <Row label={t("admin.method", "Method")} value={reportPaymentMethodLabel(t, row.payment_method ?? row.appt_payment_method)} />
-             <Row label={t("admin.amount_usd", "Amount (USD)")} value={row.payment_amount ? fmt(n(row.payment_amount)) : null} />
+             <Row label={t("admin.amount_usd", "Amount (USD)")} value={
+               row.payment_amount ? (() => {
+                 const dual = formatDualUsdWithNative(row.payment_amount, cur, explicitRate);
+                 return (
+                   <span>
+                     {fmt(n(row.payment_amount))}
+                     {dual.native && <span className="text-xs text-muted-foreground ms-1.5">(≈ {dual.native})</span>}
+                   </span>
+                 );
+               })() : null
+             } />
              <Row label={t("admin.status", "Status")} value={<SBadge value={row.payment_record_status} />} />
              <Row label={t("admin.stripe_id", "Stripe ID")} value={row.stripe_payment_id ? <span className="font-mono text-xs">{row.stripe_payment_id}</span> : null} />
              <Row label={t("admin.invoice", "Invoice")} value={row.invoice_number} />
@@ -455,7 +491,7 @@ function InvestigationDrawer({
 
 function ExpandedRow({ row, fmt }: { row: BookingRow; fmt: (n: number) => string }) {
   const { t } = useTranslation();
-  const cur = row.display_currency ?? "USD";
+  const cur = resolveBookingCurrency(row);
   const fmtLocal = (v: number) => fmtBooking(v, cur);
   // Only use final_total_usd when it is actually populated; falling back to total_amount
   // (booking currency HUF/IRR) and formatting it with fmt() (USD formatter) produces a
@@ -479,7 +515,12 @@ function ExpandedRow({ row, fmt }: { row: BookingRow; fmt: (n: number) => string
              <div className="flex justify-between"><span className="text-muted-foreground">{t("admin.platform_fee", "Platform fee")}</span><span>{fmtLocal(n(row.platform_fee_amount))}</span></div>
              {n(row.promo_discount) > 0 && <div className="flex justify-between text-green-600"><span>{t("admin.promo", "Promo")} ({row.promo_code})</span><span>−{fmtLocal(n(row.promo_discount))}</span></div>}
              <div className="flex justify-between font-semibold border-t pt-1 mt-1"><span>{t("admin.total", "Total")}</span><span>{fmtLocal(n(row.total_amount))}</span></div>
-            {cur !== "USD" && usdNorm != null && <div className="flex justify-between text-xs text-muted-foreground"><span>≈ USD</span><span>{fmt(usdNorm)}</span></div>}
+            {cur !== "USD" && usdNorm != null && (
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <span>≈ USD {row.exchange_rate_used ? `(@ ${row.exchange_rate_used})` : ""}</span>
+                <span>{fmt(usdNorm)}</span>
+              </div>
+            )}
           </div>
           <div className="space-y-1">
              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">{t("admin.payment_invoice", "Payment & invoice")}</p>
@@ -923,8 +964,7 @@ export function BookingsManagementComponent() {
                    <tr><td colSpan={12} className="py-12 text-center text-muted-foreground"><AlertCircle className="h-8 w-8 mx-auto mb-2 text-muted-foreground/40" />{t("admin.no_bookings_match", "No bookings match your filters.")}</td></tr>
                 ) : rows.map(row => {
                   const isExpanded = expandedId === row.id;
-                  const cur = row.display_currency ?? "USD";
-                  const usdNorm = n(row.final_total_usd ?? row.total_amount);
+                  const cur = resolveBookingCurrency(row);
                    const payMethod = row.payment_method ?? row.appt_payment_method;
                   return (
                     <Fragment key={row.id}>

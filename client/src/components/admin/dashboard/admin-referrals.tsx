@@ -55,6 +55,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { formatDateTime, formatDate } from "@/lib/datetime";
 import { useTranslation } from "react-i18next";
+import { formatInCurrency } from "@/lib/currency";
 
 export interface ReferralAdminRow {
   id: string;
@@ -397,7 +398,7 @@ export function AdminReferralsPanel() {
           <div className="text-2xl font-bold mt-2 text-green-600">
             {statsLoading
               ? "—"
-              : `${(stats?.totalRewardsPaid ?? 0).toLocaleString()} ${settings?.rewardCurrency || "USD"}`}
+              : formatInCurrency(stats?.totalRewardsPaid ?? 0, settings?.rewardCurrency || "USD")}
           </div>
           <div className="text-[11px] text-muted-foreground mt-1">
             {t("admin.credited_to_wallets", "Credited to user wallets")}

@@ -76,6 +76,29 @@ function parseCookie(header: string | undefined, name: string): string | undefin
   return undefined;
 }
 
+function isSafeChatMediaUrl(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === "") return true;
+  if (typeof raw !== "string" || raw.length > 2048) return false;
+  if (/^\/uploads\/chat\/[a-zA-Z0-9._-]+$/.test(raw)) return true;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+async function verifyActiveChatToken(token: string): Promise<string | null> {
+  const decoded = jwt.verify(token, JWT_SECRET) as { id: string; iat?: number };
+  if (!decoded?.id) return null;
+  const user = await storage.getUser(decoded.id);
+  if (!user || !user.isEmailVerified || user.isSuspended) return null;
+  const revokedAt = (user as any).sessionRevokedAt ? new Date((user as any).sessionRevokedAt) : null;
+  const issuedAtMs = typeof decoded.iat === "number" ? decoded.iat * 1000 : 0;
+  if (revokedAt && issuedAtMs <= revokedAt.getTime()) return null;
+  return decoded.id;
+}
+
 export function setupChatWS(server: Server) {
   const wss = new WebSocketServer({ noServer: true });
 
@@ -98,7 +121,7 @@ export function setupChatWS(server: Server) {
     });
   }, 30000).unref();
 
-  wss.on("connection", (ws: AuthenticatedWebSocket, req) => {
+  wss.on("connection", async (ws: AuthenticatedWebSocket, req) => {
     ws.isAlive = true;
     ws.on("pong", () => { ws.isAlive = true; });
 
@@ -116,10 +139,12 @@ export function setupChatWS(server: Server) {
         } catch {}
       }
       if (token) {
-        const decoded = jwt.verify(token, JWT_SECRET) as { id: string };
-        ws.userId = decoded.id;
-        attach(ws.userId, ws);
-        try { ws.send(JSON.stringify({ type: "auth_ok" })); } catch {}
+        const verifiedUserId = await verifyActiveChatToken(token);
+        if (verifiedUserId) {
+          ws.userId = verifiedUserId;
+          attach(ws.userId, ws);
+          try { ws.send(JSON.stringify({ type: "auth_ok" })); } catch {}
+        }
       }
     } catch {
       // bad/expired token — leave ws.userId unset; the client may still send
@@ -142,9 +167,13 @@ export function setupChatWS(server: Server) {
 
       if (msg.type === "auth") {
         try {
-          const decoded = jwt.verify(msg.token, JWT_SECRET) as { id: string };
-          if (ws.userId && ws.userId !== decoded.id) detach(ws.userId, ws);
-          ws.userId = decoded.id;
+          const verifiedUserId = await verifyActiveChatToken(String(msg.token || ""));
+          if (!verifiedUserId) {
+            try { ws.close(1008, "Session revoked or suspended"); } catch {}
+            return;
+          }
+          if (ws.userId && ws.userId !== verifiedUserId) detach(ws.userId, ws);
+          ws.userId = verifiedUserId;
           attach(ws.userId, ws);
           ws.send(JSON.stringify({ type: "auth_ok" }));
         } catch {
@@ -162,6 +191,11 @@ export function setupChatWS(server: Server) {
         switch (msg.type) {
           case "message": {
             const { conversationId, content, attachmentUrl, attachmentType, attachmentName, voiceNoteUrl, voiceDurationSec } = msg;
+
+            if (!isSafeChatMediaUrl(attachmentUrl) || !isSafeChatMediaUrl(voiceNoteUrl)) {
+              try { ws.send(JSON.stringify({ type: "error", code: "INVALID_ATTACHMENT", message: "Invalid attachment URL." })); } catch {}
+              return;
+            }
 
             // Verify participant + lock status
             const partsCheck = await getConversationParticipants(conversationId);

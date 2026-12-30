@@ -6,6 +6,7 @@
  */
 
 import type { Express, Request, Response } from "express";
+import { z } from "zod";
 import { pool } from "../../db";
 import { authenticateToken, requireAdmin } from "../../middleware/auth";
 import { loadRevenueRules, runRevenueEngineSync, invalidateRevenueRulesCache, type RevenueEngineInput } from "../../lib/revenue-engine";
@@ -17,6 +18,184 @@ import {
 } from "../../lib/tax-engine";
 
 const mw = [authenticateToken, requireAdmin];
+
+const optStr = (max = 200) => z.string().trim().max(max).nullable().optional();
+const optIsoTs = z.string().trim().max(64).refine((v) => !v || !Number.isNaN(Date.parse(v)), "Invalid timestamp").nullable().optional();
+const finiteNum = (min = -1_000_000_000, max = 1_000_000_000) => z.coerce.number().finite().min(min).max(max);
+
+const platformFeeRuleCreateSchema = z.object({
+  name: z.string().trim().min(1, "name is required").max(160),
+  description: optStr(1000),
+  enabled: z.boolean().optional().default(true),
+  priority: finiteNum(0, 100000).optional().default(100),
+  feeType: z.enum(["percent", "fixed", "flat", "hybrid"]).optional().default("percent"),
+  percentValue: finiteNum(0, 100).optional().default(0),
+  fixedAmount: finiteNum(0, 100000000).optional().default(0),
+  minFee: finiteNum(0, 100000000).nullable().optional(),
+  maxFee: finiteNum(0, 100000000).nullable().optional(),
+  targetScope: z.enum(["global", "country", "provider_type", "category", "modality"]).optional().default("global"),
+  countryCode: optStr(10),
+  providerType: optStr(80),
+  serviceCategory: optStr(120),
+  modality: optStr(40),
+  effectiveFrom: optIsoTs,
+  effectiveTo: optIsoTs,
+});
+const platformFeeRulePatchSchema = platformFeeRuleCreateSchema.partial();
+
+const commissionRuleCreateSchema = z.object({
+  name: z.string().trim().min(1, "name is required").max(160),
+  description: optStr(1000),
+  enabled: z.boolean().optional().default(true),
+  priority: finiteNum(0, 100000).optional().default(100),
+  commissionType: z.enum(["global", "provider", "provider_type", "category", "tier", "country"]).optional().default("global"),
+  commissionPercent: finiteNum(0, 100).optional().default(10),
+  fixedAmount: finiteNum(0, 100000000).optional().default(0),
+  providerId: optStr(128),
+  providerType: optStr(80),
+  serviceCategory: optStr(120),
+  tier: optStr(60),
+  countryCode: optStr(10),
+  effectiveFrom: optIsoTs,
+  effectiveTo: optIsoTs,
+});
+const commissionRulePatchSchema = commissionRuleCreateSchema.partial();
+
+const paymentMethodRuleCreateSchema = z.object({
+  paymentMethod: z.string().trim().min(1, "paymentMethod is required").max(40),
+  label: z.string().trim().min(1, "label is required").max(120),
+  enabled: z.boolean().optional().default(true),
+  maintenanceMode: z.boolean().optional().default(false),
+  surchargeType: z.enum(["none", "percent", "fixed", "flat"]).optional().default("none"),
+  surchargeValue: finiteNum(0, 100000000).optional().default(0),
+  discountType: z.enum(["none", "percent", "fixed", "flat"]).optional().default("none"),
+  discountValue: finiteNum(0, 100000000).optional().default(0),
+  allowedCountries: z.array(z.string().trim().max(10)).max(50).nullable().optional(),
+  allowedCurrencies: z.array(z.string().trim().max(10)).max(50).nullable().optional(),
+  priority: finiteNum(0, 100000).optional().default(100),
+  notes: optStr(1000),
+});
+const paymentMethodRulePatchSchema = paymentMethodRuleCreateSchema.omit({ paymentMethod: true }).partial();
+
+const travelFeeRuleCreateSchema = z.object({
+  name: z.string().trim().min(1, "name is required").max(160),
+  description: optStr(1000),
+  enabled: z.boolean().optional().default(true),
+  priority: finiteNum(0, 100000).optional().default(100),
+  feeType: z.enum(["flat", "per_km", "tiered", "zone"]).optional().default("flat"),
+  flatAmount: finiteNum(0, 100000000).optional().default(0),
+  perKmRate: finiteNum(0, 100000000).optional().default(0),
+  minDistanceKm: finiteNum(0, 10000).nullable().optional(),
+  maxDistanceKm: finiteNum(0, 10000).nullable().optional(),
+  radiusKm: finiteNum(0, 10000).nullable().optional(),
+  zoneDefinition: z.record(z.unknown()).nullable().optional(),
+  countryCode: optStr(10),
+  providerType: optStr(80),
+  effectiveFrom: optIsoTs,
+  effectiveTo: optIsoTs,
+});
+const travelFeeRulePatchSchema = travelFeeRuleCreateSchema.partial();
+
+const payoutConfigCreateSchema = z.object({
+  name: z.string().trim().min(1, "name is required").max(160),
+  description: optStr(1000),
+  enabled: z.boolean().optional().default(true),
+  schedule: z.enum(["daily", "weekly", "biweekly", "monthly", "manual"]).optional().default("weekly"),
+  reservePercent: finiteNum(0, 100).optional().default(0),
+  holdbackPercent: finiteNum(0, 100).optional().default(0),
+  refundProtectionPercent: finiteNum(0, 100).optional().default(5),
+  minPayoutAmount: finiteNum(0, 100000000).optional().default(10),
+  maxPayoutAmount: finiteNum(0, 100000000).nullable().optional(),
+  countryCode: optStr(10),
+  providerType: optStr(80),
+});
+const payoutConfigPatchSchema = payoutConfigCreateSchema.partial();
+
+const shareRuleCreateSchema = z.object({
+  name: z.string().trim().min(1, "name is required").max(160),
+  description: optStr(1000),
+  enabled: z.boolean().optional().default(true),
+  priority: finiteNum(0, 100000).optional().default(100),
+  participantType: z.enum(["platform", "provider", "referrer", "partner", "clinic"]).optional().default("platform"),
+  sharePercent: finiteNum(0, 100).optional().default(0),
+  fixedAmount: finiteNum(0, 100000000).optional().default(0),
+  countryCode: optStr(10),
+  providerType: optStr(80),
+  serviceCategory: optStr(120),
+  effectiveFrom: optIsoTs,
+  effectiveTo: optIsoTs,
+});
+const shareRulePatchSchema = shareRuleCreateSchema.partial();
+
+const walletRuleCreateSchema = z.object({
+  creditType: z.string().trim().min(1, "creditType is required").max(60),
+  label: z.string().trim().min(1, "label is required").max(160),
+  enabled: z.boolean().optional().default(true),
+  maxBalanceUsd: finiteNum(0, 100000000).nullable().optional(),
+  expiryDays: z.coerce.number().int().min(1).max(36500).nullable().optional(),
+  canCombineWithPromo: z.boolean().optional().default(true),
+  canCombineWithMembership: z.boolean().optional().default(true),
+  minTransactionAmount: finiteNum(0, 100000000).optional().default(0),
+  countryCode: optStr(10),
+  notes: optStr(1000),
+});
+const walletRulePatchSchema = walletRuleCreateSchema.omit({ creditType: true }).partial();
+
+const serviceTaxRuleCreateSchema = z.object({
+  subServiceId: z.string().trim().min(1).max(128),
+  countryCode: z.string().trim().regex(/^[A-Za-z]{2}$/, "countryCode must be a 2-letter code"),
+  taxRate: finiteNum(0, 100).optional().default(0),
+  effectiveFrom: optIsoTs,
+  effectiveTo: optIsoTs,
+  isActive: z.boolean().optional().default(true),
+});
+const serviceTaxRulePatchSchema = serviceTaxRuleCreateSchema.omit({ subServiceId: true }).partial();
+
+const platformTaxRuleCreateSchema = z.object({
+  country: optStr(10),
+  countryCode: optStr(10),
+  taxName: z.string().trim().min(1).max(80).optional().default("VAT"),
+  taxRate: finiteNum(0, 100).optional().default(0),
+  effectiveFrom: optIsoTs,
+  effectiveTo: optIsoTs,
+  isActive: z.boolean().optional().default(true),
+  year: z.coerce.number().int().min(2000).max(2100).nullable().optional(),
+});
+const platformTaxRulePatchSchema = platformTaxRuleCreateSchema.partial();
+
+const taxPreviewSchema = z.object({
+  serviceSubtotal: finiteNum(0, 100000000).optional().default(0),
+  platformSubtotal: finiteNum(0, 100000000).optional().default(0),
+  discount: finiteNum(0, 100000000).optional().default(0),
+  serviceTaxRatePercent: finiteNum(0, 100).optional().default(0),
+  platformTaxRatePercent: finiteNum(0, 100).optional().default(0),
+});
+
+const revenueSimulateSchema = z.object({
+  basePrice: finiteNum(0, 100000000).optional().default(100),
+  visitType: z.enum(["online", "home", "clinic"]).optional().default("clinic"),
+  sessions: z.coerce.number().int().min(1).max(100).optional().default(1),
+  paymentMethod: z.string().trim().max(40).optional().default("cash"),
+  countryCode: optStr(10),
+  providerType: optStr(80),
+  serviceCategory: optStr(120),
+  travelDistanceKm: finiteNum(0, 10000).nullable().optional(),
+  promoDiscountType: z.enum(["percent", "percentage", "fixed", "flat"]).nullable().optional(),
+  promoDiscountValue: finiteNum(0, 100000000).nullable().optional(),
+  promoCode: optStr(64),
+  membershipServiceDiscountPct: finiteNum(0, 100).optional().default(0),
+  membershipPlatformFeeDiscountPct: finiteNum(0, 100).optional().default(0),
+  membershipReducedCommissionPct: finiteNum(0, 100).optional().default(0),
+  isEmergency: z.boolean().optional().default(false),
+  surgeMultiplier: finiteNum(0.1, 20).optional().default(1),
+  bookingCurrency: z.string().trim().min(3).max(8).optional().default("USD"),
+  rates: z.record(z.coerce.number().finite().positive()).nullable().optional(),
+  homeVisitFee: finiteNum(0, 100000000).optional().default(0),
+  clinicFee: finiteNum(0, 100000000).optional().default(0),
+  telemedicineFee: finiteNum(0, 100000000).optional().default(0),
+  emergencyFee: finiteNum(0, 100000000).optional().default(0),
+  platformFeeOverride: finiteNum(0, 100000000).nullable().optional(),
+});
 
 /**
  * Convert a snake_case DB row to camelCase so the frontend can read
@@ -50,13 +229,15 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/revenue/platform-fee-rules", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = platformFeeRuleCreateSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid fee rule" });
       const {
-        name, description, enabled = true, priority = 100,
-        feeType = "percent", percentValue = 0, fixedAmount = 0,
-        minFee, maxFee, targetScope = "global",
+        name, description, enabled, priority,
+        feeType, percentValue, fixedAmount,
+        minFee, maxFee, targetScope,
         countryCode, providerType, serviceCategory, modality,
         effectiveFrom, effectiveTo,
-      } = req.body;
+      } = parsed.data;
       const { rows } = await pool.query(
         `INSERT INTO platform_fee_rules
            (name, description, enabled, priority, fee_type, percent_value, fixed_amount,
@@ -64,9 +245,9 @@ export function registerRevenueBillingRoutes(app: Express): void {
             modality, effective_from, effective_to, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW(),NOW())
          RETURNING *`,
-        [name, description, enabled, priority, feeType, percentValue, fixedAmount,
-         (minFee != null && Number(minFee) > 0) ? minFee : null,
-         (maxFee != null && Number(maxFee) > 0) ? maxFee : null,
+        [name, description ?? null, enabled, priority, feeType, percentValue, fixedAmount,
+         (minFee != null && minFee > 0) ? minFee : null,
+         (maxFee != null && maxFee > 0) ? maxFee : null,
          targetScope,
          countryCode ?? null, providerType ?? null, serviceCategory ?? null, modality ?? null,
          effectiveFrom ?? null, effectiveTo ?? null]
@@ -79,7 +260,9 @@ export function registerRevenueBillingRoutes(app: Express): void {
   app.patch("/api/admin/revenue/platform-fee-rules/:id", ...mw, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const fields = req.body;
+      const parsed = platformFeeRulePatchSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid fee rule update" });
+      const fields = parsed.data as Record<string, unknown>;
       const colMap: Record<string, string> = {
         name: "name", description: "description", enabled: "enabled", priority: "priority",
         feeType: "fee_type", percentValue: "percent_value", fixedAmount: "fixed_amount",
@@ -90,14 +273,14 @@ export function registerRevenueBillingRoutes(app: Express): void {
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
-        if (key in fields) {
+        if (key in fields && fields[key] !== undefined) {
           let val = fields[key];
-          // Treat 0 as "not set" for min/max fee caps — same rule as POST.
           if ((key === "minFee" || key === "maxFee") && (val == null || Number(val) <= 0)) val = null;
           setClauses.push(`${col} = $${idx++}`);
           values.push(val);
         }
       }
+      if (!setClauses.length) return res.status(400).json({ error: "No editable fields supplied" });
       setClauses.push(`updated_at = NOW()`); values.push(id);
       const { rows } = await pool.query(
         `UPDATE platform_fee_rules SET ${setClauses.join(", ")} WHERE id = $${idx} RETURNING *`, values
@@ -131,12 +314,14 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/revenue/commission-rules", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = commissionRuleCreateSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid commission rule" });
       const {
-        name, description, enabled = true, priority = 100,
-        commissionType = "global", commissionPercent = 10, fixedAmount = 0,
+        name, description, enabled, priority,
+        commissionType, commissionPercent, fixedAmount,
         providerId, providerType, serviceCategory, tier, countryCode,
         effectiveFrom, effectiveTo,
-      } = req.body;
+      } = parsed.data;
       const { rows } = await pool.query(
         `INSERT INTO commission_rules
            (name, description, enabled, priority, commission_type, commission_percent,
@@ -144,7 +329,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
             country_code, effective_from, effective_to, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW())
          RETURNING *`,
-        [name, description, enabled, priority, commissionType, commissionPercent,
+        [name, description ?? null, enabled, priority, commissionType, commissionPercent,
          fixedAmount, providerId ?? null, providerType ?? null, serviceCategory ?? null,
          tier ?? null, countryCode ?? null, effectiveFrom ?? null, effectiveTo ?? null]
       );
@@ -155,7 +340,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.patch("/api/admin/revenue/commission-rules/:id", ...mw, async (req: Request, res: Response) => {
     try {
-      const { id } = req.params; const fields = req.body;
+      const { id } = req.params;
+      const parsed = commissionRulePatchSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid commission rule update" });
+      const fields = parsed.data as Record<string, unknown>;
       const colMap: Record<string, string> = {
         name: "name", description: "description", enabled: "enabled", priority: "priority",
         commissionType: "commission_type", commissionPercent: "commission_percent",
@@ -165,8 +353,9 @@ export function registerRevenueBillingRoutes(app: Express): void {
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
-        if (key in fields) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
+        if (key in fields && fields[key] !== undefined) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
       }
+      if (!setClauses.length) return res.status(400).json({ error: "No editable fields supplied" });
       setClauses.push(`updated_at = NOW()`); values.push(id);
       const { rows } = await pool.query(
         `UPDATE commission_rules SET ${setClauses.join(", ")} WHERE id = $${idx} RETURNING *`, values
@@ -198,12 +387,14 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/revenue/payment-method-rules", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = paymentMethodRuleCreateSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid payment method rule" });
       const {
-        paymentMethod, label, enabled = true, maintenanceMode = false,
-        surchargeType = "none", surchargeValue = 0,
-        discountType = "none", discountValue = 0,
-        allowedCountries, allowedCurrencies, priority = 100, notes,
-      } = req.body;
+        paymentMethod, label, enabled, maintenanceMode,
+        surchargeType, surchargeValue,
+        discountType, discountValue,
+        allowedCountries, allowedCurrencies, priority, notes,
+      } = parsed.data;
       const { rows } = await pool.query(
         `INSERT INTO payment_method_rules
            (payment_method, label, enabled, maintenance_mode,
@@ -229,7 +420,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.patch("/api/admin/revenue/payment-method-rules/:id", ...mw, async (req: Request, res: Response) => {
     try {
-      const { id } = req.params; const fields = req.body;
+      const { id } = req.params;
+      const parsed = paymentMethodRulePatchSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid payment method rule update" });
+      const fields = parsed.data as Record<string, unknown>;
       const colMap: Record<string, string> = {
         label: "label", enabled: "enabled", maintenanceMode: "maintenance_mode",
         surchargeType: "surcharge_type", surchargeValue: "surcharge_value",
@@ -239,8 +433,9 @@ export function registerRevenueBillingRoutes(app: Express): void {
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
-        if (key in fields) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
+        if (key in fields && fields[key] !== undefined) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
       }
+      if (!setClauses.length) return res.status(400).json({ error: "No editable fields supplied" });
       setClauses.push(`updated_at = NOW()`); values.push(id);
       const { rows } = await pool.query(
         `UPDATE payment_method_rules SET ${setClauses.join(", ")} WHERE id = $${idx} RETURNING *`, values
@@ -274,12 +469,14 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/revenue/travel-fee-rules", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = travelFeeRuleCreateSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid travel fee rule" });
       const {
-        name, description, enabled = true, priority = 100,
-        feeType = "flat", flatAmount = 0, perKmRate = 0,
+        name, description, enabled, priority,
+        feeType, flatAmount, perKmRate,
         minDistanceKm, maxDistanceKm, radiusKm, zoneDefinition,
         countryCode, providerType, effectiveFrom, effectiveTo,
-      } = req.body;
+      } = parsed.data;
       const { rows } = await pool.query(
         `INSERT INTO travel_fee_rules
            (name, description, enabled, priority, fee_type, flat_amount, per_km_rate,
@@ -287,7 +484,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
             country_code, provider_type, effective_from, effective_to, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW(),NOW())
          RETURNING *`,
-        [name, description, enabled, priority, feeType, flatAmount, perKmRate,
+        [name, description ?? null, enabled, priority, feeType, flatAmount, perKmRate,
          minDistanceKm ?? null, maxDistanceKm ?? null, radiusKm ?? null,
          zoneDefinition ? JSON.stringify(zoneDefinition) : null,
          countryCode ?? null, providerType ?? null,
@@ -300,7 +497,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.patch("/api/admin/revenue/travel-fee-rules/:id", ...mw, async (req: Request, res: Response) => {
     try {
-      const { id } = req.params; const fields = req.body;
+      const { id } = req.params;
+      const parsed = travelFeeRulePatchSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid travel fee rule update" });
+      const fields = parsed.data as Record<string, unknown>;
       const colMap: Record<string, string> = {
         name: "name", description: "description", enabled: "enabled", priority: "priority",
         feeType: "fee_type", flatAmount: "flat_amount", perKmRate: "per_km_rate",
@@ -310,8 +510,9 @@ export function registerRevenueBillingRoutes(app: Express): void {
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
-        if (key in fields) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
+        if (key in fields && fields[key] !== undefined) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
       }
+      if (!setClauses.length) return res.status(400).json({ error: "No editable fields supplied" });
       setClauses.push(`updated_at = NOW()`); values.push(id);
       const { rows } = await pool.query(
         `UPDATE travel_fee_rules SET ${setClauses.join(", ")} WHERE id = $${idx} RETURNING *`, values
@@ -343,11 +544,13 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/revenue/payout-config", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = payoutConfigCreateSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid payout config" });
       const {
-        name, description, enabled = true, schedule = "weekly",
-        reservePercent = 0, holdbackPercent = 0, refundProtectionPercent = 5,
-        minPayoutAmount = 10, maxPayoutAmount, countryCode, providerType,
-      } = req.body;
+        name, description, enabled, schedule,
+        reservePercent, holdbackPercent, refundProtectionPercent,
+        minPayoutAmount, maxPayoutAmount, countryCode, providerType,
+      } = parsed.data;
       const { rows } = await pool.query(
         `INSERT INTO payout_config
            (name, description, enabled, schedule, reserve_percent, holdback_percent,
@@ -355,7 +558,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
             country_code, provider_type, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
          RETURNING *`,
-        [name, description, enabled, schedule, reservePercent, holdbackPercent,
+        [name, description ?? null, enabled, schedule, reservePercent, holdbackPercent,
          refundProtectionPercent, minPayoutAmount, maxPayoutAmount ?? null,
          countryCode ?? null, providerType ?? null]
       );
@@ -365,7 +568,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.patch("/api/admin/revenue/payout-config/:id", ...mw, async (req: Request, res: Response) => {
     try {
-      const { id } = req.params; const fields = req.body;
+      const { id } = req.params;
+      const parsed = payoutConfigPatchSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid payout config update" });
+      const fields = parsed.data as Record<string, unknown>;
       const colMap: Record<string, string> = {
         name: "name", description: "description", enabled: "enabled", schedule: "schedule",
         reservePercent: "reserve_percent", holdbackPercent: "holdback_percent",
@@ -375,8 +581,9 @@ export function registerRevenueBillingRoutes(app: Express): void {
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
-        if (key in fields) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
+        if (key in fields && fields[key] !== undefined) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
       }
+      if (!setClauses.length) return res.status(400).json({ error: "No editable fields supplied" });
       setClauses.push(`updated_at = NOW()`); values.push(id);
       const { rows } = await pool.query(
         `UPDATE payout_config SET ${setClauses.join(", ")} WHERE id = $${idx} RETURNING *`, values
@@ -408,11 +615,13 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/revenue/share-rules", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = shareRuleCreateSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid share rule" });
       const {
-        name, description, enabled = true, priority = 100,
-        participantType = "platform", sharePercent = 0, fixedAmount = 0,
+        name, description, enabled, priority,
+        participantType, sharePercent, fixedAmount,
         countryCode, providerType, serviceCategory, effectiveFrom, effectiveTo,
-      } = req.body;
+      } = parsed.data;
       const { rows } = await pool.query(
         `INSERT INTO revenue_share_rules
            (name, description, enabled, priority, participant_type, share_percent, fixed_amount,
@@ -420,7 +629,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
             created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
          RETURNING *`,
-        [name, description, enabled, priority, participantType, sharePercent, fixedAmount,
+        [name, description ?? null, enabled, priority, participantType, sharePercent, fixedAmount,
          countryCode ?? null, providerType ?? null, serviceCategory ?? null,
          effectiveFrom ?? null, effectiveTo ?? null]
       );
@@ -431,7 +640,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.patch("/api/admin/revenue/share-rules/:id", ...mw, async (req: Request, res: Response) => {
     try {
-      const { id } = req.params; const fields = req.body;
+      const { id } = req.params;
+      const parsed = shareRulePatchSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid share rule update" });
+      const fields = parsed.data as Record<string, unknown>;
       const colMap: Record<string, string> = {
         name: "name", description: "description", enabled: "enabled", priority: "priority",
         participantType: "participant_type", sharePercent: "share_percent",
@@ -441,8 +653,9 @@ export function registerRevenueBillingRoutes(app: Express): void {
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
-        if (key in fields) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
+        if (key in fields && fields[key] !== undefined) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
       }
+      if (!setClauses.length) return res.status(400).json({ error: "No editable fields supplied" });
       setClauses.push(`updated_at = NOW()`); values.push(id);
       const { rows } = await pool.query(
         `UPDATE revenue_share_rules SET ${setClauses.join(", ")} WHERE id = $${idx} RETURNING *`, values
@@ -474,11 +687,13 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/revenue/wallet-rules", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = walletRuleCreateSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid wallet rule" });
       const {
-        creditType, label, enabled = true, maxBalanceUsd, expiryDays,
-        canCombineWithPromo = true, canCombineWithMembership = true,
-        minTransactionAmount = 0, countryCode, notes,
-      } = req.body;
+        creditType, label, enabled, maxBalanceUsd, expiryDays,
+        canCombineWithPromo, canCombineWithMembership,
+        minTransactionAmount, countryCode, notes,
+      } = parsed.data;
       const { rows } = await pool.query(
         `INSERT INTO wallet_rules
            (credit_type, label, enabled, max_balance_usd, expiry_days,
@@ -503,7 +718,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.patch("/api/admin/revenue/wallet-rules/:id", ...mw, async (req: Request, res: Response) => {
     try {
-      const { id } = req.params; const fields = req.body;
+      const { id } = req.params;
+      const parsed = walletRulePatchSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid wallet rule update" });
+      const fields = parsed.data as Record<string, unknown>;
       const colMap: Record<string, string> = {
         label: "label", enabled: "enabled", maxBalanceUsd: "max_balance_usd",
         expiryDays: "expiry_days", canCombineWithPromo: "can_combine_with_promo",
@@ -513,8 +731,9 @@ export function registerRevenueBillingRoutes(app: Express): void {
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
-        if (key in fields) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
+        if (key in fields && fields[key] !== undefined) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
       }
+      if (!setClauses.length) return res.status(400).json({ error: "No editable fields supplied" });
       setClauses.push(`updated_at = NOW()`); values.push(id);
       const { rows } = await pool.query(
         `UPDATE wallet_rules SET ${setClauses.join(", ")} WHERE id = $${idx} RETURNING *`, values
@@ -615,29 +834,30 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/tax-rules/service", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = serviceTaxRuleCreateSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid service tax rule" });
+      }
       const {
         subServiceId,
         countryCode,
-        taxRate = 0,
+        taxRate,
         effectiveFrom,
         effectiveTo,
-        isActive = true,
-      } = req.body ?? {};
-      if (!subServiceId || !countryCode) {
-        return res.status(400).json({ message: "subServiceId and countryCode are required" });
-      }
+        isActive,
+      } = parsed.data;
       const result = await pool.query(
         `INSERT INTO sub_service_tax_rules
           (sub_service_id, country_code, tax_rate, effective_from, effective_to, is_active)
          VALUES ($1, $2, $3, COALESCE($4::timestamptz, NOW()), $5::timestamptz, $6)
          RETURNING *`,
         [
-          String(subServiceId),
-          String(countryCode).toUpperCase(),
+          subServiceId,
+          countryCode.toUpperCase(),
           String(taxRate),
           effectiveFrom || null,
           effectiveTo || null,
-          Boolean(isActive),
+          isActive,
         ],
       );
       res.status(201).json(camelize(result.rows[0]));
@@ -648,6 +868,11 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.patch("/api/admin/tax-rules/service/:id", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = serviceTaxRulePatchSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid service tax rule" });
+      }
+      const fields = parsed.data as Record<string, unknown>;
       const allowed: Record<string, string> = {
         countryCode: "country_code",
         taxRate: "tax_rate",
@@ -658,10 +883,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
       const set: string[] = [];
       const values: unknown[] = [];
       for (const [key, column] of Object.entries(allowed)) {
-        if (!(key in (req.body ?? {}))) continue;
+        if (!(key in fields) || fields[key] === undefined) continue;
         values.push(key === "countryCode"
-          ? String(req.body[key]).toUpperCase()
-          : key === "isActive" ? Boolean(req.body[key]) : req.body[key] || null);
+          ? String(fields[key]).toUpperCase()
+          : key === "isActive" ? Boolean(fields[key]) : (fields[key] ?? null));
         set.push(`${column} = $${values.length}${column.includes("effective") ? "::timestamptz" : ""}`);
       }
       if (!set.length) return res.status(400).json({ message: "No editable fields supplied" });
@@ -690,18 +915,22 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/tax-rules/platform", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = platformTaxRuleCreateSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid platform tax rule" });
+      }
       const {
         country,
         countryCode,
-        taxName = "VAT",
-        taxRate = 0,
+        taxName,
+        taxRate,
         effectiveFrom,
         effectiveTo,
-        isActive = true,
+        isActive,
         year,
-      } = req.body ?? {};
+      } = parsed.data;
       const resolvedCountry = String(countryCode ?? country ?? "").toUpperCase();
-      if (!resolvedCountry) return res.status(400).json({ message: "countryCode is required" });
+      if (!/^[A-Z]{2}$/.test(resolvedCountry)) return res.status(400).json({ message: "countryCode must be a 2-letter code" });
       const result = await pool.query(
         `INSERT INTO tax_settings
           (country, tax_name, tax_rate, is_active, year, effective_from, effective_to, updated_at)
@@ -709,10 +938,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
          RETURNING *`,
         [
           resolvedCountry,
-          String(taxName),
+          taxName,
           String(taxRate),
-          Boolean(isActive),
-          year == null ? new Date().getFullYear() : Number(year),
+          isActive,
+          year == null ? new Date().getFullYear() : year,
           effectiveFrom || null,
           effectiveTo || null,
         ],
@@ -725,6 +954,11 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.patch("/api/admin/tax-rules/platform/:id", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = platformTaxRulePatchSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid platform tax rule" });
+      }
+      const fields = parsed.data as Record<string, unknown>;
       const allowed: Record<string, string> = {
         country: "country",
         countryCode: "country",
@@ -738,10 +972,10 @@ export function registerRevenueBillingRoutes(app: Express): void {
       const set: string[] = [];
       const values: unknown[] = [];
       for (const [key, column] of Object.entries(allowed)) {
-        if (!(key in (req.body ?? {}))) continue;
+        if (!(key in fields) || fields[key] === undefined) continue;
         values.push(key === "country" || key === "countryCode"
-          ? String(req.body[key]).toUpperCase()
-          : key === "isActive" ? Boolean(req.body[key]) : req.body[key] || null);
+          ? String(fields[key]).toUpperCase()
+          : key === "isActive" ? Boolean(fields[key]) : (fields[key] ?? null));
         set.push(`${column} = $${values.length}${column.startsWith("effective_") ? "::timestamptz" : ""}`);
       }
       if (!set.length) return res.status(400).json({ message: "No editable fields supplied" });
@@ -770,20 +1004,11 @@ export function registerRevenueBillingRoutes(app: Express): void {
 
   app.post("/api/admin/tax-rules/preview", ...mw, async (req: Request, res: Response) => {
     try {
-      const {
-        serviceSubtotal = 0,
-        platformSubtotal = 0,
-        discount = 0,
-        serviceTaxRatePercent = 0,
-        platformTaxRatePercent = 0,
-      } = req.body ?? {};
-      const result = calculateTaxBreakdown({
-        serviceSubtotal: Number(serviceSubtotal),
-        platformSubtotal: Number(platformSubtotal),
-        discount: Number(discount),
-        serviceTaxRatePercent: Number(serviceTaxRatePercent),
-        platformTaxRatePercent: Number(platformTaxRatePercent),
-      });
+      const parsed = taxPreviewSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid tax preview" });
+      }
+      const result = calculateTaxBreakdown(parsed.data);
       res.json(result);
     } catch (err: any) {
       res.status(400).json({ message: "Invalid tax preview", error: err.message });
@@ -793,11 +1018,15 @@ export function registerRevenueBillingRoutes(app: Express): void {
   // Full revenue simulation — uses live admin-configured rules, no hardcoded defaults
   app.post("/api/admin/revenue/simulate", ...mw, async (req: Request, res: Response) => {
     try {
+      const parsed = revenueSimulateSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors[0]?.message || "Invalid simulation parameters" });
+      }
       const {
-        basePrice = 100,
-        visitType = "clinic",
-        sessions = 1,
-        paymentMethod = "cash",
+        basePrice,
+        visitType,
+        sessions,
+        paymentMethod,
         countryCode,
         providerType,
         serviceCategory,
@@ -805,20 +1034,19 @@ export function registerRevenueBillingRoutes(app: Express): void {
         promoDiscountType,
         promoDiscountValue,
         promoCode,
-        membershipServiceDiscountPct = 0,
-        membershipPlatformFeeDiscountPct = 0,
-        membershipReducedCommissionPct = 0,
-        isEmergency = false,
-        surgeMultiplier = 1,
-        bookingCurrency = "USD",
+        membershipServiceDiscountPct,
+        membershipPlatformFeeDiscountPct,
+        membershipReducedCommissionPct,
+        isEmergency,
+        surgeMultiplier,
+        bookingCurrency,
         rates,
-        // Service-level fee overrides
-        homeVisitFee = 0,
-        clinicFee = 0,
-        telemedicineFee = 0,
-        emergencyFee = 0,
+        homeVisitFee,
+        clinicFee,
+        telemedicineFee,
+        emergencyFee,
         platformFeeOverride,
-      } = req.body;
+      } = parsed.data;
 
       const rules = await loadRevenueRules();
 
@@ -835,7 +1063,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
         bookingCurrency: bookingCurrency ?? "USD",
         providerCurrency: bookingCurrency ?? "USD",
         rates: rates ?? null,
-        membershipReducedCommissionPercent: Number(membershipReducedCommissionPct) || 0,
+        membershipReducedCommissionPercent: membershipReducedCommissionPct,
         service: {
           price: String(basePrice),
           duration: 60,
@@ -846,13 +1074,13 @@ export function registerRevenueBillingRoutes(app: Express): void {
           emergencyFee: String(emergencyFee ?? 0),
         } as any,
         discount: promoDiscountType && promoDiscountValue
-          ? { type: promoDiscountType, value: Number(promoDiscountValue), code: promoCode ?? undefined }
+          ? { type: promoDiscountType as any, value: promoDiscountValue, code: promoCode ?? undefined }
           : null,
         membershipDiscount:
           membershipServiceDiscountPct > 0
             ? {
-                serviceDiscountPercent: Number(membershipServiceDiscountPct),
-                platformFeeDiscount: Number(membershipPlatformFeeDiscountPct),
+                serviceDiscountPercent: membershipServiceDiscountPct,
+                platformFeeDiscount: membershipPlatformFeeDiscountPct,
                 label: "Membership",
                 userPackageId: "sim",
               }

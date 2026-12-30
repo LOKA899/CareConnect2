@@ -16,6 +16,7 @@ import {
 import {
   Building2, Loader2, Lock, Shield, ShieldCheck, AlertTriangle, Clock, XCircle, Plus,
 } from "lucide-react";
+import { SUPPORTED_CURRENCY_CODES, CURRENCY_CONFIGS, nativeCurrencyForCountry } from "@shared/currency";
 
 function validateIBAN(raw: string, t: (key: string, fallback: string) => string): string | null {
   const iban = raw.replace(/\s+/g, "").toUpperCase();
@@ -58,6 +59,7 @@ interface BankSummary {
   bankName: string;
   accountHolder: string;
   paymentRail: string;
+  payoutCurrency?: string;
   accountNumberMasked: string;
   ibanMasked: string | null;
   routingNumber: string | null;
@@ -82,6 +84,7 @@ type BankDraft = {
   bankName: string;
   accountHolder: string;
   paymentRail: string;
+  payoutCurrency: string;
   routingNumber: string;
   ibanNumber: string;
   swiftCode: string;
@@ -92,6 +95,7 @@ const EMPTY_DRAFT: BankDraft = {
   bankName: "",
   accountHolder: "",
   paymentRail: "iban",
+  payoutCurrency: "HUF",
   routingNumber: "",
   ibanNumber: "",
   swiftCode: "",
@@ -103,10 +107,11 @@ interface Props {
   isUnderReview?: boolean;
 }
 
-export function PayoutSettings({ isUnderReview = false }: Props) {
+export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [draft, setDraft] = useState<BankDraft>(EMPTY_DRAFT);
+  const defaultCurrency = nativeCurrencyForCountry(providerData?.countryCode);
+  const [draft, setDraft] = useState<BankDraft>({ ...EMPTY_DRAFT, payoutCurrency: defaultCurrency });
   const [errors, setErrors] = useState<Partial<Record<keyof BankDraft, string>>>({});
   const [showChangeForm, setShowChangeForm] = useState(false);
 
@@ -158,6 +163,7 @@ export function PayoutSettings({ isUnderReview = false }: Props) {
         bankName: draft.bankName.trim(),
         accountHolder: draft.accountHolder.trim(),
         paymentRail: draft.paymentRail,
+        payoutCurrency: draft.payoutCurrency || defaultCurrency,
         routingNumber: draft.routingNumber.trim() || undefined,
         ibanNumber: draft.ibanNumber.replace(/\s+/g, "").toUpperCase() || undefined,
         swiftCode: draft.swiftCode.trim().toUpperCase() || undefined,
@@ -169,7 +175,7 @@ export function PayoutSettings({ isUnderReview = false }: Props) {
       queryClient.invalidateQueries({ queryKey: ["/api/provider/bank-accounts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/provider/payout-summary"] });
       void invalidateProviderProfile();
-      setDraft(EMPTY_DRAFT);
+      setDraft({ ...EMPTY_DRAFT, payoutCurrency: defaultCurrency });
       setShowChangeForm(false);
       toast({
         title: t("provider_dashboard.bank_submitted_title", "Submitted for admin approval"),
@@ -275,6 +281,11 @@ export function PayoutSettings({ isUnderReview = false }: Props) {
                   <Badge variant="outline" className="text-[10px] uppercase">
                     {activeAccount.paymentRail}
                   </Badge>
+                  {activeAccount.payoutCurrency && (
+                    <Badge variant="secondary" className="text-[10px] font-mono">
+                      {activeAccount.payoutCurrency}
+                    </Badge>
+                  )}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {activeAccount.accountHolder} · {activeAccount.accountNumberMasked}
@@ -370,20 +381,37 @@ export function PayoutSettings({ isUnderReview = false }: Props) {
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <Label className="text-xs">{t("provider_dashboard.payout_rail", "Payment rail / region")}</Label>
-              <Select value={draft.paymentRail} onValueChange={(v) => set("paymentRail", v)}>
-                <SelectTrigger data-testid="select-payment-rail">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="sepa">{t("provider_dashboard.payout_rail_sepa", "SEPA / European (IBAN)")}</SelectItem>
-                  <SelectItem value="iban">{t("provider_dashboard.payout_rail_iban", "International IBAN")}</SelectItem>
-                  <SelectItem value="ach">{t("provider_dashboard.payout_rail_ach", "US ACH (Routing number)")}</SelectItem>
-                  <SelectItem value="swift">{t("provider_dashboard.payout_rail_swift", "SWIFT / Wire Transfer")}</SelectItem>
-                  <SelectItem value="other">{t("provider_dashboard.payout_rail_other", "Other / Manual")}</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs">{t("provider_dashboard.payout_rail", "Payment rail / region")}</Label>
+                <Select value={draft.paymentRail} onValueChange={(v) => set("paymentRail", v)}>
+                  <SelectTrigger data-testid="select-payment-rail">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="sepa">{t("provider_dashboard.payout_rail_sepa", "SEPA / European (IBAN)")}</SelectItem>
+                    <SelectItem value="iban">{t("provider_dashboard.payout_rail_iban", "International IBAN")}</SelectItem>
+                    <SelectItem value="ach">{t("provider_dashboard.payout_rail_ach", "US ACH (Routing number)")}</SelectItem>
+                    <SelectItem value="swift">{t("provider_dashboard.payout_rail_swift", "SWIFT / Wire Transfer")}</SelectItem>
+                    <SelectItem value="other">{t("provider_dashboard.payout_rail_other", "Other / Manual")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">{t("provider_dashboard.bank_payout_currency", "Account payout currency")}</Label>
+                <Select value={draft.payoutCurrency} onValueChange={(v) => set("payoutCurrency", v)}>
+                  <SelectTrigger data-testid="select-payout-currency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SUPPORTED_CURRENCY_CODES.map((c) => (
+                      <SelectItem key={c} value={c}>
+                        {CURRENCY_CONFIGS[c].flag} {c} ({CURRENCY_CONFIGS[c].symbol}) — {CURRENCY_CONFIGS[c].name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -12,6 +12,7 @@
  */
 
 import type { Express, Request, Response } from "express";
+import { z } from "zod";
 import { pool, getDbStartupMetrics } from "../db";
 import { storage } from "../storage";
 import { insertHealthMetricSchema } from "@shared/schema";
@@ -22,6 +23,8 @@ import { getMissingOptionalEnv, getEnvValidationResult } from "../config/env";
 import { requirePermission, PERMISSIONS } from "../middleware/rbac";
 import { authenticateToken, requireAdmin, type AuthRequest } from "../middleware/auth";
 import { getMetricsSummary } from "../lib/requestMetrics";
+import { publicApiLimiter } from "../middleware/rateLimiter";
+import { listingCountryFilter } from "../middleware/country";
 
 export function registerMonitoringRoutes(app: Express): void {
 
@@ -37,36 +40,19 @@ export function registerMonitoringRoutes(app: Express): void {
       checks.database = { status: "failing", error: "DB unreachable" };
     }
 
-    const cacheStats = getCacheStats();
-    const totalCacheEntries = cacheStats.reduce((s, c) => s + c.entries, 0);
-    checks.cache = { status: "healthy", totalEntries: totalCacheEntries, instances: cacheStats.length };
-
     const failingJobs = countFailingJobs();
     checks.scheduler = {
       status: failingJobs === 0 ? "healthy" : "degraded",
-      jobCount: getJobStates().length,
-      failingJobs,
-    };
-
-    const stripeConfigured = !!(process.env.STRIPE_SECRET_KEY);
-    const webhookConfigured = !!(process.env.STRIPE_WEBHOOK_SECRET);
-    checks.stripe = {
-      status: stripeConfigured ? "healthy" : "degraded",
-      stripeConfigured,
-      webhookConfigured,
-    };
-
-    const emailConfigured = !!(process.env.RESEND_API_KEY);
-    const pushConfigured = !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
-    checks.notifications = {
-      status: emailConfigured ? "healthy" : "degraded",
-      email: emailConfigured ? "configured" : "missing_api_key",
-      push: pushConfigured ? "configured" : "missing_vapid_keys",
     };
 
     const envResult = getEnvValidationResult();
     const envHealthy = envResult === null || envResult.valid;
     checks.environment = { status: envHealthy ? "healthy" : "degraded" };
+
+    // Remove raw latency/cache count details from public check payload
+    if (checks.database?.status === "healthy") {
+      checks.database = { status: "healthy" };
+    }
 
     const overallStatus = Object.values(checks).some(c => c.status === "failing")
       ? "failing"
@@ -83,23 +69,31 @@ export function registerMonitoringRoutes(app: Express): void {
   });
 
   // ── POST /api/client-errors ─────────────────────────────────────────────
-  app.post("/api/client-errors", async (req: Request, res: Response) => {
+  app.post("/api/client-errors", publicApiLimiter, async (req: Request, res: Response) => {
     try {
-      const { message, stack, componentStack, url, userAgent, timestamp } = req.body ?? {};
-      if (!message) return res.status(400).json({ message: "message required" });
+      const parsed = z.object({
+        message: z.string().trim().min(1, "message required").max(500),
+        stack: z.string().max(2000).optional(),
+        componentStack: z.string().max(2000).optional(),
+        url: z.string().max(500).optional(),
+        userAgent: z.string().max(300).optional(),
+        timestamp: z.union([z.string().max(64), z.number().finite()]).optional(),
+      }).strip().safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "message required" });
+      const { message, stack, componentStack, url, userAgent, timestamp } = parsed.data;
       console.error("[client-error]", {
-        message: String(message).slice(0, 500),
-        stack: String(stack ?? "").slice(0, 2000),
-        componentStack: String(componentStack ?? "").slice(0, 2000),
-        url: String(url ?? "").slice(0, 500),
-        userAgent: String(userAgent ?? "").slice(0, 300),
+        message,
+        stack: stack ?? "",
+        componentStack: componentStack ?? "",
+        url: url ?? "",
+        userAgent: userAgent ?? "",
         timestamp: String(timestamp ?? new Date().toISOString()),
         ip: req.ip,
       });
       pool.query(
         `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address)
          VALUES (NULL, 'client_error', 'browser', NULL, $1, $2)`,
-        [JSON.stringify({ message: String(message).slice(0, 500), url: String(url ?? "").slice(0, 500), timestamp }), req.ip ?? null]
+        [JSON.stringify({ message, url: url ?? "", timestamp }), req.ip ?? null]
       ).catch(() => {});
       res.json({ ok: true });
     } catch {
@@ -288,6 +282,7 @@ export function registerMonitoringRoutes(app: Express): void {
     "/api/admin/monitoring/request-metrics",
     authenticateToken,
     requireAdmin,
+    requirePermission(PERMISSIONS.MONITORING_VIEW),
     (_req: Request, res: Response) => {
       res.json(getMetricsSummary());
     },
@@ -300,13 +295,16 @@ export function registerMonitoringRoutes(app: Express): void {
     "/api/admin/financial/reconciliation-results",
     authenticateToken,
     requireAdmin,
-    async (req: Request, res: Response) => {
+    requirePermission(PERMISSIONS.PAYMENTS_VIEW),
+    async (req: AuthRequest, res: Response) => {
       try {
-        const limit = Math.min(Number(req.query.limit) || 100, 500);
+        const limit = Math.max(1, Math.min(Number(req.query.limit) || 100, 500));
         const severity  = req.query.severity   as string | undefined;
         const checkType = req.query.check_type as string | undefined;
+        const countryFilter = listingCountryFilter(req.user!, req.query as any);
         const params: unknown[] = [];
         const conditions: string[] = [];
+        if (countryFilter) { params.push(countryFilter); conditions.push(`country_code = $${params.length}`); }
         if (severity)  { params.push(severity);  conditions.push(`severity = $${params.length}`); }
         if (checkType) { params.push(checkType); conditions.push(`check_type = $${params.length}`); }
         const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";

@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { localizeCatalogCategory, localizeCatalogGroup, localizeCatalogName } from "@/lib/catalog-localization";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useCurrency, formatInCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency, getLiveRate } from "@/lib/currency";
+import { DEFAULT_EXCHANGE_RATES } from "@shared/currency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -219,11 +220,11 @@ function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix, categ
           />
         </div>
         <div>
-          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.base_price", "Base price")}</label>
+          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.base_price_usd", "Base price (USD)")}</label>
           <Input type="number" step="0.01" min="0" value={d.basePrice} onChange={e => setD({ ...d, basePrice: e.target.value })} data-testid={`${testPrefix}-base`} />
         </div>
         <div>
-          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.platform_fee", "Platform fee")}</label>
+          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.platform_fee_usd", "Platform fee (USD)")}</label>
           <Input type="number" step="0.01" min="0" value={d.platformFee} onChange={e => setD({ ...d, platformFee: e.target.value })} data-testid={`${testPrefix}-fee`} />
         </div>
         <div>
@@ -310,7 +311,16 @@ function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix, categ
             <Input type="number" step="0.01" min="0" placeholder={t("admin.catalog.form.no_limit", "No limit")} value={d.suggestedMaxPrice} onChange={e => setD({ ...d, suggestedMaxPrice: e.target.value })} data-testid={`${testPrefix}-sug-max`} />
           </div>
         </div>
-        <p className="text-[10px] text-muted-foreground">{t("admin.catalog.form.guardrails_desc", "Providers see a warning if their price falls outside the suggested range. Hard limits block saving outside min/max.")}</p>
+        <p className="text-[10px] text-muted-foreground">
+          {t("admin.catalog.form.guardrails_desc", "Providers see a warning if their price falls outside the suggested range. Hard limits block saving outside min/max.")}
+          {(Number(d.minPrice) > 0 || Number(d.maxPrice) > 0) && (
+            <span className="block mt-1 tabular-nums">
+              HU: {formatInCurrency(Number(d.minPrice || 0) * (getLiveRate("HUF") || DEFAULT_EXCHANGE_RATES.HUF), "HUF")}–{d.maxPrice ? formatInCurrency(Number(d.maxPrice) * (getLiveRate("HUF") || DEFAULT_EXCHANGE_RATES.HUF), "HUF") : "∞"}
+              {" · "}
+              IR: {formatInCurrency(Number(d.minPrice || 0) * (getLiveRate("IRR") || DEFAULT_EXCHANGE_RATES.IRR), "IRR")}–{d.maxPrice ? formatInCurrency(Number(d.maxPrice) * (getLiveRate("IRR") || DEFAULT_EXCHANGE_RATES.IRR), "IRR") : "∞"}
+            </span>
+          )}
+        </p>
       </div>
 
       <div className="rounded-md border border-border/60 p-2 space-y-2 bg-background/50">

@@ -20,6 +20,7 @@ import {
 import {
   requirePermission,
   PERMISSIONS,
+  loadUserPermissions,
 } from "../../middleware/rbac";
 import {
   isAdminRole,
@@ -51,8 +52,38 @@ import {
 } from "../../services/payment.service";
 
 import { round2, roundToCents, roundBookingAmount } from "../../lib/math";
-import { currencyFractionDigits } from "@shared/currency";
+import { currencyFractionDigits, DEFAULT_EXCHANGE_RATES } from "@shared/currency";
 import { formatLocalizedDate, normalizeLang, t } from "../../services/i18n";
+
+/**
+ * Safe USD-per-local-unit multiplier for provider_earnings repair/reconciliation.
+ * Guards against legacy IRR pe.exchange_rate_used truncated to 0.000000.
+ */
+const SAFE_PE_USD_PER_LOCAL_SQL = `COALESCE(
+  NULLIF(pe.exchange_rate_used::numeric, 0),
+  CASE WHEN a.final_total_usd IS NOT NULL AND a.final_total_usd::numeric > 0 AND a.total_amount IS NOT NULL AND a.total_amount::numeric > 0
+    THEN a.final_total_usd::numeric / a.total_amount::numeric
+    ELSE NULL END,
+  CASE WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0
+    THEN 1.0 / a.exchange_rate_used::numeric
+    ELSE NULL END,
+  CASE WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, 'USD')) = 'USD' THEN 1 ELSE 0 END
+)`;
+
+/**
+ * Safe USD-normalized appointment total SQL expression.
+ * Never falls back to raw HUF/IRR total_amount when final_total_usd is NULL;
+ * instead converts via locked exchange_rate_used, allows USD rows verbatim, or returns 0.
+ */
+function safeTotalUsdSql(alias = ""): string {
+  const p = alias ? `${alias}.` : "";
+  return `(CASE
+    WHEN ${p}final_total_usd IS NOT NULL THEN ${p}final_total_usd::numeric
+    WHEN UPPER(COALESCE(${p}booking_currency, ${p}display_currency, CASE WHEN ${p}country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(${p}total_amount, 0)::numeric
+    WHEN ${p}exchange_rate_used IS NOT NULL AND ${p}exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(${p}total_amount, 0)::numeric / ${p}exchange_rate_used::numeric, 2)
+    ELSE 0
+  END)`;
+}
 
 function toCsv(rows: any[], cols: string[]): string {
   const header = cols.join(",");
@@ -370,8 +401,8 @@ export function registerAdminFinancialRoutes(app: Express): void {
                WHERE pe.provider_id = $1
                  AND (ea.payment_status IN ('completed', 'paid') OR ea.status = 'completed')
              ), 0)::text AS platform_fees,
-             COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.promo_discount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0)::text AS promo_discounts,
-             COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.tax_amount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0)::text AS tax_collected,
+             COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.promo_discount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0)::text AS promo_discounts,
+             COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.tax_amount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0)::text AS tax_collected,
              COALESCE(SUM(CASE WHEN pay.refunded_amount > 0 THEN pay.refunded_amount::numeric ELSE 0 END), 0)::text AS refunds_issued,
              COALESCE((
                SELECT SUM(COALESCE(pe.provider_net_earnings_amount_usd, 0))
@@ -448,9 +479,13 @@ export function registerAdminFinancialRoutes(app: Express): void {
             COALESCE(pe.status, 'pending') AS status,
             pe.provider_net_earnings_amount_usd::text AS provider_net_earnings_usd,
             COALESCE(pe.platform_fee::text,
-              CASE WHEN a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END::text
+              CASE WHEN a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END::text
             ) AS platform_fee,
-            COALESCE(pe.total_amount::text, COALESCE(a.final_total_usd, a.total_amount)::text) AS total_amount,
+            COALESCE(pe.total_amount::text, ${safeTotalUsdSql("a")}::text) AS total_amount,
+            COALESCE(a.booking_currency, a.display_currency, CASE COALESCE(a.country_code::text, pr.country_code::text) WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END) AS booking_currency,
+            a.total_amount::text AS booking_total_amount,
+            a.final_total_usd::text AS booking_final_total_usd,
+            a.exchange_rate_used::text AS booking_exchange_rate_used,
             a.created_at,
             pe.paid_at,
             pe.payout_reference,
@@ -461,6 +496,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
             COALESCE(a.promo_discount, '0')::text AS promo_discount,
             COALESCE(a.tax_amount, '0')::text AS tax_amount
           FROM appointments a
+          LEFT JOIN providers pr ON pr.id = a.provider_id
           LEFT JOIN services s ON s.id = a.service_id
           LEFT JOIN provider_earnings pe ON pe.appointment_id = a.id
           WHERE a.provider_id = $1
@@ -613,7 +649,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
           a.date AS appointment_date,
           COALESCE(a.visit_type, 'online') AS visit_type,
           s.name AS service_name,
-          COALESCE(pe.total_amount::text, COALESCE(a.final_total_usd, a.total_amount)::text) AS gross_revenue_usd,
+          COALESCE(pe.total_amount::text, ${safeTotalUsdSql("a")}::text) AS gross_revenue_usd,
           COALESCE(pe.platform_fee::text, '0') AS platform_fee_usd,
           COALESCE(pe.provider_net_earnings_amount_usd::text, '0') AS net_earnings_usd,
           COALESCE(pe.status, 'pending') AS payout_status,
@@ -647,9 +683,9 @@ export function registerAdminFinancialRoutes(app: Express): void {
           p.id AS provider_id,
           COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), p.clinic_name, 'Unknown') AS provider_name,
           p.country_code,
-          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END) AS gross_revenue,
-          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END) AS platform_fees,
-          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END) AS total_refunds,
+          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN ${safeTotalUsdSql("a")} ELSE 0 END) AS gross_revenue,
+          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END) AS platform_fees,
+          SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END) AS total_refunds,
           COUNT(CASE WHEN a.status = 'completed' THEN 1 END) AS completed_appointments
         FROM providers p
         JOIN users u ON u.id = p.user_id
@@ -674,9 +710,9 @@ export function registerAdminFinancialRoutes(app: Express): void {
       const countryFilter = listingCountryFilter(req.user!, req.query as any);
       const cc = countryFilter ?? null;
       const [revRow, feeRow, refundRow, payoutRow, pendPayoutRow, walletRow] = await Promise.all([
-        pool.query(`SELECT COALESCE(SUM(COALESCE(final_total_usd, total_amount)::numeric), 0) AS v FROM appointments WHERE (payment_status='completed' OR status='completed') AND payment_status NOT IN ('refunded','failed') AND ($1::text IS NULL OR country_code::text=$1)`, [cc]),
-        pool.query(`SELECT COALESCE(SUM(CASE WHEN total_amount::numeric > 0 THEN ROUND(COALESCE(platform_fee_amount::numeric,0) / total_amount::numeric * COALESCE(final_total_usd, total_amount)::numeric, 4) ELSE 0 END), 0) AS v FROM appointments WHERE (payment_status='completed' OR status='completed') AND payment_status NOT IN ('refunded','failed') AND ($1::text IS NULL OR country_code::text=$1)`, [cc]),
-        pool.query(`SELECT COALESCE(SUM(CASE WHEN total_amount::numeric > 0 THEN ROUND(COALESCE(refund_amount::numeric,0) / total_amount::numeric * COALESCE(final_total_usd, total_amount)::numeric, 4) ELSE 0 END), 0) AS v FROM appointments WHERE payment_status='refunded' AND ($1::text IS NULL OR country_code::text=$1)`, [cc]),
+        pool.query(`SELECT COALESCE(SUM(${safeTotalUsdSql()}), 0) AS v FROM appointments WHERE (payment_status='completed' OR status='completed') AND payment_status NOT IN ('refunded','failed') AND ($1::text IS NULL OR country_code::text=$1)`, [cc]),
+        pool.query(`SELECT COALESCE(SUM(CASE WHEN total_amount::numeric > 0 THEN ROUND(COALESCE(platform_fee_amount::numeric,0) / total_amount::numeric * ${safeTotalUsdSql()}, 4) ELSE 0 END), 0) AS v FROM appointments WHERE (payment_status='completed' OR status='completed') AND payment_status NOT IN ('refunded','failed') AND ($1::text IS NULL OR country_code::text=$1)`, [cc]),
+        pool.query(`SELECT COALESCE(SUM(CASE WHEN total_amount::numeric > 0 THEN ROUND(COALESCE(refund_amount::numeric,0) / total_amount::numeric * ${safeTotalUsdSql()}, 4) ELSE 0 END), 0) AS v FROM appointments WHERE payment_status='refunded' AND ($1::text IS NULL OR country_code::text=$1)`, [cc]),
         pool.query(`SELECT COALESCE(SUM(pr.amount::numeric), 0) AS v FROM payout_requests pr JOIN providers p ON p.id=pr.provider_id WHERE pr.status='paid' AND ($1::text IS NULL OR p.country_code::text=$1)`, [cc]),
         pool.query(`SELECT COALESCE(SUM(pr.amount::numeric), 0) AS v FROM payout_requests pr JOIN providers p ON p.id=pr.provider_id WHERE pr.status IN ('pending','approved') AND ($1::text IS NULL OR p.country_code::text=$1)`, [cc]),
         pool.query(`SELECT COALESCE(SUM(w.balance::numeric), 0) AS v FROM wallets w JOIN users u ON u.id=w.user_id WHERE u.role='patient' AND ($1::text IS NULL OR u.country_code::text=$1)`, [cc]),
@@ -749,6 +785,10 @@ export function registerAdminFinancialRoutes(app: Express): void {
     try {
       const status = req.query.status as string | undefined;
       const countryFilter = listingCountryFilter(req.user!, req.query as any);
+      const canManagePayments =
+        req.user!.role === "admin" ||
+        req.user!.role === "global_admin" ||
+        (await loadUserPermissions(req.user!.id)).perms.has(PERMISSIONS.PAYMENTS_MANAGE);
       const conds: string[] = [];
       const params: any[] = [];
       let pi = 1;
@@ -768,6 +808,14 @@ export function registerAdminFinancialRoutes(app: Express): void {
                ru.first_name AS reviewed_by_first_name,
                ru.last_name AS reviewed_by_last_name,
                ru.email AS reviewed_by_email,
+               pba.payment_rail AS bank_payment_rail,
+               COALESCE(pba.payout_currency, CASE p.country_code::text WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END) AS bank_payout_currency,
+               pba.bank_name AS verified_bank_name,
+               pba.account_holder AS verified_account_holder,
+               pba.iban_number AS bank_iban_number,
+               pba.swift_code AS bank_swift_code,
+               pba.routing_number AS bank_routing_number,
+               pba.account_number AS bank_account_number,
                COALESCE(pr.gross_amount_usd, pr.amount) AS gross_settlement_amount_usd,
                COALESCE(pr.tax_pass_through_amount_usd, 0) AS tax_pass_through_settlement_usd,
                 GREATEST(
@@ -784,11 +832,25 @@ export function registerAdminFinancialRoutes(app: Express): void {
         JOIN providers p ON p.id = pr.provider_id
         JOIN users u ON u.id = p.user_id
          LEFT JOIN users ru ON ru.id = pr.reviewed_by
+         LEFT JOIN provider_bank_accounts pba
+           ON pba.provider_id = pr.provider_id
+          AND pba.status = 'active'
+          AND pba.is_verified = TRUE
         ${where}
         ORDER BY pr.created_at DESC LIMIT 200
       `, params);
       res.json(rows.map((row) => ({
         ...row,
+        bank_iban_number: canManagePayments
+          ? row.bank_iban_number
+          : (row.bank_iban_number ? maskAccountValue(row.bank_iban_number) : null),
+        bank_swift_code: canManagePayments ? row.bank_swift_code : null,
+        bank_routing_number: canManagePayments
+          ? row.bank_routing_number
+          : (row.bank_routing_number ? maskAccountValue(row.bank_routing_number) : null),
+        bank_account_number: canManagePayments
+          ? row.bank_account_number
+          : (row.bank_account_number ? maskAccountValue(row.bank_account_number) : null),
         provider_name: [row.first_name, row.last_name].filter(Boolean).join(" ") || row.clinic_name || "Unknown provider",
         reviewed_by_name: [row.reviewed_by_first_name, row.reviewed_by_last_name].filter(Boolean).join(" ") || null,
         requested_amount_usd: row.amount,
@@ -962,13 +1024,19 @@ export function registerAdminFinancialRoutes(app: Express): void {
         const notifTitle = status === "approved" ? "Payout request approved"
           : status === "paid" ? "Payout sent"
           : "Payout request rejected";
-        // Format the payout amount in the provider's country currency so the
-        // notification body shows a proper symbol, not a raw USD decimal.
-        const _payoutCurr = countryCurrency((payout.country_code ?? preview.provider_country_code) as any) ?? "USD";
+        // Format the payout amount using the locked native snapshot first so the
+        // notification matches the exact amount requested by the provider.
+        const _payoutCurr = (payout as any).display_currency
+          || countryCurrency((payout.country_code ?? preview.provider_country_code) as any)
+          || "USD";
         let _fmtPayoutAmt = String(payout.amount ?? "");
         try {
-          const _payoutRates = await getRates();
-          _fmtPayoutAmt = formatSync(Number(payout.amount), _payoutCurr, _payoutRates);
+          if ((payout as any).display_amount != null && (payout as any).display_currency) {
+            _fmtPayoutAmt = formatLocal(Number((payout as any).display_amount), _payoutCurr as any);
+          } else {
+            const _payoutRates = await getRates();
+            _fmtPayoutAmt = formatSync(Number(payout.amount), _payoutCurr, _payoutRates);
+          }
         } catch {}
         const notifMsg = status === "approved"
           ? `Your payout request for ${_fmtPayoutAmt} has been approved and will be processed soon.`
@@ -1014,7 +1082,8 @@ export function registerAdminFinancialRoutes(app: Express): void {
         SELECT pw.*,
                CONCAT(u.first_name, ' ', u.last_name) AS provider_name,
                u.email AS provider_email,
-               p.provider_type
+               p.provider_type,
+               COALESCE(p.country_code::text, u.country_code::text) AS country_code
         FROM provider_wallets pw
         JOIN providers p ON p.id = pw.provider_id
         JOIN users u ON u.id = p.user_id
@@ -1348,7 +1417,8 @@ export function registerAdminFinancialRoutes(app: Express): void {
       const cc = String(body.countryCode || req.user?.countryCode || (lang === "fa" ? "IR" : "HU")).toUpperCase();
       const base = await loadInvoiceTemplate(cc);
       const curCode = cc === "IR" ? "IRR" : cc === "HU" ? "HUF" : "USD";
-      const mult = curCode === "IRR" ? 42000 : curCode === "HUF" ? 360 : 1;
+      const liveRates = await getRates();
+      const mult = curCode === "USD" ? 1 : (liveRates[curCode] ?? DEFAULT_EXCHANGE_RATES[curCode] ?? 1);
 
       let safeLogoUrl = base.logoUrl;
       if (typeof body.logoUrl === "string") {
@@ -1551,7 +1621,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
           a.total_amount, a.refund_amount, a.refund_status, a.refund_notes,
           a.cancelled_by, a.cancelled_at, a.status AS appt_status,
           a.country_code, a.payment_status, a.visit_type,
-          a.display_currency,
+          a.booking_currency, a.display_currency, a.final_total_usd, a.exchange_rate_used,
           COALESCE(NULLIF(pay.payment_method, ''), NULLIF(a.payment_method, ''), 'card') AS payment_method,
           pay.paid_amount_usd,
           pay.refunded_amount AS payment_refunded_amount,
@@ -1870,11 +1940,11 @@ export function registerAdminFinancialRoutes(app: Express): void {
           pe.appointment_id,
            pe.provider_net_earnings_amount_usd::numeric AS stored_earning,
            a.provider_net_earnings_snapshot::numeric
-             * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1) AS correct_earning,
+             * ${SAFE_PE_USD_PER_LOCAL_SQL} AS correct_earning,
           ABS(
              pe.provider_net_earnings_amount_usd::numeric -
              a.provider_net_earnings_snapshot::numeric
-               * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1)
+               * ${SAFE_PE_USD_PER_LOCAL_SQL}
           )                                        AS delta,
           p.country_code::text                     AS country_code
         FROM provider_earnings pe
@@ -1884,7 +1954,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
            AND ABS(
                  pe.provider_net_earnings_amount_usd::numeric -
                  a.provider_net_earnings_snapshot::numeric
-                   * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1)
+                   * ${SAFE_PE_USD_PER_LOCAL_SQL}
                ) > 0.001
         ORDER BY delta DESC
         LIMIT 500
@@ -1983,7 +2053,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
           COALESCE(NULLIF(TRIM(COALESCE(pu.first_name,'') || ' ' || COALESCE(pu.last_name,'')), ''), pu.email) AS patient_name,
           COALESCE(NULLIF(TRIM(COALESCE(vu.first_name,'') || ' ' || COALESCE(vu.last_name,'')), ''), p.clinic_name, 'Unknown') AS provider_name,
           a.date,
-          COALESCE(a.final_total_usd, a.total_amount)::text AS total_amount,
+          ${safeTotalUsdSql("a")}::text AS total_amount,
           a.payment_status,
           a.visit_type,
           a.country_code::text,
@@ -2095,22 +2165,22 @@ export function registerAdminFinancialRoutes(app: Express): void {
   app.get("/api/admin/financial/regional-summary", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (_req: AuthRequest, res: Response) => {
     try {
       const rates = await getRates();
-      const hufRate = rates["HUF"] ?? 365;
-      const irrRate = rates["IRR"] ?? 42000;
+      const hufRate = rates["HUF"] ?? DEFAULT_EXCHANGE_RATES.HUF;
+      const irrRate = rates["IRR"] ?? DEFAULT_EXCHANGE_RATES.IRR;
 
       const { rows } = await pool.query(`
         SELECT
           a.country_code::text                                              AS country_code,
           COUNT(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN 1 END)       AS completed_count,
           COUNT(a.id)                                                       AS total_count,
-          COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END), 0) AS gross_usd,
+          COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN ${safeTotalUsdSql("a")} ELSE 0 END), 0) AS gross_usd,
           COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0
             THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric
-              * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4)
+              * ${safeTotalUsdSql("a")}, 4)
             ELSE 0 END), 0) AS fees_usd,
           COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0
             THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric
-              * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4)
+              * ${safeTotalUsdSql("a")}, 4)
             ELSE 0 END), 0) AS refunds_usd
         FROM appointments a
         GROUP BY a.country_code
@@ -2166,32 +2236,32 @@ export function registerAdminFinancialRoutes(app: Express): void {
           SET
              provider_net_earnings_amount_usd = ROUND(
                a.provider_net_earnings_snapshot::numeric
-               * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1), 2
+               * ${SAFE_PE_USD_PER_LOCAL_SQL}, 2
              ),
              provider_net_earnings_amount_local = a.provider_net_earnings_snapshot,
              service_tax_amount_usd = ROUND(
                COALESCE(a.service_tax_amount::numeric, 0)
-               * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1), 2
+               * ${SAFE_PE_USD_PER_LOCAL_SQL}, 2
              ),
              tax_pass_through_amount_usd = ROUND(
                COALESCE(a.service_tax_amount::numeric, 0)
-               * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1), 2
+               * ${SAFE_PE_USD_PER_LOCAL_SQL}, 2
              ),
              service_earnings_amount_usd = GREATEST(0, ROUND(
                (a.provider_net_earnings_snapshot::numeric
                 - COALESCE(a.service_tax_amount::numeric, 0))
-               * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1), 2
+               * ${SAFE_PE_USD_PER_LOCAL_SQL}, 2
              )),
              gross_provider_payout_usd = ROUND(
                a.provider_net_earnings_snapshot::numeric
-               * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1), 2
+               * ${SAFE_PE_USD_PER_LOCAL_SQL}, 2
              ),
              settlement_amount_usd = CASE
                WHEN COALESCE(pe.payment_method, a.payment_method, 'card')
                     IN ('cash', 'bank_transfer') THEN 0
                ELSE ROUND(
                  a.provider_net_earnings_snapshot::numeric
-                 * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1), 2
+                 * ${SAFE_PE_USD_PER_LOCAL_SQL}, 2
                )
              END,
             updated_at       = NOW()
@@ -2201,7 +2271,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
             AND ABS(
                    pe.provider_net_earnings_amount_usd::numeric -
                    a.provider_net_earnings_snapshot::numeric
-                     * COALESCE(NULLIF(pe.exchange_rate_used::numeric, 0), 1)
+                     * ${SAFE_PE_USD_PER_LOCAL_SQL}
                 ) > 0.001
           RETURNING pe.id
         `);
@@ -2404,9 +2474,9 @@ export function registerAdminFinancialRoutes(app: Express): void {
              COUNT(*)                                               AS total_appointments,
              COUNT(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN 1 END)  AS completed_count,
              COUNT(CASE WHEN a.status IN ('cancelled','no_show') THEN 1 END) AS cancelled_count,
-             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END), 0) AS gross_usd,
-             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS fees_usd,
-             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS refunds_usd
+             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') THEN ${safeTotalUsdSql("a")} ELSE 0 END), 0) AS gross_usd,
+             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric, 0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0) AS fees_usd,
+             COALESCE(SUM(CASE WHEN (a.payment_status IN ('completed', 'paid') OR a.status = 'completed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.refund_amount::numeric, 0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0) AS refunds_usd
            FROM appointments a
            WHERE a.created_at >= DATE_TRUNC('month', NOW() - ($1::int || ' months')::interval)
              ${countryFilter}
@@ -2471,8 +2541,8 @@ export function registerAdminFinancialRoutes(app: Express): void {
                  pc.discount_type,
                  pc.discount_value,
                  COUNT(a.id)                                                         AS usage_count,
-                 COALESCE(SUM(COALESCE(a.final_total_usd, a.total_amount)::numeric), 0) AS gross_revenue_usd,
-                 COALESCE(SUM(CASE WHEN a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.promo_discount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS total_discount_usd
+                 COALESCE(SUM(${safeTotalUsdSql("a")}), 0) AS gross_revenue_usd,
+                 COALESCE(SUM(CASE WHEN a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.promo_discount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0) AS total_discount_usd
                FROM promo_codes pc
                LEFT JOIN appointments a ON a.promo_code = pc.code
                  AND a.payment_status = 'completed'
@@ -2596,7 +2666,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
   const platformUsdExpr = (column: string) =>
     `CASE WHEN COALESCE(a.total_amount::numeric, 0) > 0
       THEN ROUND(COALESCE(a.${column}::numeric, 0) / a.total_amount::numeric
-        * COALESCE(a.final_total_usd, a.total_amount)::numeric, 2)
+        * ${safeTotalUsdSql("a")}, 2)
       ELSE 0 END`;
   const platformTaxOtherExpr = `GREATEST(
     COALESCE(a.tax_amount::numeric, 0)
@@ -2609,7 +2679,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
   const providerCommissionUsdExpr = `CASE
     WHEN COALESCE(a.total_amount::numeric, 0) > 0
     THEN ROUND(COALESCE(a.commission_amount::numeric, 0) / a.total_amount::numeric
-      * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4)
+      * ${safeTotalUsdSql("a")}, 4)
     ELSE 0
   END`;
 
@@ -2673,7 +2743,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
   const PLATFORM_REVENUE_CSV_COLUMNS = [
     "Booking Ref", "Appointment ID", "Booking Date", "Appointment Status",
     "Payment Status", "Payment Method", "Country", "Booking Currency",
-    "Booking Amount", "Member ID", "Member Name", "Member Email",
+    "Booking Amount", "Exchange Rate Used", "Member ID", "Member Name", "Member Email",
     "Provider ID", "Provider Name", "Provider Email", "Service",
     "Platform Commission (USD)", "Platform Fee (USD)",
     "Payment Gateway Fee or Tax (USD)", "Service Tax (USD)",
@@ -2735,7 +2805,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
       platformUsdExpr("tax_amount"),
       `CASE WHEN COALESCE(a.total_amount::numeric, 0) > 0
         THEN ROUND(${platformTaxOtherExpr} / a.total_amount::numeric
-          * COALESCE(a.final_total_usd, a.total_amount)::numeric, 2)
+          * ${safeTotalUsdSql("a")}, 2)
         ELSE 0 END`,
     )}${close}`;
     const adminFee = `${gate}${platformUsdExpr("admin_fee_amount")}${close}`;
@@ -2780,7 +2850,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
             ${values.platformTax} AS platform_tax_usd,
             ${values.otherTax} AS other_tax_usd,
             ${values.adminFee} AS admin_fee_usd,
-            COALESCE(a.final_total_usd, a.total_amount)::numeric AS gross_amount_usd
+            ${safeTotalUsdSql("a")} AS gross_amount_usd
           ${PLATFORM_REVENUE_JOIN}
           WHERE ${where}
           ORDER BY a.created_at DESC
@@ -2813,10 +2883,32 @@ export function registerAdminFinancialRoutes(app: Express): void {
             COALESCE(SUM(admin_fee_usd), 0) AS admin_fee_usd
           FROM report
         `;
-        const [rowsResult, countResult, summaryResult] = await Promise.all([
+        const currencyBreakdownSql = `
+          WITH report AS (
+            SELECT
+              COALESCE(a.booking_currency, a.display_currency, svc.currency, CASE a.country_code::text WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END) AS currency,
+              pay.status AS payment_status,
+              CASE WHEN pay.status IN (${EARNING_PAYMENT_STATUSES}) THEN COALESCE(a.total_amount::numeric, 0) ELSE 0 END AS booking_amount_local,
+              (${values.commission} + ${values.fee} + ${values.gateway} + ${values.adminFee}) AS platform_earnings_usd,
+              (${values.gateway} + ${values.serviceTax} + ${values.platformTax} + ${values.otherTax}) AS taxes_usd
+            ${PLATFORM_REVENUE_JOIN}
+            WHERE ${where}
+          )
+          SELECT
+            currency,
+            COUNT(*) FILTER (WHERE payment_status IN (${EARNING_PAYMENT_STATUSES})) AS booking_count,
+            COALESCE(SUM(booking_amount_local), 0) AS booking_amount_local,
+            COALESCE(SUM(platform_earnings_usd), 0) AS platform_earnings_usd,
+            COALESCE(SUM(taxes_usd), 0) AS taxes_usd
+          FROM report
+          GROUP BY currency
+          ORDER BY platform_earnings_usd DESC, booking_count DESC
+        `;
+        const [rowsResult, countResult, summaryResult, breakdownResult] = await Promise.all([
           pool.query(rowsSql, [...params, limit, offset]),
           pool.query(countSql, params),
           pool.query(summarySql, params),
+          pool.query(currencyBreakdownSql, params),
         ]);
         const summaryRow = summaryResult.rows[0] ?? {};
         const summary = {
@@ -2831,6 +2923,13 @@ export function registerAdminFinancialRoutes(app: Express): void {
           adminFeeUsd: round2(Number(summaryRow.admin_fee_usd ?? 0)),
           totalTaxesUsd: 0,
           totalPlatformEarningsUsd: 0,
+          currencyBreakdown: breakdownResult.rows.map((b: any) => ({
+            currency: b.currency || "USD",
+            bookingCount: Number(b.booking_count ?? 0),
+            bookingAmountLocal: roundBookingAmount(Number(b.booking_amount_local ?? 0), b.currency || "USD"),
+            platformEarningsUsd: round2(Number(b.platform_earnings_usd ?? 0)),
+            taxesUsd: round2(Number(b.taxes_usd ?? 0)),
+          })),
         };
         summary.totalTaxesUsd = round2(
           summary.gatewayFeeTaxUsd + summary.serviceTaxUsd
@@ -2876,8 +2975,9 @@ export function registerAdminFinancialRoutes(app: Express): void {
             pay.status AS "Payment Status",
             pay.payment_method AS "Payment Method",
             a.country_code::text AS "Country",
-            COALESCE(a.booking_currency, a.display_currency, svc.currency, 'USD') AS "Booking Currency",
+            COALESCE(a.booking_currency, a.display_currency, svc.currency, CASE a.country_code::text WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END) AS "Booking Currency",
             a.total_amount AS "Booking Amount",
+            a.exchange_rate_used AS "Exchange Rate Used",
             pu.id AS "Member ID",
             CONCAT_WS(' ', pu.first_name, pu.last_name) AS "Member Name",
             pu.email AS "Member Email",
@@ -2892,7 +2992,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
             ${values.platformTax} AS "Platform Tax (USD)",
             ${values.otherTax} AS "Other Tax (USD)",
             ${values.adminFee} AS "Admin Fee (USD)",
-            COALESCE(a.final_total_usd, a.total_amount)::numeric AS "Gross Booking (USD)"
+            ${safeTotalUsdSql("a")} AS "Gross Booking (USD)"
           ${PLATFORM_REVENUE_JOIN}
           WHERE ${where}
           ORDER BY a.created_at DESC
@@ -3010,6 +3110,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
              a.notes AS booking_note,
             a.total_amount,
             a.final_total_usd,
+            COALESCE(a.booking_currency, a.display_currency, CASE a.country_code::text WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END) AS booking_currency,
             a.display_currency,
             a.display_amount,
             a.exchange_rate_used,
@@ -3113,8 +3214,8 @@ export function registerAdminFinancialRoutes(app: Express): void {
             COUNT(*) FILTER (WHERE a.status = 'completed')               AS completed_count,
             COUNT(*) FILTER (WHERE a.status IN ('cancelled','no_show','cancelled_by_patient','cancelled_by_provider'))   AS cancelled_count,
             COUNT(*) FILTER (WHERE a.refund_status = 'processed')        AS refunded_count,
-            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') THEN COALESCE(a.final_total_usd, a.total_amount)::numeric ELSE 0 END), 0)        AS gross_revenue,
-            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS platform_revenue,
+            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') THEN ${safeTotalUsdSql("a")} ELSE 0 END), 0)        AS gross_revenue,
+            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.platform_fee_amount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0) AS platform_revenue,
              COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') THEN ${providerCommissionUsdExpr} ELSE 0 END), 0) AS provider_commission,
             COALESCE(SUM(CASE
               WHEN pay.status IN ('paid','partially_refunded','refunded','disputed')
@@ -3122,8 +3223,8 @@ export function registerAdminFinancialRoutes(app: Express): void {
                      NOT IN ('cash', 'bank_transfer')
               THEN pe.provider_net_earnings_amount_usd::numeric ELSE 0 END), 0)       AS provider_earnings,
             COALESCE(SUM(CASE WHEN pay.refunded_amount > 0 THEN pay.refunded_amount::numeric ELSE 0 END), 0) AS total_refunds,
-            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.tax_amount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS taxes_collected,
-            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.promo_discount::numeric,0) / a.total_amount::numeric * COALESCE(a.final_total_usd, a.total_amount)::numeric, 4) ELSE 0 END), 0) AS promo_discounts,
+            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.tax_amount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0) AS taxes_collected,
+            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.promo_discount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0) AS promo_discounts,
             COALESCE(SUM(CASE
               WHEN pe.status = 'pending'
                AND COALESCE(pay.payment_method, pe.payment_method, a.payment_method, 'card')
@@ -3132,7 +3233,21 @@ export function registerAdminFinancialRoutes(app: Express): void {
           ${MASTER_JOIN}
           WHERE ${where}
         `;
-        const result = await pool.query(sql, params);
+        const currencyBreakdownSql = `
+          SELECT
+            COALESCE(a.booking_currency, a.display_currency, svc.currency, CASE a.country_code::text WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END) AS currency,
+            COUNT(*) AS booking_count,
+            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') THEN COALESCE(a.total_amount::numeric, 0) ELSE 0 END), 0) AS gross_local,
+            COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') THEN ${safeTotalUsdSql("a")} ELSE 0 END), 0) AS gross_usd
+          ${MASTER_JOIN}
+          WHERE ${where}
+          GROUP BY 1
+          ORDER BY gross_usd DESC, booking_count DESC
+        `;
+        const [result, breakdownRes] = await Promise.all([
+          pool.query(sql, params),
+          pool.query(currencyBreakdownSql, params),
+        ]);
         const r = result.rows[0];
         res.json({
           totalBookings:    Number(r.total_bookings),
@@ -3141,12 +3256,18 @@ export function registerAdminFinancialRoutes(app: Express): void {
           refundedCount:    Number(r.refunded_count),
           grossRevenue:     parseFloat(r.gross_revenue),
           platformRevenue:  parseFloat(r.platform_revenue),
-           providerCommission: parseFloat(r.provider_commission),
+          providerCommission: parseFloat(r.provider_commission),
           providerEarnings: parseFloat(r.provider_earnings),
           totalRefunds:     parseFloat(r.total_refunds),
           taxesCollected:   parseFloat(r.taxes_collected),
           promoDiscounts:   parseFloat(r.promo_discounts),
           pendingPayouts:   parseFloat(r.pending_payouts),
+          currencyBreakdown: breakdownRes.rows.map((b: any) => ({
+            currency: b.currency || "USD",
+            bookingCount: Number(b.booking_count ?? 0),
+            grossLocal: roundBookingAmount(Number(b.gross_local ?? 0), b.currency || "USD"),
+            grossUsd: round2(Number(b.gross_usd ?? 0)),
+          })),
         });
       } catch (err: any) {
         console.error("[master-report-summary]", err);
@@ -3222,10 +3343,12 @@ export function registerAdminFinancialRoutes(app: Express): void {
             prov.provider_type::text                    AS "Service Category",
             svc.duration                                AS "Duration (min)",
             -- Section E: Financial
-            a.display_currency                          AS "Booking Currency",
+            COALESCE(a.booking_currency, a.display_currency, svc.currency, CASE a.country_code::text WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END) AS "Booking Currency",
             a.total_amount                              AS "Booking Amount",
-            COALESCE(a.final_total_usd, a.total_amount) AS "Normalized USD Amount",
-            a.platform_fee_amount                       AS "Platform Fee (USD)",
+            a.exchange_rate_used                        AS "Exchange Rate Used",
+            ${safeTotalUsdSql("a")}                     AS "Normalized USD Amount",
+            a.platform_fee_amount                       AS "Platform Fee (Booking Currency)",
+            ${platformUsdExpr("platform_fee_amount")}   AS "Platform Fee (USD)",
              a.commission_amount                         AS "Provider Commission",
              ${providerCommissionUsdExpr}                AS "Provider Commission (USD)",
             pe.provider_net_earnings_amount_usd        AS "Provider Net Earnings (USD)",

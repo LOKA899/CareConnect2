@@ -329,7 +329,7 @@ export interface IStorage {
   getProviderWithUser(id: string): Promise<ProviderWithUser | undefined>;
   getProviderWithServices(id: string): Promise<ProviderWithServices | undefined>;
   getAllProviders(opts?: { countryCode?: "HU" | "IR" | null }): Promise<ProviderWithUser[]>;
-  searchProviders(opts: { q?: string; type?: string; city?: string; verifiedOnly?: boolean; approvedOnly?: boolean; minRating?: number; countryCode?: "HU" | "IR" | null; limit?: number; offset?: number; homeVisit?: boolean; online?: boolean; priceMin?: number; priceMax?: number }): Promise<{ rows: ProviderWithUser[]; total: number }>;
+  searchProviders(opts: { q?: string; type?: string; city?: string; verifiedOnly?: boolean; approvedOnly?: boolean; minRating?: number; countryCode?: "HU" | "IR" | null; limit?: number; offset?: number; homeVisit?: boolean; online?: boolean; priceMin?: number; priceMax?: number; priceBoundsByCurrency?: Record<string, { min?: number; max?: number }> }): Promise<{ rows: ProviderWithUser[]; total: number }>;
   createProvider(provider: InsertProvider): Promise<Provider>;
   updateProvider(id: string, data: Partial<InsertProvider>): Promise<Provider | undefined>;
   deleteProvider(id: string): Promise<void>;
@@ -1452,7 +1452,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     }));
   }
 
-  async searchProviders(opts: { q?: string; type?: string; city?: string; verifiedOnly?: boolean; approvedOnly?: boolean; minRating?: number; countryCode?: "HU" | "IR" | null; limit?: number; offset?: number; homeVisit?: boolean; online?: boolean; priceMin?: number; priceMax?: number }): Promise<{ rows: ProviderWithUser[]; total: number }> {
+  async searchProviders(opts: { q?: string; type?: string; city?: string; verifiedOnly?: boolean; approvedOnly?: boolean; minRating?: number; countryCode?: "HU" | "IR" | null; limit?: number; offset?: number; homeVisit?: boolean; online?: boolean; priceMin?: number; priceMax?: number; priceBoundsByCurrency?: Record<string, { min?: number; max?: number }> }): Promise<{ rows: ProviderWithUser[]; total: number }> {
     const _searchStart = Date.now();
     const pageLimit = Math.min(opts.limit ?? 20, 100);
     const pageOffset = opts.offset ?? 0;
@@ -1522,7 +1522,24 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
              AND s.location_mode IN ('online_only','both','clinic_online','home_online','all')
         )`);
       }
-      if ((opts.priceMin != null && Number.isFinite(opts.priceMin)) ||
+      if (opts.priceBoundsByCurrency && Object.keys(opts.priceBoundsByCurrency).length > 0) {
+        const curClauses: string[] = [];
+        for (const [cur, bounds] of Object.entries(opts.priceBoundsByCurrency)) {
+          const checks: string[] = [];
+          params.push(cur);
+          checks.push(`UPPER(COALESCE(s.currency, CASE s.country_code::text WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END)) = $${params.length}`);
+          if (bounds.min != null && Number.isFinite(bounds.min)) {
+            params.push(bounds.min);
+            checks.push(`s.price::numeric >= $${params.length}`);
+          }
+          if (bounds.max != null && Number.isFinite(bounds.max)) {
+            params.push(bounds.max);
+            checks.push(`s.price::numeric <= $${params.length}`);
+          }
+          curClauses.push(`(${checks.join(" AND ")})`);
+        }
+        structConds.push(`EXISTS (SELECT 1 FROM services s WHERE s.provider_id = p.id AND s.is_active = true AND (${curClauses.join(" OR ")}))`);
+      } else if ((opts.priceMin != null && Number.isFinite(opts.priceMin)) ||
           (opts.priceMax != null && Number.isFinite(opts.priceMax))) {
         const priceConds = ["s.provider_id = p.id", "s.is_active = true"];
         if (opts.priceMin != null && Number.isFinite(opts.priceMin)) {
@@ -1721,7 +1738,16 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
            AND s.location_mode IN ('online_only','both','clinic_online','home_online','all')
       )`);
     }
-    if ((opts.priceMin != null && Number.isFinite(opts.priceMin)) ||
+    if (opts.priceBoundsByCurrency && Object.keys(opts.priceBoundsByCurrency).length > 0) {
+      const branches = Object.entries(opts.priceBoundsByCurrency).map(([cur, bounds]) =>
+        sql`(UPPER(COALESCE(s.currency, CASE s.country_code::text WHEN 'IR' THEN 'IRR' WHEN 'HU' THEN 'HUF' ELSE 'USD' END)) = ${cur} ${bounds.min != null && Number.isFinite(bounds.min) ? sql`AND s.price::numeric >= ${bounds.min}` : sql``} ${bounds.max != null && Number.isFinite(bounds.max) ? sql`AND s.price::numeric <= ${bounds.max}` : sql``})`
+      );
+      conds.push(sql`EXISTS (
+        SELECT 1 FROM services s
+         WHERE s.provider_id = ${providers.id} AND s.is_active = true
+           AND (${sql.join(branches, sql` OR `)})
+      )`);
+    } else if ((opts.priceMin != null && Number.isFinite(opts.priceMin)) ||
         (opts.priceMax != null && Number.isFinite(opts.priceMax))) {
       conds.push(sql`EXISTS (
         SELECT 1 FROM services s
@@ -2334,13 +2360,16 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
    * Done in SQL (single aggregate row) instead of loading every row + joins.
    */
   async getProviderRevenueTotal(providerId: string): Promise<number> {
-    // Use final_total_usd (USD-normalised) with total_amount as fallback for
-    // pre-engine rows.  total_amount alone is booking currency (HUF/IRR/USD)
-    // and would inflate figures for non-USD providers.
-    // Note: final_total_usd is not in the Drizzle schema (added via raw migration),
-    // so we must use raw pool.query here.
+    // Safe USD-normalised sum: never fall back to raw HUF/IRR total_amount.
     const { rows } = await pool.query<{ total: string }>(
-      `SELECT COALESCE(SUM(COALESCE(final_total_usd, total_amount)::numeric), 0) AS total
+      `SELECT COALESCE(SUM(
+         CASE
+           WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+           WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+           WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+           ELSE 0
+         END
+       ), 0) AS total
        FROM appointments
        WHERE provider_id = $1 AND payment_status = 'completed'`,
       [providerId],
@@ -3402,7 +3431,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         rates: _rates,
       });
       const rateVal = settlement.exchangeRateUsed;
-      const exchangeRate = Number((1 / rateVal).toFixed(6));
+      const exchangeRate = Number((1 / rateVal).toFixed(12));
       const totalAmountUsd = Number(appt.final_total_usd || 0) > 0
         ? round2(Number(appt.final_total_usd))
         : round2(totalAmountLocal / rateVal);
@@ -3534,7 +3563,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
              usdMoney(settlement.providerNetEarningsUsd),
           currency,
           localMoney(settlement.providerPayoutLocal),
-          exchangeRate.toFixed(6),
+          exchangeRate.toFixed(12),
            usdMoney(Math.max(0, settlement.providerNetEarningsUsd - settlement.serviceTaxPassThroughUsd)),
            usdMoney(settlement.serviceTaxPassThroughUsd),
             usdMoney(effectiveProviderGrossEarningsLocal / rateVal),
@@ -4801,21 +4830,23 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
 
   async updateProviderWalletBalance(providerId: string, delta: { available?: number; held?: number; pending?: number; lifetime?: number }): Promise<void> {
     const parts: string[] = ["updated_at = NOW()"];
-    if (delta.available !== undefined) {
-      parts.push(`available_balance = GREATEST(0, available_balance + ${delta.available})`);
-    }
-    if (delta.held !== undefined) {
-      parts.push(`held_balance = GREATEST(0, held_balance + ${delta.held})`);
-    }
-    if (delta.pending !== undefined) {
-      parts.push(`pending_balance = GREATEST(0, pending_balance + ${delta.pending})`);
-    }
-    if (delta.lifetime !== undefined) {
-      parts.push(`lifetime_earnings = GREATEST(0, lifetime_earnings + ${delta.lifetime})`);
-    }
+    const params: Array<string | number> = [providerId];
+    const bindDelta = (column: string, raw: number | undefined) => {
+      if (raw === undefined) return;
+      const val = Number(raw);
+      if (!Number.isFinite(val)) {
+        throw new Error(`Invalid numeric delta for ${column}`);
+      }
+      params.push(val);
+      parts.push(`${column} = GREATEST(0, ${column} + $${params.length}::numeric)`);
+    };
+    bindDelta("available_balance", delta.available);
+    bindDelta("held_balance", delta.held);
+    bindDelta("pending_balance", delta.pending);
+    bindDelta("lifetime_earnings", delta.lifetime);
     await pool.query(
       `UPDATE provider_wallets SET ${parts.join(", ")} WHERE provider_id = $1`,
-      [providerId],
+      params,
     );
   }
 

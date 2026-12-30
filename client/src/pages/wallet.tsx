@@ -20,16 +20,8 @@ import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { Link } from "wouter";
 import { WalletTopUpModal } from "@/components/patient/WalletTopUpModal";
 import type { Wallet, WalletTransaction } from "@shared/schema";
-import { useCurrency, formatInCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency, getDynamicMarketDefaults } from "@/lib/currency";
 import { QK } from "@/lib/query-keys";
-
-const LOCAL_PRESETS_BY_CURRENCY: Record<string, number[]> = {
-  HUF: [2000, 5000, 10000, 25000],
-  IRR: [500_000, 1_000_000, 2_500_000, 5_000_000],
-  USD: [5, 10, 25, 50],
-  GBP: [5, 10, 25, 50],
-  EUR: [5, 10, 25, 50],
-};
 
 function txIcon(type: string) {
   switch (type) {
@@ -51,8 +43,9 @@ export default function WalletPage() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const [topUpOpen, setTopUpOpen] = useState(false);
-  const { format: fmtMoney, code } = useCurrency();
-  const quickAmounts = LOCAL_PRESETS_BY_CURRENCY[code] ?? [5, 10, 25, 50];
+  const [selectedQuickAmount, setSelectedQuickAmount] = useState<number | null>(null);
+  const { formatConverted, code } = useCurrency();
+  const quickAmounts = getDynamicMarketDefaults(code).walletPresets;
   const localizeTransactionDescription = (description: string | null | undefined) => {
     if (!description) return t("wallet.no_description", "No description");
 
@@ -190,11 +183,19 @@ export default function WalletPage() {
                   {walletLoading ? (
                     <Skeleton className="h-10 w-40" />
                   ) : (
-                    fmtMoney(wallet?.balance ?? 0)
+                    formatConverted(wallet?.balance ?? 0, wallet?.currency || "USD")
                   )}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
+                {code !== (wallet?.currency || "USD") && !walletLoading && (
+                  <p className="text-xs text-muted-foreground tabular-nums" data-testid="text-wallet-ledger-currency">
+                    {t("wallet.ledger_currency_note", "Ledger balance: {{amount}} · Approx. {{currency}} value shown above", {
+                      amount: formatInCurrency(wallet?.balance ?? 0, wallet?.currency || "USD"),
+                      currency: code,
+                    })}
+                  </p>
+                )}
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <ShieldCheck className="h-4 w-4 text-emerald-600" />
                   {t(
@@ -230,7 +231,10 @@ export default function WalletPage() {
                     <button
                       key={n}
                       type="button"
-                      onClick={() => setTopUpOpen(true)}
+                      onClick={() => {
+                        setSelectedQuickAmount(n);
+                        setTopUpOpen(true);
+                      }}
                       data-testid={`button-amount-${n}`}
                       className="rounded-xl border border-border py-3 text-sm font-semibold hover:border-primary/60 hover:bg-primary/5 transition-all text-center"
                     >
@@ -241,7 +245,10 @@ export default function WalletPage() {
                 <Button
                   className="w-full gap-2"
                   size="lg"
-                  onClick={() => setTopUpOpen(true)}
+                  onClick={() => {
+                    setSelectedQuickAmount(null);
+                    setTopUpOpen(true);
+                  }}
                   disabled={topupMutation.isPending}
                   data-testid="button-wallet-topup"
                 >
@@ -253,6 +260,7 @@ export default function WalletPage() {
             <WalletTopUpModal
               open={topUpOpen}
               onOpenChange={setTopUpOpen}
+              initialLocalAmount={selectedQuickAmount}
               onTopUp={(amountUSD) => topupMutation.mutate(amountUSD)}
               isPending={topupMutation.isPending}
             />
@@ -298,7 +306,7 @@ export default function WalletPage() {
                   <p className="text-sm text-muted-foreground mb-5 max-w-xs">
                     {t("wallet.no_transactions_desc", "Top up your wallet to unlock fast, seamless payments for your appointments.")}
                   </p>
-                  <Button size="sm" onClick={() => { document.getElementById("wallet-amount")?.focus(); }}>
+                  <Button size="sm" onClick={() => setTopUpOpen(true)}>
                     {t("wallet.topup_cta", "Top up wallet")}
                   </Button>
                 </div>
@@ -307,6 +315,7 @@ export default function WalletPage() {
                   {transactions.map((tx) => {
                     const amt = Number(tx.amount);
                     const positive = amt >= 0;
+                    const txCurrency = (tx as any).currency || wallet?.currency || "USD";
                     return (
                       <li
                         key={tx.id}
@@ -334,11 +343,11 @@ export default function WalletPage() {
                             }`}
                           >
                             {positive ? "+" : ""}
-                            {fmtMoney(amt)}
+                            {formatConverted(amt, txCurrency)}
                           </p>
                           <p className="text-[11px] text-muted-foreground">
                             {t("wallet.balance_after", "Balance")}{" "}
-                            {fmtMoney(tx.balanceAfter)}
+                            {formatConverted(tx.balanceAfter, txCurrency)}
                           </p>
                         </div>
                       </li>

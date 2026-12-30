@@ -71,7 +71,8 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { buildLoginRedirectUrl, getRoleHomePath } from "@/lib/navigation";
 import { useToast } from "@/hooks/use-toast";
-import { useCurrency, formatInCurrency } from "@/lib/currency";
+import { useCurrency, formatInCurrency, resolveBookingCurrency } from "@/lib/currency";
+import { isAdminRole } from "@/lib/roles";
 import { formatDate, formatDateTime } from "@/lib/datetime";
 import { QK } from "@/lib/query-keys";
 import {
@@ -296,9 +297,17 @@ export default function AppointmentDetails() {
   const serviceTaxRate = Number(appt?.serviceTaxRate ?? 0) || 0;
   const platformTaxRate = Number(appt?.platformTaxRate ?? 0) || 0;
   // All amounts on appointments are in booking currency (HUF/IRR/USD), NOT USD.
-  // Use formatInCurrency so we never double-multiply by the exchange rate.
-  const bookingCurrency = appt?.displayCurrency ?? (appt as any)?.payment?.displayCurrency ?? "USD";
-  const fmtAmt = (n: number) => formatConverted(n, bookingCurrency);
+  // Admins (including Global Admin) always inspect bookings in their native currency;
+  // regular viewers see their chosen display currency via formatConverted.
+  const isAdminViewer = isAdminRole(user?.role);
+  const bookingCurrency = resolveBookingCurrency({
+    ...(appt || {}),
+    displayCurrency: appt?.displayCurrency ?? (appt as any)?.payment?.displayCurrency,
+  });
+  const fmtAmt = (n: number) =>
+    isAdminViewer ? formatInCurrency(n, bookingCurrency) : formatConverted(n, bookingCurrency);
+  const lockedUsdTotal = appt?.finalTotalUsd != null ? Number(appt.finalTotalUsd) : null;
+  const lockedFxRate = appt?.exchangeRateUsed != null ? Number(appt.exchangeRateUsed) : null;
   const visitFee = (() => {
     const s = appt?.service;
     if (!s) return 0;
@@ -850,6 +859,15 @@ function disputeReasonLabel(reason: string, t: any): string {
                 bold
                 testId="row-total"
               />
+              {bookingCurrency !== "USD" && lockedUsdTotal != null && Number.isFinite(lockedUsdTotal) && (
+                <div className="flex items-center justify-between text-xs text-muted-foreground pt-0.5" data-testid="row-locked-usd-snapshot">
+                  <span>{t("appt_details.locked_usd_snapshot", "USD snapshot")}</span>
+                  <span className="tabular-nums">
+                    ≈ {formatInCurrency(lockedUsdTotal, "USD")}
+                    {lockedFxRate && lockedFxRate > 0 ? ` (@ ${lockedFxRate})` : ""}
+                  </span>
+                </div>
+              )}
               {totalSavings > 0 && (
                 <div className="flex items-center justify-between bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3.5 py-2.5 mt-3" data-testid="banner-total-savings">
                   <div className="flex items-center gap-2">

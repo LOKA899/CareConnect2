@@ -1011,7 +1011,12 @@ export async function executeExtendedAdminTool(
         `SELECT COUNT(*)::int AS total_bookings,
                 COUNT(*) FILTER (WHERE status = 'completed')::int AS completed,
                 COUNT(*) FILTER (WHERE status::text LIKE 'cancelled%')::int AS cancelled,
-                COALESCE(SUM(total_amount) FILTER (WHERE status NOT IN ('cancelled','rejected','expired')), 0)::float AS gross_volume
+                COALESCE(SUM(CASE
+                  WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
+                  WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
+                  WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+                  ELSE 0
+                END) FILTER (WHERE status NOT IN ('cancelled','rejected','expired')), 0)::float AS gross_volume
            FROM appointments
           WHERE created_at >= NOW() - ($1::int || ' days')::interval${cc ? " AND country_code::text = $2" : ""}`,
         cc ? [days, cc] : [days],

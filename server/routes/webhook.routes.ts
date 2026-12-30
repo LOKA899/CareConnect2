@@ -23,12 +23,21 @@ export function registerWebhookRoutes(app: Express): void {
   app.post("/api/webhooks/package-payment", async (req: any, res: Response) => {
     const stripe = getStripe();
     if (!stripe) return res.status(503).send("Stripe not configured");
-    const sig = req.headers["stripe-signature"] as string;
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
+    if (!webhookSecret) return res.status(503).send("Webhook secret not configured");
+    const sig = req.headers["stripe-signature"] as string | undefined;
+    if (!sig) return res.status(400).send("Missing stripe-signature header");
+    const rawPayload = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.isBuffer(req.rawBody)
+        ? req.rawBody
+        : null;
+    if (!rawPayload) return res.status(400).send("Missing raw webhook payload");
     try {
       const event = stripe.webhooks.constructEvent(
-        req.body,
+        rawPayload,
         sig,
-        process.env.STRIPE_WEBHOOK_SECRET || ""
+        webhookSecret
       );
       if (event.type === "checkout.session.completed") {
         const session = event.data.object as any;

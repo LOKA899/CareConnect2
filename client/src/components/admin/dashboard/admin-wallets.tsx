@@ -3,7 +3,11 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/hooks/use-toast";
-import { useAdminCurrency } from "@/lib/currency";
+import {
+  formatDualUsdWithNative,
+  nativeCurrencyForCountry,
+  useAdminCurrency,
+} from "@/lib/currency";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -114,7 +118,10 @@ export function AdminWallets() {
           ) : (
             <ScrollArea className="h-[420px] pr-3">
               <ul className="divide-y">
-                {filtered.map((w: any) => (
+                {filtered.map((w: any) => {
+                  const nativeCcy = nativeCurrencyForCountry(w.countryCode || w.user?.countryCode);
+                  const balDual = formatDualUsdWithNative(w.balance, nativeCcy);
+                  return (
                   <li
                     key={w.id}
                     className={`flex items-center justify-between py-2 px-2 cursor-pointer rounded hover:bg-muted ${
@@ -138,9 +145,13 @@ export function AdminWallets() {
                     </div>
                     <div className="text-right">
                       <p className="text-sm font-semibold">{fmt(w.balance)}</p>
+                      {balDual.native && (
+                        <p className="text-[11px] text-muted-foreground">≈ {balDual.native}</p>
+                      )}
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             </ScrollArea>
           )}
@@ -162,23 +173,37 @@ export function AdminWallets() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {selectedUserId && (
+          {selectedUserId && (() => {
+            const selectedWallet = wallets.find((w: any) => w.userId === selectedUserId);
+            const selectedNativeCcy = nativeCurrencyForCountry(
+              selectedWallet?.countryCode || selectedWallet?.user?.countryCode,
+            );
+            const adjustNum = Number(adjustAmount);
+            const adjustDual =
+              Number.isFinite(adjustNum) && adjustNum !== 0 && selectedNativeCcy !== "USD"
+                ? formatDualUsdWithNative(adjustNum, selectedNativeCcy)
+                : null;
+            return (
             <>
               <div className="space-y-2">
                 <Label htmlFor="adj-amount">
                   {t(
-                    "admin_wallets.amount_label",
-                    "Amount (negative to debit)",
+                    "admin_wallets.amount_label_usd",
+                    "Amount in USD ($) (negative to debit)",
                   )}
                 </Label>
                 <Input
                   id="adj-amount"
                   type="number"
+                  step="0.01"
                   value={adjustAmount}
                   onChange={(e) => setAdjustAmount(e.target.value)}
-                  placeholder={t("admin_screenshot.wallet_amount_placeholder", "e.g. 5000 or -2500")}
+                  placeholder={t("admin_wallets.amount_placeholder_usd", "e.g. 25.00 or -10.00 (USD)")}
                   data-testid="input-admin-wallet-amount"
                 />
+                {adjustDual?.native && (
+                  <p className="text-xs text-muted-foreground">≈ {adjustDual.native}</p>
+                )}
                 <Label htmlFor="adj-reason">
                   {t("admin_wallets.reason_label", "Reason (audit trail)")}
                 </Label>
@@ -215,20 +240,28 @@ export function AdminWallets() {
                 ) : (
                   <ScrollArea className="h-[260px] pr-3">
                     <ul className="divide-y text-sm">
-                      {txs.map((tx: any) => (
+                      {txs.map((tx: any) => {
+                        const txNat = selectedNativeCcy !== "USD" ? formatDualUsdWithNative(tx.amount, selectedNativeCcy).native : null;
+                        const balNat = selectedNativeCcy !== "USD" ? formatDualUsdWithNative(tx.balanceAfter, selectedNativeCcy).native : null;
+                        return (
                         <li key={tx.id} className="py-2">
                           <div className="flex justify-between">
                             <span>{String(t(`admin_screenshot.wallet_${tx.type}`, tx.type))}</span>
-                            <span
-                              className={
-                                Number(tx.amount) >= 0
-                                  ? "text-emerald-600"
-                                  : "text-red-600"
-                              }
-                            >
-                              {Number(tx.amount) >= 0 ? "+" : ""}
-                              {fmt(tx.amount)}
-                            </span>
+                            <div className="text-right">
+                              <span
+                                className={
+                                  Number(tx.amount) >= 0
+                                    ? "text-emerald-600"
+                                    : "text-red-600"
+                                }
+                              >
+                                {Number(tx.amount) >= 0 ? "+" : ""}
+                                {fmt(tx.amount)}
+                              </span>
+                              {txNat && (
+                                <span className="block text-[11px] text-muted-foreground">≈ {txNat}</span>
+                              )}
+                            </div>
                           </div>
                           {tx.description && (
                             <p className="text-xs text-muted-foreground">
@@ -244,15 +277,18 @@ export function AdminWallets() {
                               ? formatDateTime(tx.createdAt)
                               : ""}{" "}
                              · {t("admin_screenshot.balance_short", "bal")} {fmt(tx.balanceAfter)}
+                             {balNat ? ` (≈ ${balNat})` : ""}
                           </p>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   </ScrollArea>
                 )}
               </div>
             </>
-          )}
+            );
+          })()}
         </CardContent>
       </Card>
     </div>

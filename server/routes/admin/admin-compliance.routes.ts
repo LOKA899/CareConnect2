@@ -419,13 +419,24 @@ export function registerAdminComplianceRoutes(app: Express): void {
       const statusQ = req.query.status as string;
       if (statusQ) { params.push(statusQ); where += ` AND d.status = $${params.length}`; }
       const result = await pool.query(
-        `SELECT d.*, a.appointment_number, a.total_amount, a.status AS appointment_status, a.date AS appointment_date,
+        `SELECT d.*, a.appointment_number, a.total_amount,
+                a.booking_currency, a.display_currency, a.final_total_usd, a.exchange_rate_used,
+                a.country_code AS appointment_country_code,
+                a.status AS appointment_status, a.date AS appointment_date,
+                pay.paid_amount_usd, pay.refunded_amount AS payment_refunded_amount,
                 s.name AS service_name,
                 u.first_name AS patient_first_name, u.last_name AS patient_last_name, u.email AS patient_email,
                 pu.first_name AS provider_first_name, pu.last_name AS provider_last_name, p.clinic_name,
                 ru.first_name AS resolved_by_first_name, ru.last_name AS resolved_by_last_name
          FROM disputes d
          LEFT JOIN appointments a ON a.id = d.appointment_id
+         LEFT JOIN LATERAL (
+           SELECT p.paid_amount_usd, p.refunded_amount
+           FROM payments p
+           WHERE p.appointment_id = a.id
+           ORDER BY p.created_at DESC NULLS LAST, p.id DESC
+           LIMIT 1
+         ) pay ON true
          LEFT JOIN services s ON s.id = a.service_id
          LEFT JOIN users u ON u.id = d.patient_id
          LEFT JOIN providers p ON p.id = d.provider_id
@@ -453,28 +464,34 @@ export function registerAdminComplianceRoutes(app: Express): void {
 
       if (refundAmount && refundAmount > 0) {
         const paidQ = await pool.query(
-          `SELECT COALESCE(SUM(p.amount), 0) AS paid,
-                  COALESCE(a.total_amount, 0) AS appt_total
+          `SELECT COALESCE(SUM(COALESCE(p.paid_amount_usd, CASE WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, 'USD')) = 'USD' THEN p.amount ELSE 0 END)), 0) AS paid_usd,
+                  COALESCE(SUM(COALESCE(p.refunded_amount, 0)), 0) AS refunded_usd,
+                  CASE
+                    WHEN a.final_total_usd IS NOT NULL THEN a.final_total_usd::numeric
+                    WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, CASE WHEN a.country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(a.total_amount, 0)::numeric
+                    WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(a.total_amount, 0)::numeric / a.exchange_rate_used::numeric, 2)
+                    ELSE 0
+                  END AS appt_total_usd
            FROM payments p
            JOIN appointments a ON a.id = p.appointment_id
-           WHERE p.appointment_id = $1 AND p.status IN ('paid', 'completed')
-           GROUP BY a.total_amount`,
+           WHERE p.appointment_id = $1 AND p.status IN ('paid', 'completed', 'partially_refunded')
+           GROUP BY a.final_total_usd, a.booking_currency, a.display_currency, a.country_code, a.total_amount, a.exchange_rate_used`,
           [dispute.appointment_id],
         );
-        const totalPaid = Number(paidQ.rows[0]?.paid || 0);
-        const apptTotal = Number(paidQ.rows[0]?.appt_total || 0);
-        const alreadyRefunded = Number(dispute.refund_amount || 0);
-        // Primary guard: never refund more than what was paid minus already refunded
-        const maxAllowed = Math.max(0, totalPaid - alreadyRefunded);
-        if (refundAmount > maxAllowed + 0.01) {
+        const totalPaidUsd = Number(paidQ.rows[0]?.paid_usd || 0);
+        const alreadyRefundedUsd = Number(paidQ.rows[0]?.refunded_usd || dispute.refund_amount || 0);
+        const apptTotalUsd = Number(paidQ.rows[0]?.appt_total_usd || 0);
+        // Primary guard: never refund more than what was paid in USD minus already refunded
+        const maxAllowedUsd = Math.max(0, round2(totalPaidUsd - alreadyRefundedUsd));
+        if (refundAmount > maxAllowedUsd + 0.01) {
           return res.status(400).json({
-            message: `Refund amount USD ${refundAmount.toFixed(2)} exceeds the available refundable amount USD ${maxAllowed.toFixed(2)}`,
+            message: `Refund amount USD ${refundAmount.toFixed(2)} exceeds the available refundable amount USD ${maxAllowedUsd.toFixed(2)}`,
           });
         }
-        // Secondary guard: C14.5-P3 — total refunds must never exceed original appointment USD amount
-        if (apptTotal > 0 && refundAmount + alreadyRefunded > apptTotal + 0.01) {
+        // Secondary guard: total refunds must never exceed original appointment USD amount
+        if (apptTotalUsd > 0 && refundAmount + alreadyRefundedUsd > apptTotalUsd + 0.01) {
           return res.status(400).json({
-            message: `Refund amount would exceed the original booking total of USD ${apptTotal.toFixed(2)}`,
+            message: `Refund amount would exceed the original booking total of USD ${apptTotalUsd.toFixed(2)}`,
           });
         }
       }

@@ -20,6 +20,7 @@ import { pool } from "../db";
 import {
   CURRENCY_CONFIGS as SHARED_CURRENCY_CONFIGS,
   DEFAULT_EXCHANGE_RATES,
+  SUPPORTED_CURRENCY_CODES,
   formatCurrencyAmount,
   normalizeCurrencyCode,
   roundCurrencyAmount,
@@ -28,7 +29,7 @@ import {
 
 export type SupportedCurrency = CurrencyCode;
 
-export const SUPPORTED_CURRENCIES: SupportedCurrency[] = ["USD", "HUF", "IRR", "GBP", "EUR", "JPY", "KRW"];
+export const SUPPORTED_CURRENCIES: SupportedCurrency[] = [...SUPPORTED_CURRENCY_CODES];
 
 const FALLBACK_RATES: Record<string, number> = { ...DEFAULT_EXCHANGE_RATES };
 
@@ -77,7 +78,7 @@ export async function syncRates(): Promise<void> {
     if (!data?.rates || Object.keys(data.rates).length < 10) return;
 
     const now = new Date();
-    for (const currency of [...SUPPORTED_CURRENCIES, "EUR"]) {
+    for (const currency of SUPPORTED_CURRENCIES) {
       const rate = data.rates[currency];
       if (!rate || !Number.isFinite(rate) || rate <= 0) continue;
       await pool.query(

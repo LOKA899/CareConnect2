@@ -23,6 +23,7 @@ import { subscribeToPush, unsubscribeFromPush, getPushCapability, getCurrentPush
 import { Bell, Lock, Shield, Eye, EyeOff, Smartphone, MessageSquare, Mail, Monitor, Globe, Banknote, Clock, User as UserIcon } from "lucide-react";
 import { QK } from "@/lib/query-keys";
 import { MfaSecurityCard } from "@/components/security/MfaSecurityCard";
+import { CURRENCY_CONFIGS, SUPPORTED_CURRENCY_CODES, nativeCurrencyForCountry } from "@shared/currency";
 
 const COMMON_TIMEZONES = [
   "Pacific/Honolulu", "America/Anchorage", "America/Los_Angeles", "America/Denver",
@@ -59,15 +60,10 @@ function getTimezoneOptions() {
 
 const timezoneOptions = getTimezoneOptions();
 
-const CURRENCY_OPTIONS = [
-  { code: "USD", label: "USD ($) — US Dollar" },
-  { code: "HUF", label: "HUF (Ft) — Hungarian Forint" },
-  { code: "IRR", label: "IRR (﷼) — Iranian Rial" },
-  { code: "GBP", label: "GBP (£) — British Pound" },
-  { code: "EUR", label: "EUR (€) — Euro" },
-  { code: "JPY", label: "JPY (¥) — Japanese Yen" },
-  { code: "KRW", label: "KRW (₩) — South Korean Won" },
-] as const;
+const CURRENCY_OPTIONS = SUPPORTED_CURRENCY_CODES.map((code) => ({
+  code,
+  label: `${code} (${CURRENCY_CONFIGS[code].symbol}) — ${CURRENCY_CONFIGS[code].name}`,
+}));
 
 export default function Settings() {
   const { isAuthenticated, user, isLoading: authLoading, refreshUser } = useAuth();
@@ -449,7 +445,7 @@ export default function Settings() {
                 <select
                   data-testid="select-preferred-currency"
                   className="w-full border border-input rounded-md h-10 px-3 bg-background"
-                  value={(user as any).preferredCurrency || "USD"}
+                  value={(user as any).preferredCurrency || nativeCurrencyForCountry((user as any).countryCode)}
                   disabled={updateCurrency.isPending}
                   onChange={(e) => updateCurrency.mutate(e.target.value)}
                 >
@@ -457,6 +453,13 @@ export default function Settings() {
                     <option key={opt.code} value={opt.code}>{opt.label}</option>
                   ))}
                 </select>
+                {!(user as any).preferredCurrency && (
+                  <p className="text-xs text-muted-foreground mt-2">
+                    {t("settings_page.country_default_currency_note", "Automatically matched to your country ({{currency}}). Change anytime for browsing estimates.", {
+                      currency: nativeCurrencyForCountry((user as any).countryCode),
+                    })}
+                  </p>
+                )}
                 {updateCurrency.isPending && (
                   <p className="text-xs text-muted-foreground mt-2">{t("settings_page.saving")}</p>
                 )}

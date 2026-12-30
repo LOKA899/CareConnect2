@@ -7,8 +7,10 @@
 
 import type { Express, Response } from "express";
 import multer from "multer";
+import { z } from "zod";
 import { storage } from "../storage";
 import { pool } from "../db";
+import { insertPackageSchema, benefitKeyEnum } from "@shared/schema";
 import {
   authenticateToken,
   optionalAuth,
@@ -19,9 +21,12 @@ import {
 import { requirePermission, PERMISSIONS } from "../middleware/rbac";
 import {
   isAdminRole,
+  isGlobalAdmin,
   canAccessCountry,
+  listingCountryFilter,
   type CountryCode,
 } from "../middleware/country";
+import { getAppUrl } from "../lib/google-oauth";
 import { getRates, toUSDSync, formatLocal } from "../services/currency";
 import { round2, roundBookingAmount } from "../lib/math";
 import { currencyFractionDigits } from "@shared/currency";
@@ -224,11 +229,14 @@ export function registerPatientRoutes(app: Express): void {
           packageId: pkg.id,
           status: "pending",
           pricePaid: "0.00",
-           taxAmount: "0.00",
-           taxRate: "0.00",
-           totalAmount: "0.00",
-           taxEngineVersion: TAX_ENGINE_VERSION,
-           taxCalculatedAt: new Date(),
+          taxAmount: "0.00",
+          taxRate: "0.00",
+          totalAmount: "0.00",
+          currency: _pkgPriceCurrency,
+          amountUsd: "0.00",
+          exchangeRateUsed: "1.000000",
+          taxEngineVersion: TAX_ENGINE_VERSION,
+          taxCalculatedAt: new Date(),
           countryCode: userCountry as any,
         } as any);
         const activated = await storage.activateUserPackage(up.id);
@@ -240,6 +248,7 @@ export function registerPatientRoutes(app: Express): void {
       const _pkgWalletCurrency = _pkgPriceCurrency;
       const priceUSD = round2(toUSDSync(priceWithTax, _pkgWalletCurrency, _pkgWalletRates));
 
+      const _pkgRate = Number(_pkgWalletRates[_pkgPriceCurrency] ?? 1);
       const { paymentMethod } = req.body;
       if (paymentMethod === "wallet") {
         const wallet = await storage.getWalletByUserId(req.user!.id);
@@ -253,6 +262,9 @@ export function registerPatientRoutes(app: Express): void {
             taxAmount: localMoney(packageTax.totalTax),
             taxRate: String(round2(packageTax.platformTaxRate)),
             totalAmount: localMoney(priceWithTax),
+            currency: _pkgPriceCurrency,
+            amountUsd: round2(priceUSD).toFixed(2),
+            exchangeRateUsed: _pkgRate.toFixed(12),
             pricingBreakdown: packageTax,
             taxEngineVersion: TAX_ENGINE_VERSION,
             taxCalculatedAt: new Date(),
@@ -289,13 +301,16 @@ export function registerPatientRoutes(app: Express): void {
         taxAmount: localMoney(packageTax.totalTax),
         taxRate: packageTax.platformTaxRate.toFixed(2),
         totalAmount: localMoney(priceWithTax),
+        currency: _pkgPriceCurrency,
+        amountUsd: priceUSD.toFixed(2),
+        exchangeRateUsed: _pkgRate.toFixed(12),
         pricingBreakdown: packageTax,
         taxEngineVersion: TAX_ENGINE_VERSION,
         taxCalculatedAt: new Date(),
         countryCode: userCountry as any,
       } as any);
 
-      const origin = (req.headers.origin as string) || `${req.protocol}://${req.get("host")}`;
+      const origin = getAppUrl(req);
       const user = await storage.getUser(req.user!.id);
       const session = await createCheckoutSession({
         appointmentId: `package:${up.id}`,
@@ -386,7 +401,8 @@ export function registerPatientRoutes(app: Express): void {
   app.get("/api/admin/packages", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const filters: any = {};
-      if (req.query.countryCode) filters.countryCode = req.query.countryCode;
+      const countryFilter = listingCountryFilter(req.user!, req.query as any);
+      if (countryFilter) filters.countryCode = countryFilter;
       if (req.query.isActive !== undefined) filters.isActive = req.query.isActive === "true";
       if (req.query.targetUserType) filters.targetUserType = req.query.targetUserType;
       const pkgs = await storage.getPackages(filters);
@@ -399,14 +415,18 @@ export function registerPatientRoutes(app: Express): void {
   app.post("/api/admin/packages", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.SETTINGS_EDIT), async (req: AuthRequest, res: Response) => {
     try {
       const {
-        name, description, countryCode, durationDays, price, currency,
+        name, description, countryCode: rawCountry, durationDays, price, currency,
         targetUserType, isActive, maxPurchases, sortOrder, benefits = [],
       } = req.body;
       if (!name) return res.status(400).json({ message: "name is required" });
+      if (rawCountry && !canAccessCountry(req.user!, rawCountry)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const countryCode = isGlobalAdmin(req.user!.role) ? (rawCountry ?? null) : req.user!.countryCode;
       const pkg = await storage.createPackage(
         {
           name, description: description ?? null,
-          countryCode: countryCode ?? null,
+          countryCode,
           durationDays: durationDays ?? 30,
           price: String(roundBookingAmount(Number(price ?? 0), currency ?? "USD")),
           currency: currency ?? "USD",
@@ -426,9 +446,15 @@ export function registerPatientRoutes(app: Express): void {
   // Must be registered BEFORE /:id to avoid Express matching "disable-all-active" as a param
   app.post("/api/admin/packages/disable-all-active", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.SETTINGS_EDIT), async (req: AuthRequest, res: Response) => {
     try {
-      const result = await pool.query(
-        `UPDATE packages SET is_active = false WHERE is_active = true RETURNING id`
-      );
+      const countryFilter = isGlobalAdmin(req.user!.role) ? null : req.user!.countryCode;
+      const result = countryFilter
+        ? await pool.query(
+            `UPDATE packages SET is_active = false WHERE is_active = true AND country_code = $1 RETURNING id`,
+            [countryFilter],
+          )
+        : await pool.query(
+            `UPDATE packages SET is_active = false WHERE is_active = true RETURNING id`,
+          );
       packagesCache.clear();
       return res.json({ disabled: result.rowCount ?? 0 });
     } catch (e: any) { return res.status(500).json({ message: e.message }); }
@@ -436,8 +462,28 @@ export function registerPatientRoutes(app: Express): void {
 
   app.patch("/api/admin/packages/:id", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.SETTINGS_EDIT), async (req: AuthRequest, res: Response) => {
     try {
-      const { benefits, ...data } = req.body;
-      const updated = await storage.updatePackage(req.params.id, data as any, benefits);
+      const existing = await storage.getPackage(req.params.id);
+      if (!existing) return res.status(404).json({ message: "Package not found" });
+      if (!canAccessCountry(req.user!, (existing as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const pkgPatchSchema = insertPackageSchema.omit({ createdBy: true }).partial().extend({
+        price: z.union([z.string().max(32), z.coerce.number().finite().min(0)]).transform((v) => String(v)).optional(),
+        benefits: z.array(z.object({
+          benefitKey: z.enum(benefitKeyEnum.enumValues),
+          benefitValue: z.union([z.string().max(32), z.coerce.number().finite().min(0)]).transform((v) => String(v)),
+          notes: z.string().max(500).nullable().optional(),
+        })).max(30).optional(),
+      }).strip();
+      const parsed = pkgPatchSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.errors[0]?.message || "Invalid package update payload" });
+      }
+      const { benefits, ...data } = parsed.data;
+      if (!isGlobalAdmin(req.user!.role) && "countryCode" in data) {
+        delete (data as any).countryCode;
+      }
+      const updated = await storage.updatePackage(req.params.id, data as any, benefits as any);
       if (!updated) return res.status(404).json({ message: "Package not found" });
       packagesCache.clear();
       return res.json(updated);
@@ -463,7 +509,22 @@ export function registerPatientRoutes(app: Express): void {
 
   app.post("/api/admin/packages/:id/clone", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.SETTINGS_EDIT), async (req: AuthRequest, res: Response) => {
     try {
-      const cloned = await storage.clonePackage(req.params.id, req.body ?? {});
+      const existing = await storage.getPackage(req.params.id);
+      if (!existing) return res.status(404).json({ message: "Package not found" });
+      if (!canAccessCountry(req.user!, (existing as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const cloneOverrideSchema = insertPackageSchema.omit({ createdBy: true }).partial().extend({
+        price: z.union([z.string().max(32), z.coerce.number().finite().min(0)]).transform((v) => String(v)).optional(),
+      }).strip();
+      const parsedOverrides = cloneOverrideSchema.safeParse(req.body ?? {});
+      if (!parsedOverrides.success) {
+        return res.status(400).json({ message: parsedOverrides.error.errors[0]?.message || "Invalid package clone overrides" });
+      }
+      const overrides = isGlobalAdmin(req.user!.role)
+        ? parsedOverrides.data
+        : { ...parsedOverrides.data, countryCode: req.user!.countryCode };
+      const cloned = await storage.clonePackage(req.params.id, overrides as any);
       packagesCache.clear();
       return res.status(201).json(cloned);
     } catch (e: any) { return res.status(500).json({ message: e.message }); }
@@ -471,38 +532,49 @@ export function registerPatientRoutes(app: Express): void {
 
   app.get("/api/admin/user-packages", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const limit  = Math.min(Number(req.query.limit)  || 50, 200);
-      const offset = Number(req.query.offset) || 0;
+      const limit  = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+      const offset = Math.max(Number(req.query.offset) || 0, 0);
       const status = req.query.status as string | undefined;
       const pkgId  = req.query.packageId as string | undefined;
       const userId = req.query.userId as string | undefined;
+      const countryFilter = listingCountryFilter(req.user!, req.query as any);
 
       let where = "WHERE 1=1";
       const params: any[] = [];
+      if (countryFilter) { params.push(countryFilter); where += ` AND COALESCE(up.country_code::text, u.country_code::text) = $${params.length}`; }
       if (status) { params.push(status); where += ` AND up.status = $${params.length}`; }
       if (pkgId)  { params.push(pkgId);  where += ` AND up.package_id = $${params.length}`; }
       if (userId) { params.push(userId); where += ` AND up.user_id = $${params.length}`; }
 
       const rows = await pool.query(
         `SELECT up.*, p.name AS package_name, p.price AS package_price,
+                COALESCE(NULLIF(TRIM(up.currency), ''), NULLIF(TRIM(p.currency), ''), 'USD') AS resolved_currency,
+                COALESCE(up.amount_usd, up.price_paid) AS resolved_amount_usd,
                 u.email, u.first_name || ' ' || u.last_name AS user_name
          FROM user_packages up
          JOIN packages p ON p.id = up.package_id
          JOIN users u ON u.id = up.user_id
          ${where}
          ORDER BY up.created_at DESC
-         LIMIT ${limit} OFFSET ${offset}`,
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset],
+      );
+      const cnt = await pool.query(
+        `SELECT COUNT(*) FROM user_packages up JOIN users u ON u.id = up.user_id ${where}`,
         params,
       );
-      const cnt = await pool.query(`SELECT COUNT(*) FROM user_packages up ${where}`, params);
       return res.json({ purchases: rows.rows, total: Number(cnt.rows[0]?.count ?? 0) });
     } catch (e: any) { return res.status(500).json({ message: e.message }); }
   });
 
   app.post("/api/admin/user-packages/:id/activate", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      const up = await storage.getUserPackage(req.params.id);
+      if (!up) return res.status(404).json({ message: "User package not found" });
+      if (!canAccessCountry(req.user!, (up as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       const activated = await storage.activateUserPackage(req.params.id);
-      if (!activated) return res.status(404).json({ message: "User package not found" });
       return res.json(activated);
     } catch (e: any) { return res.status(500).json({ message: e.message }); }
   });
@@ -511,6 +583,9 @@ export function registerPatientRoutes(app: Express): void {
     try {
       const up = await storage.getUserPackage(req.params.id);
       if (!up) return res.status(404).json({ message: "User package not found" });
+      if (!canAccessCountry(req.user!, (up as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       if (!["active", "pending", "paused"].includes(up.status)) {
         return res.status(400).json({ message: `Package is already ${up.status}` });
       }
@@ -808,11 +883,26 @@ export function registerPatientRoutes(app: Express): void {
   app.post("/api/consents", optionalAuth, async (req: AuthRequest, res: Response) => {
     try {
       const { insertPatientConsentSchema } = await import("@shared/schema");
-      const effectiveUserId = req.user?.id ?? req.body.userId;
+      const effectiveUserId = req.user?.id ?? (typeof req.body?.userId === "string" ? req.body.userId : "");
       if (!effectiveUserId) {
         return res.status(400).json({ message: "User ID is required for consent" });
       }
-      if (req.user && !isAdminRole(req.user.role)) {
+      if (!req.user) {
+        // Unauthenticated requests are only permitted immediately after account registration
+        // for newly created, unverified accounts recording initial acceptance.
+        const target = await storage.getUser(effectiveUserId);
+        const createdAtMs = (target as any)?.createdAt ? new Date((target as any).createdAt).getTime() : 0;
+        const withinOnboardingWindow = createdAtMs > 0 && Date.now() - createdAtMs <= 30 * 60 * 1000;
+        if (
+          !target ||
+          target.isEmailVerified ||
+          !withinOnboardingWindow ||
+          req.body?.isAccepted === false ||
+          req.body?.familyMemberId
+        ) {
+          return res.status(401).json({ message: "Authentication required" });
+        }
+      } else if (!isAdminRole(req.user.role)) {
         if (req.body.userId && req.body.userId !== req.user.id) {
           return res.status(403).json({ message: "Cannot record consent for another user" });
         }
@@ -820,14 +910,25 @@ export function registerPatientRoutes(app: Express): void {
           return res.status(403).json({ message: "Cannot record consent for another member" });
         }
       }
+      const consentBodyParsed = z.object({
+        consentType: z.string().trim().min(1).max(64).optional(),
+        isAccepted: z.boolean().optional(),
+        consentVersion: z.string().trim().min(1).max(32).optional(),
+        consentTextVersion: z.string().trim().min(1).max(32).optional(),
+        familyMemberId: z.string().trim().min(1).max(128).nullable().optional(),
+      }).safeParse(req.body ?? {});
+      if (!consentBodyParsed.success) {
+        return res.status(400).json({ message: consentBodyParsed.error.errors[0]?.message || "Invalid consent payload" });
+      }
+      const cBody = consentBodyParsed.data;
       const data = insertPatientConsentSchema.parse({
-        ...req.body,
-        consentType: req.body.consentType || "general",
-        isAccepted: req.body.isAccepted ?? true,
+        consentType: cBody.consentType || "general",
+        isAccepted: cBody.isAccepted ?? true,
         userId: effectiveUserId,
-        consentVersion: req.body.consentVersion || req.body.consentTextVersion || "1.0",
-        ipAddress: req.ip || req.headers["x-forwarded-for"] || req.socket.remoteAddress,
-        userAgent: req.headers["user-agent"],
+        familyMemberId: cBody.familyMemberId ?? null,
+        consentVersion: cBody.consentVersion || cBody.consentTextVersion || "1.0",
+        ipAddress: String(req.ip || req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").slice(0, 128),
+        userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 500) : null,
       });
 
       // Prevent duplicate accepted rows for the exact same consent type + version
@@ -969,6 +1070,11 @@ export function registerPatientRoutes(app: Express): void {
 
   app.get("/api/admin/patients/:userId/gallery", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      const target = await storage.getUser(req.params.userId);
+      if (!target) return res.status(404).json({ message: "Member not found" });
+      if (!canAccessCountry(req.user!, (target as any).countryCode)) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
       const rows = await pool.query(
         `SELECT id, user_id, image_url, public_id, caption, file_type, created_at FROM patient_gallery WHERE user_id = $1 ORDER BY created_at DESC`,
         [req.params.userId]
@@ -987,22 +1093,28 @@ export function registerPatientRoutes(app: Express): void {
       const client = await pool.connect();
       let statsRows: any, monthRows: any, providerRows: any, packageRows: any;
       try {
+        const safeSpendUsdSql = `(CASE
+          WHEN a.final_total_usd IS NOT NULL THEN a.final_total_usd::numeric
+          WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, CASE WHEN a.country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(a.total_amount, 0)::numeric
+          WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(a.total_amount, 0)::numeric / a.exchange_rate_used::numeric, 2)
+          ELSE 0
+        END)`;
         statsRows = await client.query(`
           SELECT
             COUNT(*) AS total,
             COUNT(*) FILTER (WHERE status = 'completed') AS completed,
             COUNT(*) FILTER (WHERE status IN ('cancelled','cancelled_by_patient','cancelled_by_provider')) AS cancelled,
             COUNT(*) FILTER (WHERE status IN ('pending','confirmed')) AS upcoming,
-             COALESCE(SUM(a.total_amount::numeric) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed')), 0) AS total_spend,
-             COALESCE(SUM(a.total_amount::numeric) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.date::date >= CURRENT_DATE - INTERVAL '30 days'), 0) AS spend_30d,
-             COALESCE(SUM(a.total_amount::numeric) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.date::date >= DATE_TRUNC('month', NOW())), 0) AS spend_this_month
+             COALESCE(SUM(${safeSpendUsdSql}) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed')), 0) AS total_spend,
+             COALESCE(SUM(${safeSpendUsdSql}) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.date::date >= CURRENT_DATE - INTERVAL '30 days'), 0) AS spend_30d,
+             COALESCE(SUM(${safeSpendUsdSql}) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.date::date >= DATE_TRUNC('month', NOW())), 0) AS spend_this_month
            FROM appointments a
            LEFT JOIN payments pay ON pay.appointment_id = a.id
            WHERE a.patient_id = $1
         `, [userId]);
         monthRows = await client.query(`
           SELECT TO_CHAR(DATE_TRUNC('month', date::date), 'Mon ''YY') AS month,
-                  COALESCE(SUM(a.total_amount::numeric) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed')), 0) AS spend,
+                  COALESCE(SUM(${safeSpendUsdSql}) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed')), 0) AS spend,
                   COUNT(*) FILTER (WHERE a.status = 'completed') AS completed,
                   COUNT(*) FILTER (WHERE a.status IN ('cancelled','cancelled_by_patient','cancelled_by_provider')) AS cancelled
            FROM appointments a
@@ -1018,7 +1130,7 @@ export function registerPatientRoutes(app: Express): void {
                  p.provider_type,
                  COUNT(*) AS visit_count,
                  MAX(a.date) AS last_visit,
-                  COALESCE(SUM(a.total_amount::numeric) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed')), 0) AS total_spent
+                  COALESCE(SUM(${safeSpendUsdSql}) FILTER (WHERE pay.status IN ('paid','partially_refunded','refunded','disputed')), 0) AS total_spent
           FROM appointments a
           JOIN providers p ON p.id = a.provider_id
           JOIN users u ON u.id = p.user_id
@@ -1032,7 +1144,9 @@ export function registerPatientRoutes(app: Express): void {
                  up.status,
                  up.purchased_at,
                  up.expires_at,
-                 pk.price::numeric AS price_native,
+                 COALESCE(NULLIF(up.total_amount::numeric, 0), pk.price::numeric) AS price_native,
+                 COALESCE(NULLIF(TRIM(up.currency), ''), NULLIF(TRIM(pk.currency), ''), 'USD') AS currency,
+                 COALESCE(up.amount_usd, up.price_paid)::numeric AS amount_usd,
                  COALESCE(up.used_sessions, 0) AS used_sessions,
                  pk.session_count AS total_sessions
           FROM user_packages up
@@ -1074,6 +1188,8 @@ export function registerPatientRoutes(app: Express): void {
           purchasedAt: r.purchased_at,
           expiresAt: r.expires_at,
           priceNative: parseFloat(r.price_native),
+          currency: r.currency || "USD",
+          amountUsd: r.amount_usd != null ? parseFloat(r.amount_usd) : null,
           usedSessions: Number(r.used_sessions),
           totalSessions: r.total_sessions ? Number(r.total_sessions) : null,
         })),
