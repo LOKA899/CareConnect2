@@ -207,6 +207,7 @@ export function ProviderInvoicesTab() {
         <Button
           variant="outline"
           size="sm"
+          className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
           onClick={handleExportCsv}
           disabled={filtered.length === 0}
           data-testid="button-provider-export-invoices-csv"
@@ -243,19 +244,19 @@ export function ProviderInvoicesTab() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
+      <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5">
+        <div className="relative w-full sm:flex-1 sm:min-w-[200px] sm:max-w-sm">
           <Search className="h-4 w-4 absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("provider_dashboard.invoices_search_ph", "Search invoice # or status…")}
-            className="ps-9"
+            className="ps-9 min-h-[40px] sm:min-h-0"
             data-testid="input-provider-search-invoices"
           />
         </div>
         <Select value={typeFilter} onValueChange={setTypeFilter}>
-          <SelectTrigger className="w-[185px]" data-testid="select-provider-invoice-type">
+          <SelectTrigger className="w-full sm:w-[185px] min-h-[40px] sm:min-h-0" data-testid="select-provider-invoice-type">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -265,7 +266,7 @@ export function ProviderInvoicesTab() {
           </SelectContent>
         </Select>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-[145px]" data-testid="select-provider-invoice-status">
+          <SelectTrigger className="w-full sm:w-[145px] min-h-[40px] sm:min-h-0" data-testid="select-provider-invoice-status">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -281,7 +282,102 @@ export function ProviderInvoicesTab() {
 
       <Card className="border-border shadow-none overflow-hidden">
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          {/* Mobile stacked invoice cards */}
+          <div className="md:hidden divide-y divide-border">
+            {filtered.length === 0 ? (
+              <div className="py-12 px-4 text-center">
+                <FileText className="h-8 w-8 mx-auto mb-2.5 text-muted-foreground/60" />
+                <p className="text-sm font-medium text-foreground">
+                  {t("provider_dashboard.no_invoices_title", "No invoices yet")}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {t(
+                    "provider_dashboard.no_invoices_desc",
+                    "Service and commission invoices appear automatically after appointments are completed.",
+                  )}
+                </p>
+              </div>
+            ) : (
+              filtered.map((inv) => {
+                const isService = (inv.invoiceType || "service_invoice") === "service_invoice";
+                return (
+                  <div
+                    key={inv.id}
+                    className="p-4 space-y-2.5"
+                    data-testid={`row-provider-invoice-mobile-${inv.id}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-medium font-mono text-xs tabular-nums text-foreground break-all">
+                          {inv.invoiceNumber}
+                        </p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {typeLabel(inv.invoiceType)} · {directionLabel(inv.invoiceType)}
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-xs font-medium capitalize shrink-0 ${statusTextClass(inv.status)}`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${statusDotClass(inv.status)}`}
+                        />
+                        {String(
+                          t(`admin_extra.invoice.status_${inv.status}`, {
+                            defaultValue: inv.status || "—",
+                          }),
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-sm pt-1">
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {inv.issueDate ? formatDate(inv.issueDate) : "—"}
+                      </span>
+                      <span className="font-semibold text-foreground tabular-nums">
+                        {formatInCurrency(Number(inv.totalAmount || 0), resolveCurrency(inv))}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="flex-1 min-h-[40px]"
+                        asChild
+                        data-testid={`button-provider-download-invoice-mobile-${inv.id}`}
+                      >
+                        <a
+                          href={`/api/invoices/${inv.id}/download?lang=${encodeURIComponent(lng)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <FileText className="h-3.5 w-3.5 me-1" />
+                          {t("admin_extra.invoice.pdf", { defaultValue: "PDF" })}
+                        </a>
+                      </Button>
+                      {isService && inv.appointmentId && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="flex-1 min-h-[40px]"
+                          asChild
+                          data-testid={`button-provider-download-receipt-mobile-${inv.id}`}
+                        >
+                          <a
+                            href={`/api/invoices/by-appointment/${inv.appointmentId}/download?type=payment_receipt&lang=${encodeURIComponent(lng)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <Receipt className="h-3.5 w-3.5 me-1" />
+                            {t("split_invoice.payment_receipt", "Receipt")}
+                          </a>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm min-w-[720px]">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">

@@ -127,7 +127,7 @@ export function GroupSessionsPanel() {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-4">
+      <CardHeader className="flex flex-col sm:flex-row items-start justify-between gap-3 sm:gap-4">
         <div>
           <CardTitle className="flex items-center gap-2">
             <Users className="h-5 w-5 text-primary" />
@@ -139,11 +139,11 @@ export function GroupSessionsPanel() {
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button data-testid="button-new-group-session">
+            <Button className="w-full sm:w-auto min-h-[44px] sm:min-h-0 shrink-0" data-testid="button-new-group-session">
               <Plus className="h-4 w-4 mr-1" /> {t("group.new", "New session")}
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-lg">
+          <DialogContent className="w-[calc(100%-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
             <DialogHeader>
               <DialogTitle>{t("group.new", "New session")}</DialogTitle>
               <DialogDescription>{t("group.new_desc", "Schedule a group session for your members.")}</DialogDescription>
@@ -159,7 +159,7 @@ export function GroupSessionsPanel() {
                 <Textarea id="gs-desc" rows={3} data-testid="input-group-description"
                   value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label htmlFor="gs-start">{t("group.f_start", "Start")}</Label>
                   <Input id="gs-start" type="datetime-local" data-testid="input-group-start"
@@ -171,7 +171,7 @@ export function GroupSessionsPanel() {
                     value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label htmlFor="gs-cap">{t("group.f_cap", "Max participants")}</Label>
                   <Input id="gs-cap" type="number" min={1} data-testid="input-group-capacity"
@@ -191,9 +191,9 @@ export function GroupSessionsPanel() {
                   value={form.meetingLink} onChange={(e) => setForm({ ...form, meetingLink: e.target.value })} />
               </div>
             </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setOpen(false)}>{t("common.cancel", "Cancel")}</Button>
-              <Button onClick={() => create.mutate()} disabled={create.isPending || !form.title}
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => setOpen(false)}>{t("common.cancel", "Cancel")}</Button>
+              <Button className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => create.mutate()} disabled={create.isPending || !form.title}
                 data-testid="button-save-group-session">
                 {create.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
                 {t("common.create", "Create")}
@@ -218,29 +218,29 @@ export function GroupSessionsPanel() {
                   className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 border rounded-xl"
                   data-testid={`row-group-session-${s.id}`}>
                   <div className="min-w-0">
-                    <div className="font-medium flex items-center gap-2">
-                      {s.title}
+                    <div className="font-medium flex items-center flex-wrap gap-2">
+                      <span className="break-words">{s.title}</span>
                        <Badge className={sb.cls}>{t(`provider_dashboard.group_status_${sb.key}`, sb.key)}</Badge>
                     </div>
-                    <div className="text-xs text-muted-foreground flex items-center gap-3 mt-0.5">
+                    <div className="text-xs text-muted-foreground flex items-center flex-wrap gap-x-3 gap-y-1 mt-1">
                       <span className="inline-flex items-center gap-1">
-                        <Calendar className="h-3.5 w-3.5" />
+                        <Calendar className="h-3.5 w-3.5 shrink-0" />
                         {formatDateTime(s.startTime)}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <Users className="h-3.5 w-3.5" />
+                        <Users className="h-3.5 w-3.5 shrink-0" />
                         {s.participantCount}/{s.maxParticipants}
                       </span>
                       <span>{fmtCurrency(s.pricePerUser)}</span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Button variant="outline" size="sm" data-testid={`button-view-group-${s.id}`}
+                  <div className="flex items-center flex-wrap gap-2 w-full md:w-auto">
+                    <Button variant="outline" size="sm" className="min-h-[40px] sm:min-h-0 flex-1 sm:flex-initial" data-testid={`button-view-group-${s.id}`}
                       onClick={() => setDetailId(s.id)}>
                       <Eye className="h-4 w-4 mr-1" /> {t("group.view", "View")}
                     </Button>
                     {s.status !== "cancelled" && s.status !== "completed" && (
-                      <Button variant="destructive" size="sm" data-testid={`button-cancel-group-${s.id}`}
+                      <Button variant="destructive" size="sm" className="min-h-[40px] sm:min-h-0 flex-1 sm:flex-initial" data-testid={`button-cancel-group-${s.id}`}
                         disabled={cancel.isPending}
                         onClick={() => {
                           if (window.confirm(t("group.confirm_cancel", "Cancel this session and refund every paid participant?"))) {
@@ -288,7 +288,7 @@ function GroupSessionDetailDialog({ sessionId, onClose }: { sessionId: string | 
   });
   return (
     <Dialog open={enabled} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="w-[calc(100%-1.5rem)] max-w-2xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{detail.data?.session.title || t("group.detail", "Session")}</DialogTitle>
           <DialogDescription>
@@ -307,16 +307,16 @@ function GroupSessionDetailDialog({ sessionId, onClose }: { sessionId: string | 
             {t("group.no_participants", "No one has booked yet.")}
           </div>
         ) : (
-          <div className="space-y-2 max-h-[50vh] overflow-y-auto">
+          <div className="space-y-2 max-h-[55dvh] overflow-y-auto">
             {detail.data.participants.map((p) => (
               <div key={p.id}
-                className="flex items-center justify-between gap-3 p-2 border rounded-lg"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 sm:p-2 border rounded-lg"
                 data-testid={`row-group-participant-${p.id}`}>
                 <div className="min-w-0">
-                  <div className="text-sm font-medium truncate">
+                  <div className="text-sm font-medium break-words sm:truncate">
                     {p.userFirstName || p.userLastName ? `${p.userFirstName ?? ""} ${p.userLastName ?? ""}`.trim() : p.userEmail}
                   </div>
-                  <div className="text-xs text-muted-foreground">
+                  <div className="text-xs text-muted-foreground break-words">
                      {p.userEmail} · {t(`provider_dashboard.payment_${p.paymentStatus}`, p.paymentStatus)} · {fmtCurrency(Number(p.amountPaid))}
                   </div>
                 </div>
@@ -325,7 +325,7 @@ function GroupSessionDetailDialog({ sessionId, onClose }: { sessionId: string | 
                   onValueChange={(v) => setAttendance.mutate({ participantId: p.id, attendanceStatus: v })}
                   disabled={p.paymentStatus === "refunded"}
                 >
-                  <SelectTrigger className="w-36" data-testid={`select-attendance-${p.id}`}>
+                  <SelectTrigger className="w-full sm:w-36 min-h-[40px] sm:min-h-0" data-testid={`select-attendance-${p.id}`}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

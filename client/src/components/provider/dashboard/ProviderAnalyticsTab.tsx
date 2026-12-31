@@ -88,13 +88,13 @@ function KpiCard({
     <Card className="shadow-sm">
       <CardContent className="p-3.5 sm:pt-5 sm:pb-4">
         <div className={`flex items-center gap-2 text-xs font-medium text-muted-foreground mb-1.5 sm:mb-2 ${accent ?? ""}`}>
-          {icon}
-          <span className="truncate">{label}</span>
+          <span className="shrink-0">{icon}</span>
+          <span className="break-words sm:truncate">{label}</span>
         </div>
-        <p className={`text-xl sm:text-2xl font-bold tracking-tight truncate ${accent ?? ""}`} data-testid={`analytics-kpi-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+        <p className={`text-xl sm:text-2xl font-bold tracking-tight break-words sm:truncate ${accent ?? ""}`} data-testid={`analytics-kpi-${label.toLowerCase().replace(/\s+/g, "-")}`}>
           {value}
         </p>
-        {sub && <p className="text-xs text-muted-foreground mt-0.5">{sub}</p>}
+        {sub && <p className="text-xs text-muted-foreground mt-0.5 break-words">{sub}</p>}
       </CardContent>
     </Card>
   );
@@ -125,7 +125,7 @@ export function ProviderAnalyticsTabContent() {
   if (isLoading) {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
           {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-lg" />)}
         </div>
         <Skeleton className="h-72 rounded-lg" />
@@ -139,8 +139,8 @@ export function ProviderAnalyticsTabContent() {
 
   if (isError || !data) {
     return (
-      <div className="flex items-center justify-center py-16 text-muted-foreground">
-        <TrendingUp className="h-8 w-8 mr-3 opacity-30" />
+      <div className="flex flex-col sm:flex-row items-center justify-center text-center sm:text-left gap-3 py-12 sm:py-16 px-4 text-muted-foreground">
+        <TrendingUp className="h-8 w-8 shrink-0 opacity-30" />
         <p className="text-sm">{t("provider_dashboard.analytics_unavailable", "Analytics unavailable. Complete some appointments to see data here.")}</p>
       </div>
     );
@@ -161,7 +161,7 @@ export function ProviderAnalyticsTabContent() {
   return (
     <div className="space-y-6">
       {/* ── KPI Row ─────────────────────────────── */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
         <KpiCard
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           label={t("provider_dashboard.analytics_revenue_12mo", "12-month Revenue")}
@@ -289,9 +289,9 @@ export function ProviderAnalyticsTabContent() {
             ) : (
               <div className="divide-y divide-border">
                 {serviceBreakdown.map((svc, i) => (
-                  <div key={svc.name} className="flex items-center justify-between px-4 py-3 hover:bg-muted/30 transition-colors" data-testid={`analytics-service-row-${i}`}>
-                    <div className="flex-1 min-w-0 mr-3">
-                      <p className="text-sm font-medium truncate">{localizeMedicalTerm(svc.name, t, i18n.language)}</p>
+                  <div key={svc.name} className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2 px-4 py-3 hover:bg-muted/30 transition-colors" data-testid={`analytics-service-row-${i}`}>
+                    <div className="flex-1 min-w-0 sm:mr-3">
+                      <p className="text-sm font-medium break-words sm:truncate">{localizeMedicalTerm(svc.name, t, i18n.language)}</p>
                       <div className="flex items-center gap-2 mt-0.5">
                         <Badge variant="secondary" className="text-xs">{t("provider_dashboard.analytics_sessions", "{{count}} session", { count: svc.bookings })}</Badge>
                         {svc.avgRating !== null && (
@@ -412,16 +412,16 @@ export function ProviderAnalyticsTabContent() {
               {packagePerformance.map((pkg, i) => (
                 <div
                   key={pkg.name}
-                  className="flex items-center justify-between px-4 py-3 hover:bg-muted/30 transition-colors"
+                  className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2 px-4 py-3 hover:bg-muted/30 transition-colors"
                   data-testid={`analytics-pkg-row-${i}`}
                 >
-                  <div className="flex-1 min-w-0 mr-3">
-                    <p className="text-sm font-medium truncate">{pkg.name}</p>
+                  <div className="flex-1 min-w-0 sm:mr-3">
+                    <p className="text-sm font-medium break-words sm:truncate">{pkg.name}</p>
                     <Badge variant="secondary" className="text-xs mt-0.5">
                       {t("provider_dashboard.analytics_bookings", "{{count}} booking", { count: pkg.bookingsUsed })}
                     </Badge>
                   </div>
-                  <div className="text-right">
+                  <div className="sm:text-right shrink-0">
                     <p className="text-sm font-semibold text-teal-600 dark:text-teal-400 tabular-nums">
                       {t("provider_dashboard.analytics_saved", "{{amount}} saved", { amount: fmt(pkg.totalDiscount) })}
                     </p>
@@ -444,7 +444,7 @@ export function ProviderAnalyticsTabContent() {
           <CardDescription>{t("provider_dashboard.analytics_schedule_desc", "How much of your available time is booked")}</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="flex items-end gap-4 mb-3">
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-1 mb-3">
             <p className="text-4xl font-bold text-violet-600 dark:text-violet-400" data-testid="analytics-utilization-pct">
               {scheduleHealth.utilizationPct}%
             </p>

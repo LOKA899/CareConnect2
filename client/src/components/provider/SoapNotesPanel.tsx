@@ -117,6 +117,7 @@ export function SoapNotesPanel({
         <div className="flex justify-end">
           <Button
             size="sm"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
             variant={showForm ? "secondary" : "default"}
             onClick={() => { if (showForm) { setShowForm(false); setEditing(null); setForm(EMPTY_FORM); } else setShowForm(true); }}
             data-testid="button-toggle-soap-form"
@@ -143,6 +144,7 @@ export function SoapNotesPanel({
             ))}
             <Button
               size="sm"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={saveMutation.isPending || (!form.subjective && !form.objective && !form.assessment && !form.plan)}
               onClick={() => saveMutation.mutate(form)}
               data-testid="button-save-soap"
@@ -164,8 +166,8 @@ export function SoapNotesPanel({
         <div className="space-y-3">
           {notes.map((note) => (
             <div key={note.id} className="rounded-lg border p-3 space-y-2" data-testid={`soap-item-${note.id}`}>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <FileText className="h-3.5 w-3.5 text-primary" />
                   <span className="text-xs text-muted-foreground">{formatDate(note.updated_at)}</span>
                   {note.version > 1 && (
@@ -177,17 +179,17 @@ export function SoapNotesPanel({
                 </div>
                 <div className="flex items-center gap-1">
                   {canWrite && (
-                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => startEdit(note)} data-testid={`button-edit-soap-${note.id}`}>
-                      <Pencil className="h-3 w-3" />
+                    <Button size="sm" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 p-0" onClick={() => startEdit(note)} data-testid={`button-edit-soap-${note.id}`}>
+                      <Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                   )}
                   {note.version > 1 && (
-                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setHistoryNote(note.id === historyNote ? null : note.id)} data-testid={`button-history-soap-${note.id}`}>
-                      <History className="h-3 w-3" />
+                    <Button size="sm" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 p-0" onClick={() => setHistoryNote(note.id === historyNote ? null : note.id)} data-testid={`button-history-soap-${note.id}`}>
+                      <History className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                   )}
-                  <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setExpandedId(note.id === expandedId ? null : note.id)} data-testid={`button-expand-soap-${note.id}`}>
-                    {expandedId === note.id ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                  <Button size="sm" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 p-0" onClick={() => setExpandedId(note.id === expandedId ? null : note.id)} data-testid={`button-expand-soap-${note.id}`}>
+                    {expandedId === note.id ? <ChevronUp className="h-3.5 w-3.5 sm:h-3 sm:w-3" /> : <ChevronDown className="h-3.5 w-3.5 sm:h-3 sm:w-3" />}
                   </Button>
                 </div>
               </div>
@@ -207,7 +209,7 @@ export function SoapNotesPanel({
                 </div>
               )}
               {expandedId !== note.id && (
-                <p className="text-sm text-muted-foreground line-clamp-2">
+                <p className="text-sm text-muted-foreground break-words sm:line-clamp-2">
                   {note.subjective || note.objective || note.assessment || note.plan || "—"}
                 </p>
               )}
@@ -218,7 +220,7 @@ export function SoapNotesPanel({
 
       {/* Version history dialog */}
       <Dialog open={!!historyNote} onOpenChange={(o) => { if (!o) setHistoryNote(null); }}>
-        <DialogContent className="max-w-lg max-h-[70vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-lg max-h-[85dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <History className="h-4 w-4" />

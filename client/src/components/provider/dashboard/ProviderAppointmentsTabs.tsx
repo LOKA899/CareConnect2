@@ -457,7 +457,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <p className="font-medium truncate">{localizePersonName(`${appointment.patient?.firstName ?? ""} ${appointment.patient?.lastName ?? ""}`.trim(), activeLng)}</p>
+                <p className="font-medium break-words sm:truncate">{localizePersonName(`${appointment.patient?.firstName ?? ""} ${appointment.patient?.lastName ?? ""}`.trim(), activeLng)}</p>
                 {a.appointmentNumber && <CopyApptNumber apptNumber={a.appointmentNumber} apptId={appointment.id} />}
               </div>
               <div className="flex items-center gap-x-3 gap-y-1 text-sm text-muted-foreground flex-wrap">
@@ -496,7 +496,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             />
             {statusOptions.length > 0 && (
               <Select value="" onValueChange={(v) => updateStatusMutation.mutate({ id: appointment.id, status: v })} disabled={isUpdating}>
-                <SelectTrigger className="h-9 w-full sm:w-[150px]" data-testid={`select-status-${appointment.id}`}>
+                <SelectTrigger className="min-h-[40px] sm:h-9 w-full sm:w-[150px]" data-testid={`select-status-${appointment.id}`}>
                   <SelectValue placeholder={t("provider_dashboard.change_status", "Change status")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -513,13 +513,13 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 ps-0 sm:ps-14 text-sm">
             <div className="flex items-start gap-2 text-muted-foreground min-w-0">
               <MapPin className="h-4 w-4 mt-0.5 shrink-0" />
-              <span className="truncate" data-testid={`text-address-${appointment.id}`}>
+              <span className="break-words sm:truncate" data-testid={`text-address-${appointment.id}`}>
                 {a.patientAddress ? localizePlace(a.patientAddress, activeLng) : `${lat?.toFixed(5)}, ${lng?.toFixed(5)}`}
               </span>
             </div>
             {directionsUrl && (
               <a href={directionsUrl} target="_blank" rel="noopener noreferrer" data-testid={`button-directions-${appointment.id}`} className="self-start sm:self-auto">
-                <Button size="sm" variant="outline" className="min-h-[36px]">
+                <Button size="sm" variant="outline" className="min-h-[40px] sm:min-h-[36px]">
                   <Navigation className="h-3 w-3 me-1" />{t("provider.get_directions", "Get Directions")}
                 </Button>
               </a>
@@ -531,13 +531,13 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
           <div className="flex flex-wrap items-center gap-2 ps-0 sm:ps-14 pt-1" onClick={(e) => e.stopPropagation()}>
             {isPending && (
               <>
-                <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white" disabled={isUpdating}
+                <Button size="sm" className="min-h-[40px] sm:min-h-8 bg-green-600 hover:bg-green-700 text-white" disabled={isUpdating}
                   onClick={() => updateStatusMutation.mutate({ id: appointment.id, status: "confirmed" })}
                   data-testid={`button-approve-${appointment.id}`}>
                   {isUpdating && updateStatusMutation.variables?.status === "confirmed" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <CheckCircle className="h-3 w-3 mr-1" />}
                   {t("dashboard.approve", "Approve")}
                 </Button>
-                <Button size="sm" variant="destructive" disabled={isUpdating}
+                <Button size="sm" variant="destructive" className="min-h-[40px] sm:min-h-8" disabled={isUpdating}
                   onClick={() => updateStatusMutation.mutate({ id: appointment.id, status: "rejected" })}
                   data-testid={`button-reject-${appointment.id}`}>
                   {isUpdating && updateStatusMutation.variables?.status === "rejected" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <X className="h-3 w-3 mr-1" />}
@@ -549,7 +549,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               ["confirmed", "approved", "rescheduled", "in_progress"].includes(appointment.status) && (
                 <Button
                   size="sm"
-                  className="bg-cyan-600 hover:bg-cyan-700 text-white"
+                  className="min-h-[40px] sm:min-h-8 bg-cyan-600 hover:bg-cyan-700 text-white"
                   asChild
                   data-testid={`button-join-video-${appointment.id}`}
                 >
@@ -560,7 +560,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 </Button>
               )}
             {isConfirmed && (
-              <Button size="sm" disabled={isUpdating}
+              <Button size="sm" className="min-h-[40px] sm:min-h-8" disabled={isUpdating}
                 onClick={() => updateStatusMutation.mutate({ id: appointment.id, status: "in_progress" })}
                 data-testid={`button-start-${appointment.id}`}>
                 {isUpdating && updateStatusMutation.variables?.status === "in_progress" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Clock className="h-3 w-3 mr-1" />}
@@ -568,7 +568,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               </Button>
             )}
             {isInProgress && (
-              <Button size="sm" disabled={isUpdating}
+              <Button size="sm" className="min-h-[40px] sm:min-h-8" disabled={isUpdating}
                 onClick={() => { setPendingCompleteId(appointment.id); setPinValue(""); setPinError(""); setPinDialogOpen(true); }}
                 data-testid={`button-complete-${appointment.id}`}>
                 {isUpdating && updateStatusMutation.variables?.status === "completed" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <CheckCircle className="h-3 w-3 mr-1" />}
@@ -577,17 +577,17 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             )}
             {(isApproved || isConfirmed) && (
               <>
-                <Button size="sm" variant="outline"
+                <Button size="sm" variant="outline" className="min-h-[40px] sm:min-h-8"
                   onClick={() => setActionTarget({ id: appointment.id, action: "propose" })}
                   data-testid={`button-propose-${appointment.id}`}>
                   <CalendarDays className="h-3 w-3 mr-1" />{t("provider_dashboard.propose_time_btn", "Propose New Time")}
                 </Button>
-                <Button size="sm" variant="outline"
+                <Button size="sm" variant="outline" className="min-h-[40px] sm:min-h-8"
                   onClick={() => setActionTarget({ id: appointment.id, action: "no_show" })}
                   data-testid={`button-no-show-${appointment.id}`}>
                   <X className="h-3 w-3 mr-1" />{t("dashboard.no_show", "No Show")}
                 </Button>
-                <Button size="sm" variant="outline"
+                <Button size="sm" variant="outline" className="min-h-[40px] sm:min-h-8"
                   onClick={() => setActionTarget({ id: appointment.id, action: "cancel" })}
                   data-testid={`button-cancel-${appointment.id}`}>
                   <X className="h-3 w-3 mr-1" />{t("dashboard.cancel", "Cancel")}
@@ -600,7 +600,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
         {(canMarkPaid || appointment.status === "completed") && (
           <div className="flex flex-wrap items-center gap-2 ps-0 sm:ps-14 pt-1" onClick={(e) => e.stopPropagation()}>
             {canMarkPaid && (
-              <Button size="sm" variant="secondary" disabled={isMarkingPaid}
+              <Button size="sm" variant="secondary" className="min-h-[40px] sm:min-h-8" disabled={isMarkingPaid}
                  onClick={() => markPaymentMutation.mutate({ id: appointment.id, status: "paid" })}
                 data-testid={`button-mark-paid-${appointment.id}`}>
                 {isMarkingPaid ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Banknote className="h-3 w-3 mr-1" />}
@@ -610,19 +610,19 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             {appointment.status === "completed" && (
               (appointment as any).invoiceGenerated ? (
                 <>
-                  <Button size="sm" variant="outline" asChild data-testid={`button-download-invoice-${appointment.id}`}>
+                  <Button size="sm" variant="outline" className="min-h-[40px] sm:min-h-8" asChild data-testid={`button-download-invoice-${appointment.id}`}>
                     <a href={`/api/invoices/by-appointment/${appointment.id}/download?type=service_invoice&lang=${encodeURIComponent(activeLng)}`} target="_blank" rel="noreferrer">
                       <FileText className="h-3 w-3 mr-1" />{t("split_invoice.type_service", "Service Invoice")}
                     </a>
                   </Button>
-                  <Button size="sm" variant="ghost" asChild data-testid={`button-download-receipt-${appointment.id}`}>
+                  <Button size="sm" variant="ghost" className="min-h-[40px] sm:min-h-8" asChild data-testid={`button-download-receipt-${appointment.id}`}>
                     <a href={`/api/invoices/by-appointment/${appointment.id}/download?type=payment_receipt&lang=${encodeURIComponent(activeLng)}`} target="_blank" rel="noreferrer">
                       <FileText className="h-3 w-3 mr-1" />{t("split_invoice.payment_receipt", "Receipt")}
                     </a>
                   </Button>
                 </>
               ) : (
-                <Button size="sm" variant="outline"
+                <Button size="sm" variant="outline" className="min-h-[40px] sm:min-h-8"
                   disabled={generateInvoiceMutation.isPending && generateInvoiceMutation.variables === appointment.id}
                   onClick={() => generateInvoiceMutation.mutate(appointment.id)}
                   data-testid={`button-generate-invoice-${appointment.id}`}>
@@ -647,16 +647,16 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
       {/* Filter bar — only shown on appointment tabs */}
       {showFilterBar && (
         <>
-          <div className="mt-6 mb-4 flex flex-col sm:flex-row gap-3">
+          <div className="mt-4 sm:mt-6 mb-4 flex flex-col sm:flex-row gap-2.5 sm:gap-3">
             <Input
               placeholder={t("provider_dashboard.search_placeholder", "Search by member name, service, or ID...")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="flex-1"
+              className="flex-1 min-h-[40px] sm:min-h-0"
               data-testid="input-search-appointments"
             />
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-full sm:w-[180px]" data-testid="select-status-filter">
+              <SelectTrigger className="w-full sm:w-[180px] min-h-[40px] sm:min-h-0" data-testid="select-status-filter">
                 <SelectValue placeholder={t("provider_dashboard.status", "Status")} />
               </SelectTrigger>
               <SelectContent>
@@ -671,7 +671,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               </SelectContent>
             </Select>
             <Select value={visitTypeFilter} onValueChange={setVisitTypeFilter}>
-              <SelectTrigger className="w-full sm:w-[160px]" data-testid="select-visit-filter">
+              <SelectTrigger className="w-full sm:w-[160px] min-h-[40px] sm:min-h-0" data-testid="select-visit-filter">
                 <SelectValue placeholder={t("provider_dashboard.visit_type", "Visit Type")} />
               </SelectTrigger>
               <SelectContent>
@@ -681,7 +681,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 <SelectItem value="clinic">{t("provider_dashboard.type_clinic", "Clinic")}</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" className="min-h-[40px] sm:min-h-0" onClick={() => exportAppointmentsCSV(filterAppointments(allAppts))} data-testid="button-export-csv">
+            <Button variant="outline" className="min-h-[40px] sm:min-h-0 w-full sm:w-auto" onClick={() => exportAppointmentsCSV(filterAppointments(allAppts))} data-testid="button-export-csv">
               <Download className="h-4 w-4 me-2" /> {t("provider_dashboard.export_csv", "Export CSV")}
             </Button>
           </div>
@@ -754,14 +754,14 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                             </div>
                             <p className="text-xs text-muted-foreground">{formatDate(a.date) || a.date} · {a.startTime}{svcName ? ` · ${svcName}` : ""}</p>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white h-8 px-3 text-xs" disabled={isUpdatingThis}
+                          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                            <Button size="sm" className="flex-1 sm:flex-initial min-h-[40px] sm:h-8 bg-green-600 hover:bg-green-700 text-white px-3 text-xs" disabled={isUpdatingThis}
                               onClick={() => updateStatusMutation.mutate({ id: a.id, status: "confirmed" })}
                               data-testid={`inbox-approve-${a.id}`}>
                               {isUpdatingThis && (updateStatusMutation.variables as any)?.status === "confirmed" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <CheckCircle className="h-3 w-3 mr-1" />}
                               {t("dashboard.approve", "Approve")}
                             </Button>
-                            <Button size="sm" variant="destructive" className="h-8 px-3 text-xs" disabled={isUpdatingThis}
+                            <Button size="sm" variant="destructive" className="flex-1 sm:flex-initial min-h-[40px] sm:h-8 px-3 text-xs" disabled={isUpdatingThis}
                               onClick={() => updateStatusMutation.mutate({ id: a.id, status: "rejected" })}
                               data-testid={`inbox-reject-${a.id}`}>
                               {isUpdatingThis && (updateStatusMutation.variables as any)?.status === "rejected" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <X className="h-3 w-3 mr-1" />}
@@ -774,7 +774,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                   </div>
                   {pendingList.length >= 2 && (
                     <div className="flex items-center gap-2 pt-3 mt-3 border-t border-amber-200 dark:border-amber-700/50 flex-wrap">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 min-h-[36px] sm:min-h-0">
                         <Checkbox
                           checked={allPendingSelected}
                           onCheckedChange={(v) => {
@@ -788,19 +788,19 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                       {selectedPendingIds.length > 0 && (
                         <>
                           <Badge variant="secondary" className="text-xs">{selectedPendingIds.length} {t("provider_sweep.selected", "selected")}</Badge>
-                          <Button size="sm" className="h-7 text-xs bg-green-600 hover:bg-green-700 text-white" disabled={isBulking}
+                          <Button size="sm" className="min-h-[38px] sm:h-7 text-xs bg-green-600 hover:bg-green-700 text-white" disabled={isBulking}
                             onClick={() => bulkStatusMutation.mutate({ ids: selectedPendingIds, status: "confirmed" })}
                             data-testid="button-bulk-approve">
                             {isBulking && bulkStatusMutation.variables?.status === "confirmed" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <CheckCircle className="h-3 w-3 mr-1" />}
                             {t("provider_dashboard.bulk_approve", "Approve selected")}
                           </Button>
-                          <Button size="sm" variant="destructive" className="h-7 text-xs" disabled={isBulking}
+                          <Button size="sm" variant="destructive" className="min-h-[38px] sm:h-7 text-xs" disabled={isBulking}
                             onClick={() => bulkStatusMutation.mutate({ ids: selectedPendingIds, status: "rejected" })}
                             data-testid="button-bulk-reject">
                             {isBulking && bulkStatusMutation.variables?.status === "rejected" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <X className="h-3 w-3 mr-1" />}
                             {t("provider_dashboard.bulk_reject", "Reject selected")}
                           </Button>
-                          <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={isBulking} onClick={clearSelected} data-testid="button-bulk-clear">
+                          <Button size="sm" variant="ghost" className="min-h-[38px] sm:h-7 text-xs" disabled={isBulking} onClick={clearSelected} data-testid="button-bulk-clear">
                             {t("provider_dashboard.bulk_clear", "Clear")}
                           </Button>
                         </>
@@ -810,13 +810,13 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 </div>
               )}
               {list.map((a) => (
-                <div key={a.id} className="flex items-start gap-3">
+                <div key={a.id} className="flex items-start gap-2 sm:gap-3">
                   {a.status === "pending" ? (
-                    <div className="pt-6">
+                    <div className="pt-5 sm:pt-6">
                       <Checkbox checked={selectedIds.has(a.id)} onCheckedChange={() => toggleSelected(a.id)} data-testid={`checkbox-select-${a.id}`} />
                     </div>
-                  ) : <div className="w-4" />}
-                  <div className="flex-1"><AppointmentRow appointment={a} /></div>
+                  ) : <div className="hidden sm:block w-4" />}
+                  <div className="flex-1 min-w-0"><AppointmentRow appointment={a} /></div>
                 </div>
               ))}
             </>
@@ -898,14 +898,14 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                             </div>
                             <p className="text-xs text-muted-foreground">{formatDate(a.date) || a.date} · {a.startTime}{svcName ? ` · ${svcName}` : ""}</p>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white h-8 px-3 text-xs" disabled={isUpdatingThis}
+                          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                            <Button size="sm" className="flex-1 sm:flex-initial min-h-[40px] sm:h-8 bg-green-600 hover:bg-green-700 text-white px-3 text-xs" disabled={isUpdatingThis}
                               onClick={() => updateStatusMutation.mutate({ id: a.id, status: "confirmed" })}
                               data-testid={`inbox-today-approve-${a.id}`}>
                               {isUpdatingThis && (updateStatusMutation.variables as any)?.status === "confirmed" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <CheckCircle className="h-3 w-3 mr-1" />}
                               {t("dashboard.approve", "Approve")}
                             </Button>
-                            <Button size="sm" variant="destructive" className="h-8 px-3 text-xs" disabled={isUpdatingThis}
+                            <Button size="sm" variant="destructive" className="flex-1 sm:flex-initial min-h-[40px] sm:h-8 px-3 text-xs" disabled={isUpdatingThis}
                               onClick={() => updateStatusMutation.mutate({ id: a.id, status: "rejected" })}
                               data-testid={`inbox-today-reject-${a.id}`}>
                               {isUpdatingThis && (updateStatusMutation.variables as any)?.status === "rejected" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <X className="h-3 w-3 mr-1" />}
@@ -918,7 +918,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                   </div>
                   {pendingTodayList.length >= 2 && (
                     <div className="flex items-center gap-2 pt-3 mt-3 border-t border-amber-200 dark:border-amber-700/50 flex-wrap">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 min-h-[36px] sm:min-h-0">
                         <Checkbox checked={allPendingSelected}
                           onCheckedChange={(v) => {
                             if (v) pendingTodayList.forEach(a => setSelectedIds(s => { const n = new Set(s); n.add(a.id); return n; }));
@@ -930,19 +930,19 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                       {selectedPendingIds.length > 0 && (
                         <>
                           <Badge variant="secondary" className="text-xs">{selectedPendingIds.length} {t("provider_sweep.selected", "selected")}</Badge>
-                          <Button size="sm" className="h-7 text-xs bg-green-600 hover:bg-green-700 text-white" disabled={isBulking}
+                          <Button size="sm" className="min-h-[38px] sm:h-7 text-xs bg-green-600 hover:bg-green-700 text-white" disabled={isBulking}
                             onClick={() => bulkStatusMutation.mutate({ ids: selectedPendingIds, status: "confirmed" })}
                             data-testid="button-bulk-today-approve">
                             {isBulking ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <CheckCircle className="h-3 w-3 mr-1" />}
                             {t("provider_dashboard.bulk_approve", "Approve selected")}
                           </Button>
-                          <Button size="sm" variant="destructive" className="h-7 text-xs" disabled={isBulking}
+                          <Button size="sm" variant="destructive" className="min-h-[38px] sm:h-7 text-xs" disabled={isBulking}
                             onClick={() => bulkStatusMutation.mutate({ ids: selectedPendingIds, status: "rejected" })}
                             data-testid="button-bulk-today-reject">
                             {isBulking ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <X className="h-3 w-3 mr-1" />}
                             {t("provider_dashboard.bulk_reject", "Reject selected")}
                           </Button>
-                          <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={isBulking} onClick={clearSelected}>
+                          <Button size="sm" variant="ghost" className="min-h-[38px] sm:h-7 text-xs" disabled={isBulking} onClick={clearSelected}>
                             {t("provider_dashboard.bulk_clear", "Clear")}
                           </Button>
                         </>
@@ -1037,24 +1037,24 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             <div className="space-y-4">
               {/* View toggle + navigation */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                <div className="flex gap-1 p-1 bg-muted rounded-lg">
+                <div className="flex gap-1 p-1 bg-muted rounded-lg w-full sm:w-auto">
                   {(["day", "week", "month"] as const).map((v) => (
                     <button key={v} onClick={() => setCalendarView(v)}
-                      className={`px-3 py-1.5 text-sm rounded-md font-medium transition-all ${calendarView === v ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                      className={`flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3 py-1.5 text-sm rounded-md font-medium transition-all ${calendarView === v ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                       data-testid={`btn-calendar-${v}`}>
                       {v === "day" ? t("provider_dashboard.cal_day", "Day") : v === "week" ? t("provider_dashboard.cal_week", "Week") : t("provider_dashboard.cal_month", "Month")}
                     </button>
                   ))}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                  <Button variant="outline" size="sm" className="min-h-[36px]" onClick={() => navigate(-1)} data-testid="btn-calendar-prev">
+                  <Button variant="outline" size="sm" className="min-h-[40px] sm:min-h-[36px]" onClick={() => navigate(-1)} data-testid="btn-calendar-prev">
                     <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
                   </Button>
-                  <span className="text-sm font-medium min-w-0 sm:min-w-[180px] text-center flex-1 sm:flex-initial truncate">{periodLabel}</span>
-                  <Button variant="outline" size="sm" className="min-h-[36px]" onClick={() => navigate(1)} data-testid="btn-calendar-next">
+                  <span className="text-sm font-medium min-w-0 sm:min-w-[180px] text-center flex-1 sm:flex-initial break-words">{periodLabel}</span>
+                  <Button variant="outline" size="sm" className="min-h-[40px] sm:min-h-[36px]" onClick={() => navigate(1)} data-testid="btn-calendar-next">
                     <ChevronRight className="h-4 w-4 rtl:rotate-180" />
                   </Button>
-                  <Button variant="outline" size="sm" className="min-h-[36px]" onClick={() => setSelectedCalendarDate(todayStr)} data-testid="btn-calendar-today">
+                  <Button variant="outline" size="sm" className="min-h-[40px] sm:min-h-[36px]" onClick={() => setSelectedCalendarDate(todayStr)} data-testid="btn-calendar-today">
                     {t("provider_dashboard.cal_today", "Today")}
                   </Button>
                 </div>
@@ -1064,7 +1064,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               {calendarView === "day" && (
                 <div className="grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-6">
                   <Card>
-                    <CardContent className="p-3">
+                    <CardContent className="p-2.5 sm:p-3 flex flex-col items-center">
                       <PanelErrorBoundary>
                         <Suspense fallback={<Skeleton className="h-[300px] w-[280px] rounded-md" />}>
                           <Calendar
@@ -1098,41 +1098,96 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
 
               {/* Week view */}
               {calendarView === "week" && (
-                <div className="border rounded-lg overflow-x-auto" data-testid="calendar-week-view">
-                  <div className="grid grid-cols-7 divide-x min-w-[640px]">
+                <>
+                  <div className="md:hidden space-y-2.5" data-testid="calendar-week-view-mobile">
                     {weekDays.map((d, i) => {
                       const iso = toLocalIso(d);
                       const isToday = iso === todayStr;
                       const isSelected = iso === selectedCalendarDate;
                       const appts = sortByDateAsc(allAppts.filter((a) => a.date === iso));
                       return (
-                        <div key={i} className="flex flex-col min-w-0">
+                        <div
+                          key={i}
+                          className={`rounded-xl border bg-card overflow-hidden ${isSelected ? "border-primary" : ""}`}
+                        >
                           <button
+                            type="button"
                             onClick={() => setSelectedCalendarDate(iso)}
-                            className={`p-2 text-center border-b hover:bg-muted/50 transition-colors ${isSelected ? "bg-primary/10" : ""}`}
-                            data-testid={`week-day-${i}`}>
-                            <div className="text-xs text-muted-foreground">{formatDate(d, { weekday: "short" })}</div>
-                            <div className={`text-sm font-semibold mx-auto w-7 h-7 flex items-center justify-center rounded-full ${isToday ? "bg-primary text-primary-foreground" : isSelected ? "bg-primary/20 text-primary" : ""}`}>
-                              {formatDayNum(d)}
+                            className={`w-full flex items-center justify-between px-3.5 py-2.5 border-b text-start transition-colors min-h-[44px] ${isSelected ? "bg-primary/10" : "bg-muted/30"}`}
+                            data-testid={`week-day-mobile-${i}`}
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <span className={`text-sm font-semibold w-7 h-7 flex items-center justify-center rounded-full shrink-0 ${isToday ? "bg-primary text-primary-foreground" : isSelected ? "bg-primary/20 text-primary" : "bg-background border"}`}>
+                                {formatDayNum(d)}
+                              </span>
+                              <span className="text-sm font-medium">{formatDate(d, { weekday: "long" })}</span>
                             </div>
+                            <Badge variant="secondary" className="text-xs tabular-nums">{appts.length}</Badge>
                           </button>
-                          <div className="flex-1 p-1 space-y-1 min-h-[160px] overflow-y-auto bg-background">
-                            {appts.map((a) => (
-                              <button
-                                key={a.id}
-                                onClick={() => openApptDetails(a)}
-                                className="w-full text-left text-xs p-1.5 rounded bg-primary/10 hover:bg-primary/20 border border-primary/20 transition-colors"
-                                data-testid={`week-appt-${a.id}`}>
-                                <div className="font-medium truncate">{a.startTime}</div>
-                                <div className="truncate text-muted-foreground">{(a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? ((a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t) : t("provider_dashboard.appointment", "Appointment"))}</div>
-                              </button>
-                            ))}
-                          </div>
+                          {appts.length > 0 && (
+                            <div className="p-2.5 space-y-2">
+                              {appts.map((a) => (
+                                <button
+                                  key={a.id}
+                                  type="button"
+                                  onClick={() => openApptDetails(a)}
+                                  className="w-full text-start text-xs p-2.5 rounded-lg bg-primary/10 hover:bg-primary/20 border border-primary/20 transition-colors space-y-1 min-h-[44px]"
+                                  data-testid={`week-appt-mobile-${a.id}`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-semibold">{a.startTime}</span>
+                                    <StatusBadge status={a.status} className="text-[10px]" />
+                                  </div>
+                                  <p className="font-medium text-foreground break-words">
+                                    {(a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? ((a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t) : t("provider_dashboard.appointment", "Appointment"))}
+                                  </p>
+                                  <p className="text-muted-foreground break-words">
+                                    {localizePersonName(`${a.patient?.firstName ?? ""} ${a.patient?.lastName ?? ""}`.trim(), activeLng)}
+                                  </p>
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
                   </div>
-                </div>
+                  <div className="hidden md:block border rounded-lg overflow-x-auto" data-testid="calendar-week-view">
+                    <div className="grid grid-cols-7 divide-x min-w-[640px]">
+                      {weekDays.map((d, i) => {
+                        const iso = toLocalIso(d);
+                        const isToday = iso === todayStr;
+                        const isSelected = iso === selectedCalendarDate;
+                        const appts = sortByDateAsc(allAppts.filter((a) => a.date === iso));
+                        return (
+                          <div key={i} className="flex flex-col min-w-0">
+                            <button
+                              onClick={() => setSelectedCalendarDate(iso)}
+                              className={`p-2 text-center border-b hover:bg-muted/50 transition-colors ${isSelected ? "bg-primary/10" : ""}`}
+                              data-testid={`week-day-${i}`}>
+                              <div className="text-xs text-muted-foreground">{formatDate(d, { weekday: "short" })}</div>
+                              <div className={`text-sm font-semibold mx-auto w-7 h-7 flex items-center justify-center rounded-full ${isToday ? "bg-primary text-primary-foreground" : isSelected ? "bg-primary/20 text-primary" : ""}`}>
+                                {formatDayNum(d)}
+                              </div>
+                            </button>
+                            <div className="flex-1 p-1 space-y-1 min-h-[160px] overflow-y-auto bg-background">
+                              {appts.map((a) => (
+                                <button
+                                  key={a.id}
+                                  onClick={() => openApptDetails(a)}
+                                  className="w-full text-left text-xs p-1.5 rounded bg-primary/10 hover:bg-primary/20 border border-primary/20 transition-colors"
+                                  data-testid={`week-appt-${a.id}`}>
+                                  <div className="font-medium truncate">{a.startTime}</div>
+                                  <div className="truncate text-muted-foreground">{(a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? ((a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t) : t("provider_dashboard.appointment", "Appointment"))}</div>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
               )}
 
               {/* Month view */}
@@ -1188,7 +1243,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
 
       {/* Appointment details modal */}
       <Dialog open={!!selectedAppt && !actionTarget} onOpenChange={(open) => { if (!open) setSelectedAppt(null); }}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[90dvh] overflow-y-auto" data-testid="dialog-appointment-details">
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6" data-testid="dialog-appointment-details">
           <DialogHeader>
             <DialogTitle>{t("provider_dashboard.appointment_details", "Appointment details")}</DialogTitle>
           </DialogHeader>
@@ -1265,13 +1320,13 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 </div>
               )}
               {(selectedAppt as any).appointmentNumber && (
-                <div className="col-span-2">
+                <div>
                   <p className="text-muted-foreground text-xs">{t("provider_dashboard.ref_label", "Reference")}</p>
                   <span className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">{(selectedAppt as any).appointmentNumber}</span>
                 </div>
               )}
               {selectedAppt.notes && (
-                <div className="col-span-2">
+                <div>
                    <p className="text-muted-foreground text-sm">{t("provider_dashboard.patient_notes", "Member notes")}</p>
                   <p className="text-sm">{selectedAppt.notes}</p>
                 </div>
@@ -1318,7 +1373,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                   placeholder={t("provider_dashboard.private_note_placeholder", "Internal notes about this appointment...")}
                   data-testid="textarea-private-note"
                 />
-                <Button size="sm"
+                <Button size="sm" className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
                   onClick={() => savePrivateNoteMutation.mutate({ id: selectedAppt.id, privateNote: privateNoteDraft })}
                   disabled={savePrivateNoteMutation.isPending}
                   data-testid="button-save-private-note">
@@ -1344,6 +1399,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             {selectedAppt && (
               <Button
                 variant="outline"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
                 onClick={() => { setClinicalWorkspaceAppt(selectedAppt); setSelectedAppt(null); }}
                 data-testid="button-open-clinical-workspace"
               >
@@ -1352,11 +1408,11 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               </Button>
             )}
             {selectedAppt && ["approved", "confirmed", "rescheduled"].includes(selectedAppt.status) && (
-              <Button variant="outline" onClick={() => setActionTarget({ id: selectedAppt.id, action: "reschedule" })} data-testid="button-open-reschedule">
+              <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => setActionTarget({ id: selectedAppt.id, action: "reschedule" })} data-testid="button-open-reschedule">
                 <CalendarDays className="h-4 w-4 mr-2" /> {t("provider_dashboard.reschedule_btn", "Reschedule")}
               </Button>
             )}
-            <Button variant="ghost" onClick={() => setSelectedAppt(null)}>{t("provider_dashboard.close_btn", "Close")}</Button>
+            <Button variant="ghost" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => setSelectedAppt(null)}>{t("provider_dashboard.close_btn", "Close")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1401,7 +1457,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
 
       {/* ── Patient Sign-off PIN Gate ─────────────────────────────────────────── */}
       <Dialog open={pinDialogOpen} onOpenChange={(o) => { if (!o) { setPinDialogOpen(false); setPendingCompleteId(null); setPinValue(""); setPinError(""); } }}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-sm max-h-[90dvh] overflow-y-auto" data-testid="dialog-pin-gate">
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-sm max-h-[90dvh] overflow-y-auto p-4 sm:p-6" data-testid="dialog-pin-gate">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
@@ -1453,11 +1509,11 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
           </div>
 
           <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-            <Button variant="outline" onClick={() => { setPinDialogOpen(false); setPendingCompleteId(null); setPinValue(""); setPinError(""); }} data-testid="button-pin-cancel">
+            <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => { setPinDialogOpen(false); setPendingCompleteId(null); setPinValue(""); setPinError(""); }} data-testid="button-pin-cancel">
               {t("common.cancel", "Cancel")}
             </Button>
             <Button
-              className="bg-green-600 hover:bg-green-700 text-white"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0 bg-green-600 hover:bg-green-700 text-white"
               disabled={updateStatusMutation.isPending}
               onClick={() => {
                 if (pinValue.length !== 4) { setPinError(t("provider_dashboard.signoff_code_required", "Please enter the full 4-digit code.")); return; }

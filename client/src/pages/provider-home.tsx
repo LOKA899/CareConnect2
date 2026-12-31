@@ -182,13 +182,13 @@ function StatCard({ icon: Icon, label, value, color, href }: {
   color: string; href?: string;
 }) {
   const inner = (
-    <div className={`rounded-2xl border border-border bg-card p-4 flex items-center gap-3 ${href ? "hover:border-primary/40 hover:shadow-sm transition-all" : ""}`}>
-      <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${color}`}>
-        <Icon className="w-5 h-5" />
+    <div className={`rounded-2xl border border-border bg-card p-3.5 sm:p-4 flex items-center gap-2.5 sm:gap-3 ${href ? "hover:border-primary/40 hover:shadow-sm transition-all" : ""}`}>
+      <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${color}`}>
+        <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
       </div>
-      <div>
-        <p className="text-xl font-bold text-foreground leading-none">{value}</p>
-        <p className="text-xs text-muted-foreground mt-0.5">{label}</p>
+      <div className="min-w-0">
+        <p className="text-lg sm:text-xl font-bold text-foreground leading-none">{value}</p>
+        <p className="text-xs text-muted-foreground mt-0.5 break-words">{label}</p>
       </div>
     </div>
   );
@@ -225,37 +225,41 @@ function AppointmentRow({ appt }: { appt: Appointment }) {
     ["confirmed", "approved", "rescheduled", "in_progress"].includes(appt.status);
 
   return (
-    <div className="flex items-center gap-3 p-3 rounded-xl bg-muted/30 border border-border hover:border-primary/30 hover:bg-muted/50 transition-all">
-      <div className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-        <User className="w-4 h-4 text-primary" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold text-foreground truncate">{localizePersonName(patientName(appt), activeLng)}</p>
-        <p className="text-xs text-muted-foreground truncate">{appt.serviceName ? localizeMedicalTerm(appt.serviceName, t) : t("provider_sweep.appointment", "Appointment")}</p>
-      </div>
-      <div className="flex flex-col items-end gap-1 flex-shrink-0">
-        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          <Clock className="w-3 h-3" />
-          {fmtTime(appt.startAt)}
+    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 p-3 rounded-xl bg-muted/30 border border-border hover:border-primary/30 hover:bg-muted/50 transition-all">
+      <div className="flex items-start sm:items-center gap-3 flex-1 min-w-0">
+        <div className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+          <User className="w-4 h-4 text-primary" />
         </div>
-        <div className="flex items-center gap-1">
-          <VisitIcon className="w-3 h-3 text-muted-foreground/60" />
-          <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${statusCls}`}>
-            {reportStatusLabel(t, appt.status)}
-          </span>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-foreground break-words sm:truncate">{localizePersonName(patientName(appt), activeLng)}</p>
+          <p className="text-xs text-muted-foreground break-words sm:truncate">{appt.serviceName ? localizeMedicalTerm(appt.serviceName, t) : t("provider_sweep.appointment", "Appointment")}</p>
         </div>
       </div>
-      <div className="flex gap-1.5">
-        {isVideo && (
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs rounded-lg gap-1 border-violet-300 text-violet-700 hover:bg-violet-50 dark:border-violet-700 dark:text-violet-300" asChild data-testid={`button-join-video-${appt.id}`}>
-            <Link href={`/appointments/${appt.id}#video`}>
-              <Video className="w-3 h-3" /> {t("provider_dashboard.join", "Join")}
-            </Link>
+      <div className="flex items-center justify-between sm:justify-end gap-2.5 pt-2 sm:pt-0 border-t sm:border-t-0 border-border/50 flex-shrink-0">
+        <div className="flex sm:flex-col items-center sm:items-end gap-2 sm:gap-1 flex-wrap">
+          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+            <Clock className="w-3 h-3" />
+            {fmtTime(appt.startAt)}
+          </div>
+          <div className="flex items-center gap-1">
+            <VisitIcon className="w-3 h-3 text-muted-foreground/60" />
+            <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${statusCls}`}>
+              {reportStatusLabel(t, appt.status)}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {isVideo && (
+            <Button size="sm" variant="outline" className="min-h-[38px] sm:h-7 px-3 sm:px-2 text-xs rounded-lg gap-1 border-violet-300 text-violet-700 hover:bg-violet-50 dark:border-violet-700 dark:text-violet-300" asChild data-testid={`button-join-video-${appt.id}`}>
+              <Link href={`/appointments/${appt.id}#video`}>
+                <Video className="w-3 h-3" /> {t("provider_dashboard.join", "Join")}
+              </Link>
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" className="min-h-[38px] min-w-[38px] sm:h-7 sm:w-auto sm:min-w-0 px-2 text-xs rounded-lg" onClick={() => navigate(`/appointments/${appt.id}`)} data-testid={`button-open-appt-${appt.id}`}>
+            <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5 rtl:rotate-180" />
           </Button>
-        )}
-        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs rounded-lg" onClick={() => navigate(`/appointments/${appt.id}`)} data-testid={`button-open-appt-${appt.id}`}>
-          <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
-        </Button>
+        </div>
       </div>
     </div>
   );
@@ -448,17 +452,17 @@ export default function ProviderHome() {
   return (
     <div className="min-h-screen flex flex-col bg-muted/20 dark:bg-[#0d0f1a]">
       <Header />
-      <main className="flex-1 container mx-auto px-4 py-6 max-w-3xl space-y-5 pb-12">
+      <main className="flex-1 container mx-auto px-3 sm:px-4 py-4 sm:py-6 max-w-3xl space-y-4 sm:space-y-5 pb-12">
 
         {/* ── SECTION 1: Greeting Hero ── */}
-        <div className="rounded-2xl bg-gradient-to-br from-primary to-indigo-600 text-primary-foreground p-6 shadow-lg">
-          <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center flex-shrink-0 text-xl font-bold">
+        <div className="rounded-2xl bg-gradient-to-br from-primary to-indigo-600 text-primary-foreground p-4 sm:p-6 shadow-lg">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center flex-shrink-0 text-lg sm:text-xl font-bold">
               {user?.firstName?.[0] ?? "P"}
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl font-bold" data-testid="text-provider-greeting">
+                <h1 className="text-lg sm:text-xl font-bold leading-snug" data-testid="text-provider-greeting">
                   {greetingWord((key, fallback, options) => String(t(key, fallback, options)))}, {providerProfile?.displayTitle?.endsWith(".") ? `${localizeTitle(localizeMedicalTerm(providerProfile.displayTitle, t), activeLng)} ` : ""}<bdi>{providerDisplayName}</bdi>
                 </h1>
                 {providerProfile?.isVerified && (
@@ -510,19 +514,19 @@ export default function ProviderHome() {
 
         {/* ── SECTION 3: Today's Clinic ── */}
         <div className="rounded-2xl border-2 border-primary/20 bg-card shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-border bg-gradient-to-r from-primary/5 to-transparent flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-border bg-gradient-to-r from-primary/5 to-transparent flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
                 <Stethoscope className="w-4 h-4 text-primary" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-base font-bold text-foreground">{t("provider_dashboard.todays_clinic", "Today's Clinic")}</h2>
                 <p className="text-xs text-muted-foreground">
                   {formatDate(new Date(), { weekday: "long", day: "numeric", month: "long" })}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-shrink-0">
               <span className="text-2xl font-bold text-primary">{todayAppts.length}</span>
                <span className="text-xs text-muted-foreground">{t("provider_dashboard.appointments_short", "appts")}</span>
             </div>
@@ -617,9 +621,9 @@ export default function ProviderHome() {
         {/* ── SECTION 5: Reviews & Reputation ── */}
         {reviews.length > 0 && (
           <div className="rounded-2xl border border-border bg-card overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-border flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2">
-                <Star className="w-4 h-4 text-amber-500" />
+                <Star className="w-4 h-4 text-amber-500 flex-shrink-0" />
                  <h2 className="text-base font-bold text-foreground">{t("provider_dashboard.reviews_reputation", "Reviews & Reputation")}</h2>
               </div>
               <div className="flex items-center gap-1.5">
@@ -642,7 +646,7 @@ export default function ProviderHome() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-semibold text-foreground">{r.patientName ? localizePersonName(r.patientName, activeLng) : t("provider_sweep.member", "Member")}</p>
-                    {r.comment && <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{r.comment}</p>}
+                    {r.comment && <p className="text-xs text-muted-foreground mt-0.5 break-words sm:line-clamp-2">{r.comment}</p>}
                     {!r.reply && (
                       <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 font-medium">
                          {t("provider_dashboard.awaiting_reply", "Awaiting reply")}
@@ -663,12 +667,12 @@ export default function ProviderHome() {
 
         {/* ── SECTION 6: Wallet & Payouts ── */}
         <div className="rounded-2xl border border-border bg-card overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-border flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <Wallet className="w-4 h-4 text-primary" />
+              <Wallet className="w-4 h-4 text-primary flex-shrink-0" />
                <h2 className="text-base font-bold text-foreground">{t("provider_dashboard.wallet_payouts", "Wallet & Payouts")}</h2>
             </div>
-            <Button variant="ghost" size="sm" className="text-xs h-7 rounded-xl gap-1" asChild>
+            <Button variant="ghost" size="sm" className="text-xs min-h-[36px] sm:h-7 rounded-xl gap-1" asChild>
               <Link href="/provider/earnings">
                  {t("provider_dashboard.view_earnings", "View earnings")} <ArrowRight className="w-3 h-3 rtl:rotate-180" />
               </Link>
@@ -699,9 +703,9 @@ export default function ProviderHome() {
         {/* ── SECTION 7: Documents & Compliance ── */}
         {documents.length > 0 && (
           <div className="rounded-2xl border border-border bg-card overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-border flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-primary" />
+                <Shield className="w-4 h-4 text-primary flex-shrink-0" />
                  <h2 className="text-base font-bold text-foreground">{t("provider_dashboard.documents_compliance", "Documents & Compliance")}</h2>
               </div>
               {providerProfile?.isVerified && (
@@ -729,7 +733,7 @@ export default function ProviderHome() {
                 }[doc.verificationStatus] ?? "text-muted-foreground";
                 return (
                   <div key={doc.id} className="flex items-center justify-between gap-2 text-sm">
-                     <span className="text-muted-foreground text-xs truncate">{documentLabel}</span>
+                     <span className="text-muted-foreground text-xs break-words sm:truncate">{documentLabel}</span>
                     <div className="flex items-center gap-1.5 flex-shrink-0">
                       {isExpiring && <AlertTriangle className="w-3 h-3 text-orange-500" />}
                        <span className={`text-xs font-medium capitalize ${statusColor}`}>{documentStatus}</span>
@@ -793,9 +797,9 @@ export default function ProviderHome() {
         </div>
 
         {/* ── Full Workspace Link ── */}
-        <div className="rounded-2xl border border-border bg-card p-5 flex items-center justify-between gap-4">
+        <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
               <LayoutDashboard className="w-5 h-5 text-primary" />
             </div>
             <div>
@@ -803,7 +807,7 @@ export default function ProviderHome() {
                <p className="text-xs text-muted-foreground">{t("provider_dashboard.workspace_desc", "Services, availability, earnings, analytics, KYC")}</p>
             </div>
           </div>
-          <Button className="rounded-xl gap-2 flex-shrink-0" asChild data-testid="button-open-full-workspace">
+          <Button className="rounded-xl gap-2 flex-shrink-0 w-full sm:w-auto min-h-[44px] sm:min-h-0" asChild data-testid="button-open-full-workspace">
             <Link href="/provider/dashboard">
                {t("provider_dashboard.open", "Open")} <ArrowRight className="w-4 h-4 rtl:rotate-180" />
             </Link>

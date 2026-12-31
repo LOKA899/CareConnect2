@@ -221,10 +221,11 @@ function ProposeServiceForm({ category, onClose }: { category?: string; onClose:
         </div>
       </div>
 
-      <div className="flex justify-end gap-2 pt-1">
-        <Button size="sm" variant="ghost" onClick={onClose} data-testid="button-propose-cancel">{t("provider_forms.cancel", "Cancel")}</Button>
+      <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+        <Button size="sm" variant="ghost" className="w-full sm:w-auto min-h-[40px] sm:min-h-0" onClick={onClose} data-testid="button-propose-cancel">{t("provider_forms.cancel", "Cancel")}</Button>
         <Button
           size="sm"
+          className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
           onClick={() => propose.mutate()}
           disabled={propose.isPending || !form.category || !form.serviceName.trim()}
           data-testid="button-propose-submit"
@@ -545,8 +546,8 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-lg max-h-[90vh] flex flex-col gap-0 p-0 overflow-hidden" data-testid="dialog-add-service-catalogue">
-        <DialogHeader className="px-6 pt-6 pb-4 border-b shrink-0">
+      <DialogContent className="w-[calc(100%-1.5rem)] sm:max-w-lg max-h-[90dvh] flex flex-col gap-0 p-0 overflow-hidden" data-testid="dialog-add-service-catalogue">
+        <DialogHeader className="px-4 sm:px-6 pt-5 sm:pt-6 pb-4 border-b shrink-0">
           <DialogTitle className="flex items-center gap-2 text-base">
             <span className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center shrink-0">
               <Tag className="h-4 w-4" />
@@ -575,14 +576,14 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
 
         {step === "pick" ? (
           <>
-            <div className="px-6 py-3 border-b shrink-0 space-y-2">
+            <div className="px-4 sm:px-6 py-3 border-b shrink-0 space-y-2">
               <div className="relative">
                 <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                   placeholder={t("provider_forms.search_services_ph", { defaultValue: "Search services…" })}
                   value={search}
                   onChange={e => setSearch(e.target.value)}
-                  className="ps-9 rounded-xl"
+                  className="ps-9 rounded-xl min-h-[40px]"
                   autoFocus
                   data-testid="input-catalogue-search"
                 />
@@ -600,7 +601,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                   ))}
                   <button
                     onClick={() => setShowAllTypes(v => !v)}
-                    className="ms-auto text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline transition-colors"
+                    className="sm:ms-auto min-h-[36px] sm:min-h-0 inline-flex items-center text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline transition-colors"
                     data-testid="button-toggle-all-types"
                   >
                     {showAllTypes ? t("provider_forms.show_my_category_only", { defaultValue: "Show my category only" }) : t("provider_forms.show_all_categories", { defaultValue: "Show all categories" })}
@@ -609,7 +610,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
               )}
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4">
               {isLoading ? (
                 <div className="flex flex-col gap-3">
                   {[1, 2, 3].map(i => (
@@ -635,7 +636,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                               key={s.id}
                               type="button"
                               onClick={() => handleSelect(s)}
-                              className="w-full text-start flex items-start gap-3 px-4 py-3 rounded-xl border border-border hover:border-primary/50 hover:bg-primary/5 transition-all group"
+                              className="w-full text-start flex items-start gap-3 px-3 sm:px-4 py-3 rounded-xl border border-border hover:border-primary/50 hover:bg-primary/5 transition-all group"
                               data-testid={`button-select-service-${s.id}`}
                             >
                               <div className="flex-1 min-w-0">
@@ -655,9 +656,9 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                                   )}
                                 </div>
                                 {s.description && (
-                                  <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{s.description}</p>
+                                  <p className="text-xs text-muted-foreground mt-0.5 sm:line-clamp-1">{s.description}</p>
                                 )}
-                                <div className="flex items-center gap-3 mt-1.5 text-xs text-muted-foreground">
+                                <div className="flex items-center flex-wrap gap-x-3 gap-y-1 mt-1.5 text-xs text-muted-foreground">
                                   {s.basePrice && Number(s.basePrice) > 0 && (
                                     <span className="flex items-center gap-1">
                                       <Banknote className="h-3 w-3" />
@@ -703,13 +704,13 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
               )}
             </div>
 
-            <DialogFooter className="px-6 py-4 border-t shrink-0">
-              <Button variant="outline" onClick={handleClose}>{t("provider_forms.cancel", "Cancel")}</Button>
+            <DialogFooter className="px-4 sm:px-6 py-4 border-t shrink-0">
+              <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={handleClose}>{t("provider_forms.cancel", "Cancel")}</Button>
             </DialogFooter>
           </>
         ) : (
           <>
-            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
               {selected && (
                 <>
                   {/* Service summary */}
@@ -731,7 +732,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                         </Badge>
                       </div>
                     </div>
-                    <div className="grid grid-cols-3 gap-3 pt-2 border-t border-border/50">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border/50">
                       <div>
                         <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("provider_forms.duration", "Duration")}</p>
                         <p className="text-sm font-semibold">{t("common.minutes_short", { count: selected.durationMinutes || 30, defaultValue: "{{count}} min" })}</p>
@@ -772,7 +773,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                   </div>
 
                   {/* Currency selector */}
-                  <div className="rounded-xl border bg-muted/30 p-3 flex items-center justify-between gap-3">
+                  <div className="rounded-xl border bg-muted/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
                     <div className="min-w-0">
                       <p className="text-xs font-medium">{t("provider_forms.price_currency", "Price Currency")}</p>
                       <p className="text-[11px] text-muted-foreground leading-snug">
@@ -783,7 +784,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                       value={priceCurrency}
                       onValueChange={v => setPriceCurrency(v as SupportedCurrency)}
                     >
-                      <SelectTrigger className="w-28 h-8 text-xs rounded-lg shrink-0" data-testid="select-price-currency">
+                      <SelectTrigger className="w-full sm:w-28 h-10 sm:h-8 text-xs rounded-lg shrink-0" data-testid="select-price-currency">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1006,7 +1007,7 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
                         {t("provider_forms.buffer_time_desc", { defaultValue: "Extra time blocked before/after the appointment — not billed to the patient." })}
                       </p>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <Label className="text-xs font-medium">{t("provider_forms.before_min", "Before (min)")}</Label>
                         <p className="text-[11px] text-muted-foreground">{t("provider_forms.before_desc", "e.g. travel time, setup")}</p>
@@ -1095,13 +1096,13 @@ export function AddServiceCatalogueDialog({ open, onOpenChange, providerId }: Pr
               )}
             </div>
 
-            <DialogFooter className="px-6 py-4 border-t shrink-0 flex gap-2">
-              <Button variant="outline" onClick={handleBack} disabled={addMutation.isPending}>
+            <DialogFooter className="px-4 sm:px-6 py-4 border-t shrink-0 flex flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={handleBack} disabled={addMutation.isPending}>
                 <ArrowLeft className="h-4 w-4 me-1 rtl:rotate-180" />
                 {t("common.back", { defaultValue: "Back" })}
               </Button>
               <Button
-                className="flex-1"
+                className="w-full sm:flex-1 min-h-[44px] sm:min-h-0"
                 disabled={!price || addMutation.isPending || isHardBlocked}
                 onClick={() => addMutation.mutate()}
                 data-testid="button-confirm-add-service"

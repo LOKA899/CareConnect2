@@ -115,14 +115,14 @@ export function ClinicalAttachmentsPanel({
 
   return (
     <div className="space-y-4" data-testid="section-attachments">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex gap-1 flex-wrap">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="flex gap-1.5 flex-wrap">
           {["all", "lab_result", "imaging", "report", "general"].map((cat) => (
             <Button
               key={cat}
               size="sm"
               variant={filterCategory === cat ? "default" : "outline"}
-              className="h-7 text-xs"
+              className="min-h-[36px] sm:min-h-0 sm:h-7 text-xs"
               onClick={() => setFilterCategory(cat)}
               data-testid={`button-filter-attachment-${cat}`}
             >
@@ -133,6 +133,7 @@ export function ClinicalAttachmentsPanel({
         {canWrite && (
           <Button
             size="sm"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-0 shrink-0"
             variant={showForm ? "secondary" : "default"}
             onClick={() => { setShowForm(!showForm); setForm(EMPTY_FORM); }}
             data-testid="button-toggle-attachment-form"
@@ -147,11 +148,11 @@ export function ClinicalAttachmentsPanel({
       {showForm && (
         <Card className="border-primary/30">
           <CardContent className="pt-4 space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label>{t("clinical.attachment_category", "Category")}</Label>
                 <Select value={form.category} onValueChange={(v) => setForm((f) => ({ ...f, category: v }))}>
-                  <SelectTrigger data-testid="select-attachment-category"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-10 sm:h-9" data-testid="select-attachment-category"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {Object.entries(CATEGORY_LABELS).map(([v, l]) => (
                       <SelectItem key={v} value={v}>{l}</SelectItem>
@@ -162,22 +163,24 @@ export function ClinicalAttachmentsPanel({
               <div className="space-y-1">
                 <Label>{t("clinical.attachment_title", "Title")} *</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={form.title}
                   onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
                   placeholder={t("clinical.attachment_title_placeholder", "e.g. Blood panel results")}
                   data-testid="input-attachment-title"
                 />
               </div>
-              <div className="col-span-2 space-y-1">
+              <div className="sm:col-span-2 space-y-1">
                 <Label>{t("clinical.attachment_url", "File URL")} *</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={form.fileUrl}
                   onChange={(e) => setForm((f) => ({ ...f, fileUrl: e.target.value }))}
                   placeholder="https://..."
                   data-testid="input-attachment-url"
                 />
               </div>
-              <div className="col-span-2 space-y-1">
+              <div className="sm:col-span-2 space-y-1">
                 <Label>{t("clinical.attachment_notes", "Notes (optional)")}</Label>
                 <Textarea
                   value={form.notes}
@@ -189,6 +192,7 @@ export function ClinicalAttachmentsPanel({
             </div>
             <Button
               size="sm"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={!form.title.trim() || !form.fileUrl.trim() || createMutation.isPending}
               onClick={() => createMutation.mutate(form)}
               data-testid="button-save-attachment"
@@ -227,20 +231,20 @@ export function ClinicalAttachmentsPanel({
               </div>
               <div className="flex gap-1 shrink-0">
                 <Button
-                  size="sm" variant="ghost" className="h-7 w-7 p-0"
+                  size="sm" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 p-0"
                   onClick={() => window.open(att.file_url, "_blank")}
                   data-testid={`button-open-attachment-${att.id}`}
                 >
-                  <ExternalLink className="h-3 w-3" />
+                  <ExternalLink className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                 </Button>
                 {canWrite && (
                   <Button
-                    size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                    size="sm" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 p-0 text-destructive hover:text-destructive"
                     disabled={deleteMutation.isPending}
                     onClick={() => deleteMutation.mutate(att.id)}
                     data-testid={`button-delete-attachment-${att.id}`}
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                   </Button>
                 )}
               </div>

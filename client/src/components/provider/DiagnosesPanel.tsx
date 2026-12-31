@@ -138,6 +138,7 @@ export function DiagnosesPanel({
         <div className="flex justify-end">
           <Button
             size="sm"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
             variant={showForm ? "secondary" : "default"}
             onClick={() => {
               if (showForm && !editingId) { setShowForm(false); }
@@ -155,10 +156,11 @@ export function DiagnosesPanel({
       {showForm && (
         <Card className="border-primary/30">
           <CardContent className="pt-4 space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label>{t("clinical.icd_code", "ICD Code (optional)")}</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={form.code}
                   onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
                   placeholder="e.g. M54.5"
@@ -168,15 +170,17 @@ export function DiagnosesPanel({
               <div className="space-y-1">
                 <Label>{t("clinical.diagnosis_date", "Date")} *</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   type="date"
                   value={form.diagnosedAt}
                   onChange={(e) => setForm((f) => ({ ...f, diagnosedAt: e.target.value }))}
                   data-testid="input-diagnosis-date"
                 />
               </div>
-              <div className="col-span-2 space-y-1">
+              <div className="sm:col-span-2 space-y-1">
                 <Label>{t("clinical.diagnosis_title", "Diagnosis")} *</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={form.title}
                   onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
                   placeholder={t("clinical.diagnosis_placeholder", "e.g. Lumbar disc herniation")}
@@ -186,7 +190,7 @@ export function DiagnosesPanel({
               <div className="space-y-1">
                 <Label>{t("clinical.diagnosis_category", "Category")}</Label>
                 <Select value={form.category} onValueChange={(v) => setForm((f) => ({ ...f, category: v as Diagnosis["category"] }))}>
-                  <SelectTrigger data-testid="select-diagnosis-category"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-10 sm:h-9" data-testid="select-diagnosis-category"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="primary">{t("clinical.cat_primary", "Primary")}</SelectItem>
                     <SelectItem value="secondary">{t("clinical.cat_secondary", "Secondary")}</SelectItem>
@@ -198,7 +202,7 @@ export function DiagnosesPanel({
               <div className="space-y-1">
                 <Label>{t("clinical.diagnosis_status", "Status")}</Label>
                 <Select value={form.status} onValueChange={(v) => setForm((f) => ({ ...f, status: v as Diagnosis["status"] }))}>
-                  <SelectTrigger data-testid="select-diagnosis-status"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-10 sm:h-9" data-testid="select-diagnosis-status"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="active">{t("clinical.status_active", "Active")}</SelectItem>
                     <SelectItem value="monitoring">{t("clinical.status_monitoring", "Monitoring")}</SelectItem>
@@ -206,7 +210,7 @@ export function DiagnosesPanel({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="col-span-2 space-y-1">
+              <div className="sm:col-span-2 space-y-1">
                 <Label>{t("clinical.diagnosis_description", "Notes (optional)")}</Label>
                 <Textarea
                   value={form.description}
@@ -216,9 +220,10 @@ export function DiagnosesPanel({
                 />
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <Button
                 size="sm"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
                 disabled={!form.title.trim() || createMutation.isPending || updateMutation.isPending}
                 onClick={() => {
                   if (editingId) updateMutation.mutate({ id: editingId, data: form });
@@ -230,7 +235,7 @@ export function DiagnosesPanel({
                 {editingId ? t("common.save", "Save") : t("clinical.add_diagnosis", "Add diagnosis")}
               </Button>
               {editingId && (
-                <Button size="sm" variant="ghost" onClick={() => { setEditingId(null); setShowForm(false); setForm(EMPTY_FORM); }}>
+                <Button size="sm" variant="ghost" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => { setEditingId(null); setShowForm(false); setForm(EMPTY_FORM); }}>
                   {t("common.cancel", "Cancel")}
                 </Button>
               )}
@@ -267,16 +272,16 @@ export function DiagnosesPanel({
                 </div>
                 {canWrite && (
                   <div className="flex gap-1 shrink-0">
-                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => startEdit(d)} data-testid={`button-edit-diagnosis-${d.id}`}>
-                      <Pencil className="h-3 w-3" />
+                    <Button size="sm" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 p-0" onClick={() => startEdit(d)} data-testid={`button-edit-diagnosis-${d.id}`}>
+                      <Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                     <Button
-                      size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                      size="sm" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 p-0 text-destructive hover:text-destructive"
                       disabled={deleteMutation.isPending}
                       onClick={() => deleteMutation.mutate(d.id)}
                       data-testid={`button-delete-diagnosis-${d.id}`}
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                   </div>
                 )}

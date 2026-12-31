@@ -190,9 +190,9 @@ function ProfileCompletenessCard({
 
   return (
     <div className={`mb-6 rounded-2xl border shadow-sm overflow-hidden ${isActionRequired ? "border-rose-200 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20" : "border-border bg-gradient-to-br from-background to-muted/30"}`} data-testid="card-profile-completeness">
-      <div className="p-5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
+      <div className="p-4 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="relative h-14 w-14 flex-shrink-0">
               <svg className="h-14 w-14 -rotate-90" viewBox="0 0 56 56">
                 <circle cx="28" cy="28" r="24" fill="none" stroke="currentColor" strokeWidth="4" className="text-muted/30" />
@@ -201,7 +201,7 @@ function ProfileCompletenessCard({
               </svg>
               <span className={`absolute inset-0 flex items-center justify-center text-xs font-bold ${getColor()}`}>{pct}%</span>
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="font-semibold text-sm">
                 {isActionRequired
                   ? t("provider_dashboard.action_required_resubmit", "Action Required — Resubmission Needed")
@@ -220,7 +220,7 @@ function ProfileCompletenessCard({
           </div>
           {!isActionRequired && (
             <button
-              className="text-xs text-muted-foreground hover:text-foreground transition-colors shrink-0"
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors shrink-0 self-end sm:self-start min-h-[36px] px-2 -mx-2"
               onClick={() => { localStorage.setItem("profile_completeness_dismissed", "1"); setDismissed(true); }}
               data-testid="button-dismiss-profile-completeness"
             >
@@ -245,7 +245,7 @@ function ProfileCompletenessCard({
                 </p>
                 <ul className="space-y-1.5">
                   {flaggedDocs.map((doc: any) => (
-                    <li key={doc.documentType} className="text-xs text-rose-700 dark:text-rose-300 flex items-start justify-between gap-2 rounded-lg bg-background/80 border border-rose-200/70 dark:border-rose-800/70 px-2.5 py-1.5">
+                    <li key={doc.documentType} className="text-xs text-rose-700 dark:text-rose-300 flex flex-col sm:flex-row sm:items-start justify-between gap-2 rounded-lg bg-background/80 border border-rose-200/70 dark:border-rose-800/70 px-2.5 py-2 sm:py-1.5">
                       <div className="min-w-0 flex-1">
                         <span className="font-medium">{getProviderDocLabel(doc.documentType, t)}</span>
                         <span className="ml-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
@@ -258,7 +258,7 @@ function ProfileCompletenessCard({
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-6 px-2 text-[11px] shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                        className="min-h-[36px] sm:h-6 px-3 sm:px-2 text-[11px] shrink-0 self-start sm:self-center border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
                         onClick={() => onProfileClick?.("verification", doc.documentType)}
                       >
                         {t("provider_dashboard.reupload", "Re-upload")} →
@@ -268,14 +268,14 @@ function ProfileCompletenessCard({
                 </ul>
               </>
             ) : (
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
                 <p className="text-xs text-rose-700 dark:text-rose-400">
                   {t("provider_dashboard.review_documents_and_resubmit", "Please review your profile details and documents, update any flagged items, and resubmit.")}
                 </p>
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 text-xs shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                  className="w-full sm:w-auto min-h-[40px] sm:h-7 text-xs shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
                   onClick={() => onProfileClick?.("verification")}
                 >
                   {t("provider_dashboard.check_documents", "Check Documents")} →
@@ -291,7 +291,7 @@ function ProfileCompletenessCard({
               return (
                 <button key={section.section}
                   onClick={() => onProfileClick?.(section.section as ProfileSubSection)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:border-primary/50 hover:bg-primary/5 transition-all text-sm text-muted-foreground hover:text-foreground group"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-xl border border-border bg-background hover:border-primary/50 hover:bg-primary/5 transition-all text-sm text-muted-foreground hover:text-foreground group text-start"
                   data-testid={`button-complete-section-${section.section}`}>
                   <span>{section.icon}</span>
                     <span className="font-medium">{t(section.labelKey, section.labelFallback)}</span>
@@ -317,25 +317,25 @@ function ProviderInsightsTab({ data, fmtMoney }: { data: InsightsData; fmtMoney:
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <Card data-testid="kpi-completion-rate"><CardContent className="pt-5 pb-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3">
+        <Card data-testid="kpi-completion-rate"><CardContent className="p-3.5 sm:pt-5 sm:pb-4 sm:px-6">
           <p className="text-xs text-muted-foreground">{t("provider_dashboard.insights_completion_rate", "Completion rate")}</p>
-          <p className="text-2xl font-bold mt-1">{data.kpi.utilizationPct}%</p>
+          <p className="text-xl sm:text-2xl font-bold mt-1">{data.kpi.utilizationPct}%</p>
           <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.insights_bookings_count", "{{completed}} of {{total}} bookings", { completed: data.kpi.totalCompleted, total: data.kpi.totalBookings })}</p>
         </CardContent></Card>
-        <Card data-testid="kpi-cancellation-rate"><CardContent className="pt-5 pb-4">
+        <Card data-testid="kpi-cancellation-rate"><CardContent className="p-3.5 sm:pt-5 sm:pb-4 sm:px-6">
           <p className="text-xs text-muted-foreground">{t("provider_dashboard.insights_cancellation_rate", "Cancellation rate")}</p>
-          <p className="text-2xl font-bold mt-1 text-rose-600 dark:text-rose-400">{data.kpi.cancellationRate}%</p>
+          <p className="text-xl sm:text-2xl font-bold mt-1 text-rose-600 dark:text-rose-400">{data.kpi.cancellationRate}%</p>
           <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.insights_lost_bookings", "Lost: {{count}} bookings", { count: data.kpi.lostBookings })}</p>
         </CardContent></Card>
-        <Card data-testid="kpi-repeat-patients"><CardContent className="pt-5 pb-4">
+        <Card data-testid="kpi-repeat-patients"><CardContent className="p-3.5 sm:pt-5 sm:pb-4 sm:px-6">
           <p className="text-xs text-muted-foreground">{t("provider_dashboard.insights_repeat_clients", "Repeat members")}</p>
-          <p className="text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">{data.kpi.repeatPatientPct}%</p>
+          <p className="text-xl sm:text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">{data.kpi.repeatPatientPct}%</p>
           <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.insights_loyal_clients", "{{count}} loyal members", { count: data.repeatPatients.length })}</p>
         </CardContent></Card>
-        <Card data-testid="kpi-conversion-rate"><CardContent className="pt-5 pb-4">
+        <Card data-testid="kpi-conversion-rate"><CardContent className="p-3.5 sm:pt-5 sm:pb-4 sm:px-6">
           <p className="text-xs text-muted-foreground">{t("provider_dashboard.insights_booking_conversion", "Booking conversion")}</p>
-          <p className="text-2xl font-bold mt-1">{data.kpi.bookingConversionRate}%</p>
+          <p className="text-xl sm:text-2xl font-bold mt-1">{data.kpi.bookingConversionRate}%</p>
           <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.analytics_last_12_months", "Last 12 months")}</p>
         </CardContent></Card>
       </div>
@@ -358,12 +358,12 @@ function ProviderInsightsTab({ data, fmtMoney }: { data: InsightsData; fmtMoney:
           <CardContent>
             <div className="space-y-2">
               {data.repeatPatients.slice(0, 10).map((p) => (
-                <div key={p.patientId} className="flex items-center justify-between py-2 border-b border-border/50 last:border-0" data-testid={`row-repeat-patient-${p.patientId}`}>
+                <div key={p.patientId} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5 border-b border-border/50 last:border-0" data-testid={`row-repeat-patient-${p.patientId}`}>
                   <div>
                     <span className="font-medium text-sm">{p.name}</span>
                     <span className="text-xs text-muted-foreground ml-2">· {t("provider_dashboard.insights_visits", "{{count}} visits", { count: p.visitCount })}</span>
                   </div>
-                  <div className="text-right text-xs text-muted-foreground">{t("provider_dashboard.insights_last_visit", "Last: {{date}}", { date: formatDate(p.lastVisit) || p.lastVisit })}</div>
+                  <div className="sm:text-right text-xs text-muted-foreground">{t("provider_dashboard.insights_last_visit", "Last: {{date}}", { date: formatDate(p.lastVisit) || p.lastVisit })}</div>
                 </div>
               ))}
             </div>
@@ -889,7 +889,7 @@ export default function ProviderDashboard() {
                       <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${step.done ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-primary/10 text-primary"}`}>
                         {step.done ? <CheckCircle2 className="h-4 w-4" /> : <StepIcon className="h-4 w-4" />}
                       </div>
-                      <span className={`text-sm font-medium truncate ${step.done ? "text-muted-foreground line-through decoration-muted-foreground/50" : "text-foreground"}`}>
+                      <span className={`text-sm font-medium break-words sm:truncate ${step.done ? "text-muted-foreground line-through decoration-muted-foreground/50" : "text-foreground"}`}>
                         {step.label}
                       </span>
                     </div>
@@ -1117,7 +1117,7 @@ export default function ProviderDashboard() {
           <button
             type="button"
             className={`w-full mt-1 text-[11px] font-semibold py-2 px-2 rounded-lg transition-colors text-center disabled:opacity-50 ${
-              variant === "dark" ? "bg-white/10 hover:bg-white/20 text-white/80" : "bg-primary/10 hover:bg-primary/20 text-primary"
+              variant === "dark" ? "bg-white/10 hover:bg-white/20 text-white/80" : "min-h-[40px] bg-primary/10 hover:bg-primary/20 text-primary"
             }`}
             onClick={() => {
               if (rejectedDocCount > 0) {
@@ -1271,17 +1271,17 @@ export default function ProviderDashboard() {
                   <Shield className="h-6 w-6 sm:h-7 sm:w-7 text-white" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-white/80 text-xs sm:text-sm font-medium uppercase tracking-wider truncate">
+                  <p className="text-white/80 text-xs sm:text-sm font-medium uppercase tracking-wider break-words sm:truncate">
                     {(providerData as any)?.accountType === "clinic" ? t("provider_dashboard.clinic_dashboard", "Clinic Dashboard") : t("provider_dashboard.provider_dashboard", "Provider Dashboard")}
                   </p>
-                   <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-white truncate" data-testid="text-dashboard-welcome">
+                   <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-white break-words sm:truncate" data-testid="text-dashboard-welcome">
                      {(providerData as any)?.accountType === "clinic" && (providerData as any)?.clinicName
                        ? (providerData as any).clinicName
                        : (user?.firstName
                          ? t("provider_dashboard.welcome_back_name", "Welcome back, {{name}}", { name: user.firstName })
                          : t("dashboard.provider_title"))}
                    </h1>
-                  <p className="text-white/75 text-xs sm:text-sm mt-0.5 line-clamp-2">
+                  <p className="text-white/75 text-xs sm:text-sm mt-0.5 sm:line-clamp-2">
                     {(providerData as any)?.accountType === "clinic"
                        ? t("provider_dashboard.manage_clinic_desc", "Manage your practitioners and the services assigned to your clinic.")
                       : t("dashboard.provider_desc")}
@@ -1289,16 +1289,16 @@ export default function ProviderDashboard() {
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => { setProfileSection("overview"); setActiveTab("profile"); }} data-testid="button-dashboard-edit-profile">
+                <Button variant="secondary" size="sm" className="min-h-[42px] sm:min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => { setProfileSection("overview"); setActiveTab("profile"); }} data-testid="button-dashboard-edit-profile">
                   <UserRound className="h-4 w-4" />{t("provider_dashboard.my_profile", "My Profile")}
                 </Button>
-                <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => { setProfileSection("settings"); setActiveTab("profile"); }} data-testid="button-dashboard-preferences">
+                <Button variant="secondary" size="sm" className="min-h-[42px] sm:min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => { setProfileSection("settings"); setActiveTab("profile"); }} data-testid="button-dashboard-preferences">
                   <Settings className="h-4 w-4" />{t("provider_dashboard.settings_button", "Settings")}
                 </Button>
                 {(providerStatus === "draft" || providerStatus === "action_required") && !BLOCKED_SUBMIT_STATUSES.includes(providerStatus ?? "") && (
                   <Button
                     size="sm"
-                    className="min-h-[40px] gap-2 bg-white text-primary hover:bg-white/90 font-semibold border-0 shadow-sm"
+                    className="min-h-[42px] sm:min-h-[40px] gap-2 bg-white text-primary hover:bg-white/90 font-semibold border-0 shadow-sm"
                     onClick={() => {
                       if (flaggedProviderDocs.length > 0) {
                         setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null);
@@ -1339,12 +1339,12 @@ export default function ProviderDashboard() {
               { done: hasPhoto, label: t("provider_dashboard.add_profile_photo", "Add a profile photo"), action: () => setActiveTab("gallery") },
             ].filter(s => !s.done);
             return (
-              <div className="mb-6 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/20 p-5" data-testid="banner-approved">
-                <div className="flex items-start gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center flex-shrink-0">
+              <div className="mb-6 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/20 p-4 sm:p-5" data-testid="banner-approved">
+                <div className="flex flex-col sm:flex-row items-start gap-3 sm:gap-4">
+                  <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center flex-shrink-0">
                     <Shield className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
                   </div>
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0">
                     <p className="font-bold text-emerald-800 dark:text-emerald-300 text-base">{t("provider_dashboard.approved_congratulations", "🎉 Congratulations — you're approved!")}</p>
                     <p className="text-emerald-700 dark:text-emerald-400 text-sm mt-1">{t("provider_dashboard.approved_live_desc", "Your profile is now live and members can discover and book you.")}</p>
                     {nextSteps.length > 0 && (
@@ -1352,7 +1352,7 @@ export default function ProviderDashboard() {
                         <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2">{t("provider_dashboard.approved_next_steps", "Complete these steps to start getting bookings:")}</p>
                         <div className="flex flex-wrap gap-2">
                           {nextSteps.map(s => (
-                            <button key={s.label} onClick={s.action} className="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition-colors">
+                            <button key={s.label} onClick={s.action} className="min-h-[38px] sm:min-h-0 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition-colors text-start">
                               {s.label}
                             </button>
                           ))}
@@ -1411,9 +1411,9 @@ export default function ProviderDashboard() {
                   </p>
                 )}
                 {flaggedProviderDocs.length > 0 && (
-                  <ul className="mt-2.5 space-y-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-background/70 p-3">
+                  <ul className="mt-2.5 space-y-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-background/70 p-3">
                     {flaggedProviderDocs.map((doc: any) => (
-                      <li key={doc.documentType} className="text-xs text-rose-800 dark:text-rose-300 flex items-start justify-between gap-2">
+                      <li key={doc.documentType} className="text-xs text-rose-800 dark:text-rose-300 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-semibold">• {getProviderDocLabel(doc.documentType, t)}</span>
@@ -1428,7 +1428,7 @@ export default function ProviderDashboard() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-6 px-2 text-[11px] shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                          className="min-h-[36px] sm:h-6 px-3 sm:px-2 text-[11px] shrink-0 self-start sm:self-center border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
                           onClick={() => {
                             setFocusDocType(doc.documentType);
                             setProfileSection("verification");
@@ -1441,12 +1441,12 @@ export default function ProviderDashboard() {
                     ))}
                   </ul>
                 )}
-                <div className="flex flex-wrap gap-2 mt-3">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 mt-3">
                   <Button
                     size="sm"
-                    className={providerStatus === "action_required"
+                    className={`w-full sm:w-auto min-h-[40px] sm:min-h-0 ${providerStatus === "action_required"
                       ? "bg-rose-600 hover:bg-rose-700 text-white gap-1.5"
-                      : "bg-amber-600 hover:bg-amber-700 text-white gap-1.5"}
+                      : "bg-amber-600 hover:bg-amber-700 text-white gap-1.5"}`}
                     onClick={() => setConsentDialogOpen(true)}
                     disabled={submitReviewMutation.isPending || flaggedProviderDocs.length > 0}
                     data-testid="button-banner-submit-review"
@@ -1456,7 +1456,7 @@ export default function ProviderDashboard() {
                       : <SendHorizonal className="h-3.5 w-3.5" />}
                     {providerStatus === "action_required" ? t("provider_dashboard.resubmit_review", "Resubmit for Review") : t("provider_dashboard.submit_review", "Submit for Review")}
                   </Button>
-                  <Button size="sm" variant="outline" className="gap-1.5" onClick={() => { setProfileSection("verification"); setActiveTab("profile"); }} data-testid="button-banner-go-to-docs">
+                  <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-[40px] sm:min-h-0 gap-1.5" onClick={() => { setProfileSection("verification"); setActiveTab("profile"); }} data-testid="button-banner-go-to-docs">
                     <FileCheck className="h-3.5 w-3.5" /> {t("provider_dashboard.check_documents", "Check Documents")}
                   </Button>
                 </div>
@@ -1470,7 +1470,7 @@ export default function ProviderDashboard() {
               <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-900/40 flex items-center justify-center flex-shrink-0">
                 <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
               </div>
-              <div className="flex-1">
+              <div className="flex-1 min-w-0">
                 <p className="font-semibold text-rose-800 dark:text-rose-300 text-sm">{t("provider_dashboard.profile_review_changes", "Profile review — changes required")}</p>
                 {(providerData as any)?.rejectionReason && (
                   <p className="text-rose-700 dark:text-rose-400 text-xs mt-1 leading-relaxed italic">
@@ -1478,9 +1478,9 @@ export default function ProviderDashboard() {
                   </p>
                 )}
                 {flaggedProviderDocs.length > 0 && (
-                  <ul className="mt-2 space-y-1.5">
+                  <ul className="mt-2 space-y-2">
                     {flaggedProviderDocs.map((doc: any) => (
-                      <li key={doc.documentType} className="text-xs text-rose-700 dark:text-rose-300 flex items-start justify-between gap-2">
+                      <li key={doc.documentType} className="text-xs text-rose-700 dark:text-rose-300 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <span className="font-semibold">• {getProviderDocLabel(doc.documentType, t)}</span>
                           <span className="ml-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
@@ -1491,7 +1491,7 @@ export default function ProviderDashboard() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-6 px-2 text-[11px] shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                          className="min-h-[36px] sm:h-6 px-3 sm:px-2 text-[11px] shrink-0 self-start sm:self-center border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
                           onClick={() => {
                             setFocusDocType(doc.documentType);
                             setProfileSection("verification");
@@ -1506,7 +1506,7 @@ export default function ProviderDashboard() {
                 )}
                 <p className="text-rose-600 dark:text-rose-500 text-xs mt-2">{t("provider_dashboard.profile_review_desc", "Please update your profile based on the feedback above, then resubmit for review.")}</p>
               </div>
-              <Button size="sm" variant="outline" className="border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-400 shrink-0 self-start" onClick={() => { setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null); setProfileSection("verification"); setActiveTab("profile"); }}>
+              <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-[40px] sm:min-h-0 border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-400 shrink-0 self-start" onClick={() => { setFocusDocType(flaggedProviderDocs[0]?.documentType ?? null); setProfileSection("verification"); setActiveTab("profile"); }}>
                 {t("provider_dashboard.update_resubmit", "Update & Resubmit")}
               </Button>
             </div>
@@ -1544,19 +1544,19 @@ export default function ProviderDashboard() {
           />
 
           {/* ── Stats row (today / pending / upcoming / clients) ─── */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-6">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4 mb-6">
             <Card
               className="stat-card stat-indigo cursor-pointer hover:opacity-90 transition-opacity"
               data-testid="card-stat-today"
               onClick={() => setActiveTab("active")}
             >
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm text-muted-foreground">{t("provider_dashboard.stat_today", "Today")}</p>
-                  <div className="stat-icon h-9 w-9"><CalendarIcon className="h-4 w-4" /></div>
+              <CardContent className="p-3.5 sm:p-5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <p className="text-xs sm:text-sm text-muted-foreground">{t("provider_dashboard.stat_today", "Today")}</p>
+                  <div className="stat-icon h-8 w-8 sm:h-9 sm:w-9 shrink-0"><CalendarIcon className="h-4 w-4" /></div>
                 </div>
-                <p className="text-3xl font-bold mt-1" data-testid="text-today-count">{todayAppointments.length}</p>
-                <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.stat_today_desc", "appointments scheduled")}</p>
+                <p className="text-2xl sm:text-3xl font-bold mt-1" data-testid="text-today-count">{todayAppointments.length}</p>
+                <p className="text-[11px] sm:text-xs text-muted-foreground mt-1">{t("provider_dashboard.stat_today_desc", "appointments scheduled")}</p>
               </CardContent>
             </Card>
             <Card
@@ -1564,13 +1564,13 @@ export default function ProviderDashboard() {
               data-testid="card-stat-pending"
               onClick={() => setActiveTab("upcoming")}
             >
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm text-muted-foreground">{t("provider_dashboard.stat_pending", "Needs Approval")}</p>
-                  <div className="stat-icon h-9 w-9"><Clock className="h-4 w-4" /></div>
+              <CardContent className="p-3.5 sm:p-5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <p className="text-xs sm:text-sm text-muted-foreground">{t("provider_dashboard.stat_pending", "Needs Approval")}</p>
+                  <div className="stat-icon h-8 w-8 sm:h-9 sm:w-9 shrink-0"><Clock className="h-4 w-4" /></div>
                 </div>
-                <p className="text-3xl font-bold mt-1 text-orange-600 dark:text-orange-400" data-testid="text-pending-count">{pendingCount}</p>
-                <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.stat_pending_desc", "requests awaiting approval")}</p>
+                <p className="text-2xl sm:text-3xl font-bold mt-1 text-orange-600 dark:text-orange-400" data-testid="text-pending-count">{pendingCount}</p>
+                <p className="text-[11px] sm:text-xs text-muted-foreground mt-1">{t("provider_dashboard.stat_pending_desc", "requests awaiting approval")}</p>
               </CardContent>
             </Card>
             <Card
@@ -1578,13 +1578,13 @@ export default function ProviderDashboard() {
               data-testid="card-stat-upcoming"
               onClick={() => setActiveTab("upcoming")}
             >
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm text-muted-foreground">{t("provider_dashboard.stat_upcoming", "Upcoming")}</p>
-                  <div className="stat-icon h-9 w-9"><TrendingUp className="h-4 w-4" /></div>
+              <CardContent className="p-3.5 sm:p-5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <p className="text-xs sm:text-sm text-muted-foreground">{t("provider_dashboard.stat_upcoming", "Upcoming")}</p>
+                  <div className="stat-icon h-8 w-8 sm:h-9 sm:w-9 shrink-0"><TrendingUp className="h-4 w-4" /></div>
                 </div>
-                <p className="text-3xl font-bold mt-1" data-testid="text-upcoming-count">{upcomingAppointments.length}</p>
-                <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.stat_upcoming_desc", "in your queue")}</p>
+                <p className="text-2xl sm:text-3xl font-bold mt-1" data-testid="text-upcoming-count">{upcomingAppointments.length}</p>
+                <p className="text-[11px] sm:text-xs text-muted-foreground mt-1">{t("provider_dashboard.stat_upcoming_desc", "in your queue")}</p>
               </CardContent>
             </Card>
             <Card
@@ -1592,13 +1592,13 @@ export default function ProviderDashboard() {
               data-testid="card-stat-patients"
               onClick={() => setActiveTab("clients")}
             >
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between">
-                   <p className="text-sm text-muted-foreground">{t("provider_dashboard.stat_patients", "Members")}</p>
-                  <div className="stat-icon h-9 w-9"><Users className="h-4 w-4" /></div>
+              <CardContent className="p-3.5 sm:p-5">
+                <div className="flex items-center justify-between gap-1.5">
+                   <p className="text-xs sm:text-sm text-muted-foreground">{t("provider_dashboard.stat_patients", "Members")}</p>
+                  <div className="stat-icon h-8 w-8 sm:h-9 sm:w-9 shrink-0"><Users className="h-4 w-4" /></div>
                 </div>
-                <p className="text-3xl font-bold mt-1" data-testid="text-patients-count">{uniquePatientCount}</p>
-                 <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.stat_patients_desc", "unique members — click to view")}</p>
+                <p className="text-2xl sm:text-3xl font-bold mt-1" data-testid="text-patients-count">{uniquePatientCount}</p>
+                 <p className="text-[11px] sm:text-xs text-muted-foreground mt-1">{t("provider_dashboard.stat_patients_desc", "unique members — click to view")}</p>
               </CardContent>
             </Card>
           </div>
@@ -1647,7 +1647,7 @@ export default function ProviderDashboard() {
                     <CalendarIcon className="h-4 w-4 text-primary" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-sm truncate">
+                    <p className="font-semibold text-sm break-words sm:truncate">
                       {t("provider_sweep.next", "Next")}: {(nextAppt as any).servicePackage?.name ?? (nextAppt as any).pricingBreakdown?.servicePackageName ?? nextAppt.service?.name ?? t("provider_sweep.appointment", "Appointment")} {t("provider_sweep.with", "with")} {patientName}
                     </p>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground mt-0.5">
@@ -1733,21 +1733,21 @@ export default function ProviderDashboard() {
           </div>
 
           {/* ── Revenue breakdown row ─────────────────────────── */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-6 sm:mb-8">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4 mb-6 sm:mb-8">
             {[
               { label: t("provider_dashboard.stat_today_revenue", "Today"), value: todayEarnings, desc: t("provider_dashboard.stat_today_revenue_desc", "earnings today"), colors: "from-amber-500 to-orange-600", testId: "card-stat-today-revenue", textId: "text-today-earnings" },
               { label: t("provider_dashboard.stat_weekly", "Weekly Revenue"), value: weeklyEarnings, desc: t("provider_dashboard.stat_weekly_desc", "last 7 days"), colors: "from-emerald-500 to-green-600", testId: "card-stat-weekly", textId: "text-weekly-earnings" },
               { label: t("provider_dashboard.stat_monthly", "Monthly Revenue"), value: monthlyEarnings, desc: t("provider_dashboard.stat_monthly_desc", "last 30 days"), colors: "from-teal-500 to-cyan-600", testId: "card-stat-monthly", textId: "text-monthly-earnings" },
               { label: t("provider_dashboard.stat_avg_booking", "Avg per Booking"), value: avgPerBooking, desc: t("provider_dashboard.stat_avg_booking_desc", "{{count}} completed", { count: completedAppointments.length }), colors: "from-violet-500 to-fuchsia-600", testId: "card-stat-avg-booking", textId: "text-avg-booking" },
             ].map((s) => (
-              <div key={s.testId} className={`relative overflow-hidden rounded-xl p-4 sm:p-5 text-white shadow-md bg-gradient-to-br ${s.colors}`} data-testid={s.testId}>
+              <div key={s.testId} className={`relative overflow-hidden rounded-xl p-3.5 sm:p-5 text-white shadow-md bg-gradient-to-br ${s.colors}`} data-testid={s.testId}>
                 <div className="absolute -right-6 -top-6 h-20 w-20 rounded-full bg-white/10 blur-xl" />
-                <div className="relative flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium uppercase tracking-wider text-white/80 truncate">{s.label}</p>
+                <div className="relative flex items-start sm:items-center justify-between gap-1.5 sm:gap-2">
+                  <p className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-white/80 break-words sm:truncate">{s.label}</p>
                   <DollarSign className="h-4 w-4 text-white/80 shrink-0" />
                 </div>
-                <p className="text-xl sm:text-2xl font-bold mt-2 truncate" data-testid={s.textId}>{fmtEarnings(s.value)}</p>
-                <p className="text-[11px] text-white/70 mt-1 truncate">{s.desc}</p>
+                <p className="text-lg sm:text-2xl font-bold mt-2 break-words sm:truncate" data-testid={s.textId}>{fmtEarnings(s.value)}</p>
+                <p className="text-[11px] text-white/70 mt-1 break-words sm:truncate">{s.desc}</p>
               </div>
             ))}
           </div>
@@ -1792,9 +1792,9 @@ export default function ProviderDashboard() {
                 <p className="text-blue-700 dark:text-blue-400 text-xs mt-1 leading-relaxed">
                   {t("provider_dashboard_extra.approved_setup_desc", "Add at least one active service with pricing, then configure your availability. Members won't be able to book you until both are done.")}
                 </p>
-                <div className="flex gap-2 mt-3">
-                  <Button size="sm" variant="default" onClick={() => setActiveTab("services")}><Plus className="h-3.5 w-3.5 mr-1" />{t("provider_dashboard.add_service", "Add a service")}</Button>
-                  <Button size="sm" variant="outline" onClick={() => setActiveTab("availability")}>{t("provider_dashboard.set_availability", "Set availability")}</Button>
+                <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 mt-3">
+                  <Button size="sm" variant="default" className="w-full sm:w-auto min-h-[40px] sm:min-h-0" onClick={() => setActiveTab("services")}><Plus className="h-3.5 w-3.5 mr-1" />{t("provider_dashboard.add_service", "Add a service")}</Button>
+                  <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-[40px] sm:min-h-0" onClick={() => setActiveTab("availability")}>{t("provider_dashboard.set_availability", "Set availability")}</Button>
                 </div>
               </div>
             </div>
@@ -1838,13 +1838,13 @@ export default function ProviderDashboard() {
           {todayAppointments.length > 0 ? (
             <Card className="mb-6" data-testid="card-today-schedule-overview">
               <CardHeader className="pb-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                    <CalendarIcon className="h-4 w-4 text-primary" />
+                    <CalendarIcon className="h-4 w-4 text-primary shrink-0" />
                     {t("provider_dashboard.todays_schedule", "Today's Schedule")}
                     <Badge variant="secondary" className="ml-1">{todayAppointments.length}</Badge>
                   </CardTitle>
-                  <Button size="sm" variant="ghost" className="h-7 text-xs text-primary hover:text-primary" onClick={() => setActiveTab("active")} data-testid="button-view-today-full">
+                  <Button size="sm" variant="ghost" className="min-h-[36px] sm:h-7 text-xs text-primary hover:text-primary" onClick={() => setActiveTab("active")} data-testid="button-view-today-full">
                     {t("provider_dashboard.view_all", "View all →")}
                   </Button>
                 </div>
@@ -1867,7 +1867,7 @@ export default function ProviderDashboard() {
                   return (
                     <div
                       key={a.id}
-                      className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-muted/50 cursor-pointer transition-colors"
+                      className="flex items-center gap-2.5 sm:gap-3 rounded-lg px-2.5 sm:px-3 py-2.5 hover:bg-muted/50 cursor-pointer transition-colors"
                       onClick={() => {
                         setHighlightApptId(a.id);
                         setActiveTab("active");
@@ -1879,10 +1879,10 @@ export default function ProviderDashboard() {
                     >
                       <span className="text-xs font-mono text-muted-foreground w-11 shrink-0">{a.startTime}</span>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{patientName}</p>
-                        {svcName && <p className="text-xs text-muted-foreground truncate">{svcName}</p>}
+                        <p className="text-sm font-medium break-words sm:truncate">{patientName}</p>
+                        {svcName && <p className="text-xs text-muted-foreground break-words sm:truncate">{svcName}</p>}
                       </div>
-                      <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${statusCls}`}>
+                      <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap shrink-0 ${statusCls}`}>
                          {reportStatusLabel(t, a.status)}
                       </span>
                     </div>
@@ -1932,7 +1932,7 @@ export default function ProviderDashboard() {
                 });
                 const maxCount = Math.max(...weekDays.map(d => d.count), 1);
                 return (
-                  <div className="flex gap-2 items-end" style={{ height: "96px" }}>
+                  <div className="flex gap-1 sm:gap-2 items-end" style={{ height: "96px" }}>
                     {weekDays.map(day => (
                       <div
                         key={day.key}
@@ -2067,13 +2067,46 @@ export default function ProviderDashboard() {
                        { count: uniqueClients.length },
                      )}
                   </p>
-                  <div className="rounded-xl border overflow-x-auto">
+                  <div className="md:hidden space-y-2.5">
+                    {uniqueClients.map((c) => (
+                      <div
+                        key={c.patientId}
+                        className="rounded-xl border bg-card p-3.5 flex items-start justify-between gap-3"
+                        data-testid={`row-client-mobile-${c.patientId}`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <AvatarSM src={c.avatarUrl ?? undefined} name={c.name || "?"} />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium text-sm break-words">{c.name || t("provider_dashboard.unknown_member", "Unknown")}</p>
+                            <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-muted-foreground">
+                              <span>
+                                {t("provider_dashboard.last_visit", "Last visit")}: {formatDate(c.lastVisit) || c.lastVisit}
+                              </span>
+                              <Badge variant="secondary" className="text-[11px] tabular-nums">
+                                {c.visitCount} {t("provider_dashboard.visits", "Visits")}
+                              </Badge>
+                            </div>
+                          </div>
+                        </div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-xs min-h-[40px] px-3 shrink-0"
+                          data-testid={`button-view-timeline-mobile-${c.patientId}`}
+                          onClick={() => setPatientTimelineId(c.patientId)}
+                        >
+                          {t("provider_dashboard.view", "View")}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden md:block rounded-xl border overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead className="bg-muted/50">
                         <tr>
                            <th className="text-start px-3 sm:px-4 py-3 font-medium text-muted-foreground">{t("provider_dashboard.client", "Member")}</th>
                           <th className="text-end px-3 sm:px-4 py-3 font-medium text-muted-foreground">{t("provider_dashboard.visits", "Visits")}</th>
-                          <th className="text-end px-4 py-3 font-medium text-muted-foreground hidden md:table-cell">{t("provider_dashboard.last_visit", "Last visit")}</th>
+                          <th className="text-end px-4 py-3 font-medium text-muted-foreground">{t("provider_dashboard.last_visit", "Last visit")}</th>
                           <th className="text-end px-3 sm:px-4 py-3 font-medium text-muted-foreground"></th>
                         </tr>
                       </thead>
@@ -2085,14 +2118,13 @@ export default function ProviderDashboard() {
                                  <AvatarSM src={c.avatarUrl ?? undefined} name={c.name || "?"} />
                                  <div className="min-w-0">
                                    <span className="font-medium block truncate">{c.name || t("provider_dashboard.unknown_member", "Unknown")}</span>
-                                   <span className="block md:hidden text-xs text-muted-foreground">{formatDate(c.lastVisit) || c.lastVisit}</span>
                                  </div>
                               </div>
                             </td>
                             <td className="px-3 sm:px-4 py-3 text-end tabular-nums">
                               <Badge variant="secondary">{c.visitCount}</Badge>
                             </td>
-                            <td className="px-4 py-3 text-end text-muted-foreground hidden md:table-cell">
+                            <td className="px-4 py-3 text-end text-muted-foreground">
                               {formatDate(c.lastVisit) || c.lastVisit}
                             </td>
                             <td className="px-3 sm:px-4 py-3 text-end">
@@ -2181,7 +2213,7 @@ export default function ProviderDashboard() {
                             name={`${r.patient?.firstName ?? ""} ${r.patient?.lastName ?? ""}`.trim()}
                           />
                           <div className="min-w-0">
-                            <p className="font-medium truncate">{r.patient?.firstName} {r.patient?.lastName}</p>
+                            <p className="font-medium break-words sm:truncate">{r.patient?.firstName} {r.patient?.lastName}</p>
                             <p className="text-xs text-muted-foreground">
                               {r.createdAt ? formatDate(r.createdAt as any) : ""}
                             </p>
@@ -2212,9 +2244,10 @@ export default function ProviderDashboard() {
                             placeholder={t("provider_dashboard.reply_placeholder", "Reply to this review...")}
                             value={replyDrafts[r.id] || ""}
                             onChange={(e) => setReplyDrafts({ ...replyDrafts, [r.id]: e.target.value })}
+                            className="min-h-[40px] sm:min-h-0"
                             data-testid={`input-reply-${r.id}`}
                           />
-                          <Button size="sm" className="min-h-[40px] shrink-0"
+                          <Button size="sm" className="min-h-[44px] sm:min-h-[40px] w-full sm:w-auto shrink-0"
                             disabled={!replyDrafts[r.id]?.trim() || replyMutation.isPending}
                             onClick={() => replyMutation.mutate({ id: r.id, reply: replyDrafts[r.id].trim() })}
                             data-testid={`button-reply-${r.id}`}>
@@ -2326,40 +2359,40 @@ export default function ProviderDashboard() {
 
             {/* Legacy deep-link redirectors — silently redirect to the unified Profile tab */}
             <TabsContent value="preferences" className="mt-2">
-              <div className="flex flex-col items-center gap-3 py-16 text-muted-foreground">
+              <div className="flex flex-col items-center gap-3 py-16 px-4 text-center text-muted-foreground">
                 <Settings className="h-8 w-8 opacity-40" />
                 <p className="text-sm">{t("provider_dashboard.preferences_moved", "Preferences have moved to")} <strong>{t("provider_dashboard.my_profile", "My Profile")}</strong>.</p>
-                <Button size="sm" variant="outline" onClick={() => { setProfileSection("settings"); setActiveTab("profile"); }}>
+                <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => { setProfileSection("settings"); setActiveTab("profile"); }}>
                   {t("provider_dashboard.open_profile_settings", "Open My Profile → Settings")}
                 </Button>
               </div>
             </TabsContent>
 
             <TabsContent value="gallery" className="mt-2">
-              <div className="flex flex-col items-center gap-3 py-16 text-muted-foreground">
+              <div className="flex flex-col items-center gap-3 py-16 px-4 text-center text-muted-foreground">
                 <ImageIcon className="h-8 w-8 opacity-40" />
                 <p className="text-sm">{t("provider_dashboard.gallery_moved", "Gallery has moved to")} <strong>{t("provider_dashboard.my_profile", "My Profile")}</strong>.</p>
-                <Button size="sm" variant="outline" onClick={() => { setProfileSection("professional"); setActiveTab("profile"); }}>
+                <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => { setProfileSection("professional"); setActiveTab("profile"); }}>
                   {t("provider_dashboard.open_profile_gallery", "Open My Profile → Gallery")}
                 </Button>
               </div>
             </TabsContent>
 
             <TabsContent value="documents" className="mt-2">
-              <div className="flex flex-col items-center gap-3 py-16 text-muted-foreground">
+              <div className="flex flex-col items-center gap-3 py-16 px-4 text-center text-muted-foreground">
                 <Shield className="h-8 w-8 opacity-40" />
                 <p className="text-sm">{t("provider_dashboard.documents_moved", "Documents have moved to")} <strong>{t("provider_dashboard.my_profile", "My Profile")}</strong>.</p>
-                <Button size="sm" variant="outline" onClick={() => { setProfileSection("verification"); setActiveTab("profile"); }}>
+                <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => { setProfileSection("verification"); setActiveTab("profile"); }}>
                   {t("provider_dashboard.open_profile_documents", "Open My Profile → Documents")}
                 </Button>
               </div>
             </TabsContent>
 
             <TabsContent value="kyc" className="mt-2">
-              <div className="flex flex-col items-center gap-3 py-16 text-muted-foreground">
+              <div className="flex flex-col items-center gap-3 py-16 px-4 text-center text-muted-foreground">
                 <Shield className="h-8 w-8 opacity-40" />
                 <p className="text-sm">{t("provider_dashboard.kyc_moved", "KYC verification has moved to")} <strong>{t("provider_dashboard.my_profile", "My Profile")}</strong>.</p>
-                <Button size="sm" variant="outline" onClick={() => { setProfileSection("verification"); setActiveTab("profile"); }}>
+                <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => { setProfileSection("verification"); setActiveTab("profile"); }}>
                   {t("provider_dashboard.open_profile_documents", "Open My Profile → Documents")}
                 </Button>
               </div>
@@ -2389,7 +2422,7 @@ export default function ProviderDashboard() {
         };
         return (
           <Dialog open onOpenChange={() => setPatientTimelineId(null)}>
-            <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[90dvh] overflow-y-auto" data-testid="modal-patient-timeline">
+            <DialogContent className="w-[calc(100%-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6" data-testid="modal-patient-timeline">
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-3">
                    {timelineClient && <AvatarSM src={timelineClient.avatarUrl ?? undefined} name={timelineClient.name || "?"} />}
@@ -2421,13 +2454,13 @@ export default function ProviderDashboard() {
                             <div className={`w-1.5 h-1.5 rounded-full ${a.status === "completed" ? "bg-emerald-500" : a.status.startsWith("cancel") ? "bg-rose-500" : "bg-muted-foreground/40"}`} />
                           </div>
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <p className="text-xs font-medium text-muted-foreground">{formatDate(a.date) || a.date} · {a.startTime ?? ""}</p>
                               <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${statusColor}`}>
                                  {reportStatusLabel(t, a.status)}
                               </span>
                             </div>
-                            {svcName && <p className="text-sm font-medium mt-0.5 truncate">{svcName}</p>}
+                            {svcName && <p className="text-sm font-medium mt-0.5 break-words sm:truncate">{svcName}</p>}
                             {a.status === "completed" && providerNetForAppointment(a) > 0 && (
                               <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
                                 {formatInCurrency(providerNetForAppointment(a), (a as any).providerFinancials?.currency ?? providerNativeCurrency)}
@@ -2456,7 +2489,7 @@ export default function ProviderDashboard() {
         setConsentDialogOpen(open);
         if (!open) { setAgreedToProvider(false); setAgreedToData(false); }
       }}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-md max-h-[90dvh] overflow-y-auto" data-testid="modal-consent-submit">
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6" data-testid="modal-consent-submit">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Shield className="h-5 w-5 text-primary shrink-0" />
@@ -2500,17 +2533,17 @@ export default function ProviderDashboard() {
               </span>
             </label>
           </div>
-          <DialogFooter className="flex-col sm:flex-row gap-2">
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
             <Button
               variant="outline"
-              className="w-full sm:w-auto"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               onClick={() => { setConsentDialogOpen(false); setAgreedToProvider(false); setAgreedToData(false); }}
               data-testid="button-consent-cancel"
             >
               {t("common.cancel", "Cancel")}
             </Button>
             <Button
-              className="w-full sm:w-auto gap-2"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0 gap-2"
               disabled={!consentComplete || submitReviewMutation.isPending}
               onClick={() => {
                 setConsentDialogOpen(false);
@@ -2570,7 +2603,7 @@ export default function ProviderDashboard() {
 
               <div className="flex flex-col gap-2">
                 <Button
-                  className="w-full rounded-xl gap-2"
+                  className="w-full min-h-[44px] rounded-xl gap-2"
                   onClick={() => { setLockedModalOpen(false); setActiveTab("profile"); }}
                   data-testid="button-locked-go-to-setup"
                 >
@@ -2579,7 +2612,7 @@ export default function ProviderDashboard() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="w-full text-muted-foreground rounded-xl"
+                  className="w-full min-h-[40px] text-muted-foreground rounded-xl"
                   onClick={() => setLockedModalOpen(false)}
                   data-testid="button-locked-dismiss"
                 >

@@ -107,77 +107,77 @@ function DaySlotRow({
 
   return (
     <div
-      className={`grid grid-cols-[1fr_1fr_80px_80px_80px_140px_36px] gap-2 items-end p-3 rounded-lg border text-sm min-w-[560px] ${
+      className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-[1fr_1fr_80px_80px_80px_140px_36px] gap-2.5 md:gap-2 items-end p-3 rounded-lg border text-sm ${
         isOverlapping ? "border-red-500 bg-red-50 dark:bg-red-950/30" : "border-border bg-card"
       }`}
       data-testid={`row-day-slot-${slot.dayOfWeek}-${index}`}
     >
       {/* Start time */}
       <div>
-        <Label className="text-xs mb-1 block">{t("provider_dashboard.time_start", "Start")}</Label>
+        <Label className="text-xs mb-1 block md:hidden">{t("provider_dashboard.time_start", "Start")}</Label>
         <Input
           type="time"
           value={slot.startTime}
           onChange={(e) => set("startTime", e.target.value)}
-          className={`h-8 text-sm ${isOverlapping ? "border-red-500 focus:border-red-500" : ""}`}
+          className={`h-10 md:h-8 text-sm ${isOverlapping ? "border-red-500 focus:border-red-500" : ""}`}
           data-testid={`input-start-time-${slot.dayOfWeek}-${index}`}
         />
       </div>
       {/* End time */}
       <div>
-        <Label className="text-xs mb-1 block">{t("provider_dashboard.time_end", "End")}</Label>
+        <Label className="text-xs mb-1 block md:hidden">{t("provider_dashboard.time_end", "End")}</Label>
         <Input
           type="time"
           value={slot.endTime}
           onChange={(e) => set("endTime", e.target.value)}
-          className={`h-8 text-sm ${isOverlapping ? "border-red-500 focus:border-red-500" : ""}`}
+          className={`h-10 md:h-8 text-sm ${isOverlapping ? "border-red-500 focus:border-red-500" : ""}`}
           data-testid={`input-end-time-${slot.dayOfWeek}-${index}`}
         />
       </div>
       {/* Duration */}
       <div>
-        <Label className="text-xs mb-1 block">{t("provider_dashboard.time_slot_min", "Slot (min)")}</Label>
+        <Label className="text-xs mb-1 block md:hidden">{t("provider_dashboard.time_slot_min", "Slot (min)")}</Label>
         <Input
           type="number"
           min={5}
           max={480}
           value={slot.slotDurationMins}
           onChange={(e) => set("slotDurationMins", Number(e.target.value))}
-          className="h-8 text-sm"
+          className="h-10 md:h-8 text-sm"
           data-testid={`input-duration-${slot.dayOfWeek}-${index}`}
         />
       </div>
       {/* Buffer before */}
       <div>
-        <Label className="text-xs mb-1 block">{t("provider_dashboard.time_buffer_before", "Buf ↑")}</Label>
+        <Label className="text-xs mb-1 block md:hidden">{t("provider_dashboard.time_buffer_before", "Buf ↑")}</Label>
         <Input
           type="number"
           min={0}
           max={120}
           value={slot.bufferBeforeMins}
           onChange={(e) => set("bufferBeforeMins", Number(e.target.value))}
-          className="h-8 text-sm"
+          className="h-10 md:h-8 text-sm"
           data-testid={`input-buf-before-${slot.dayOfWeek}-${index}`}
         />
       </div>
       {/* Buffer after */}
       <div>
-        <Label className="text-xs mb-1 block">{t("provider_dashboard.time_buffer_after", "Buf ↓")}</Label>
+        <Label className="text-xs mb-1 block md:hidden">{t("provider_dashboard.time_buffer_after", "Buf ↓")}</Label>
         <Input
           type="number"
           min={0}
           max={120}
           value={slot.bufferAfterMins}
           onChange={(e) => set("bufferAfterMins", Number(e.target.value))}
-          className="h-8 text-sm"
+          className="h-10 md:h-8 text-sm"
           data-testid={`input-buf-after-${slot.dayOfWeek}-${index}`}
         />
       </div>
       {/* Pricing tier */}
-      <div>
-        <Label className="text-xs mb-1 block">{t("provider_dashboard.time_pricing_tier", "Pricing tier")}</Label>
+      <div className="col-span-2 sm:col-span-1">
+        <Label className="text-xs mb-1 block md:hidden">{t("provider_dashboard.time_pricing_tier", "Pricing tier")}</Label>
         <Select value={slot.pricingTier} onValueChange={(v) => set("pricingTier", v as PricingTier)}>
-          <SelectTrigger className="h-8 text-xs" data-testid={`select-pricing-${slot.dayOfWeek}-${index}`}>
+          <SelectTrigger className="h-10 md:h-8 text-xs" data-testid={`select-pricing-${slot.dayOfWeek}-${index}`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -191,7 +191,7 @@ function DaySlotRow({
       <Button
         size="icon"
         variant="ghost"
-        className="h-8 w-8 text-destructive hover:bg-destructive/10"
+        className="col-span-2 sm:col-span-3 md:col-span-1 w-full md:h-8 md:w-8 min-h-[38px] md:min-h-0 text-destructive hover:bg-destructive/10 border md:border-0"
         onClick={onRemove}
         data-testid={`button-remove-slot-${slot.dayOfWeek}-${index}`}
       >
@@ -325,7 +325,7 @@ function WeeklyTemplateTab() {
           size="sm"
           onClick={applyMondayToWeekdays}
           data-testid="button-apply-monday-to-weekdays"
-          className="gap-1.5"
+          className="w-full sm:w-auto min-h-[40px] sm:min-h-0 gap-1.5"
         >
           <Copy className="h-3.5 w-3.5" />
           {t("provider_dashboard.time_apply_monday", "Apply Monday → Tue–Fri")}
@@ -361,12 +361,12 @@ function WeeklyTemplateTab() {
                     <Badge variant="destructive" className="text-xs">{t("provider_dashboard.time_overlap", "Overlap!")}</Badge>
                   )}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-2 w-full sm:w-auto">
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => addSlot(dow)}
-                    className="h-8 sm:h-7 text-xs gap-1"
+                    className="flex-1 sm:flex-initial min-h-[38px] sm:h-7 text-xs gap-1"
                     data-testid={`button-add-slot-${dow}`}
                   >
                     <Plus className="h-3 w-3" /> {t("provider_dashboard.time_add_window", "Add window")}
@@ -375,7 +375,7 @@ function WeeklyTemplateTab() {
                     size="sm"
                     onClick={() => saveDay(dow)}
                     disabled={saveMut.isPending || hasOverlap}
-                    className="h-8 sm:h-7 text-xs"
+                    className="flex-1 sm:flex-initial min-h-[38px] sm:h-7 text-xs"
                     data-testid={`button-save-day-${dow}`}
                   >
                     {saveMut.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : t("provider_dashboard.save", "Save")}
@@ -388,9 +388,8 @@ function WeeklyTemplateTab() {
                 <p className="text-sm text-muted-foreground italic">{t("provider_dashboard.time_no_windows", "No windows — not available this day")}</p>
               ) : (
                 <div className="space-y-2">
-                  <div className="overflow-x-auto">
-                  {/* Column headers */}
-                  <div className="grid grid-cols-[1fr_1fr_80px_80px_80px_140px_36px] gap-2 px-3 text-xs text-muted-foreground font-medium min-w-[560px]">
+                  {/* Column headers on desktop */}
+                  <div className="hidden md:grid grid-cols-[1fr_1fr_80px_80px_80px_140px_36px] gap-2 px-3 text-xs text-muted-foreground font-medium">
                     <span>{t("provider_dashboard.time_start", "Start")}</span><span>{t("provider_dashboard.time_end", "End")}</span><span>{t("provider_dashboard.time_slot_min_short", "Slot min")}</span><span>{t("provider_dashboard.time_buffer_before", "Buf ↑")}</span><span>{t("provider_dashboard.time_buffer_after", "Buf ↓")}</span><span>{t("provider_dashboard.time_tier", "Tier")}</span><span />
                   </div>
                   {daySlots.map((slot, relIdx) => {
@@ -406,7 +405,6 @@ function WeeklyTemplateTab() {
                       />
                     );
                   })}
-                  </div>
                 </div>
               )}
             </CardContent>
@@ -500,7 +498,7 @@ function LeavesTab() {
             onClick={() => addMut.mutate()}
             disabled={addMut.isPending || !form.startDate || !form.endDate}
             data-testid="button-add-leave"
-            className="gap-1.5"
+            className="gap-1.5 w-full sm:w-auto min-h-[44px] sm:min-h-0"
           >
             {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarOff className="h-4 w-4" />}
             {t("provider_dashboard.time_log_leave_button", "Log leave")}
@@ -525,10 +523,10 @@ function LeavesTab() {
                   className="flex items-center justify-between gap-3 p-3 rounded-lg border bg-card"
                   data-testid={`row-leave-${leave.id}`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <CalendarOff className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <div>
-                      <p className="text-sm font-medium">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium break-words">
                         {(() => {
                           const s = leave.start_date ?? leave.startDate;
                           const e = leave.end_date ?? leave.endDate;
@@ -536,14 +534,14 @@ function LeavesTab() {
                         })()}
                       </p>
                       {(leave.reason) && (
-                        <p className="text-xs text-muted-foreground">{leave.reason}</p>
+                        <p className="text-xs text-muted-foreground break-words">{leave.reason}</p>
                       )}
                     </div>
                   </div>
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="h-7 w-7 text-destructive hover:bg-destructive/10 flex-shrink-0"
+                    className="h-9 w-9 sm:h-7 sm:w-7 text-destructive hover:bg-destructive/10 flex-shrink-0"
                     onClick={() => deleteMut.mutate(leave.id)}
                     disabled={deleteMut.isPending}
                     data-testid={`button-delete-leave-${leave.id}`}
@@ -612,31 +610,37 @@ function SurgePricingTab() {
   const PriceRow = ({
     label, base, onChange, testPrefix,
   }: { label: string; base: number; onChange: (v: string) => void; testPrefix: string }) => (
-    <tr className="border-b last:border-0">
-      <td className="py-3 pr-4 font-medium text-sm w-40">{label}</td>
-      <td className="py-3 pr-4">
+    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-[160px_130px_1fr_1fr_1fr] gap-2.5 md:gap-4 items-center py-3.5 md:py-3 border-b last:border-0">
+      <div className="font-medium text-sm sm:col-span-2 md:col-span-1">{label}</div>
+      <div className="sm:col-span-2 md:col-span-1">
+        <Label className="text-[11px] text-muted-foreground md:hidden mb-1 block">
+          {t("provider_dashboard.time_base_currency", "Base ({{currency}})", { currency: localCurrency })}
+        </Label>
         <Input
           type="number"
           min={0}
           step={feeStep}
-          className="w-28 h-8 text-sm"
+          className="w-full md:w-28 h-10 md:h-8 text-sm"
           value={base}
           onChange={(e) => onChange(e.target.value)}
           data-testid={`input-base-${testPrefix}`}
         />
-      </td>
-      <td className="py-3 pr-4">
+      </div>
+      <div>
+        <span className="block md:hidden text-[11px] text-blue-600 font-medium mb-0.5">{t("provider_dashboard.time_standard", "Standard")}</span>
         <span className="text-sm text-blue-600 font-mono" data-testid={`text-standard-${testPrefix}`}>{formatInCurrency(derived(base, "standard"), localCurrency)}</span>
-      </td>
-      <td className="py-3 pr-4">
+      </div>
+      <div>
+        <span className="block md:hidden text-[11px] text-amber-600 font-medium mb-0.5">{t("provider_dashboard.time_peak", "Peak (+20%)")}</span>
         <span className="text-sm text-amber-600 font-mono" data-testid={`text-peak-${testPrefix}`}>{formatInCurrency(derived(base, "peak"), localCurrency)}</span>
         <span className="text-xs text-muted-foreground ml-1">(+20%)</span>
-      </td>
-      <td className="py-3">
+      </div>
+      <div>
+        <span className="block md:hidden text-[11px] text-emerald-600 font-medium mb-0.5">{t("provider_dashboard.time_off_peak", "Off-Peak (−15%)")}</span>
         <span className="text-sm text-emerald-600 font-mono" data-testid={`text-offpeak-${testPrefix}`}>{formatInCurrency(derived(base, "off_peak"), localCurrency)}</span>
         <span className="text-xs text-muted-foreground ml-1">(−15%)</span>
-      </td>
-    </tr>
+      </div>
+    </div>
   );
 
   if (isLoading) {
@@ -654,38 +658,34 @@ function SurgePricingTab() {
 
       <Card>
         <CardContent className="pt-5">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b text-xs text-muted-foreground uppercase tracking-wide">
-                  <th className="text-left py-2 pr-4">{t("provider_dashboard.time_service_type", "Service type")}</th>
-                  <th className="text-left py-2 pr-4">{t("provider_dashboard.time_base_currency", "Base ({{currency}})", { currency: localCurrency })}</th>
-                  <th className="text-left py-2 pr-4 text-blue-600">{t("provider_dashboard.time_standard", "Standard")}</th>
-                  <th className="text-left py-2 pr-4 text-amber-600">{t("provider_dashboard.time_peak", "Peak (+20%)")}</th>
-                  <th className="text-left py-2 text-emerald-600">{t("provider_dashboard.time_off_peak", "Off-Peak (−15%)")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <PriceRow
-                label={t("provider_dashboard.time_clinic_consultation", "Clinic / Consultation")}
-                  base={consultFee}
-                  onChange={setBaseConsultation}
-                  testPrefix="consult"
-                />
-                <PriceRow
-                label={t("provider_dashboard.time_home_visit", "Home Visit")}
-                  base={homeFee}
-                  onChange={setBaseHomeVisit}
-                  testPrefix="home"
-                />
-                <PriceRow
-                label={t("provider_dashboard.time_telemedicine", "Telemedicine")}
-                  base={teleFee}
-                  onChange={setBaseTelemedicine}
-                  testPrefix="tele"
-                />
-              </tbody>
-            </table>
+          <div>
+            <div className="hidden md:grid grid-cols-[160px_130px_1fr_1fr_1fr] gap-4 border-b pb-2 text-xs text-muted-foreground uppercase tracking-wide font-semibold">
+              <div>{t("provider_dashboard.time_service_type", "Service type")}</div>
+              <div>{t("provider_dashboard.time_base_currency", "Base ({{currency}})", { currency: localCurrency })}</div>
+              <div className="text-blue-600">{t("provider_dashboard.time_standard", "Standard")}</div>
+              <div className="text-amber-600">{t("provider_dashboard.time_peak", "Peak (+20%)")}</div>
+              <div className="text-emerald-600">{t("provider_dashboard.time_off_peak", "Off-Peak (−15%)")}</div>
+            </div>
+            <div>
+              <PriceRow
+              label={t("provider_dashboard.time_clinic_consultation", "Clinic / Consultation")}
+                base={consultFee}
+                onChange={setBaseConsultation}
+                testPrefix="consult"
+              />
+              <PriceRow
+              label={t("provider_dashboard.time_home_visit", "Home Visit")}
+                base={homeFee}
+                onChange={setBaseHomeVisit}
+                testPrefix="home"
+              />
+              <PriceRow
+              label={t("provider_dashboard.time_telemedicine", "Telemedicine")}
+                base={teleFee}
+                onChange={setBaseTelemedicine}
+                testPrefix="tele"
+              />
+            </div>
           </div>
 
           <div className="mt-5 flex justify-end">
@@ -693,7 +693,7 @@ function SurgePricingTab() {
               onClick={() => saveMut.mutate()}
               disabled={saveMut.isPending}
               data-testid="button-save-surge-pricing"
-              className="gap-1.5 w-full sm:w-auto"
+              className="gap-1.5 w-full sm:w-auto min-h-[44px] sm:min-h-0"
             >
               {saveMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
               {t("provider_dashboard.time_save_base_fees", "Save base fees")}

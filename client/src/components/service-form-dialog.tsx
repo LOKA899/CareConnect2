@@ -566,8 +566,8 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[90vh] flex flex-col p-0 gap-0" data-testid="dialog-service-form">
-        <DialogHeader className="px-6 pt-6 pb-4 border-b shrink-0">
+      <DialogContent className="w-[calc(100%-1.5rem)] max-w-3xl max-h-[90dvh] flex flex-col p-0 gap-0 overflow-hidden" data-testid="dialog-service-form">
+        <DialogHeader className="px-4 sm:px-6 pt-5 sm:pt-6 pb-4 border-b shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <span className="h-8 w-8 rounded-md bg-primary text-primary-foreground flex items-center justify-center">
               <Plus className="h-4 w-4" />
@@ -576,13 +576,13 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-6" data-testid="scroll-service-form">
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pb-6" data-testid="scroll-service-form">
 
-          <div className="space-y-6 pt-6">
+          <div className="space-y-6 pt-5 sm:pt-6">
             {/* Image + colors */}
-            <div className="flex items-start justify-between gap-6">
+            <div className="flex flex-col sm:flex-row items-start justify-between gap-4 sm:gap-6">
               <div className="flex items-center gap-4">
-                <div className="h-16 w-16 rounded-full bg-muted overflow-hidden flex items-center justify-center border">
+                <div className="h-16 w-16 rounded-full bg-muted overflow-hidden flex items-center justify-center border shrink-0">
                   {imageUrl ? (
                     <img src={imageUrl} alt="service" className="h-full w-full object-cover" />
                   ) : (
@@ -591,7 +591,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                 </div>
                 <div>
                   <Label className="text-sm font-medium">{t("service_form.image_label")}</Label>
-                  <div className="flex items-center gap-2 mt-2">
+                  <div className="flex items-center flex-wrap gap-2 mt-2">
                     <label className="cursor-pointer">
                       <input
                         type="file"
@@ -624,7 +624,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
 
               <div>
                 <Label className="text-sm font-medium">{t("service_form.calendar_colors_label")}</Label>
-                <div className="flex items-center gap-2 mt-2">
+                <div className="flex items-center flex-wrap gap-2 mt-2">
                   {CALENDAR_COLORS.map(c => (
                     <button
                       key={c}
@@ -887,7 +887,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
             </div>
 
             {/* Duration + Slot Length */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label className="text-sm flex items-center gap-1">
                    <Info className="h-3 w-3 text-muted-foreground" /> {t("provider_forms.duration", "Duration")} <span className="text-destructive">*</span>
@@ -935,7 +935,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                       type="button"
                       onClick={() => setValue(String(chip))}
                       data-testid={`${testId}-chip-${chip}`}
-                      className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                      className={`min-h-[34px] sm:min-h-0 px-3 sm:px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
                         Number(value) === chip
                           ? "bg-primary text-primary-foreground border-primary"
                           : "bg-background border-border hover:bg-muted"
@@ -950,7 +950,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                     max="240"
                     value={value}
                     onChange={e => setValue(e.target.value)}
-                    className="w-20 h-7 text-xs px-2"
+                    className="w-20 h-9 sm:h-7 text-xs px-2"
                     data-testid={testId}
                   />
                 </div>
@@ -1015,7 +1015,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
             })()}
 
             {/* Custom duration */}
-            <div className="flex items-center justify-between rounded-md border px-3 py-2 max-w-xs">
+            <div className="flex items-center justify-between rounded-md border px-3 py-2 w-full sm:max-w-xs">
               <Label className="text-sm flex items-center gap-2 m-0">
                 <Info className="h-3 w-3 text-muted-foreground" /> {t("provider_forms.custom_duration", { defaultValue: "Custom Duration" })}
               </Label>
@@ -1076,7 +1076,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                  <Label className="text-sm font-medium">{t("provider_forms.visit_type_fees", "Visit-type fees")}</Label>
                  <p className="text-xs text-muted-foreground">{t("provider_forms.visit_type_fees_desc", "Extra fee added on top of the base price for each visit type. Leave at 0 if not applicable.")}</p>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                    <Label className="text-xs">{t("provider_forms.home_travel_fee", "Home visit / Travel fee")} ({inputSymbol})</Label>
                   <Input type="number" step={inputStep} value={homeVisitFee} onChange={(e) => setHomeVisitFee(e.target.value)} data-testid="input-home-visit-fee" />
@@ -1113,7 +1113,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                 value={maxPatientsPerDay}
                 onChange={(e) => setMaxPatientsPerDay(e.target.value)}
                 placeholder={t("provider_forms.no_limit", { defaultValue: "No limit" })}
-                className="max-w-xs"
+                className="w-full sm:max-w-xs"
                 data-testid="input-max-patients-per-day"
               />
             </div>
@@ -1144,7 +1144,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                       <Label className="text-sm capitalize m-0">{vt}</Label>
                     </div>
                     {current && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 w-full sm:w-auto">
                         <Input
                           type="time"
                           value={current.start}
@@ -1154,10 +1154,10 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                               [vt]: { ...prev[vt]!, start: e.target.value },
                             }))
                           }
-                          className="w-32"
+                          className="flex-1 sm:flex-initial sm:w-32"
                           data-testid={`input-avail-start-${vt}`}
                         />
-                        <span className="text-muted-foreground text-sm">–</span>
+                        <span className="text-muted-foreground text-sm shrink-0">–</span>
                         <Input
                           type="time"
                           value={current.end}
@@ -1167,7 +1167,7 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
                               [vt]: { ...prev[vt]!, end: e.target.value },
                             }))
                           }
-                          className="w-32"
+                          className="flex-1 sm:flex-initial sm:w-32"
                           data-testid={`input-avail-end-${vt}`}
                         />
                       </div>
@@ -1204,20 +1204,22 @@ export function ServiceFormDialog({ open, onOpenChange, service, providerId, adm
           </div>
         </div>
 
-        <DialogFooter className="gap-2 px-6 py-4 border-t shrink-0">
+        <DialogFooter className="flex-col-reverse sm:flex-row gap-2 px-4 sm:px-6 py-4 border-t shrink-0">
           {isEdit && (
             <Button
               variant="outline"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               onClick={() => setIsActive(false)}
               data-testid="button-hide-service"
             >
                {t("provider_forms.hide_service", "HIDE SERVICE")}
             </Button>
           )}
-          <Button variant="ghost" onClick={() => onOpenChange(false)} data-testid="button-close-service">
+          <Button variant="ghost" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => onOpenChange(false)} data-testid="button-close-service">
              {t("provider_forms.close", "CLOSE")}
           </Button>
           <Button
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
             onClick={() => saveMutation.mutate()}
             disabled={saveMutation.isPending || !name || !price}
             data-testid="button-save-service"

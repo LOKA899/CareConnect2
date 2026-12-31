@@ -215,8 +215,8 @@ export function ProviderKYC() {
               const missing  = norm === "missing";
               return (
                 <div key={type} className="space-y-1">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs text-foreground">{label}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-foreground min-w-0 break-words">{label}</span>
                     <Badge className={cn(
                       "text-[10px] gap-1 shrink-0",
                       approved ? "bg-emerald-100 text-emerald-700 border-emerald-200"
@@ -246,8 +246,8 @@ export function ProviderKYC() {
             })}
             {readiness.flaggedOptionalDocs.map((d) => (
               <div key={d.documentType} className="space-y-1 pt-1 border-t border-border/50">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-foreground">{getProviderDocLabel(d.documentType, t)}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-foreground min-w-0 break-words">{getProviderDocLabel(d.documentType, t)}</span>
                   <Badge className="text-[10px] gap-1 shrink-0 bg-orange-100 text-orange-700 border-orange-200">
                     <XCircle className="h-3 w-3" />
                     {getProviderDocActionStatusLabel(d.verificationStatus, t, d.expiryDate)}

@@ -252,9 +252,9 @@ function RevenueTab({ analytics, insights, fmtMoney }: { analytics?: AnalyticsDa
           <CardContent>
             <div className="space-y-2">
               {analytics.serviceBreakdown.slice(0, 8).map((s, i) => (
-                <div key={i} className="flex items-center justify-between text-sm py-1 border-b last:border-0">
-                  <span className="truncate max-w-[200px]">{s.name}</span>
-                  <span className="text-emerald-600 font-medium">{fmtMoney(s.revenue)}</span>
+                <div key={i} className="flex items-center justify-between gap-3 text-sm py-1.5 border-b last:border-0">
+                  <span className="break-words sm:truncate sm:max-w-[200px]">{s.name}</span>
+                  <span className="text-emerald-600 font-medium shrink-0">{fmtMoney(s.revenue)}</span>
                 </div>
               ))}
             </div>
@@ -293,12 +293,12 @@ function PatientsTab({ insights, fmtMoney }: { insights?: InsightsData; fmtMoney
           ) : (
             <div className="space-y-2 max-h-80 overflow-y-auto">
               {insights.repeatPatients.map(p => (
-                <div key={p.patientId} className="flex justify-between items-center text-sm py-1.5 border-b last:border-0">
+                <div key={p.patientId} className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1.5 sm:gap-2 text-sm py-2 sm:py-1.5 border-b last:border-0">
                   <div className="min-w-0">
-                    <p className="font-medium truncate max-w-[160px]">{p.name}</p>
+                    <p className="font-medium break-words sm:truncate sm:max-w-[160px]">{p.name}</p>
                      <p className="text-xs text-muted-foreground">{t("provider_dashboard.last_visit", "Last visit")}: {formatDate(p.lastVisit)}</p>
                   </div>
-                  <div className="text-right shrink-0 flex items-center gap-3">
+                  <div className="sm:text-right shrink-0 flex items-center gap-3">
                      <Badge variant="secondary">{t("provider_dashboard.visits_count", "{{count}} visits", { count: p.visitCount })}</Badge>
                   </div>
                 </div>
@@ -369,7 +369,36 @@ function ServicesTab({ analytics, fmtMoney }: { analytics?: AnalyticsData; fmtMo
           <CardTitle className="text-sm font-medium">{t("provider_dashboard.analytics_service_performance", "Service Performance")}</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="overflow-x-auto">
+          {/* Mobile service performance cards */}
+          <div className="md:hidden space-y-2.5">
+            {services.map((s, i) => (
+              <div key={i} className="p-3 rounded-lg border bg-card space-y-2 text-sm">
+                <p className="font-medium break-words">{s.name}</p>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <span className="block text-muted-foreground">{t("provider_dashboard.analytics_bookings", "Bookings")}</span>
+                    <span className="font-medium">{s.bookings}</span>
+                  </div>
+                  <div>
+                    <span className="block text-muted-foreground">{t("provider_dashboard.analytics_revenue", "Revenue")}</span>
+                    <span className="text-emerald-600 font-medium">{fmtMoney(s.revenue)}</span>
+                  </div>
+                  <div className="text-end">
+                    <span className="block text-muted-foreground">{t("provider_dashboard.analytics_avg_rating", "Avg Rating")}</span>
+                    {s.avgRating > 0 ? (
+                      <span className="inline-flex items-center justify-end gap-1 font-medium">
+                        <Star className="h-3 w-3 text-yellow-500" />
+                        {s.avgRating.toFixed(1)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-xs text-muted-foreground">
@@ -552,9 +581,9 @@ function ReviewsTab({ analytics }: { analytics?: AnalyticsData }) {
                 .filter(s => s.avgRating > 0)
                 .sort((a, b) => b.avgRating - a.avgRating)
                 .map((s, i) => (
-                  <div key={i} className="flex items-center justify-between text-sm py-1 border-b last:border-0">
-                    <span className="truncate max-w-[200px]">{s.name}</span>
-                    <span className="flex items-center gap-1 text-yellow-600 font-medium">
+                  <div key={i} className="flex items-center justify-between gap-3 text-sm py-1.5 border-b last:border-0">
+                    <span className="break-words sm:truncate sm:max-w-[200px]">{s.name}</span>
+                    <span className="flex items-center gap-1 text-yellow-600 font-medium shrink-0">
                       <Star className="h-3 w-3" />
                       {s.avgRating.toFixed(1)}
                     </span>
@@ -582,7 +611,7 @@ function FinancialsTab({ fmtMoney, enabled }: { fmtMoney: (v: number) => string;
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <KpiCard icon={DollarSign} label={t("provider_dashboard.reporting_actual_net_payout", "Actual Net Payout")} value={fmtMoney(s.totalEarnings ?? 0)} color="text-emerald-600" />
         <KpiCard icon={TrendingUp} label={t("provider_dashboard.reporting_gross_payout", "Gross Provider Payout")} value={fmtMoney(s.grossProviderPayout ?? s.totalEarnings ?? 0)} color="text-blue-600" />
         <KpiCard icon={Clock} label={t("provider_dashboard.reporting_pending_payout", "Pending Net Payout")} value={fmtMoney(s.pendingAmount ?? s.pendingEarnings ?? 0)} sub={t("provider_dashboard.reporting_not_paid", "not yet paid")} color="text-amber-600" />
@@ -594,7 +623,25 @@ function FinancialsTab({ fmtMoney, enabled }: { fmtMoney: (v: number) => string;
             <CardTitle className="text-sm font-medium">{t("provider_dashboard.reporting_recent_earnings", "Recent Earnings")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="overflow-x-auto">
+            <div className="md:hidden space-y-2.5">
+              {data.earnings.slice(0, 15).map((e: any, i: number) => (
+                <div key={i} className="p-3 rounded-lg border bg-card space-y-1.5 text-sm">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-medium break-words">
+                      {e.serviceName ? localizeMedicalTerm(e.serviceName, t, i18n.language) : "—"}
+                    </p>
+                    <Badge variant={["paid", "completed"].includes(e.paymentStatus) ? "default" : "secondary"} className="text-xs capitalize shrink-0">
+                      {reportStatusLabel(t, e.paymentStatus, t("provider_dashboard.payment_pending", "Pending"))}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground">{e.date ? formatDate(e.date) : "—"}</span>
+                    <span className="font-medium text-emerald-600">{fmtMoney(Number(e.providerNetEarningsUsd ?? 0))}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-xs text-muted-foreground">
@@ -778,8 +825,8 @@ function ExportsTab({ fmtMoney }: { fmtMoney: (v: number) => string }) {
             <p className="text-sm font-medium">{t("provider_dashboard.reporting_earnings_csv", "Earnings CSV")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">{t("provider_dashboard.reporting_earnings_csv_desc", "Provider-only earnings and settlement columns.")}</p>
           </div>
-          <a href="/api/provider/earnings/export" download data-testid="export-provider-earnings-csv">
-            <Button size="sm" variant="outline" className="gap-1.5 shrink-0">
+          <a href="/api/provider/earnings/export" download className="w-full sm:w-auto" data-testid="export-provider-earnings-csv">
+            <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-[40px] sm:min-h-0 gap-1.5 shrink-0">
               <Download className="h-3.5 w-3.5" />
               {t("provider_dashboard.csv", "CSV")}
             </Button>

@@ -221,9 +221,9 @@ export function PatientNotesPanel({ patientId, appointmentId, onDirtyChange }: {
           rows={3}
           data-testid="textarea-new-note"
         />
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           {appointmentId && (
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
               <Checkbox
                 checked={filterByAppt}
                 onCheckedChange={(v) => setFilterByAppt(!!v)}
@@ -234,7 +234,7 @@ export function PatientNotesPanel({ patientId, appointmentId, onDirtyChange }: {
           )}
           <Button
             size="sm"
-            className="ml-auto"
+            className="w-full sm:w-auto sm:ml-auto min-h-[40px] sm:min-h-0"
             disabled={!newContent.trim() || createMutation.isPending}
             onClick={() => createMutation.mutate(newContent.trim())}
             data-testid="button-add-note"
@@ -277,6 +277,7 @@ export function PatientNotesPanel({ patientId, appointmentId, onDirtyChange }: {
                   <div className="flex gap-2">
                     <Button
                       size="sm"
+                      className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0"
                       disabled={updateMutation.isPending}
                       onClick={() => updateMutation.mutate({ id: note.id, content: editContent })}
                       data-testid={`button-save-edit-note-${note.id}`}
@@ -287,6 +288,7 @@ export function PatientNotesPanel({ patientId, appointmentId, onDirtyChange }: {
                     <Button
                       size="sm"
                       variant="ghost"
+                      className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0"
                       onClick={() => setEditingId(null)}
                       data-testid={`button-cancel-edit-note-${note.id}`}
                     >
@@ -299,7 +301,7 @@ export function PatientNotesPanel({ patientId, appointmentId, onDirtyChange }: {
                   <p className="text-sm whitespace-pre-wrap" data-testid={`text-note-content-${note.id}`}>
                     {note.content}
                   </p>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-muted-foreground">
                       {formatDate(note.created_at)}
                       {note.appointment_id && (
@@ -313,21 +315,21 @@ export function PatientNotesPanel({ patientId, appointmentId, onDirtyChange }: {
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="h-7 w-7 p-0"
+                        className="h-9 w-9 sm:h-7 sm:w-7 p-0"
                         onClick={() => { setEditingId(note.id); setEditContent(note.content); }}
                         data-testid={`button-edit-note-${note.id}`}
                       >
-                        <Pencil className="h-3 w-3" />
+                        <Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                        className="h-9 w-9 sm:h-7 sm:w-7 p-0 text-destructive hover:text-destructive"
                         disabled={deleteMutation.isPending}
                         onClick={() => deleteMutation.mutate(note.id)}
                         data-testid={`button-delete-note-${note.id}`}
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       </Button>
                     </div>
                   </div>
@@ -426,6 +428,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
         <div className="flex justify-end">
           <Button
             size="sm"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
             variant={showForm ? "secondary" : "default"}
             onClick={() => setShowForm(!showForm)}
             data-testid="button-toggle-rx-form"
@@ -441,10 +444,11 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
       {showForm && (
         <Card className="border-primary/30">
           <CardContent className="pt-4 space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="col-span-2 space-y-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2 space-y-1">
                 <Label>{t("clinical.medication_name", "Medication name")} *</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={form.medicationName}
                   onChange={(e) => setForm((f) => ({ ...f, medicationName: e.target.value }))}
                   placeholder={t("clinical.ph_medication", { defaultValue: "e.g. Ibuprofen 400mg" })}
@@ -454,6 +458,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
               <div className="space-y-1">
                 <Label>{t("clinical.dosage", "Dosage")} *</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={form.dosage}
                   onChange={(e) => setForm((f) => ({ ...f, dosage: e.target.value }))}
                   placeholder={t("clinical.ph_dosage", { defaultValue: "e.g. 400mg" })}
@@ -463,22 +468,24 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
               <div className="space-y-1">
                 <Label>{t("clinical.frequency", "Frequency")} *</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={form.frequency}
                   onChange={(e) => setForm((f) => ({ ...f, frequency: e.target.value }))}
                   placeholder={t("clinical.ph_frequency", { defaultValue: "e.g. 3× daily" })}
                   data-testid="input-rx-frequency"
                 />
               </div>
-              <div className="col-span-2 space-y-1">
+              <div className="sm:col-span-2 space-y-1">
                 <Label>{t("clinical.duration", "Duration")} *</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={form.duration}
                   onChange={(e) => setForm((f) => ({ ...f, duration: e.target.value }))}
                   placeholder={t("clinical.ph_duration", { defaultValue: "e.g. 5 days" })}
                   data-testid="input-rx-duration"
                 />
               </div>
-              <div className="col-span-2 space-y-1">
+              <div className="sm:col-span-2 space-y-1">
                 <Label>{t("clinical.instructions", "Instructions (optional)")}</Label>
                 <Textarea
                   value={form.instructions}
@@ -491,6 +498,7 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
             </div>
             <Button
               size="sm"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={
                 !form.medicationName.trim() ||
                 !form.dosage.trim() ||
@@ -545,10 +553,10 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
         <div className="space-y-3">
           {prescriptions.map((rx) => (
             <div key={rx.id} className="rounded-lg border p-3 space-y-1" data-testid={`rx-item-${rx.id}`}>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <p className="font-medium text-sm flex items-center gap-1.5 min-w-0">
                   <Pill className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="truncate">{rx.medication_name}</span>
+                  <span className="break-words sm:truncate">{rx.medication_name}</span>
                 </p>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <Badge
@@ -563,18 +571,18 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-7 w-7 p-0"
+                    className="h-9 w-9 sm:h-7 sm:w-7 p-0"
                     onClick={() => window.open(`/api/provider/prescriptions/${rx.id}/pdf?lang=${encodeURIComponent(lng)}`, "_blank")}
                     title={t("clinical.download_pdf", "Download PDF")}
                     data-testid={`button-rx-pdf-${rx.id}`}
                   >
-                    <Download className="h-3 w-3" />
+                    <Download className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                   </Button>
                   {canWrite && (
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-7 px-2 text-xs"
+                      className="h-9 w-9 sm:h-7 sm:w-7 px-2 text-xs"
                       disabled={toggleMutation.isPending}
                       onClick={() => toggleMutation.mutate({ id: rx.id, isActive: !rx.is_active })}
                       data-testid={`button-rx-toggle-${rx.id}`}
@@ -583,10 +591,10 @@ export function PrescriptionsPanel({ patientId, appointmentId, appointmentStatus
                         : t("clinical.activate_rx", "Reactivate")}
                     >
                       {toggleMutation.isPending
-                        ? <Loader2 className="h-3 w-3 animate-spin" />
+                        ? <Loader2 className="h-3.5 w-3.5 sm:h-3 sm:w-3 animate-spin" />
                         : rx.is_active
-                        ? <PowerOff className="h-3 w-3" />
-                        : <Power className="h-3 w-3" />}
+                        ? <PowerOff className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                        : <Power className="h-3.5 w-3.5 sm:h-3 sm:w-3" />}
                     </Button>
                   )}
                 </div>
@@ -663,6 +671,7 @@ export function MedicalHistoryPanel({ patientId }: { patientId: string }) {
       <div className="flex justify-end">
         <Button
           size="sm"
+          className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
           variant={showForm ? "secondary" : "default"}
           onClick={() => setShowForm(!showForm)}
           data-testid="button-toggle-history-form"
@@ -683,7 +692,7 @@ export function MedicalHistoryPanel({ patientId }: { patientId: string }) {
                 value={form.type}
                 onValueChange={(v) => setForm((f) => ({ ...f, type: v as MedicalHistoryEntry["type"] }))}
               >
-                <SelectTrigger data-testid="select-history-type">
+                <SelectTrigger className="h-10 sm:h-9" data-testid="select-history-type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -698,6 +707,7 @@ export function MedicalHistoryPanel({ patientId }: { patientId: string }) {
             <div className="space-y-1">
               <Label>{t("clinical.history_title", "Title")} *</Label>
               <Input
+                className="h-10 sm:h-9"
                 value={form.title}
                 onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
                 placeholder={t("clinical.history_title_placeholder", "e.g. Type 2 Diabetes")}
@@ -707,6 +717,7 @@ export function MedicalHistoryPanel({ patientId }: { patientId: string }) {
             <div className="space-y-1">
               <Label>{t("clinical.history_date", "Date")} *</Label>
               <Input
+                className="h-10 sm:h-9"
                 type="date"
                 value={form.date}
                 onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
@@ -725,6 +736,7 @@ export function MedicalHistoryPanel({ patientId }: { patientId: string }) {
             </div>
             <Button
               size="sm"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={!form.title.trim() || !form.date || createMutation.isPending}
               onClick={() => createMutation.mutate(form)}
               data-testid="button-submit-history"
@@ -746,7 +758,7 @@ export function MedicalHistoryPanel({ patientId }: { patientId: string }) {
         <div className="space-y-2">
           {history.map((entry) => (
             <div key={entry.id} className="rounded-lg border p-3" data-testid={`history-item-${entry.id}`}>
-              <div className="flex items-center gap-2 mb-1">
+              <div className="flex flex-wrap items-center gap-2 mb-1">
                 <span className="text-muted-foreground">
                   {HISTORY_TYPE_ICONS[entry.type] ?? <BookOpen className="h-3.5 w-3.5" />}
                 </span>
@@ -880,6 +892,7 @@ export function OutcomePanel({ appointmentId, appointmentStatus, patientId, init
       {isCompleted && (
         <Button
           size="sm"
+          className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
           disabled={saveMutation.isPending}
           onClick={() => saveMutation.mutate()}
           data-testid="button-save-outcome"
@@ -918,6 +931,7 @@ export function OutcomePanel({ appointmentId, appointmentStatus, patientId, init
             <Button
               size="sm"
               variant="outline"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={!isCompleted || followUpMutation.isPending}
               onClick={() => followUpMutation.mutate()}
               data-testid="button-send-followup"
@@ -1011,13 +1025,13 @@ export function PatientTimelinePanel({ patientId }: { patientId: string }) {
       )}
 
       {/* Filter bar */}
-      <div className="flex gap-1 flex-wrap">
+      <div className="flex gap-1.5 flex-wrap">
         {["all", "appointment", "note", "prescription", "medical_history"].map((type) => (
           <Button
             key={type}
             size="sm"
             variant={typeFilter === type ? "default" : "outline"}
-            className="h-7 text-xs"
+            className="min-h-[36px] sm:min-h-0 sm:h-7 text-xs"
             onClick={() => setTypeFilter(type)}
             data-testid={`button-filter-${type}`}
           >
@@ -1048,12 +1062,12 @@ export function PatientTimelinePanel({ patientId }: { patientId: string }) {
                 </span>
               </span>
               <div className="rounded-lg border bg-muted/20 p-3">
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1 sm:gap-2">
                   <p className="text-sm font-medium">{ev.title}</p>
                   <span className="text-xs text-muted-foreground shrink-0">{formatDate(ev.date)}</span>
                 </div>
                 {ev.summary && (
-                  <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{ev.summary}</p>
+                  <p className="text-xs text-muted-foreground mt-1 break-words sm:line-clamp-2">{ev.summary}</p>
                 )}
               </div>
             </li>
@@ -1130,14 +1144,14 @@ export function ClinicalWorkspacePanel({ open, onClose, appointment }: ClinicalW
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) handleClose(); }}>
-      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col" data-testid="dialog-clinical-workspace">
+      <DialogContent className="w-[calc(100%-1.5rem)] max-w-2xl max-h-[90dvh] flex flex-col p-4 sm:p-6" data-testid="dialog-clinical-workspace">
         <DialogHeader className="shrink-0">
-          <DialogTitle className="flex items-center gap-2">
-            <Stethoscope className="h-5 w-5 text-primary" />
+          <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">
+            <Stethoscope className="h-5 w-5 text-primary shrink-0" />
             {t("clinical.workspace_title", "Clinical Workspace")}
             <span className="text-muted-foreground font-normal text-sm">— {patientName}</span>
           </DialogTitle>
-          <div className="flex items-center gap-3 text-xs text-muted-foreground pt-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground pt-1">
             <span className="flex items-center gap-1"><CalendarDays className="h-3 w-3" />{formatDate(appointment.date) || appointment.date}</span>
             <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{appointment.startTime}</span>
             {appointment.service?.name && <span>{localizeMedicalTerm(appointment.service.name, t)}</span>}
@@ -1148,39 +1162,39 @@ export function ClinicalWorkspacePanel({ open, onClose, appointment }: ClinicalW
         </DialogHeader>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col overflow-hidden">
-          <TabsList className="shrink-0 grid grid-cols-7 w-full" data-testid="tabs-clinical">
-            <TabsTrigger value="intake" data-testid="tab-intake">
-              <ClipboardList className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">{t("clinical.tab_intake", "Intake")}</span>
+          <TabsList className="shrink-0 w-full flex sm:grid sm:grid-cols-7 overflow-x-auto justify-start h-auto p-1 gap-1" data-testid="tabs-clinical">
+            <TabsTrigger value="intake" className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-2 shrink-0 whitespace-nowrap gap-1.5" data-testid="tab-intake">
+              <ClipboardList className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("clinical.tab_intake", "Intake")}</span>
             </TabsTrigger>
-            <TabsTrigger value="soap" data-testid="tab-soap">
-              <FileText className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">{t("clinical.tab_soap", "SOAP")}</span>
+            <TabsTrigger value="soap" className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-2 shrink-0 whitespace-nowrap gap-1.5" data-testid="tab-soap">
+              <FileText className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("clinical.tab_soap", "SOAP")}</span>
             </TabsTrigger>
-            <TabsTrigger value="notes" data-testid="tab-notes">
-              <MessageSquare className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">{t("clinical.tab_notes", "Notes")}</span>
+            <TabsTrigger value="notes" className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-2 shrink-0 whitespace-nowrap gap-1.5" data-testid="tab-notes">
+              <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("clinical.tab_notes", "Notes")}</span>
               {notesCount > 0 && (
-                <span className="ml-1 rounded-full bg-primary text-primary-foreground text-[10px] font-bold px-1.5 py-px leading-none" data-testid="badge-notes-count">
+                <span className="ml-0.5 rounded-full bg-primary text-primary-foreground text-[10px] font-bold px-1.5 py-px leading-none" data-testid="badge-notes-count">
                   {notesCount}
                 </span>
               )}
             </TabsTrigger>
-            <TabsTrigger value="outcome" data-testid="tab-outcome">
-              <CheckCircle2 className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">{t("clinical.tab_outcome", "Outcome")}</span>
+            <TabsTrigger value="outcome" className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-2 shrink-0 whitespace-nowrap gap-1.5" data-testid="tab-outcome">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("clinical.tab_outcome", "Outcome")}</span>
             </TabsTrigger>
-            <TabsTrigger value="clinical" data-testid="tab-clinical">
-              <Stethoscope className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">{t("clinical.tab_clinical", "Clinical")}</span>
+            <TabsTrigger value="clinical" className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-2 shrink-0 whitespace-nowrap gap-1.5" data-testid="tab-clinical">
+              <Stethoscope className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("clinical.tab_clinical", "Clinical")}</span>
             </TabsTrigger>
-            <TabsTrigger value="prescriptions" data-testid="tab-prescriptions">
-              <Pill className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">{t("clinical.tab_rx", "Rx")}</span>
+            <TabsTrigger value="prescriptions" className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-2 shrink-0 whitespace-nowrap gap-1.5" data-testid="tab-prescriptions">
+              <Pill className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("clinical.tab_rx", "Rx")}</span>
             </TabsTrigger>
-            <TabsTrigger value="history" data-testid="tab-history">
-              <History className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">{t("clinical.tab_history", "History")}</span>
+            <TabsTrigger value="history" className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-2 shrink-0 whitespace-nowrap gap-1.5" data-testid="tab-history">
+              <History className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("clinical.tab_history", "History")}</span>
             </TabsTrigger>
           </TabsList>
 
@@ -1374,8 +1388,8 @@ export function ClinicalWorkspacePanel({ open, onClose, appointment }: ClinicalW
           </div>
         </Tabs>
 
-        <DialogFooter className="shrink-0 pt-2">
-          <Button variant="ghost" onClick={handleClose} data-testid="button-close-clinical">
+        <DialogFooter className="shrink-0 pt-2 flex-col-reverse sm:flex-row">
+          <Button variant="ghost" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={handleClose} data-testid="button-close-clinical">
             {t("clinical.close_btn", "Close")}
           </Button>
         </DialogFooter>

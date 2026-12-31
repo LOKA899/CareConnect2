@@ -160,6 +160,7 @@ export function TreatmentPlansPanel({
         <div className="flex justify-end">
           <Button
             size="sm"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
             variant={showNewPlan ? "secondary" : "default"}
             onClick={() => { setShowNewPlan(!showNewPlan); setPlanForm(EMPTY_PLAN); setTaskForms([]); }}
             data-testid="button-toggle-plan-form"
@@ -177,6 +178,7 @@ export function TreatmentPlansPanel({
             <div className="space-y-1">
               <Label>{t("clinical.plan_title", "Title")} *</Label>
               <Input
+                className="h-10 sm:h-9"
                 value={planForm.title}
                 onChange={(e) => setPlanForm((f) => ({ ...f, title: e.target.value }))}
                 placeholder={t("clinical.plan_title_placeholder", "e.g. Physiotherapy rehabilitation programme")}
@@ -202,14 +204,14 @@ export function TreatmentPlansPanel({
                 data-testid="textarea-plan-recommendations"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label>{t("clinical.plan_start", "Start date")}</Label>
-                <Input type="date" value={planForm.startDate} onChange={(e) => setPlanForm((f) => ({ ...f, startDate: e.target.value }))} data-testid="input-plan-start" />
+                <Input className="h-10 sm:h-9" type="date" value={planForm.startDate} onChange={(e) => setPlanForm((f) => ({ ...f, startDate: e.target.value }))} data-testid="input-plan-start" />
               </div>
               <div className="space-y-1">
                 <Label>{t("clinical.plan_end", "End date")}</Label>
-                <Input type="date" value={planForm.endDate} onChange={(e) => setPlanForm((f) => ({ ...f, endDate: e.target.value }))} data-testid="input-plan-end" />
+                <Input className="h-10 sm:h-9" type="date" value={planForm.endDate} onChange={(e) => setPlanForm((f) => ({ ...f, endDate: e.target.value }))} data-testid="input-plan-end" />
               </div>
             </div>
 
@@ -217,7 +219,7 @@ export function TreatmentPlansPanel({
             <div>
               <div className="flex items-center justify-between mb-2">
                 <Label className="text-xs">{t("clinical.plan_tasks", "Tasks")}</Label>
-                <Button size="sm" variant="ghost" className="h-6 text-xs px-2" onClick={() => setTaskForms((f) => [...f, { ...EMPTY_TASK }])}>
+                <Button size="sm" variant="ghost" className="min-h-[34px] sm:min-h-0 sm:h-6 text-xs px-2" onClick={() => setTaskForms((f) => [...f, { ...EMPTY_TASK }])}>
                   <Plus className="h-3 w-3 mr-1" />{t("clinical.add_task", "Add task")}
                 </Button>
               </div>
@@ -227,11 +229,11 @@ export function TreatmentPlansPanel({
                     value={task.title}
                     onChange={(e) => setTaskForms((f) => f.map((t, j) => j === i ? { ...t, title: e.target.value } : t))}
                     placeholder={t("clinical.task_title_placeholder", "Task title...")}
-                    className="flex-1"
+                    className="flex-1 h-10 sm:h-9"
                     data-testid={`input-task-title-${i}`}
                   />
-                  <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive" onClick={() => setTaskForms((f) => f.filter((_, j) => j !== i))}>
-                    <X className="h-3 w-3" />
+                  <Button size="sm" variant="ghost" className="h-10 w-10 sm:h-8 sm:w-8 p-0 text-destructive shrink-0" onClick={() => setTaskForms((f) => f.filter((_, j) => j !== i))}>
+                    <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                   </Button>
                 </div>
               ))}
@@ -239,6 +241,7 @@ export function TreatmentPlansPanel({
 
             <Button
               size="sm"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={!planForm.title.trim() || createPlanMutation.isPending}
               onClick={() => createPlanMutation.mutate({ plan: planForm, tasks: taskForms })}
               data-testid="button-save-plan"
@@ -266,30 +269,32 @@ export function TreatmentPlansPanel({
             return (
               <Card key={plan.id} data-testid={`plan-item-${plan.id}`}>
                 <CardHeader className="pb-2 pt-3 px-3">
-                  <div className="flex items-start gap-2">
-                    <Target className="h-3.5 w-3.5 mt-0.5 text-primary shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <CardTitle className="text-sm">{plan.title}</CardTitle>
-                        <Badge variant={STATUS_VARIANTS[plan.status] ?? "secondary"} className="text-[10px] py-0">
-                          {plan.status.replace("_", " ")}
-                        </Badge>
-                        {totalTasks > 0 && (
-                          <span className="text-xs text-muted-foreground">{completedTasks}/{totalTasks} {t("provider_dashboard.tasks", "tasks")}</span>
+                  <div className="flex flex-col sm:flex-row sm:items-start gap-2.5 sm:gap-2">
+                    <div className="flex items-start gap-2 flex-1 min-w-0">
+                      <Target className="h-3.5 w-3.5 mt-0.5 text-primary shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <CardTitle className="text-sm">{plan.title}</CardTitle>
+                          <Badge variant={STATUS_VARIANTS[plan.status] ?? "secondary"} className="text-[10px] py-0">
+                            {plan.status.replace("_", " ")}
+                          </Badge>
+                          {totalTasks > 0 && (
+                            <span className="text-xs text-muted-foreground">{completedTasks}/{totalTasks} {t("provider_dashboard.tasks", "tasks")}</span>
+                          )}
+                        </div>
+                        {plan.start_date && (
+                          <p className="text-xs text-muted-foreground">{formatDate(plan.start_date)}{plan.end_date ? ` → ${formatDate(plan.end_date)}` : ""}</p>
                         )}
                       </div>
-                      {plan.start_date && (
-                        <p className="text-xs text-muted-foreground">{formatDate(plan.start_date)}{plan.end_date ? ` → ${formatDate(plan.end_date)}` : ""}</p>
-                      )}
                     </div>
-                    <div className="flex gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
                       {canWrite && (
                         <>
                           <Select
                             value={plan.status}
                             onValueChange={(v) => updatePlanMutation.mutate({ id: plan.id, data: { status: v } })}
                           >
-                            <SelectTrigger className="h-7 text-xs w-28">
+                            <SelectTrigger className="h-9 sm:h-7 text-xs flex-1 sm:w-28">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -301,8 +306,8 @@ export function TreatmentPlansPanel({
                           </Select>
                         </>
                       )}
-                      <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setExpandedPlanId(isExpanded ? null : plan.id)}>
-                        {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                      <Button size="sm" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 p-0 shrink-0" onClick={() => setExpandedPlanId(isExpanded ? null : plan.id)}>
+                        {isExpanded ? <ChevronUp className="h-3.5 w-3.5 sm:h-3 sm:w-3" /> : <ChevronDown className="h-3.5 w-3.5 sm:h-3 sm:w-3" />}
                       </Button>
                     </div>
                   </div>
@@ -353,28 +358,31 @@ export function TreatmentPlansPanel({
                       <>
                         <Separator />
                         {addingTaskFor === plan.id ? (
-                          <div className="flex gap-2">
+                          <div className="flex flex-col sm:flex-row gap-2">
                             <Input
                               value={newTaskForm.title}
                               onChange={(e) => setNewTaskForm((f) => ({ ...f, title: e.target.value }))}
                               placeholder={t("clinical.task_title_placeholder", "New task...")}
-                              className="flex-1 h-8 text-sm"
+                              className="flex-1 h-10 sm:h-8 text-sm"
                               data-testid="input-new-task"
                             />
-                            <Button
-                              size="sm"
-                              disabled={!newTaskForm.title.trim() || addTaskMutation.isPending}
-                              onClick={() => addTaskMutation.mutate({ planId: plan.id, data: newTaskForm })}
-                              data-testid="button-save-task"
-                            >
-                              {addTaskMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : t("common.add", "Add")}
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => { setAddingTaskFor(null); setNewTaskForm(EMPTY_TASK); }}>
-                              <X className="h-3 w-3" />
-                            </Button>
+                            <div className="flex gap-2">
+                              <Button
+                                size="sm"
+                                className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-0"
+                                disabled={!newTaskForm.title.trim() || addTaskMutation.isPending}
+                                onClick={() => addTaskMutation.mutate({ planId: plan.id, data: newTaskForm })}
+                                data-testid="button-save-task"
+                              >
+                                {addTaskMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : t("common.add", "Add")}
+                              </Button>
+                              <Button size="sm" variant="ghost" className="h-10 w-10 sm:h-8 sm:w-8 p-0 shrink-0" onClick={() => { setAddingTaskFor(null); setNewTaskForm(EMPTY_TASK); }}>
+                                <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                              </Button>
+                            </div>
                           </div>
                         ) : (
-                          <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setAddingTaskFor(plan.id)} data-testid={`button-add-task-${plan.id}`}>
+                          <Button size="sm" variant="ghost" className="min-h-[36px] sm:min-h-0 sm:h-7 text-xs" onClick={() => setAddingTaskFor(plan.id)} data-testid={`button-add-task-${plan.id}`}>
                             <Plus className="h-3 w-3 mr-1" />{t("clinical.add_task", "Add task")}
                           </Button>
                         )}

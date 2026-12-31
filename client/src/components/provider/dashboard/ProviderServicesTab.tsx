@@ -331,7 +331,7 @@ function RequestServiceEditDialog({
           </div>
 
           {/* Currency selector */}
-          <div className="rounded-xl border bg-muted/30 p-3 flex items-center justify-between gap-3">
+          <div className="rounded-xl border bg-muted/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
             <div className="min-w-0">
               <p className="text-xs font-medium">{t("provider_forms.price_currency", "Price Currency")}</p>
               <p className="text-[11px] text-muted-foreground leading-snug">
@@ -339,7 +339,7 @@ function RequestServiceEditDialog({
               </p>
             </div>
             <Select value={priceCurrency} onValueChange={v => setPriceCurrency(v as SupportedCurrency)}>
-              <SelectTrigger className="w-28 h-8 text-xs rounded-lg shrink-0" data-testid="select-edit-price-currency">
+              <SelectTrigger className="w-full sm:w-28 h-10 sm:h-8 text-xs rounded-lg shrink-0" data-testid="select-edit-price-currency">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -561,7 +561,7 @@ function RequestServiceEditDialog({
                 {t("provider_forms.buffer_time_desc", { defaultValue: "Extra time blocked before/after the appointment — not billed to the patient." })}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs font-medium">{t("provider_forms.before_min", "Before (min)")}</Label>
                 <p className="text-[11px] text-muted-foreground">{t("provider_forms.before_desc", "e.g. travel time, setup")}</p>
@@ -675,9 +675,9 @@ function RequestServiceEditDialog({
         </div>
 
         <DialogFooter className="px-4 sm:px-6 py-4 border-t shrink-0 flex flex-col-reverse sm:flex-row gap-2">
-          <Button variant="outline" onClick={onClose} disabled={submit.isPending}>{t("provider_dashboard.cancel", "Cancel")}</Button>
+          <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={onClose} disabled={submit.isPending}>{t("provider_dashboard.cancel", "Cancel")}</Button>
           <Button
-            className="flex-1"
+            className="w-full sm:w-auto sm:flex-1 min-h-[44px] sm:min-h-0"
             disabled={!price || submit.isPending || isHardBlocked}
             onClick={() => submit.mutate()}
             data-testid="button-submit-edit-request"
@@ -880,7 +880,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
               <p className="text-sm text-amber-800 dark:text-amber-200 mt-1">
                 {t("provider_dashboard.add_clinic_address_desc", "Members can't book in-clinic visits until you set your clinic location. Open the Profile tab and fill in \"Primary location\".")}
               </p>
-              <Button size="sm" variant="outline" className="mt-2 border-amber-300 dark:border-amber-700"
+              <Button size="sm" variant="outline" className="mt-2 w-full sm:w-auto min-h-[40px] sm:min-h-0 border-amber-300 dark:border-amber-700"
                 onClick={() => setActiveTab("profile")} data-testid="button-set-clinic-address">
                 {t("provider_dashboard.go_to_profile", "Go to Profile")}
               </Button>
@@ -899,7 +899,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                 {t("provider_dashboard.services_desc", "Add your own services or manage ones assigned by an admin.")}
               </CardDescription>
             </div>
-            <Button size="sm" className="shrink-0 self-start sm:self-auto" onClick={() => setCatalogueOpen(true)} data-testid="button-add-service">
+            <Button size="sm" className="w-full sm:w-auto min-h-[40px] sm:min-h-0 shrink-0 self-start sm:self-auto" onClick={() => setCatalogueOpen(true)} data-testid="button-add-service">
               <Plus className="h-4 w-4 me-1" />
               {t("provider_dashboard.add_service", "Add service")}
             </Button>
@@ -938,7 +938,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                             </div>
                           )}
                           <div className="min-w-0">
-                            <p className="font-semibold truncate" data-testid={`text-service-name-${s.id}`}>{s.name}</p>
+                            <p className="font-semibold break-words sm:truncate" data-testid={`text-service-name-${s.id}`}>{s.name}</p>
                             <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                               <Clock className="h-3 w-3" /> {s.duration}{t("provider_dashboard.min_short", "m")}
                               {sa.maxPatientsPerDay ? <> · <Users className="h-3 w-3" /> {sa.maxPatientsPerDay}/{t("provider_dashboard.day_short", "d")}</> : null}
@@ -977,9 +977,9 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                           })}
                         </div>
                       )}
-                      <div className="flex justify-end gap-1 mt-3 pt-2 border-t border-dashed">
+                      <div className="flex flex-wrap justify-end gap-1.5 mt-3 pt-2 border-t border-dashed">
                         {isArchived ? (
-                          <Button size="sm" variant="outline" className="h-8"
+                          <Button size="sm" variant="outline" className="min-h-[38px] sm:h-8"
                             onClick={() => restoreServiceMutation.mutate(s.id)}
                             data-testid={`button-restore-service-${s.id}`}>
                             <RotateCcw className="h-3.5 w-3.5 mr-1" /> {t("provider_dashboard.restore", "Restore")}
@@ -991,7 +991,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                               {sa.pendingChangeStatus === "pending" ? (
                                 <Badge variant="outline" className="text-[10px] border-amber-500/60 text-amber-700 dark:text-amber-400">{t("provider_dashboard.pending_approval", "Pending approval")}</Badge>
                               ) : null}
-                              <Button size="sm" variant="ghost" className="h-8"
+                              <Button size="sm" variant="ghost" className="min-h-[38px] sm:h-8"
                                 disabled={sa.pendingChangeStatus === "pending"}
                                 onClick={() => setEditRequestService(s)}
                                 data-testid={`button-request-edit-service-${s.id}`}>
@@ -1005,17 +1005,17 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                           </div>
                         ) : (
                           <>
-                            <Button size="sm" variant="ghost" className="h-8"
+                            <Button size="sm" variant="ghost" className="min-h-[38px] sm:h-8"
                               onClick={() => { setEditingService(s); setServiceFormOpen(true); }}
                               data-testid={`button-edit-service-${s.id}`}>
                               <Edit className="h-3.5 w-3.5 mr-1" /> {t("provider_dashboard.edit", "Edit")}
                             </Button>
-                            <Button size="sm" variant="ghost" className="h-8"
+                            <Button size="sm" variant="ghost" className="min-h-[38px] sm:h-8"
                               onClick={() => { setPricingService(s); setPricingDraft({ price: s.price, homeVisitFee: s.homeVisitFee, clinicFee: s.clinicFee, telemedicineFee: s.telemedicineFee, duration: s.duration, maxPatientsPerDay: s.maxPatientsPerDay }); }}
                               data-testid={`button-pricing-service-${s.id}`}>
                               <DollarSign className="h-3.5 w-3.5 mr-1" /> {t("provider_dashboard.pricing", "Pricing")}
                             </Button>
-                            <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive"
+                            <Button size="icon" variant="ghost" className="h-9 w-9 sm:h-8 sm:w-8 text-destructive"
                               onClick={() => {
                                 const msg = t("provider_dashboard.confirm_delete_service_warning", "Delete this service?\n\nIf it has been used in past bookings, it will be archived instead of deleted.");
                                 if (confirm(msg)) deleteServiceMutation.mutate(s.id);
@@ -1054,7 +1054,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
               {t("provider_dashboard.service_packages_desc", "Bundle multiple services together at a special package price.")}
             </CardDescription>
           </div>
-          <Button size="sm" className="shrink-0 self-start sm:self-auto" onClick={openCreatePackage}
+          <Button size="sm" className="w-full sm:w-auto min-h-[40px] sm:min-h-0 shrink-0 self-start sm:self-auto" onClick={openCreatePackage}
             disabled={activeServices.length < 2}
             data-testid="button-add-package">
             <Plus className="h-4 w-4 me-1" />
@@ -1085,15 +1085,15 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                 const savings = Math.max(0, fullPrice - Number(pkg.price));
                 return (
                   <div key={pkg.id} className="border rounded-lg p-4 bg-card hover-elevate" data-testid={`row-package-${pkg.id}`}>
-                    <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-semibold truncate" data-testid={`text-package-name-${pkg.id}`}>{pkg.name}</p>
+                          <p className="font-semibold break-words sm:truncate" data-testid={`text-package-name-${pkg.id}`}>{pkg.name}</p>
                           {!pkg.isActive && <span className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground">{t("provider_dashboard.paused", "Paused")}</span>}
                         </div>
-                        {pkg.description && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{pkg.description}</p>}
+                        {pkg.description && <p className="text-xs text-muted-foreground mt-1 sm:line-clamp-2">{pkg.description}</p>}
                       </div>
-                      <div className="flex flex-col items-end shrink-0">
+                      <div className="flex flex-row sm:flex-col items-baseline sm:items-end gap-2 sm:gap-0 shrink-0">
                         <p className="font-bold text-primary text-lg" data-testid={`text-package-price-${pkg.id}`}>{fmtMoney(Number(pkg.price))}</p>
                         {savings > 0 && <p className="text-[11px] text-green-600 dark:text-green-400 line-through opacity-80">{fmtMoney(fullPrice)}</p>}
                       </div>
@@ -1103,16 +1103,16 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                         <span key={s.id} className="text-[11px] px-2 py-1 rounded-md bg-muted text-foreground" data-testid={`chip-package-service-${pkg.id}-${s.id}`}>{s.name}</span>
                       ))}
                     </div>
-                    <div className="flex gap-1">
-                      <Button size="sm" variant="outline" className="flex-1" onClick={() => openEditPackage(pkg)} data-testid={`button-edit-package-${pkg.id}`}>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button size="sm" variant="outline" className="flex-1 min-h-[40px] sm:min-h-0" onClick={() => openEditPackage(pkg)} data-testid={`button-edit-package-${pkg.id}`}>
                         <Edit className="h-3.5 w-3.5 mr-1" /> {t("provider_dashboard.edit", "Edit")}
                       </Button>
-                      <Button size="sm" variant={pkg.isActive ? "default" : "outline"}
+                      <Button size="sm" className="min-h-[40px] sm:min-h-0" variant={pkg.isActive ? "default" : "outline"}
                         onClick={() => togglePackageMutation.mutate({ id: pkg.id, isActive: !pkg.isActive })}
                         data-testid={`button-toggle-package-${pkg.id}`}>
                         {pkg.isActive ? t("provider_dashboard.active", "Active") : t("provider_dashboard.paused", "Paused")}
                       </Button>
-                      <Button size="icon" variant="ghost" className="text-destructive"
+                      <Button size="icon" variant="ghost" className="h-10 w-10 sm:h-9 sm:w-9 text-destructive"
                         onClick={() => { if (confirm(t("provider_dashboard.confirm_delete_package", "Delete this package?"))) deletePackageMutation.mutate(pkg.id); }}
                         data-testid={`button-delete-package-${pkg.id}`}>
                         <Trash2 className="h-4 w-4" />
@@ -1174,9 +1174,9 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                     const colorClass = statusColors[proposal.status] ?? "bg-muted text-muted-foreground";
                     const dateStr = proposal.createdAt ? formatDate(proposal.createdAt, { day: "numeric", month: "short", year: "numeric" }) : "";
                     return (
-                      <div key={proposal.id} className="flex items-center justify-between p-3 rounded-lg border bg-muted/30 gap-3" data-testid={`row-proposal-${proposal.id}`}>
+                      <div key={proposal.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-lg border bg-muted/30 gap-2 sm:gap-3" data-testid={`row-proposal-${proposal.id}`}>
                         <div className="flex-1 min-w-0">
-                          <p className="font-medium text-sm truncate">
+                          <p className="font-medium text-sm break-words sm:truncate">
                             {(proposal.serviceName || proposal.title)
                               ? localizeMedicalTerm(proposal.serviceName || proposal.title, t, i18n.language)
                               : t("provider_dashboard.untitled_proposal", "Untitled proposal")}
@@ -1184,8 +1184,8 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
                           {proposal.category && <p className="text-xs text-muted-foreground">{localizeMedicalTerm(proposal.category, t, i18n.language)}</p>}
                           {proposal.adminNotes && <p className="text-xs text-muted-foreground mt-1 italic">{t("provider_dashboard.admin_note_prefix", "Admin")}: {proposal.adminNotes}</p>}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {dateStr && <span className="text-xs text-muted-foreground hidden sm:block">{dateStr}</span>}
+                        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+                          {dateStr && <span className="text-xs text-muted-foreground">{dateStr}</span>}
                           <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize ${colorClass}`}>
                             {reportStatusLabel(t, proposal.status ?? "pending", String(t(`provider_dashboard.proposal_status_${proposal.status ?? "pending"}`, { defaultValue: "" }) || ""))}
                           </span>
@@ -1202,7 +1202,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
 
       {/* Package Create/Edit Dialog */}
       <Dialog open={packageDialogOpen} onOpenChange={setPackageDialogOpen}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[90dvh] overflow-y-auto" data-testid="dialog-package-form">
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-2xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6" data-testid="dialog-package-form">
           <DialogHeader>
             <DialogTitle>
               {editingPackage ? t("provider_dashboard.edit_package", "Edit package") : t("provider_dashboard.create_package", "Create package")}
@@ -1252,8 +1252,9 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
             </div>
           </div>
           <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-            <Button variant="outline" onClick={() => setPackageDialogOpen(false)}>{t("provider_dashboard.cancel", "Cancel")}</Button>
+            <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => setPackageDialogOpen(false)}>{t("provider_dashboard.cancel", "Cancel")}</Button>
             <Button
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={!pkgName.trim() || pkgServiceIds.length < 2 || !pkgPrice || savePackageMutation.isPending}
               onClick={() => savePackageMutation.mutate()}
               data-testid="button-save-package"
@@ -1267,7 +1268,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
 
       {/* Pricing sheet */}
       <Sheet open={!!pricingService} onOpenChange={(o) => { if (!o) setPricingService(null); }}>
-        <SheetContent className="sm:max-w-md overflow-y-auto" data-testid="sheet-pricing">
+        <SheetContent className="w-full sm:max-w-md overflow-y-auto p-4 sm:p-6" data-testid="sheet-pricing">
           <SheetHeader>
             <SheetTitle className="flex items-center gap-2">
               <DollarSign className="h-5 w-5 text-primary" />
@@ -1314,7 +1315,7 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
               {t("provider_dashboard.home_fee_precedence_note", "All fees are in {{currency}}. Setting a Home fee above 0 uses your fee instead of platform travel fee rules.", { currency: psCcy })}
             </p>
             
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="ps-dur" className="flex items-center gap-1 text-xs"><Clock className="h-3 w-3" /> {t("provider_dashboard.duration", "Duration (min)")}</Label>
                 <Input id="ps-dur" type="number" value={pricingDraft.duration ?? ""}
@@ -1331,11 +1332,12 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
           </div>
             );
           })()}
-          <SheetFooter className="flex-row justify-end gap-2 sm:space-x-0">
-            <Button variant="outline" onClick={() => setPricingService(null)} data-testid="button-pricing-cancel">
+          <SheetFooter className="flex-col-reverse sm:flex-row justify-end gap-2 sm:space-x-0">
+            <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => setPricingService(null)} data-testid="button-pricing-cancel">
               {t("provider_dashboard.cancel", "Cancel")}
             </Button>
             <Button
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               onClick={async () => {
                 if (!pricingService) return;
                 try {

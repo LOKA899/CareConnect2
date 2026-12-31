@@ -85,11 +85,11 @@ export function DashboardMobileNav({
           </span>
           <span className="min-w-0 flex-1">
             {activeGroup && (
-              <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
+              <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground break-words sm:truncate">
                 {activeGroup}
               </span>
             )}
-            <span className="block text-sm font-semibold text-foreground truncate">
+            <span className="block text-sm font-semibold text-foreground break-words sm:truncate">
               {activeLabel}
             </span>
           </span>
@@ -179,7 +179,7 @@ export function DashboardMobileNav({
                     className="flex items-center gap-2 min-h-[44px] px-3 py-2 rounded-xl border border-border bg-muted/40 hover:bg-muted text-xs font-medium text-start touch-manipulation"
                   >
                     <span className="text-primary shrink-0">{sc.icon}</span>
-                    <span className="truncate">{sc.label}</span>
+                    <span className="break-words sm:truncate leading-tight">{sc.label}</span>
                   </button>
                 ))}
               </div>
@@ -210,7 +210,7 @@ export function DashboardMobileNav({
                         <span className={`shrink-0 ${isActive ? "text-primary-foreground" : item.alert ? "text-rose-500" : "text-muted-foreground"}`}>
                           {item.icon}
                         </span>
-                        <span className="flex-1 truncate">{item.label}</span>
+                        <span className="flex-1 break-words sm:truncate">{item.label}</span>
                         {item.locked ? (
                           <Lock className="h-3.5 w-3.5 shrink-0 opacity-60" />
                         ) : item.badge && item.badge > 0 ? (
