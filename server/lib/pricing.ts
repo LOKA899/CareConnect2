@@ -90,8 +90,8 @@ export function computeFinalPrice(input: PricingInput): PricingBreakdown {
 
   let basePerSession = customPrice > 0 ? customPrice : subBase;
 
-  if (pricingType === "hourly" && customPrice > 0) {
-    basePerSession = customPrice * (durationMin / 60);
+  if (pricingType === "hourly" && basePerSession > 0) {
+    basePerSession = basePerSession * (durationMin / 60);
   }
 
   const rawPlatformFeePerSession =

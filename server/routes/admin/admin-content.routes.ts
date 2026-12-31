@@ -125,6 +125,7 @@ export function registerAdminContentRoutes(app: Express): void {
           id, category, catalog_service_id AS "catalogServiceId",
           name, description,
           platform_fee AS "platformFee", base_price AS "basePrice",
+          currency,
           duration_minutes AS "durationMinutes",
           buffer_before AS "bufferBefore", buffer_after AS "bufferAfter",
            pricing_type AS "pricingType",
@@ -164,7 +165,7 @@ export function registerAdminContentRoutes(app: Express): void {
       const { rows } = await pool.query(`
         INSERT INTO sub_services (
           name, category, catalog_service_id, description,
-          platform_fee, base_price, duration_minutes,
+          platform_fee, base_price, currency, duration_minutes,
            buffer_before, buffer_after, pricing_type,
           is_active, status, provider_category_name, sub_group,
           name_en, name_hu, name_fa,
@@ -173,18 +174,19 @@ export function registerAdminContentRoutes(app: Express): void {
           requirements, created_at
         ) VALUES (
           $1,  $2,  $3,  $4,
-          $5,  $6,  $7,
-           $8,  $9,  $10,
-           $11, $12, $13, $14,
-           $15, $16, $17,
-           $18, $19, $20,
-           $21, $22, $23, $24,
-           $25, NOW()
+          $5,  $6,  $7,  $8,
+           $9,  $10, $11,
+           $12, $13, $14, $15,
+           $16, $17, $18,
+           $19, $20, $21,
+           $22, $23, $24, $25,
+           $26, NOW()
         )
         RETURNING
           id, category, catalog_service_id AS "catalogServiceId",
           name, description,
           platform_fee AS "platformFee", base_price AS "basePrice",
+          currency,
           duration_minutes AS "durationMinutes",
           buffer_before AS "bufferBefore", buffer_after AS "bufferAfter",
            pricing_type AS "pricingType",
@@ -203,6 +205,7 @@ export function registerAdminContentRoutes(app: Express): void {
         b.description       || null,
         b.platformFee       || "0.00",
         b.basePrice         || "0.00",
+        String(b.currency || "USD").toUpperCase(),
         b.durationMinutes   ?? 30,
         b.bufferBefore      ?? 0,
          b.bufferAfter       ?? 0,
@@ -245,6 +248,7 @@ export function registerAdminContentRoutes(app: Express): void {
         description:          b.description,
         platform_fee:         b.platformFee,
         base_price:           b.basePrice,
+        currency:             b.currency ? String(b.currency).toUpperCase() : undefined,
         duration_minutes:     b.durationMinutes,
         buffer_before:        b.bufferBefore,
         buffer_after:         b.bufferAfter,
@@ -287,6 +291,7 @@ export function registerAdminContentRoutes(app: Express): void {
           id, category, catalog_service_id AS "catalogServiceId",
           name, description,
           platform_fee AS "platformFee", base_price AS "basePrice",
+          currency,
           duration_minutes AS "durationMinutes",
           buffer_before AS "bufferBefore", buffer_after AS "bufferAfter",
            pricing_type AS "pricingType",

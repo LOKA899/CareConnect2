@@ -547,11 +547,15 @@ export async function createInvoiceForAppointment(appointmentId: string): Promis
     if (commLocalPerUsd <= 0 && invoiceCurrency !== "USD") {
       const { getRates } = await import("../services/currency");
       const liveRates = await getRates().catch(() => ({} as Record<string, number>));
-      commLocalPerUsd = Number(liveRates[invoiceCurrency] ?? 1) || 1;
+      const liveRate = Number(liveRates[invoiceCurrency]);
+      commLocalPerUsd = Number.isFinite(liveRate) && liveRate > 0 ? liveRate : 0;
     }
-    const commissionDisplay = rawCommissionUSD > 0
+    const commissionDisplay = rawCommissionUSD > 0 && (invoiceCurrency === "USD" || commLocalPerUsd > 0)
       ? Number(roundInv(rawCommissionUSD * (invoiceCurrency === "USD" ? 1 : commLocalPerUsd)))
       : 0;
+    if (rawCommissionUSD > 0 && invoiceCurrency !== "USD" && commLocalPerUsd <= 0) {
+      console.warn(`[invoice-helper] skipping commission invoice for ${booking.id}: missing FX rate for ${invoiceCurrency}`);
+    }
     if (commissionDisplay > 0) {
       const apptRef = String(resolvedAppointmentNumber || booking.id.slice(0, 6)).toUpperCase();
       const commissionInvoiceNumber = await allocateNextPlatformInvoiceNumber("commission_invoice");

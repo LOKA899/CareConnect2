@@ -402,7 +402,9 @@ function InvestigationDrawer({
   };
   if (!row) return null;
   const cur = resolveBookingCurrency(row);
-  const rateNum = n(row.exchange_rate_used);
+  const rawRateNum = n(row.exchange_rate_used);
+  const isZeroDec = ["HUF", "IRR", "JPY", "KRW"].includes(cur);
+  const rateNum = rawRateNum > 0 && rawRateNum < 1 && isZeroDec ? 1 / rawRateNum : rawRateNum;
   const explicitRate = rateNum > 0 ? rateNum : null;
   const fmtLocal = (v: number) => fmtBooking(v, cur);
   const usdNorm = row.final_total_usd != null ? n(row.final_total_usd) : (cur === "USD" ? n(row.total_amount) : null);
@@ -516,9 +518,9 @@ function InvestigationDrawer({
              <Row label={r("promo_code", "Promo Code")} value={row.promo_code} />
              <Row label={r("refund_amount", "Refund Amount")} value={n(row.refund_amount) > 0 ? fmtLocal(n(row.refund_amount)) : "—"} />
              <Row label={r("refund_status", "Refund Status")} value={<StatusBadge value={row.refund_status} />} />
-            {cur !== "USD" && row.exchange_rate_used && (
+            {cur !== "USD" && explicitRate && (
                <Row label={r("exchange_rate", "Exchange Rate")}
-                value={`1 USD = ${row.exchange_rate_used} ${cur}`}
+                value={`1 USD = ${explicitRate.toLocaleString(undefined, { maximumFractionDigits: isZeroDec ? 2 : 6 })} ${cur}`}
               />
             )}
           </Section>
@@ -655,7 +657,12 @@ function ExpandedRow({ row, fmt }: { row: MasterRow; fmt: (n: number) => string 
             <div className="flex justify-between font-semibold border-t mt-1 pt-1"><span>{r("total", "Total")}</span><span>{fmtLocal(n(row.total_amount))}</span></div>
             {cur !== "USD" && usdNorm != null && (
               <div className="flex justify-between text-xs text-muted-foreground border-t pt-1">
-                <span>≈ {r("usd", "USD")} {row.exchange_rate_used ? `(@ ${row.exchange_rate_used})` : ""}</span><span>{fmt(usdNorm)}</span>
+                <span>≈ {r("usd", "USD")} {(() => {
+                  const raw = n(row.exchange_rate_used);
+                  const z = ["HUF", "IRR", "JPY", "KRW"].includes(cur);
+                  const norm = raw > 0 ? (z && raw < 1 ? 1 / raw : raw) : 0;
+                  return norm > 0 ? `(@ ${norm.toLocaleString(undefined, { maximumFractionDigits: z ? 2 : 6 })})` : "";
+                })()}</span><span>{fmt(usdNorm)}</span>
               </div>
             )}
           </div>
@@ -1204,7 +1211,9 @@ export function FinancialMasterReport() {
                 ) : rows.map((row) => {
                   const isExpanded = expandedId === row.id;
                   const cur = resolveBookingCurrency(row);
-                  const rateNum = n(row.exchange_rate_used);
+                  const rawRateNum = n(row.exchange_rate_used);
+                  const isZeroDec = ["HUF", "IRR", "JPY", "KRW"].includes(cur);
+                  const rateNum = rawRateNum > 0 && rawRateNum < 1 && isZeroDec ? 1 / rawRateNum : rawRateNum;
                   const explicitRate = rateNum > 0 ? rateNum : null;
                   const usdNorm = row.final_total_usd != null
                     ? n(row.final_total_usd)

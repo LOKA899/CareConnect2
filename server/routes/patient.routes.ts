@@ -248,45 +248,95 @@ export function registerPatientRoutes(app: Express): void {
       const _pkgWalletCurrency = _pkgPriceCurrency;
       const priceUSD = round2(toUSDSync(priceWithTax, _pkgWalletCurrency, _pkgWalletRates));
 
-      const _pkgRate = Number(_pkgWalletRates[_pkgPriceCurrency] ?? 1);
+      const _pkgRateRaw = Number(_pkgWalletRates[_pkgPriceCurrency]);
+      if (_pkgPriceCurrency !== "USD" && (!Number.isFinite(_pkgRateRaw) || _pkgRateRaw <= 0)) {
+        return res.status(503).json({ message: `Exchange rate unavailable for ${_pkgPriceCurrency}. Please try again shortly.` });
+      }
+      const _pkgRate = _pkgPriceCurrency === "USD" ? 1 : _pkgRateRaw;
       const { paymentMethod } = req.body;
       if (paymentMethod === "wallet") {
-        const wallet = await storage.getWalletByUserId(req.user!.id);
-        const balance = wallet ? Number(wallet.balance) : 0;
-        if (balance >= priceUSD) {
-          const up = await storage.createUserPackage({
-            userId: req.user!.id,
-            packageId: pkg.id,
-            status: "pending",
-            pricePaid: round2(priceUSD).toFixed(2),
-            taxAmount: localMoney(packageTax.totalTax),
-            taxRate: String(round2(packageTax.platformTaxRate)),
-            totalAmount: localMoney(priceWithTax),
-            currency: _pkgPriceCurrency,
-            amountUsd: round2(priceUSD).toFixed(2),
-            exchangeRateUsed: _pkgRate.toFixed(12),
-            pricingBreakdown: packageTax,
-            taxEngineVersion: TAX_ENGINE_VERSION,
-            taxCalculatedAt: new Date(),
-            countryCode: userCountry as any,
-          } as any);
-          await storage.debitWallet(req.user!.id, priceUSD, {
-            description: `Package purchase: ${pkg.name}`,
-            referenceType: "package_purchase",
-            referenceId: up.id,
-            idempotencyKey: `pkg-purchase-${up.id}`,
-          });
-          const activated = await storage.activateUserPackage(up.id);
-          // Notify the user that their package is now active
-          notify.packagePurchased(req.user!.id, {
-            packageName: pkg.name,
-            formattedAmount: formatLocal(priceWithTax, _pkgPriceCurrency),
-            sessionsIncluded: typeof (pkg as any).sessionsIncluded === "number" ? (pkg as any).sessionsIncluded : undefined,
-            dedupKey: `notif:pkg-purchase:${up.id}`,
-          }).catch(() => {});
-          return res.status(201).json({ userPackage: activated, paymentRequired: false });
+        const client = await pool.connect();
+        let activatedPkgId: string | null = null;
+        try {
+          await client.query("BEGIN");
+          await client.query(
+            `INSERT INTO wallets (user_id, balance, currency) VALUES ($1, '0.00', 'USD') ON CONFLICT (user_id) DO NOTHING`,
+            [req.user!.id],
+          );
+          const walletRes = await client.query(
+            `SELECT id, balance, currency FROM wallets WHERE user_id = $1 FOR UPDATE`,
+            [req.user!.id],
+          );
+          const walletRow = walletRes.rows[0];
+          const balance = walletRow ? Number(walletRow.balance) : 0;
+          if (!walletRow || walletRow.currency !== "USD" || balance < priceUSD) {
+            await client.query("ROLLBACK");
+            return res.status(400).json({ message: "Insufficient wallet balance" });
+          }
+          const durationDays = (pkg as any).durationDays ?? 30;
+          const now = new Date();
+          const expiresAt = new Date(now.getTime() + durationDays * 86400_000);
+          const upRes = await client.query(
+            `INSERT INTO user_packages
+               (user_id, package_id, status, price_paid, tax_amount, tax_rate, total_amount,
+                currency, amount_usd, exchange_rate_used, pricing_breakdown,
+                tax_engine_version, tax_calculated_at, country_code, activated_at, expires_at)
+             VALUES ($1, $2, 'active', $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15)
+             RETURNING id`,
+            [
+              req.user!.id,
+              pkg.id,
+              round2(priceUSD).toFixed(2),
+              localMoney(packageTax.totalTax),
+              String(round2(packageTax.platformTaxRate)),
+              localMoney(priceWithTax),
+              _pkgPriceCurrency,
+              round2(priceUSD).toFixed(2),
+              _pkgRate.toFixed(12),
+              JSON.stringify(packageTax),
+              TAX_ENGINE_VERSION,
+              now,
+              userCountry,
+              now,
+              expiresAt,
+            ],
+          );
+          activatedPkgId = upRes.rows[0].id;
+          const nextBalance = round2(balance - priceUSD).toFixed(2);
+          await client.query(
+            `UPDATE wallets SET balance = $1, updated_at = NOW() WHERE id = $2`,
+            [nextBalance, walletRow.id],
+          );
+          await client.query(
+            `INSERT INTO wallet_transactions
+               (wallet_id, user_id, type, status, amount, balance_after, currency,
+                description, reference_type, reference_id, idempotency_key)
+             VALUES ($1, $2, 'debit', 'completed', $3, $4, 'USD', $5, 'package_purchase', $6, $7)`,
+            [
+              walletRow.id,
+              req.user!.id,
+              (-round2(priceUSD)).toFixed(2),
+              nextBalance,
+              `Package purchase: ${pkg.name}`,
+              activatedPkgId,
+              `pkg-purchase-${activatedPkgId}`,
+            ],
+          );
+          await client.query("COMMIT");
+        } catch (txErr) {
+          await client.query("ROLLBACK").catch(() => {});
+          throw txErr;
+        } finally {
+          client.release();
         }
-        return res.status(400).json({ message: "Insufficient wallet balance" });
+        const activated = activatedPkgId ? await storage.getUserPackage(activatedPkgId) : undefined;
+        notify.packagePurchased(req.user!.id, {
+          packageName: pkg.name,
+          formattedAmount: formatLocal(priceWithTax, _pkgPriceCurrency),
+          sessionsIncluded: typeof (pkg as any).sessionsIncluded === "number" ? (pkg as any).sessionsIncluded : undefined,
+          dedupKey: `notif:pkg-purchase:${activatedPkgId}`,
+        }).catch(() => {});
+        return res.status(201).json({ userPackage: activated, paymentRequired: false });
       }
 
       if (!isStripeConfigured()) {
@@ -423,13 +473,16 @@ export function registerPatientRoutes(app: Express): void {
         return res.status(403).json({ message: "Cross-country access denied" });
       }
       const countryCode = isGlobalAdmin(req.user!.role) ? (rawCountry ?? null) : req.user!.countryCode;
+      const resolvedCurrency = currency
+        ? String(currency).toUpperCase()
+        : (countryCode === "HU" ? "HUF" : countryCode === "IR" ? "IRR" : "USD");
       const pkg = await storage.createPackage(
         {
           name, description: description ?? null,
           countryCode,
           durationDays: durationDays ?? 30,
-          price: String(roundBookingAmount(Number(price ?? 0), currency ?? "USD")),
-          currency: currency ?? "USD",
+          price: String(roundBookingAmount(Number(price ?? 0), resolvedCurrency)),
+          currency: resolvedCurrency,
           targetUserType: targetUserType ?? "patient",
           isActive: isActive ?? true,
           maxPurchases: maxPurchases ?? null,
@@ -1096,7 +1149,7 @@ export function registerPatientRoutes(app: Express): void {
         const safeSpendUsdSql = `(CASE
           WHEN a.final_total_usd IS NOT NULL THEN a.final_total_usd::numeric
           WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, CASE WHEN a.country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(a.total_amount, 0)::numeric
-          WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(a.total_amount, 0)::numeric / a.exchange_rate_used::numeric, 2)
+          WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(a.total_amount, 0)::numeric / (CASE WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, CASE WHEN a.country_code::text = 'IR' THEN 'IRR' WHEN a.country_code::text = 'HU' THEN 'HUF' ELSE '' END)) IN ('HUF','IRR','JPY','KRW') AND a.exchange_rate_used::numeric < 1 THEN 1.0 / a.exchange_rate_used::numeric ELSE a.exchange_rate_used::numeric END), 2)
           ELSE 0
         END)`;
         statsRows = await client.query(`

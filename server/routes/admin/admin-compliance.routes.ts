@@ -469,7 +469,7 @@ export function registerAdminComplianceRoutes(app: Express): void {
                   CASE
                     WHEN a.final_total_usd IS NOT NULL THEN a.final_total_usd::numeric
                     WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, CASE WHEN a.country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(a.total_amount, 0)::numeric
-                    WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(a.total_amount, 0)::numeric / a.exchange_rate_used::numeric, 2)
+                    WHEN a.exchange_rate_used IS NOT NULL AND a.exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(a.total_amount, 0)::numeric / (CASE WHEN UPPER(COALESCE(a.booking_currency, a.display_currency, CASE WHEN a.country_code::text = 'IR' THEN 'IRR' WHEN a.country_code::text = 'HU' THEN 'HUF' ELSE '' END)) IN ('HUF','IRR','JPY','KRW') AND a.exchange_rate_used::numeric < 1 THEN 1.0 / a.exchange_rate_used::numeric ELSE a.exchange_rate_used::numeric END), 2)
                     ELSE 0
                   END AS appt_total_usd
            FROM payments p

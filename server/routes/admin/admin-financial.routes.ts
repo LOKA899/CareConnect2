@@ -80,7 +80,7 @@ function safeTotalUsdSql(alias = ""): string {
   return `(CASE
     WHEN ${p}final_total_usd IS NOT NULL THEN ${p}final_total_usd::numeric
     WHEN UPPER(COALESCE(${p}booking_currency, ${p}display_currency, CASE WHEN ${p}country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(${p}total_amount, 0)::numeric
-    WHEN ${p}exchange_rate_used IS NOT NULL AND ${p}exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(${p}total_amount, 0)::numeric / ${p}exchange_rate_used::numeric, 2)
+    WHEN ${p}exchange_rate_used IS NOT NULL AND ${p}exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(${p}total_amount, 0)::numeric / (CASE WHEN UPPER(COALESCE(${p}booking_currency, ${p}display_currency, CASE WHEN ${p}country_code::text = 'IR' THEN 'IRR' WHEN ${p}country_code::text = 'HU' THEN 'HUF' ELSE '' END)) IN ('HUF','IRR','JPY','KRW') AND ${p}exchange_rate_used::numeric < 1 THEN 1.0 / ${p}exchange_rate_used::numeric ELSE ${p}exchange_rate_used::numeric END), 2)
     ELSE 0
   END)`;
 }
@@ -1273,40 +1273,60 @@ export function registerAdminFinancialRoutes(app: Express): void {
 
   app.post("/api/admin/promo-codes", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.SETTINGS_EDIT), async (req: AuthRequest, res: Response) => {
     try {
-      const targetCountry = req.body.countryCode ?? req.user!.countryCode ?? "HU";
-      if (!canAccessCountry(req.user!, targetCountry)) {
+      const targetCountry = String(req.body.countryCode ?? req.user!.countryCode ?? "HU").toUpperCase();
+      if (!canAccessCountry(req.user!, isCountryCode(targetCountry) ? targetCountry : null)) {
         return res.status(403).json({ message: "Cannot create promo codes for another country" });
       }
       const insertSchema = z.object({
-        code: z.string().min(3).max(32).transform(s => s.toUpperCase()),
+        code: z.string().min(2).max(32).transform(s => s.toUpperCase()),
         discountType: z.enum(["percentage", "fixed"]),
-        discountValue: z.number().min(0.01),
-        maxUsages: z.number().int().min(1).optional().nullable(),
-        expiresAt: z.string().datetime({ offset: true }).optional().nullable(),
-        minOrderAmount: z.number().min(0).optional().nullable(),
+        discountValue: z.coerce.number().min(0.01),
+        baseCurrency: z.string().trim().min(3).max(8).optional(),
+        maxUses: z.coerce.number().int().min(1).optional().nullable(),
+        maxUsages: z.coerce.number().int().min(1).optional().nullable(),
+        validFrom: z.string().optional().nullable(),
+        validUntil: z.string().optional().nullable(),
+        expiresAt: z.string().optional().nullable(),
+        minAmount: z.coerce.number().min(0).optional().nullable(),
+        minOrderAmount: z.coerce.number().min(0).optional().nullable(),
         description: z.string().optional().nullable(),
+        applicableProviders: z.array(z.string()).optional().nullable(),
         applicableProviderIds: z.array(z.string()).optional().nullable(),
         applicableServiceIds: z.array(z.string()).optional().nullable(),
         singleUsePerUser: z.boolean().default(false),
+        isActive: z.boolean().optional().default(true),
         countryCode: z.string().optional(),
       });
       const data = insertSchema.parse(req.body);
+      const { nativeCurrencyForCountry } = await import("@shared/currency");
+      const baseCurrency = data.baseCurrency
+        ? data.baseCurrency.toUpperCase()
+        : nativeCurrencyForCountry(targetCountry);
+      const minVal = data.minAmount ?? data.minOrderAmount ?? null;
+      const validFrom = data.validFrom ? new Date(data.validFrom) : new Date();
+      const validUntil = data.validUntil
+        ? new Date(data.validUntil)
+        : data.expiresAt
+          ? new Date(data.expiresAt)
+          : new Date(Date.now() + 365 * 86_400_000);
       const code = await storage.createPromoCode({
         code: data.code,
         discountType: data.discountType,
         discountValue: String(data.discountValue),
+        baseCurrency,
+        countryCode: targetCountry,
         description: data.description ?? null,
-        maxUses: data.maxUsages ?? null,
-        validFrom: new Date(),
-        validUntil: data.expiresAt ? new Date(data.expiresAt) : new Date(Date.now() + 365 * 86_400_000),
-        minAmount: data.minOrderAmount != null ? String(data.minOrderAmount) : null,
-        applicableProviders: data.applicableProviderIds ?? null,
-        isActive: true,
+        maxUses: data.maxUses ?? data.maxUsages ?? null,
+        validFrom,
+        validUntil,
+        minAmount: minVal != null ? String(minVal) : null,
+        applicableProviders: data.applicableProviders ?? data.applicableProviderIds ?? null,
+        isActive: data.isActive ?? true,
       } as any);
       pool.query(
         `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address, country_code)
          VALUES ($1, 'create', 'promo_code', $2, $3, $4, $5)`,
-        [req.user!.id, code.id, JSON.stringify({ code: data.code, discountType: data.discountType, discountValue: data.discountValue }), req.ip ?? null, targetCountry]
+        [req.user!.id, code.id, JSON.stringify({ code: data.code, discountType: data.discountType, discountValue: data.discountValue, baseCurrency, countryCode: targetCountry }), req.ip ?? null, targetCountry]
       ).catch(() => {});
       res.status(201).json(code);
     } catch (error: any) {
@@ -1317,9 +1337,34 @@ export function registerAdminFinancialRoutes(app: Express): void {
 
   app.patch("/api/admin/promo-codes/:id", authenticateToken, requireAdmin, requirePermission(PERMISSIONS.SETTINGS_EDIT), async (req: AuthRequest, res: Response) => {
     try {
-      const allowed = ["discountType", "discountValue", "maxUsages", "expiresAt", "minOrderAmount", "description", "isActive", "applicableProviderIds", "applicableServiceIds", "singleUsePerUser"];
+      const b = req.body ?? {};
       const patch: Record<string, any> = {};
-      for (const k of allowed) if (req.body[k] !== undefined) patch[k] = req.body[k];
+      if (b.code !== undefined) patch.code = String(b.code).trim().toUpperCase();
+      if (b.discountType !== undefined) patch.discountType = b.discountType;
+      if (b.discountValue !== undefined) patch.discountValue = String(b.discountValue);
+      if (b.baseCurrency !== undefined) patch.baseCurrency = String(b.baseCurrency).trim().toUpperCase();
+      if (b.countryCode !== undefined) {
+        const cc = b.countryCode ? String(b.countryCode).trim().toUpperCase() : null;
+        if (cc && !canAccessCountry(req.user!, isCountryCode(cc) ? cc : null)) {
+          return res.status(403).json({ message: "Cannot move promo code to another country" });
+        }
+        patch.countryCode = cc;
+      }
+      if (b.maxUses !== undefined || b.maxUsages !== undefined) patch.maxUses = b.maxUses ?? b.maxUsages ?? null;
+      if (b.validFrom !== undefined) patch.validFrom = b.validFrom ? new Date(b.validFrom) : new Date();
+      if (b.validUntil !== undefined || b.expiresAt !== undefined) {
+        const raw = b.validUntil ?? b.expiresAt;
+        if (raw) patch.validUntil = new Date(raw);
+      }
+      if (b.minAmount !== undefined || b.minOrderAmount !== undefined) {
+        const minVal = b.minAmount ?? b.minOrderAmount;
+        patch.minAmount = minVal != null && minVal !== "" ? String(minVal) : null;
+      }
+      if (b.description !== undefined) patch.description = b.description || null;
+      if (b.isActive !== undefined) patch.isActive = Boolean(b.isActive);
+      if (b.applicableProviders !== undefined || b.applicableProviderIds !== undefined) {
+        patch.applicableProviders = b.applicableProviders ?? b.applicableProviderIds ?? null;
+      }
       if (!Object.keys(patch).length) return res.status(400).json({ message: "No valid fields to update" });
       const code = await storage.updatePromoCode(req.params.id, patch);
       if (!code) return res.status(404).json({ message: "Promo code not found" });
@@ -1676,12 +1721,17 @@ export function registerAdminFinancialRoutes(app: Express): void {
         if (Number.isFinite(paymentTotalUsd) && paymentTotalUsd > 0 && Number.isFinite(paymentDisplayAmt) && paymentDisplayAmt > 0) {
           return paymentDisplayAmt / paymentTotalUsd;
         }
-        if (!Number.isFinite(rawRate) || rawRate <= 0) return 1;
+        if (!Number.isFinite(rawRate) || rawRate <= 0) return 0;
         if ((bookingCurrency === "HUF" || bookingCurrency === "IRR" || bookingCurrency === "JPY" || bookingCurrency === "KRW") && rawRate < 1) {
           return 1 / rawRate;
         }
         return rawRate;
       })();
+      if (bookingCurrency !== "USD" && (!Number.isFinite(localPerUsd) || localPerUsd <= 0)) {
+        return res.status(503).json({
+          message: `Missing exchange rate for ${bookingCurrency}; cannot safely process refund.`,
+        });
+      }
       const totalPaid = Math.max(
         0,
         round2(Number(payment.paid_amount_usd ?? 0) - Number(payment.refunded_amount ?? 0)),
@@ -2596,16 +2646,42 @@ export function registerAdminFinancialRoutes(app: Express): void {
             // Gift card stats (uses is_active / redeemed_at / expires_at — no status enum)
             client.query(
               `SELECT
-                 COUNT(*) FILTER (WHERE is_active AND redeemed_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()))  AS active_cards,
-                 COUNT(*) FILTER (WHERE redeemed_at IS NOT NULL)                                                          AS redeemed_cards,
-                 COUNT(*) FILTER (WHERE is_active AND expires_at IS NOT NULL AND expires_at <= NOW() AND redeemed_at IS NULL) AS expired_cards,
-                 COUNT(*)                                                                                                  AS total_issued,
-                 COALESCE(SUM(initial_amount::numeric), 0)                                                                AS total_value_usd,
-                 COALESCE(SUM(CASE WHEN redeemed_at IS NOT NULL THEN initial_amount::numeric ELSE 0 END), 0)              AS redeemed_value_usd
+                 is_active,
+                 redeemed_at,
+                 expires_at,
+                 initial_amount::numeric AS initial_amount,
+                 UPPER(COALESCE(currency, 'USD')) AS currency
                FROM gift_cards`,
               [],
             ),
           ]);
+
+          const gcRates = await getRates().catch(() => ({} as Record<string, number>));
+          const nowGc = new Date();
+          let gcActive = 0;
+          let gcRedeemed = 0;
+          let gcExpired = 0;
+          let gcTotalValueUsd = 0;
+          let gcRedeemedValueUsd = 0;
+          for (const card of giftCardRows.rows) {
+            const isRedeemed = card.redeemed_at != null;
+            const isExpired = card.expires_at != null && new Date(card.expires_at) <= nowGc;
+            if (isRedeemed) gcRedeemed++;
+            else if (card.is_active && isExpired) gcExpired++;
+            else if (card.is_active) gcActive++;
+            const amtLocal = Number(card.initial_amount ?? 0);
+            const cur = String(card.currency || "USD").toUpperCase();
+            let amtUsd = amtLocal;
+            if (cur !== "USD") {
+              try {
+                amtUsd = toUSDSync(amtLocal, cur, gcRates);
+              } catch {
+                amtUsd = 0;
+              }
+            }
+            gcTotalValueUsd += amtUsd;
+            if (isRedeemed) gcRedeemedValueUsd += amtUsd;
+          }
 
           res.json({
             promoEffectiveness: promoRows.rows.map((r: any) => ({
@@ -2637,14 +2713,14 @@ export function registerAdminFinancialRoutes(app: Express): void {
               total: Number(waitlistRows.rows[0].total),
               fulfillmentRatePct: parseFloat(waitlistRows.rows[0].fulfillment_rate_pct),
             } : null,
-            giftCards: giftCardRows.rows[0] ? {
-              activeCards: Number(giftCardRows.rows[0].active_cards),
-              redeemedCards: Number(giftCardRows.rows[0].redeemed_cards),
-              expiredCards: Number(giftCardRows.rows[0].expired_cards),
-              totalIssued: Number(giftCardRows.rows[0].total_issued),
-              totalValueUsd: parseFloat(giftCardRows.rows[0].total_value_usd),
-              redeemedValueUsd: parseFloat(giftCardRows.rows[0].redeemed_value_usd),
-            } : null,
+            giftCards: {
+              activeCards: gcActive,
+              redeemedCards: gcRedeemed,
+              expiredCards: gcExpired,
+              totalIssued: giftCardRows.rows.length,
+              totalValueUsd: Math.round(gcTotalValueUsd * 100) / 100,
+              redeemedValueUsd: Math.round(gcRedeemedValueUsd * 100) / 100,
+            },
           });
         } finally {
           client.release();

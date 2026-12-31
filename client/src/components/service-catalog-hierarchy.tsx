@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next";
 import { localizeCatalogCategory, localizeCatalogGroup, localizeCatalogName } from "@/lib/catalog-localization";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useCurrency, formatInCurrency, getLiveRate } from "@/lib/currency";
-import { DEFAULT_EXCHANGE_RATES } from "@shared/currency";
+import { formatInCurrency } from "@/lib/currency";
+import { SUPPORTED_CURRENCY_CODES, CURRENCY_CONFIGS, currencyFractionDigits } from "@shared/currency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -95,7 +95,7 @@ interface CatalogService {
 }
 interface SubService {
   id: string; category: string; catalogServiceId?: string | null; name: string;
-  description?: string | null; basePrice?: string; platformFee?: string;
+  description?: string | null; basePrice?: string; platformFee?: string; currency?: string;
   durationMinutes?: number; bufferBefore?: number; bufferAfter?: number;
   pricingType?: string;
   isActive?: boolean; deletedAt?: string | null;
@@ -132,7 +132,7 @@ const PROVIDER_CATEGORIES = [
 ] as const;
 
 const EMPTY_SUB = {
-  name: "", basePrice: "0.00", platformFee: "0.00", durationMinutes: 30,
+  name: "", basePrice: "0.00", platformFee: "0.00", currency: "HUF", durationMinutes: 30,
   bufferBefore: 0, bufferAfter: 0,
   pricingType: "fixed" as string,
   status: "active",
@@ -208,7 +208,7 @@ function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix, categ
         </Select>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
         <div className="lg:col-span-2">
           <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.name", "Name")}</label>
           <Input
@@ -220,12 +220,23 @@ function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix, categ
           />
         </div>
         <div>
-          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.base_price_usd", "Base price (USD)")}</label>
-          <Input type="number" step="0.01" min="0" value={d.basePrice} onChange={e => setD({ ...d, basePrice: e.target.value })} data-testid={`${testPrefix}-base`} />
+          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.currency", "Currency")}</label>
+          <Select value={d.currency || "USD"} onValueChange={v => setD({ ...d, currency: v })}>
+            <SelectTrigger className="h-9 text-xs" data-testid={`${testPrefix}-currency`}><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {SUPPORTED_CURRENCY_CODES.map(code => (
+                <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         <div>
-          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.platform_fee_usd", "Platform fee (USD)")}</label>
-          <Input type="number" step="0.01" min="0" value={d.platformFee} onChange={e => setD({ ...d, platformFee: e.target.value })} data-testid={`${testPrefix}-fee`} />
+          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.base_price", "Base price")} ({d.currency || "USD"})</label>
+          <Input type="number" step={currencyFractionDigits(d.currency || "USD") === 0 ? "1" : "0.01"} min="0" value={d.basePrice} onChange={e => setD({ ...d, basePrice: e.target.value })} data-testid={`${testPrefix}-base`} />
+        </div>
+        <div>
+          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.platform_fee", "Platform fee")} ({d.currency || "USD"})</label>
+          <Input type="number" step={currencyFractionDigits(d.currency || "USD") === 0 ? "1" : "0.01"} min="0" value={d.platformFee} onChange={e => setD({ ...d, platformFee: e.target.value })} data-testid={`${testPrefix}-fee`} />
         </div>
         <div>
           <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">{t("admin.catalog.form.duration", "Duration (min)")}</label>
@@ -291,35 +302,28 @@ function SubServiceForm({ initial, onSave, onCancel, isSaving, testPrefix, categ
 
       <div className="rounded-md border border-border/60 p-2 space-y-2 bg-background/50">
         <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1">
-          <AlertTriangle className="h-3 w-3" /> {t("admin.catalog.form.price_guardrails", "Price Guardrails (USD)")}
+          <AlertTriangle className="h-3 w-3" /> {t("admin.catalog.form.price_guardrails", "Price Guardrails")} ({d.currency || "USD"})
         </p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div>
             <label className="text-[10px] text-muted-foreground block mb-1">{t("admin.catalog.form.min_price", "Min price")}</label>
-            <Input type="number" step="0.01" min="0" placeholder="0.00" value={d.minPrice} onChange={e => setD({ ...d, minPrice: e.target.value })} data-testid={`${testPrefix}-min-price`} />
+            <Input type="number" step={currencyFractionDigits(d.currency || "USD") === 0 ? "1" : "0.01"} min="0" placeholder="0" value={d.minPrice} onChange={e => setD({ ...d, minPrice: e.target.value })} data-testid={`${testPrefix}-min-price`} />
           </div>
           <div>
             <label className="text-[10px] text-muted-foreground block mb-1">{t("admin.catalog.form.max_price", "Max price")}</label>
-            <Input type="number" step="0.01" min="0" placeholder={t("admin.catalog.form.no_limit", "No limit")} value={d.maxPrice} onChange={e => setD({ ...d, maxPrice: e.target.value })} data-testid={`${testPrefix}-max-price`} />
+            <Input type="number" step={currencyFractionDigits(d.currency || "USD") === 0 ? "1" : "0.01"} min="0" placeholder={t("admin.catalog.form.no_limit", "No limit")} value={d.maxPrice} onChange={e => setD({ ...d, maxPrice: e.target.value })} data-testid={`${testPrefix}-max-price`} />
           </div>
           <div>
             <label className="text-[10px] text-muted-foreground block mb-1">{t("admin.catalog.form.suggested_min", "Suggested min")}</label>
-            <Input type="number" step="0.01" min="0" placeholder="0.00" value={d.suggestedMinPrice} onChange={e => setD({ ...d, suggestedMinPrice: e.target.value })} data-testid={`${testPrefix}-sug-min`} />
+            <Input type="number" step={currencyFractionDigits(d.currency || "USD") === 0 ? "1" : "0.01"} min="0" placeholder="0" value={d.suggestedMinPrice} onChange={e => setD({ ...d, suggestedMinPrice: e.target.value })} data-testid={`${testPrefix}-sug-min`} />
           </div>
           <div>
             <label className="text-[10px] text-muted-foreground block mb-1">{t("admin.catalog.form.suggested_max", "Suggested max")}</label>
-            <Input type="number" step="0.01" min="0" placeholder={t("admin.catalog.form.no_limit", "No limit")} value={d.suggestedMaxPrice} onChange={e => setD({ ...d, suggestedMaxPrice: e.target.value })} data-testid={`${testPrefix}-sug-max`} />
+            <Input type="number" step={currencyFractionDigits(d.currency || "USD") === 0 ? "1" : "0.01"} min="0" placeholder={t("admin.catalog.form.no_limit", "No limit")} value={d.suggestedMaxPrice} onChange={e => setD({ ...d, suggestedMaxPrice: e.target.value })} data-testid={`${testPrefix}-sug-max`} />
           </div>
         </div>
         <p className="text-[10px] text-muted-foreground">
           {t("admin.catalog.form.guardrails_desc", "Providers see a warning if their price falls outside the suggested range. Hard limits block saving outside min/max.")}
-          {(Number(d.minPrice) > 0 || Number(d.maxPrice) > 0) && (
-            <span className="block mt-1 tabular-nums">
-              HU: {formatInCurrency(Number(d.minPrice || 0) * (getLiveRate("HUF") || DEFAULT_EXCHANGE_RATES.HUF), "HUF")}–{d.maxPrice ? formatInCurrency(Number(d.maxPrice) * (getLiveRate("HUF") || DEFAULT_EXCHANGE_RATES.HUF), "HUF") : "∞"}
-              {" · "}
-              IR: {formatInCurrency(Number(d.minPrice || 0) * (getLiveRate("IRR") || DEFAULT_EXCHANGE_RATES.IRR), "IRR")}–{d.maxPrice ? formatInCurrency(Number(d.maxPrice) * (getLiveRate("IRR") || DEFAULT_EXCHANGE_RATES.IRR), "IRR") : "∞"}
-            </span>
-          )}
         </p>
       </div>
 
@@ -661,7 +665,6 @@ function CategoryForm({ initial, onSave, onCancel, isSaving, testPrefix }: {
 export function ServiceCatalogHierarchy() {
   const { t, i18n } = useTranslation();
   const { toast } = useToast();
-  const { format: fmtMoney } = useCurrency();
 
   const [expandedCat, setExpandedCat]   = useState<Record<string, boolean>>({});
   const [expandedCs,  setExpandedCs]    = useState<Record<string, boolean>>({});
@@ -798,6 +801,7 @@ export function ServiceCatalogHierarchy() {
         name: s.name,
         basePrice: s.basePrice || "0.00",
         platformFee: s.platformFee || "0.00",
+        currency: s.currency || "USD",
         durationMinutes: s.durationMinutes || 30,
         bufferBefore: s.bufferBefore ?? 0,
         bufferAfter: s.bufferAfter ?? 0,
@@ -858,13 +862,13 @@ export function ServiceCatalogHierarchy() {
             {(s.minPrice || s.maxPrice) && (
               <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
                 <AlertTriangle className="h-2.5 w-2.5 text-amber-500" />
-                {formatInCurrency(Number(s.minPrice ?? 0), "USD")}–{s.maxPrice ? formatInCurrency(Number(s.maxPrice), "USD") : "∞"}
+                {formatInCurrency(Number(s.minPrice ?? 0), s.currency || "USD")}–{s.maxPrice ? formatInCurrency(Number(s.maxPrice), s.currency || "USD") : "∞"}
               </span>
             )}
           </div>
           <div className="flex flex-wrap gap-x-3 mt-1">
             <span className="text-xs text-muted-foreground flex items-center gap-0.5">
-              <DollarSign className="h-3 w-3" />{t("admin.catalog.base", "Base")}: <span className="font-medium text-foreground ml-0.5">{fmtMoney(s.basePrice)}</span>
+              <DollarSign className="h-3 w-3" />{t("admin.catalog.base", "Base")}: <span className="font-medium text-foreground ml-0.5">{formatInCurrency(Number(s.basePrice ?? 0), s.currency || "USD")}</span>
             </span>
             <span className="text-xs text-muted-foreground flex items-center gap-0.5">
               <Clock className="h-3 w-3" /><span className="font-medium text-foreground">{t("admin.catalog_extra.duration_short", "{{count}} min", { count: s.durationMinutes })}</span>

@@ -280,7 +280,9 @@ function InvestigationDrawer({
   if (!row) return null;
 
   const cur = resolveBookingCurrency(row);
-  const rateNum = n(row.exchange_rate_used);
+  const rawRateNum = n(row.exchange_rate_used);
+  const isZeroDec = ["HUF", "IRR", "JPY", "KRW"].includes(cur);
+  const rateNum = rawRateNum > 0 && rawRateNum < 1 && isZeroDec ? 1 / rawRateNum : rawRateNum;
   const explicitRate = rateNum > 0 ? rateNum : null;
   const fmtLocal = (v: number) => fmtBooking(v, cur);
   const enumLabel = (raw: string | null | undefined, prefix = "") => {
@@ -431,7 +433,7 @@ function InvestigationDrawer({
              {n(row.promo_discount) > 0 && <Row label={t("admin.promo_discount", "Promo discount")} value={`−${fmtLocal(n(row.promo_discount))}`} />}
              {row.promo_code && <Row label={t("admin.promo_code", "Promo code")} value={row.promo_code} />}
              {n(row.refund_amount) > 0 && <Row label={t("admin.refund_amount", "Refund amount")} value={fmtLocal(n(row.refund_amount))} />}
-             {row.exchange_rate_used && cur !== "USD" && <Row label={t("admin.exchange_rate", "Exchange rate")} value={`1 USD = ${row.exchange_rate_used} ${cur}`} />}
+             {explicitRate && cur !== "USD" && <Row label={t("admin.exchange_rate", "Exchange rate")} value={`1 USD = ${explicitRate.toLocaleString(undefined, { maximumFractionDigits: isZeroDec ? 2 : 6 })} ${cur}`} />}
              <Row label={t("admin.provider_net_earnings", "Provider net earnings (USD)")} value={
                row.provider_net_earnings_usd ? (() => {
                  const dual = formatDualUsdWithNative(row.provider_net_earnings_usd, cur, explicitRate);
@@ -517,7 +519,12 @@ function ExpandedRow({ row, fmt }: { row: BookingRow; fmt: (n: number) => string
              <div className="flex justify-between font-semibold border-t pt-1 mt-1"><span>{t("admin.total", "Total")}</span><span>{fmtLocal(n(row.total_amount))}</span></div>
             {cur !== "USD" && usdNorm != null && (
               <div className="flex justify-between text-xs text-muted-foreground">
-                <span>≈ USD {row.exchange_rate_used ? `(@ ${row.exchange_rate_used})` : ""}</span>
+                <span>≈ USD {(() => {
+                  const r = n(row.exchange_rate_used);
+                  const z = ["HUF", "IRR", "JPY", "KRW"].includes(cur);
+                  const norm = r > 0 && r < 1 && z ? 1 / r : r;
+                  return norm > 0 ? `(@ ${norm.toLocaleString(undefined, { maximumFractionDigits: z ? 2 : 6 })})` : "";
+                })()}</span>
                 <span>{fmt(usdNorm)}</span>
               </div>
             )}

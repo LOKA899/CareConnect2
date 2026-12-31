@@ -13,6 +13,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { apiRequest } from "@/lib/queryClient";
 import { formatInCurrency } from "@/lib/currency";
+import {
+  SUPPORTED_CURRENCY_CODES,
+  CURRENCY_CONFIGS,
+  nativeCurrencyForCountry,
+  currencyFractionDigits,
+} from "@shared/currency";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -77,6 +83,21 @@ const fmt = (v: string | number | undefined, fallback = "—") => {
   const n = Number(v);
   return Number.isFinite(n) ? formatInCurrency(n, "USD") : fallback;
 };
+const fmtRule = (v: string | number | undefined, currency?: string | null, fallback = "—") => {
+  const n = Number(v);
+  return Number.isFinite(n) ? formatInCurrency(n, currency || "USD") : fallback;
+};
+const currencyStep = (currency?: string | null) =>
+  currencyFractionDigits(currency || "USD") === 0 ? "1" : "0.01";
+const ADMIN_COUNTRIES = [
+  { code: "HU", label: "HU — Hungary" },
+  { code: "IR", label: "IR — Iran" },
+  { code: "US", label: "US — United States" },
+  { code: "DE", label: "DE — Germany" },
+  { code: "GB", label: "GB — United Kingdom" },
+] as const;
+const resolveRuleCcy = (r: { currency?: string | null; countryCode?: string | null }) =>
+  (r.currency || nativeCurrencyForCountry(r.countryCode) || "USD").toUpperCase();
 const fmtPct = (v: string | number | undefined) => {
   const n = Number(v);
   return Number.isFinite(n) ? `${n}%` : "—";
@@ -213,7 +234,8 @@ const pfSchema = z.object({
   minFee: z.coerce.number().optional(),
   maxFee: z.coerce.number().optional(),
   targetScope: z.string(),
-  countryCode: z.string().optional(),
+  countryCode: z.string().min(1, "Country is required"),
+  currency: z.string().min(3),
   providerType: z.string().optional(),
   serviceCategory: z.string().optional(),
   modality: z.string().optional(),
@@ -222,8 +244,8 @@ type PfForm = z.infer<typeof pfSchema>;
 const pfDefaults: PfForm = {
   name: "", description: "", enabled: true, priority: 100,
   feeType: "percent", percentValue: 3, fixedAmount: 0,
-  minFee: undefined, maxFee: undefined, targetScope: "global",
-  countryCode: "", providerType: "", serviceCategory: "", modality: "",
+  minFee: undefined, maxFee: undefined, targetScope: "country",
+  countryCode: "HU", currency: "HUF", providerType: "", serviceCategory: "", modality: "",
 };
 
 function PlatformFeeRulesPanel() {
@@ -265,8 +287,10 @@ function PlatformFeeRulesPanel() {
       percentValue: Number(r.percentValue), fixedAmount: Number(r.fixedAmount),
       minFee: r.minFee != null ? Number(r.minFee) : undefined,
       maxFee: r.maxFee != null ? Number(r.maxFee) : undefined,
-      targetScope: r.targetScope ?? "global",
-      countryCode: r.countryCode ?? "", providerType: r.providerType ?? "",
+      targetScope: r.targetScope === "global" ? "country" : (r.targetScope ?? "country"),
+      countryCode: r.countryCode || "HU",
+      currency: resolveRuleCcy(r),
+      providerType: r.providerType ?? "",
       serviceCategory: r.serviceCategory ?? "", modality: r.modality ?? "",
     });
     setShowForm(true);
@@ -298,11 +322,11 @@ function PlatformFeeRulesPanel() {
                 <TableCell><Badge variant="secondary">{localizeRuleText(r.feeType, tr)}</Badge></TableCell>
                 <TableCell>
                   {r.feeType === "percent" && fmtPct(r.percentValue)}
-                  {r.feeType === "fixed" && fmt(r.fixedAmount)}
-                  {r.feeType === "hybrid" && `${fmtPct(r.percentValue)} + ${fmt(r.fixedAmount)}`}
-                  {(r.minFee || r.maxFee) && <span className="text-xs text-muted-foreground ml-1">[{r.minFee ? `${tr("minimum", "min")} ${fmt(r.minFee)}` : ""}{r.maxFee ? ` ${tr("maximum", "max")} ${fmt(r.maxFee)}` : ""}]</span>}
+                  {(r.feeType === "fixed" || r.feeType === "flat") && fmtRule(r.fixedAmount, resolveRuleCcy(r))}
+                  {r.feeType === "hybrid" && `${fmtPct(r.percentValue)} + ${fmtRule(r.fixedAmount, resolveRuleCcy(r))}`}
+                  {(r.minFee || r.maxFee) && <span className="text-xs text-muted-foreground ml-1">[{r.minFee ? `${tr("minimum", "min")} ${fmtRule(r.minFee, resolveRuleCcy(r))}` : ""}{r.maxFee ? ` ${tr("maximum", "max")} ${fmtRule(r.maxFee, resolveRuleCcy(r))}` : ""}]</span>}
                 </TableCell>
-                <TableCell><Badge variant="outline">{localizeRuleText(r.targetScope, tr)}{r.countryCode ? ` · ${r.countryCode}` : ""}</Badge></TableCell>
+                <TableCell><Badge variant="outline">{localizeRuleText(r.targetScope, tr)}{r.countryCode ? ` · ${r.countryCode}` : ""} · {resolveRuleCcy(r)}</Badge></TableCell>
                 <TableCell>{r.priority}</TableCell>
                 <TableCell><StatusBadge enabled={r.enabled} /></TableCell>
                 <TableCell>
@@ -344,7 +368,6 @@ function PlatformFeeRulesPanel() {
                 <Select value={form.watch("targetScope")} onValueChange={v => form.setValue("targetScope", v)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="global">{tr("global", "Global")}</SelectItem>
                     <SelectItem value="country">{tr("country", "Country")}</SelectItem>
                     <SelectItem value="category">{tr("category", "Category")}</SelectItem>
                     <SelectItem value="provider_type">{tr("provider_type", "Provider Type")}</SelectItem>
@@ -352,11 +375,36 @@ function PlatformFeeRulesPanel() {
                   </SelectContent>
                 </Select>
               </div>
+              <div>
+                <Label>{tr("country_code", "Country")}</Label>
+                <Select
+                  value={form.watch("countryCode") || "HU"}
+                  onValueChange={v => {
+                    form.setValue("countryCode", v);
+                    form.setValue("currency", nativeCurrencyForCountry(v));
+                  }}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ADMIN_COUNTRIES.map(c => <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>{tr("currency", "Currency")}</Label>
+                <Select value={form.watch("currency") || "HUF"} onValueChange={v => form.setValue("currency", v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {SUPPORTED_CURRENCY_CODES.map(code => (
+                      <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               {(form.watch("feeType") !== "fixed") && <div><Label>{tr("percent_label", "Percent (%)")}</Label><Input type="number" step="0.01" {...form.register("percentValue")} /></div>}
-              {(form.watch("feeType") !== "percent") && <div><Label>{tr("fixed_dollar", "Fixed ($)")}</Label><Input type="number" step="0.01" {...form.register("fixedAmount")} /></div>}
-              <div><Label>{tr("min_fee", "Min Fee ($)")}</Label><Input type="number" step="0.01" {...form.register("minFee")} placeholder={tr("optional", "Optional")} /></div>
-              <div><Label>{tr("max_fee", "Max Fee ($)")}</Label><Input type="number" step="0.01" {...form.register("maxFee")} placeholder={tr("optional", "Optional")} /></div>
-              <div><Label>{tr("country_code", "Country Code")}</Label><Input {...form.register("countryCode")} placeholder={tr("country_code_placeholder", "HU, IR… (blank = all)")} /></div>
+              {(form.watch("feeType") !== "percent") && <div><Label>{tr("fixed_amount", "Fixed")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("fixedAmount")} /></div>}
+              <div><Label>{tr("min_fee", "Min Fee")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("minFee")} placeholder={tr("optional", "Optional")} /></div>
+              <div><Label>{tr("max_fee", "Max Fee")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("maxFee")} placeholder={tr("optional", "Optional")} /></div>
               <div><Label>{tr("priority", "Priority")}</Label><Input type="number" {...form.register("priority")} /></div>
               <div className="col-span-2 flex items-center gap-2"><Switch checked={form.watch("enabled")} onCheckedChange={v => form.setValue("enabled", v)} /><Label>{tr("enabled", "Enabled")}</Label></div>
             </div>
@@ -385,13 +433,13 @@ const crSchema = z.object({
   commissionType: z.string(), commissionPercent: z.coerce.number(),
   fixedAmount: z.coerce.number(), providerId: z.string().optional(),
   providerType: z.string().optional(), serviceCategory: z.string().optional(),
-  tier: z.string().optional(), countryCode: z.string().optional(),
+  tier: z.string().optional(), countryCode: z.string().min(1), currency: z.string().min(3),
 });
 type CrForm = z.infer<typeof crSchema>;
 const crDefaults: CrForm = {
   name: "", description: "", enabled: true, priority: 100,
-  commissionType: "global", commissionPercent: 10, fixedAmount: 0,
-  providerId: "", providerType: "", serviceCategory: "", tier: "", countryCode: "",
+  commissionType: "tier", commissionPercent: 10, fixedAmount: 0,
+  providerId: "", providerType: "", serviceCategory: "", tier: "", countryCode: "HU", currency: "HUF",
 };
 
 function CommissionRulesPanel() {
@@ -428,10 +476,13 @@ function CommissionRulesPanel() {
     setEditingId(r.id);
     form.reset({
       name: r.name ?? "", description: r.description ?? "", enabled: r.enabled,
-      priority: Number(r.priority), commissionType: r.commissionType ?? "global",
+      priority: Number(r.priority),
+      commissionType: r.commissionType === "global" ? "tier" : (r.commissionType ?? "tier"),
       commissionPercent: Number(r.commissionPercent), fixedAmount: Number(r.fixedAmount),
       providerId: r.providerId ?? "", providerType: r.providerType ?? "",
-      serviceCategory: r.serviceCategory ?? "", tier: r.tier ?? "", countryCode: r.countryCode ?? "",
+      serviceCategory: r.serviceCategory ?? "", tier: r.tier ?? "",
+      countryCode: r.countryCode || "HU",
+      currency: resolveRuleCcy(r),
     });
     setShowForm(true);
   }
@@ -460,8 +511,8 @@ function CommissionRulesPanel() {
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{localizeRuleText(r.name, tr)}<br /><span className="text-xs text-muted-foreground">{localizeRuleText(r.description, tr)}</span></TableCell>
                 <TableCell><Badge variant="secondary">{CT_LABELS[r.commissionType] ?? r.commissionType}</Badge></TableCell>
-                <TableCell className="font-mono">{fmtPct(r.commissionPercent)}{Number(r.fixedAmount) > 0 ? ` + ${fmt(r.fixedAmount)}` : ""}</TableCell>
-                <TableCell className="text-xs text-muted-foreground">{r.providerType ? localizeRuleText(r.providerType, tr) : r.serviceCategory ? localizeRuleText(r.serviceCategory, tr) : r.providerId ?? tr("all", "All")}{r.countryCode ? ` · ${r.countryCode}` : ""}</TableCell>
+                <TableCell className="font-mono">{fmtPct(r.commissionPercent)}{Number(r.fixedAmount) > 0 ? ` + ${fmtRule(r.fixedAmount, resolveRuleCcy(r))}` : ""}</TableCell>
+                <TableCell className="text-xs text-muted-foreground">{r.providerType ? localizeRuleText(r.providerType, tr) : r.serviceCategory ? localizeRuleText(r.serviceCategory, tr) : r.providerId ?? tr("country", "Country")}{r.countryCode ? ` · ${r.countryCode}` : ""} · {resolveRuleCcy(r)}</TableCell>
                 <TableCell>{r.priority}</TableCell>
                 <TableCell><StatusBadge enabled={r.enabled} /></TableCell>
                 <TableCell>
@@ -492,7 +543,7 @@ function CommissionRulesPanel() {
                 <Select value={form.watch("commissionType")} onValueChange={v => form.setValue("commissionType", v)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="global">{tr("global", "Global")}</SelectItem>
+                    <SelectItem value="country">{tr("country", "Country")}</SelectItem>
                     <SelectItem value="tier">{tr("provider_tier", "Provider Tier")}</SelectItem>
                     <SelectItem value="provider_specific">{tr("provider_specific", "Provider-Specific")}</SelectItem>
                     <SelectItem value="category_specific">{tr("category", "Category")}</SelectItem>
@@ -500,11 +551,36 @@ function CommissionRulesPanel() {
                   </SelectContent>
                 </Select>
               </div>
+              <div>
+                <Label>{tr("country_code", "Country")}</Label>
+                <Select
+                  value={form.watch("countryCode") || "HU"}
+                  onValueChange={v => {
+                    form.setValue("countryCode", v);
+                    form.setValue("currency", nativeCurrencyForCountry(v));
+                  }}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ADMIN_COUNTRIES.map(c => <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>{tr("currency", "Currency")}</Label>
+                <Select value={form.watch("currency") || "HUF"} onValueChange={v => form.setValue("currency", v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {SUPPORTED_CURRENCY_CODES.map(code => (
+                      <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <div><Label>{tr("commission_percent", "Commission %")}</Label><Input type="number" step="0.01" {...form.register("commissionPercent")} /></div>
-              <div><Label>{tr("fixed_dollar", "Fixed ($)")}</Label><Input type="number" step="0.01" {...form.register("fixedAmount")} /></div>
+              <div><Label>{tr("fixed_amount", "Fixed")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("fixedAmount")} /></div>
               <div><Label>{tr("provider_type", "Provider Type")}</Label><Input {...form.register("providerType")} placeholder={tr("provider_type_placeholder", "physician, nursing, rehabilitation…")} /></div>
               <div><Label>{tr("category", "Category")}</Label><Input {...form.register("serviceCategory")} placeholder={tr("optional", "Optional")} /></div>
-              <div><Label>{tr("country_code", "Country Code")}</Label><Input {...form.register("countryCode")} placeholder={tr("country_code_placeholder", "HU, IR… (blank = all)")} /></div>
               <div><Label>{tr("priority", "Priority")}</Label><Input type="number" {...form.register("priority")} /></div>
               <div className="col-span-2 flex items-center gap-2"><Switch checked={form.watch("enabled")} onCheckedChange={v => form.setValue("enabled", v)} /><Label>{tr("enabled", "Enabled")}</Label></div>
             </div>
@@ -531,6 +607,7 @@ function PaymentMethodRulesPanel() {
   const [surchargeValue, setSurchargeValue] = useState("0");
   const [discountType, setDiscountType] = useState("none");
   const [discountValue, setDiscountValue] = useState("0");
+  const [pmCurrency, setPmCurrency] = useState("HUF");
   const [maintenance, setMaintenance] = useState(false);
   const [notes, setNotes] = useState("");
 
@@ -550,6 +627,7 @@ function PaymentMethodRulesPanel() {
   function openEdit(r: any) {
     setEditing(r); setSurchargeType(r.surchargeType); setSurchargeValue(r.surchargeValue);
     setDiscountType(r.discountType); setDiscountValue(r.discountValue);
+    setPmCurrency(resolveRuleCcy(r));
     setMaintenance(r.maintenanceMode); setNotes(r.notes ?? "");
   }
 
@@ -566,8 +644,8 @@ function PaymentMethodRulesPanel() {
             {rules.map((r: any) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.label}<br /><span className="text-xs font-mono text-muted-foreground">{r.paymentMethod}</span></TableCell>
-                <TableCell>{r.surchargeType === "none" ? "—" : r.surchargeType === "percent" ? fmtPct(r.surchargeValue) : fmt(r.surchargeValue)}</TableCell>
-                <TableCell>{r.discountType === "none" ? "—" : r.discountType === "percent" ? `-${fmtPct(r.discountValue)}` : `-${fmt(r.discountValue)}`}</TableCell>
+                <TableCell>{r.surchargeType === "none" ? "—" : r.surchargeType === "percent" ? fmtPct(r.surchargeValue) : fmtRule(r.surchargeValue, resolveRuleCcy(r))}</TableCell>
+                <TableCell>{r.discountType === "none" ? "—" : r.discountType === "percent" ? `-${fmtPct(r.discountValue)}` : `-${fmtRule(r.discountValue, resolveRuleCcy(r))}`}</TableCell>
                 <TableCell><StatusBadge enabled={r.enabled} maintenanceMode={r.maintenanceMode} /></TableCell>
                 <TableCell><Switch checked={r.enabled && !r.maintenanceMode} onCheckedChange={v => toggleMutation.mutate({ id: r.id, enabled: v })} data-testid={`switch-pm-${r.paymentMethod}`} /></TableCell>
                 <TableCell><Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button></TableCell>
@@ -580,6 +658,17 @@ function PaymentMethodRulesPanel() {
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>{tr("edit_item", "Edit {{name}}", { name: editing?.label ?? "" })}</DialogTitle></DialogHeader>
           <div className="space-y-4">
+            <div>
+              <Label>{tr("currency", "Currency (for fixed amounts)")}</Label>
+              <Select value={pmCurrency} onValueChange={setPmCurrency}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {SUPPORTED_CURRENCY_CODES.map(code => (
+                    <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label>{tr("surcharge_type", "Surcharge Type")}</Label>
@@ -588,7 +677,7 @@ function PaymentMethodRulesPanel() {
                   <SelectContent><SelectItem value="none">{tr("none", "None")}</SelectItem><SelectItem value="percent">{tr("percent", "Percent")}</SelectItem><SelectItem value="fixed">{tr("fixed", "Fixed")}</SelectItem></SelectContent>
                 </Select>
               </div>
-              <div><Label>{tr("surcharge_value", "Surcharge Value")}</Label><Input type="number" step="0.01" value={surchargeValue} onChange={e => setSurchargeValue(e.target.value)} disabled={surchargeType === "none"} /></div>
+              <div><Label>{tr("surcharge_value", "Surcharge Value")}{surchargeType === "fixed" ? ` (${pmCurrency})` : surchargeType === "percent" ? " (%)" : ""}</Label><Input type="number" step={surchargeType === "fixed" ? currencyStep(pmCurrency) : "0.01"} value={surchargeValue} onChange={e => setSurchargeValue(e.target.value)} disabled={surchargeType === "none"} /></div>
               <div>
                 <Label>{tr("discount_type", "Discount Type")}</Label>
                 <Select value={discountType} onValueChange={setDiscountType}>
@@ -596,14 +685,14 @@ function PaymentMethodRulesPanel() {
                   <SelectContent><SelectItem value="none">{tr("none", "None")}</SelectItem><SelectItem value="percent">{tr("percent", "Percent")}</SelectItem><SelectItem value="fixed">{tr("fixed", "Fixed")}</SelectItem></SelectContent>
                 </Select>
               </div>
-              <div><Label>{tr("discount_value", "Discount Value")}</Label><Input type="number" step="0.01" value={discountValue} onChange={e => setDiscountValue(e.target.value)} disabled={discountType === "none"} /></div>
+              <div><Label>{tr("discount_value", "Discount Value")}{discountType === "fixed" ? ` (${pmCurrency})` : discountType === "percent" ? " (%)" : ""}</Label><Input type="number" step={discountType === "fixed" ? currencyStep(pmCurrency) : "0.01"} value={discountValue} onChange={e => setDiscountValue(e.target.value)} disabled={discountType === "none"} /></div>
             </div>
             <div className="flex items-center gap-2"><Switch checked={maintenance} onCheckedChange={setMaintenance} /><Label>{tr("maintenance_mode", "Maintenance Mode")}</Label></div>
             <div><Label>{tr("notes", "Notes")}</Label><Input value={notes} onChange={e => setNotes(e.target.value)} /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}>{tr("cancel", "Cancel")}</Button>
-            <Button onClick={() => editing && saveMutation.mutate({ id: editing.id, surchargeType, surchargeValue, discountType, discountValue, maintenanceMode: maintenance, notes })} disabled={saveMutation.isPending}>{tr("save", "Save")}</Button>
+            <Button onClick={() => editing && saveMutation.mutate({ id: editing.id, surchargeType, surchargeValue, discountType, discountValue, currency: pmCurrency, maintenanceMode: maintenance, notes })} disabled={saveMutation.isPending}>{tr("save", "Save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -617,13 +706,13 @@ const tfSchema = z.object({
   enabled: z.boolean(), priority: z.coerce.number(), feeType: z.string(),
   flatAmount: z.coerce.number(), perKmRate: z.coerce.number(),
   minDistanceKm: z.coerce.number().optional(), maxDistanceKm: z.coerce.number().optional(),
-  radiusKm: z.coerce.number().optional(), countryCode: z.string().optional(), providerType: z.string().optional(),
+  radiusKm: z.coerce.number().optional(), countryCode: z.string().min(1), currency: z.string().min(3), providerType: z.string().optional(),
 });
 type TfForm = z.infer<typeof tfSchema>;
 const tfDefaults: TfForm = {
   name: "", description: "", enabled: true, priority: 100, feeType: "flat",
   flatAmount: 0, perKmRate: 0, minDistanceKm: undefined, maxDistanceKm: undefined,
-  radiusKm: undefined, countryCode: "", providerType: "",
+  radiusKm: undefined, countryCode: "HU", currency: "HUF", providerType: "",
 };
 
 function TravelFeeRulesPanel() {
@@ -655,7 +744,7 @@ function TravelFeeRulesPanel() {
 
   function openEdit(r: any) {
     setEditingId(r.id);
-    form.reset({ name: r.name ?? "", description: r.description ?? "", enabled: r.enabled, priority: Number(r.priority), feeType: r.feeType ?? "flat", flatAmount: Number(r.flatAmount), perKmRate: Number(r.perKmRate), radiusKm: r.radiusKm != null ? Number(r.radiusKm) : undefined, countryCode: r.countryCode ?? "", providerType: r.providerType ?? "" });
+    form.reset({ name: r.name ?? "", description: r.description ?? "", enabled: r.enabled, priority: Number(r.priority), feeType: r.feeType ?? "flat", flatAmount: Number(r.flatAmount), perKmRate: Number(r.perKmRate), radiusKm: r.radiusKm != null ? Number(r.radiusKm) : undefined, countryCode: r.countryCode || "HU", currency: resolveRuleCcy(r), providerType: r.providerType ?? "" });
     setShowForm(true);
   }
 
@@ -664,7 +753,12 @@ function TravelFeeRulesPanel() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <div><h3 className="font-semibold">{tr("travel_fee_rules_title", "Travel & Home Visit Fee Rules")}</h3><p className="text-sm text-muted-foreground">{tr("travel_fee_rules_description", "Flat, distance-based, zone, or radius fees for home visits")}</p></div>
+        <div>
+          <h3 className="font-semibold">{tr("travel_fee_rules_title", "Travel & Home Visit Fee Rules")}</h3>
+          <p className="text-sm text-muted-foreground">
+            {tr("travel_fee_rules_description", "Country fallback rules in local currency. Ignored whenever a provider sets a home visit fee on a service.")}
+          </p>
+        </div>
         <Button size="sm" onClick={() => { setEditingId(null); form.reset(tfDefaults); setShowForm(true); }} data-testid="button-add-travel-rule"><Plus className="h-4 w-4 mr-1" />{tr("add_rule", "Add Rule")}</Button>
       </div>
       {isLoading ? <div className="h-24 flex items-center justify-center text-muted-foreground">{tr("loading", "Loading…")}</div> : (
@@ -675,12 +769,23 @@ function TravelFeeRulesPanel() {
           </TableRow></TableHeader>
           <TableBody>
             {rules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{tr("no_travel_fee_rules", "No travel fee rules.")}</TableCell></TableRow>}
-            {rules.map((r: any) => (
+            {rules.map((r: any) => {
+              const ft = String(r.feeType ?? "flat");
+              const ccy = resolveRuleCcy(r);
+              const amountLabel =
+                ft === "provider_defined"
+                  ? tr("uses_provider_fee", "Provider fee")
+                  : ft === "distance" || ft === "per_km"
+                    ? `${fmtRule(r.perKmRate, ccy)}/km`
+                    : ft === "radius"
+                      ? `${Number(r.radiusKm ?? 0)} km free · ${fmtRule(r.perKmRate, ccy)}/km`
+                      : fmtRule(r.flatAmount, ccy);
+              return (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{localizeRuleText(r.name, tr)}</TableCell>
-                <TableCell><Badge variant="secondary">{FT_LABELS[r.feeType] ?? r.feeType}</Badge></TableCell>
-                <TableCell>{r.feeType === "flat" ? fmt(r.flatAmount) : `${fmt(r.perKmRate)}/km`}</TableCell>
-                <TableCell className="text-xs">{r.countryCode ?? "All"}{r.providerType ? ` · ${r.providerType}` : ""}</TableCell>
+                <TableCell><Badge variant="secondary">{FT_LABELS[ft] ?? ft}</Badge></TableCell>
+                <TableCell>{amountLabel}</TableCell>
+                <TableCell className="text-xs">{r.countryCode || "—"} · {ccy}{r.providerType ? ` · ${r.providerType}` : ""}</TableCell>
                 <TableCell>{r.priority}</TableCell>
                 <TableCell><StatusBadge enabled={r.enabled} /></TableCell>
                 <TableCell>
@@ -690,7 +795,8 @@ function TravelFeeRulesPanel() {
                   </div>
                 </TableCell>
               </TableRow>
-            ))}
+              );
+            })}
           </TableBody>
         </Table>
       )}
@@ -719,11 +825,39 @@ function TravelFeeRulesPanel() {
                 </Select>
               </div>
               <div><Label>{tr("priority", "Priority")}</Label><Input type="number" {...form.register("priority")} /></div>
-              <div><Label>{tr("flat_amount", "Flat Amount ($)")}</Label><Input type="number" step="0.01" {...form.register("flatAmount")} /></div>
-              <div><Label>{tr("per_km_rate", "Per KM Rate ($)")}</Label><Input type="number" step="0.01" {...form.register("perKmRate")} /></div>
+              <div>
+                <Label>{tr("country_code", "Country")}</Label>
+                <Select
+                  value={form.watch("countryCode") || "HU"}
+                  onValueChange={v => {
+                    form.setValue("countryCode", v);
+                    form.setValue("currency", nativeCurrencyForCountry(v));
+                  }}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ADMIN_COUNTRIES.map(c => <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>{tr("currency", "Currency")}</Label>
+                <Select value={form.watch("currency") || "HUF"} onValueChange={v => form.setValue("currency", v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {SUPPORTED_CURRENCY_CODES.map(code => (
+                      <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div><Label>{tr("flat_amount", "Flat Amount")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("flatAmount")} /></div>
+              <div><Label>{tr("per_km_rate", "Per KM Rate")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("perKmRate")} /></div>
               <div><Label>{tr("free_radius", "Free Radius (km)")}</Label><Input type="number" step="0.1" {...form.register("radiusKm")} placeholder={tr("optional", "Optional")} /></div>
-              <div><Label>{tr("country_code", "Country Code")}</Label><Input {...form.register("countryCode")} placeholder={tr("country_code_placeholder", "HU, IR… (blank = all)")} /></div>
               <div className="col-span-2 flex items-center gap-2"><Switch checked={form.watch("enabled")} onCheckedChange={v => form.setValue("enabled", v)} /><Label>{tr("enabled", "Enabled")}</Label></div>
+              <p className="col-span-2 text-xs text-muted-foreground">
+                {tr("travel_fee_currency_note", "Amounts are stored in the selected local currency. If a provider sets a Home Visit Fee on a service, that fee is used and this admin rule is skipped.")}
+              </p>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowForm(false)}>{tr("cancel", "Cancel")}</Button>
@@ -744,13 +878,13 @@ const pcSchema = z.object({
   reservePercent: z.coerce.number(), holdbackPercent: z.coerce.number(),
   refundProtectionPercent: z.coerce.number(), minPayoutAmount: z.coerce.number(),
   maxPayoutAmount: z.coerce.number().optional(),
-  countryCode: z.string().optional(), providerType: z.string().optional(),
+  countryCode: z.string().min(1), currency: z.string().min(3), providerType: z.string().optional(),
 });
 type PcForm = z.infer<typeof pcSchema>;
 const pcDefaults: PcForm = {
   name: "", description: "", enabled: true, schedule: "weekly",
   reservePercent: 0, holdbackPercent: 0, refundProtectionPercent: 5,
-  minPayoutAmount: 10, maxPayoutAmount: undefined, countryCode: "", providerType: "",
+  minPayoutAmount: 1000, maxPayoutAmount: undefined, countryCode: "HU", currency: "HUF", providerType: "",
 };
 
 function PayoutConfigPanel() {
@@ -786,7 +920,7 @@ function PayoutConfigPanel() {
       reservePercent: Number(c.reservePercent), holdbackPercent: Number(c.holdbackPercent),
       refundProtectionPercent: Number(c.refundProtectionPercent), minPayoutAmount: Number(c.minPayoutAmount),
       maxPayoutAmount: c.maxPayoutAmount != null ? Number(c.maxPayoutAmount) : undefined,
-      countryCode: c.countryCode ?? "", providerType: c.providerType ?? "",
+      countryCode: c.countryCode || "HU", currency: resolveRuleCcy(c), providerType: c.providerType ?? "",
     });
     setShowForm(true);
   }
@@ -807,12 +941,12 @@ function PayoutConfigPanel() {
             {configs.length === 0 && <TableRow><TableCell colSpan={8} className="text-center text-muted-foreground py-8">{tr("no_payout_configs", "No configs. Default seeded on first boot.")}</TableCell></TableRow>}
             {configs.map((c: any) => (
               <TableRow key={c.id}>
-                <TableCell className="font-medium">{c.name}<br /><span className="text-xs text-muted-foreground">{c.countryCode ? c.countryCode : "Global"}{c.providerType ? ` · ${c.providerType}` : ""}</span></TableCell>
+                <TableCell className="font-medium">{c.name}<br /><span className="text-xs text-muted-foreground">{c.countryCode || "—"} · {resolveRuleCcy(c)}{c.providerType ? ` · ${c.providerType}` : ""}</span></TableCell>
                 <TableCell><Badge variant="secondary">{c.schedule}</Badge></TableCell>
                 <TableCell>{fmtPct(c.reservePercent)}</TableCell>
                 <TableCell>{fmtPct(c.holdbackPercent)}</TableCell>
                 <TableCell>{fmtPct(c.refundProtectionPercent)}</TableCell>
-                <TableCell>{fmt(c.minPayoutAmount)}</TableCell>
+                <TableCell>{fmtRule(c.minPayoutAmount, resolveRuleCcy(c))}</TableCell>
                 <TableCell><StatusBadge enabled={c.enabled} /></TableCell>
                 <TableCell>
                   <div className="flex gap-1">
@@ -848,12 +982,37 @@ function PayoutConfigPanel() {
                   </SelectContent>
                 </Select>
               </div>
-              <div><Label>{tr("min_payout_dollar", "Min Payout ($)")}</Label><Input type="number" step="0.01" {...form.register("minPayoutAmount")} /></div>
+              <div>
+                <Label>{tr("country_code", "Country")}</Label>
+                <Select
+                  value={form.watch("countryCode") || "HU"}
+                  onValueChange={v => {
+                    form.setValue("countryCode", v);
+                    form.setValue("currency", nativeCurrencyForCountry(v));
+                  }}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ADMIN_COUNTRIES.map(c => <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>{tr("currency", "Currency")}</Label>
+                <Select value={form.watch("currency") || "HUF"} onValueChange={v => form.setValue("currency", v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {SUPPORTED_CURRENCY_CODES.map(code => (
+                      <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div><Label>{tr("min_payout_amount", "Min Payout")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("minPayoutAmount")} /></div>
+              <div><Label>{tr("max_payout_amount", "Max Payout")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("maxPayoutAmount")} placeholder={tr("optional", "Optional")} /></div>
               <div><Label>{tr("reserve_percent", "Reserve %")}</Label><Input type="number" step="0.01" {...form.register("reservePercent")} /></div>
               <div><Label>{tr("holdback_percent", "Holdback %")}</Label><Input type="number" step="0.01" {...form.register("holdbackPercent")} /></div>
               <div><Label>{tr("refund_protection_percent", "Refund Protection %")}</Label><Input type="number" step="0.01" {...form.register("refundProtectionPercent")} /></div>
-              <div><Label>{tr("max_payout_dollar", "Max Payout ($)")}</Label><Input type="number" step="0.01" {...form.register("maxPayoutAmount")} placeholder={tr("optional", "Optional")} /></div>
-              <div><Label>{tr("country_code", "Country Code")}</Label><Input {...form.register("countryCode")} placeholder={tr("country_code_placeholder", "HU, IR… (blank = all)")} /></div>
               <div><Label>{tr("provider_type", "Provider Type")}</Label><Input {...form.register("providerType")} placeholder={tr("optional", "Optional")} /></div>
               <div className="col-span-2 flex items-center gap-2"><Switch checked={form.watch("enabled")} onCheckedChange={v => form.setValue("enabled", v)} /><Label>{tr("enabled", "Enabled")}</Label></div>
             </div>
@@ -874,14 +1033,14 @@ const rsSchema = z.object({
   name: z.string().min(1), description: z.string().optional(),
   enabled: z.boolean(), priority: z.coerce.number(),
   participantType: z.string(), sharePercent: z.coerce.number(),
-  fixedAmount: z.coerce.number(), countryCode: z.string().optional(),
+  fixedAmount: z.coerce.number(), countryCode: z.string().min(1), currency: z.string().min(3),
   providerType: z.string().optional(), serviceCategory: z.string().optional(),
 });
 type RsForm = z.infer<typeof rsSchema>;
 const rsDefaults: RsForm = {
   name: "", description: "", enabled: true, priority: 100,
   participantType: "platform", sharePercent: 0, fixedAmount: 0,
-  countryCode: "", providerType: "", serviceCategory: "",
+  countryCode: "HU", currency: "HUF", providerType: "", serviceCategory: "",
 };
 
 function RevenueSharePanel() {
@@ -913,7 +1072,7 @@ function RevenueSharePanel() {
 
   function openEdit(r: any) {
     setEditingId(r.id);
-    form.reset({ name: r.name ?? "", description: r.description ?? "", enabled: r.enabled, priority: Number(r.priority), participantType: r.participantType ?? "platform", sharePercent: Number(r.sharePercent), fixedAmount: Number(r.fixedAmount), countryCode: r.countryCode ?? "", providerType: r.providerType ?? "", serviceCategory: r.serviceCategory ?? "" });
+    form.reset({ name: r.name ?? "", description: r.description ?? "", enabled: r.enabled, priority: Number(r.priority), participantType: r.participantType ?? "platform", sharePercent: Number(r.sharePercent), fixedAmount: Number(r.fixedAmount), countryCode: r.countryCode || "HU", currency: resolveRuleCcy(r), providerType: r.providerType ?? "", serviceCategory: r.serviceCategory ?? "" });
     setShowForm(true);
   }
 
@@ -942,8 +1101,8 @@ function RevenueSharePanel() {
                 <TableCell className="font-medium">{localizeRuleText(r.name, tr)}<br /><span className="text-xs text-muted-foreground">{localizeRuleText(r.description, tr)}</span></TableCell>
                 <TableCell><Badge variant="secondary">{PT_LABELS[r.participantType] ?? r.participantType}</Badge></TableCell>
                 <TableCell>{fmtPct(r.sharePercent)}</TableCell>
-                <TableCell>{Number(r.fixedAmount) > 0 ? fmt(r.fixedAmount) : "—"}</TableCell>
-                <TableCell className="text-xs">{r.countryCode ?? tr("global", "Global")}</TableCell>
+                <TableCell>{Number(r.fixedAmount) > 0 ? fmtRule(r.fixedAmount, resolveRuleCcy(r)) : "—"}</TableCell>
+                <TableCell className="text-xs">{r.countryCode || "—"} · {resolveRuleCcy(r)}</TableCell>
                 <TableCell><StatusBadge enabled={r.enabled} /></TableCell>
                 <TableCell>
                   <div className="flex gap-1">
@@ -980,10 +1139,35 @@ function RevenueSharePanel() {
                   </SelectContent>
                 </Select>
               </div>
+              <div>
+                <Label>{tr("country_code", "Country")}</Label>
+                <Select
+                  value={form.watch("countryCode") || "HU"}
+                  onValueChange={v => {
+                    form.setValue("countryCode", v);
+                    form.setValue("currency", nativeCurrencyForCountry(v));
+                  }}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ADMIN_COUNTRIES.map(c => <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>{tr("currency", "Currency")}</Label>
+                <Select value={form.watch("currency") || "HUF"} onValueChange={v => form.setValue("currency", v)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {SUPPORTED_CURRENCY_CODES.map(code => (
+                      <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <div><Label>{tr("share_percent", "Share %")}</Label><Input type="number" step="0.01" {...form.register("sharePercent")} /></div>
-              <div><Label>{tr("fixed_amount", "Fixed Amount ($)")}</Label><Input type="number" step="0.01" {...form.register("fixedAmount")} /></div>
+              <div><Label>{tr("fixed_amount", "Fixed Amount")} ({form.watch("currency")})</Label><Input type="number" step={currencyStep(form.watch("currency"))} {...form.register("fixedAmount")} /></div>
               <div><Label>{tr("priority", "Priority")}</Label><Input type="number" {...form.register("priority")} /></div>
-              <div><Label>{tr("country_code", "Country Code")}</Label><Input {...form.register("countryCode")} placeholder={tr("country_code_placeholder", "HU, IR… (blank = all)")} /></div>
               <div className="col-span-2 flex items-center gap-2"><Switch checked={form.watch("enabled")} onCheckedChange={v => form.setValue("enabled", v)} /><Label>{tr("enabled", "Enabled")}</Label></div>
             </div>
             <DialogFooter>
@@ -1007,6 +1191,8 @@ function WalletRulesPanel() {
   const [editEnabled, setEditEnabled] = useState(true);
   const [editMaxBalance, setEditMaxBalance] = useState("");
   const [editExpiryDays, setEditExpiryDays] = useState("");
+  const [editCountryCode, setEditCountryCode] = useState("HU");
+  const [editCurrency, setEditCurrency] = useState("HUF");
   const [editCanPromo, setEditCanPromo] = useState(true);
   const [editCanMembership, setEditCanMembership] = useState(true);
   const [editNotes, setEditNotes] = useState("");
@@ -1020,6 +1206,8 @@ function WalletRulesPanel() {
   function openEdit(r: any) {
     setEditing(r); setEditEnabled(r.enabled); setEditMaxBalance(r.maxBalanceUsd ?? "");
     setEditExpiryDays(r.expiryDays ? String(r.expiryDays) : "");
+    setEditCountryCode(r.countryCode || "HU");
+    setEditCurrency(resolveRuleCcy(r));
     setEditCanPromo(r.canCombineWithPromo); setEditCanMembership(r.canCombineWithMembership);
     setEditNotes(r.notes ?? "");
   }
@@ -1036,8 +1224,8 @@ function WalletRulesPanel() {
           <TableBody>
             {rules.map((r: any) => (
               <TableRow key={r.id}>
-                <TableCell className="font-medium">{r.label}<br /><span className="text-xs font-mono text-muted-foreground">{r.creditType}</span></TableCell>
-                <TableCell>{r.maxBalanceUsd ? fmt(r.maxBalanceUsd) : tr("unlimited", "Unlimited")}</TableCell>
+                <TableCell className="font-medium">{r.label}<br /><span className="text-xs font-mono text-muted-foreground">{r.creditType}{r.countryCode ? ` · ${r.countryCode}` : ""} · {resolveRuleCcy(r)}</span></TableCell>
+                <TableCell>{r.maxBalanceUsd ? fmtRule(r.maxBalanceUsd, resolveRuleCcy(r)) : tr("unlimited", "Unlimited")}</TableCell>
                 <TableCell>{r.expiryDays ? `${r.expiryDays}d` : tr("never", "Never")}</TableCell>
                 <TableCell>{r.canCombineWithPromo ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <XCircle className="h-4 w-4 text-muted-foreground" />}</TableCell>
                 <TableCell>{r.canCombineWithMembership ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <XCircle className="h-4 w-4 text-muted-foreground" />}</TableCell>
@@ -1053,7 +1241,21 @@ function WalletRulesPanel() {
           <DialogHeader><DialogTitle>{tr("edit", "Edit")} {editing?.label}</DialogTitle></DialogHeader>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>{tr("max_balance", "Max Balance")} ($)</Label><Input type="number" step="0.01" value={editMaxBalance} onChange={e => setEditMaxBalance(e.target.value)} placeholder={tr("unlimited", "Unlimited")} /></div>
+              <div>
+                <Label>{tr("country_code", "Country")}</Label>
+                <Select value={editCountryCode} onValueChange={v => { setEditCountryCode(v); setEditCurrency(nativeCurrencyForCountry(v)); }}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{ADMIN_COUNTRIES.map(c => <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>{tr("currency", "Currency")}</Label>
+                <Select value={editCurrency} onValueChange={setEditCurrency}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{SUPPORTED_CURRENCY_CODES.map(code => <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div><Label>{tr("max_balance", "Max Balance")} ({editCurrency})</Label><Input type="number" step={currencyStep(editCurrency)} value={editMaxBalance} onChange={e => setEditMaxBalance(e.target.value)} placeholder={tr("unlimited", "Unlimited")} /></div>
               <div><Label>{tr("expiry_days", "Expiry (days)")}</Label><Input type="number" value={editExpiryDays} onChange={e => setEditExpiryDays(e.target.value)} placeholder={tr("never", "Never")} /></div>
             </div>
             <div className="space-y-2">
@@ -1065,7 +1267,7 @@ function WalletRulesPanel() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}>{tr("cancel", "Cancel")}</Button>
-            <Button onClick={() => editing && saveMutation.mutate({ id: editing.id, enabled: editEnabled, maxBalanceUsd: editMaxBalance || undefined, expiryDays: editExpiryDays ? Number(editExpiryDays) : undefined, canCombineWithPromo: editCanPromo, canCombineWithMembership: editCanMembership, notes: editNotes })} disabled={saveMutation.isPending}>{tr("save", "Save")}</Button>
+            <Button onClick={() => editing && saveMutation.mutate({ id: editing.id, enabled: editEnabled, countryCode: editCountryCode, currency: editCurrency, maxBalanceUsd: editMaxBalance || undefined, expiryDays: editExpiryDays ? Number(editExpiryDays) : undefined, canCombineWithPromo: editCanPromo, canCombineWithMembership: editCanMembership, notes: editNotes })} disabled={saveMutation.isPending}>{tr("save", "Save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1288,7 +1490,7 @@ function RevenueSimulatorPanel() {
                   <Select value={countryCode} onValueChange={setCountryCode}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                       <SelectItem value="any">{tr("any_global", "Any / Global")}</SelectItem>
+                       <SelectItem value="any">{tr("all_countries", "All countries")}</SelectItem>
                        <SelectItem value="HU">HU — {tr("hungary", "Hungary")}</SelectItem>
                        <SelectItem value="IR">IR — {tr("iran", "Iran")}</SelectItem>
                        <SelectItem value="US">US — {tr("united_states", "United States")}</SelectItem>
@@ -1351,6 +1553,11 @@ function RevenueSimulatorPanel() {
               <div className="grid grid-cols-2 gap-2">
                 <SimField label={`${tr("home_visit", "Home Visit")} (${sym})`}><Input type="number" step="0.01" value={homeVisitFee} onChange={e => setHomeVisitFee(e.target.value)} disabled={visitType !== "home"} className="text-sm font-mono" /></SimField>
                 <SimField label={`${tr("clinic", "Clinic")} (${sym})`}><Input type="number" step="0.01" value={clinicFee} onChange={e => setClinicFee(e.target.value)} disabled={visitType !== "clinic"} className="text-sm font-mono" /></SimField>
+                {visitType === "home" && Number(homeVisitFee) > 0 && (
+                  <p className="col-span-2 text-[11px] text-muted-foreground -mt-1">
+                    {tr("provider_home_fee_overrides", "Provider home visit fee is set — admin travel fee rules are skipped.")}
+                  </p>
+                )}
                 <SimField label={`${tr("telemedicine", "Telemedicine")} (${sym})`}><Input type="number" step="0.01" value={telemedicineFee} onChange={e => setTelemedicineFee(e.target.value)} disabled={visitType !== "online"} className="text-sm font-mono" /></SimField>
                 <SimField label={`${tr("emergency", "Emergency")} (${sym})`}><Input type="number" step="0.01" value={emergencyFee} onChange={e => setEmergencyFee(e.target.value)} disabled={!isEmergency} className="text-sm font-mono" /></SimField>
                  <SimField label={`${tr("platform_override", "Platform Override")} (${sym})`} span2>
@@ -1482,8 +1689,8 @@ function RevenueSimulatorPanel() {
                 <div className="space-y-1">
                   {activePlatformFee.map((r: any) => (
                     <RulePill key={r.id}
-                      name={`${r.name} (${r.targetScope})`}
-                      value={r.feeType === "percent" ? `${r.percentValue}%` : `${formatInCurrency(Number(r.fixedAmount), "USD")}${currency !== "USD" ? " USD" : ""}`}
+                      name={`${r.name} (${r.countryCode || r.targetScope})`}
+                      value={r.feeType === "percent" ? `${r.percentValue}%` : formatInCurrency(Number(r.fixedAmount), resolveRuleCcy(r))}
                     />
                   ))}
                 </div>
@@ -1501,15 +1708,16 @@ function RevenueSimulatorPanel() {
               </div>
               <div className="space-y-1">
                 {activePayment.map((r: any) => {
+                  const rCcy = resolveRuleCcy(r);
                   const surcharge = r.surchargeType === "percent" && r.surchargeValue > 0
                     ? `+${r.surchargeValue}%`
-                    : r.surchargeType === "fixed" && r.surchargeValue > 0
-                    ? `+${formatInCurrency(Number(r.surchargeValue), currency)}`
+                    : (r.surchargeType === "fixed" || r.surchargeType === "flat") && r.surchargeValue > 0
+                    ? `+${formatInCurrency(Number(r.surchargeValue), rCcy)}`
                     : null;
                   const discount = r.discountType === "percent" && r.discountValue > 0
                     ? `-${r.discountValue}%`
-                    : r.discountType === "fixed" && r.discountValue > 0
-                    ? `-${formatInCurrency(Number(r.discountValue), currency)}`
+                    : (r.discountType === "fixed" || r.discountType === "flat") && r.discountValue > 0
+                    ? `-${formatInCurrency(Number(r.discountValue), rCcy)}`
                     : null;
                   return (
                     <RulePill key={r.id}
@@ -1536,12 +1744,18 @@ function RevenueSimulatorPanel() {
                  <p className="text-xs text-muted-foreground">{tr("no_travel_rules", "No travel fee rules — distance charges disabled")}</p>
               ) : (
                 <div className="space-y-1">
-                  {activeTravelFee.map((r: any) => (
-                    <RulePill key={r.id}
-                      name={r.name}
-                      value={r.perKmRate > 0 ? `${formatInCurrency(Number(r.perKmRate), currency)}/km` : r.flatAmount > 0 ? `flat ${formatInCurrency(Number(r.flatAmount), currency)}` : r.baseFee > 0 ? `base ${formatInCurrency(Number(r.baseFee), currency)}` : "—"}
-                    />
-                  ))}
+                  {activeTravelFee.map((r: any) => {
+                    const rCcy = resolveRuleCcy(r);
+                    const label =
+                      r.feeType === "provider_defined"
+                        ? tr("uses_provider_fee", "Provider fee")
+                        : Number(r.perKmRate) > 0 && ["distance", "per_km", "radius"].includes(String(r.feeType))
+                          ? `${formatInCurrency(Number(r.perKmRate), rCcy)}/km`
+                          : Number(r.flatAmount) > 0
+                            ? `flat ${formatInCurrency(Number(r.flatAmount), rCcy)}`
+                            : "—";
+                    return <RulePill key={r.id} name={`${r.name}${r.countryCode ? ` (${r.countryCode})` : ""}`} value={label} />;
+                  })}
                 </div>
               )}
             </div>
@@ -1876,7 +2090,8 @@ function GiftCardsAdminPanel() {
   const qc = useQueryClient();
   const { data: cards = [], isLoading } = useQuery<any[]>({ queryKey: ["/api/admin/gift-cards"] });
   const [issuing, setIssuing] = useState(false);
-  const form = useForm<any>({ defaultValues: { amount: 50, recipientEmail: "", currency: "USD", daysValid: 365 } });
+  const form = useForm<any>({ defaultValues: { amount: 5000, recipientEmail: "", currency: "HUF", daysValid: 365 } });
+  const gcCurrency = form.watch("currency") || "HUF";
   const issueMut = useMutation({
     mutationFn: (vals: any) => apiRequest("POST", "/api/admin/gift-cards/issue", vals),
     onSuccess: () => { toast({ title: tr("gift_card_issued", "Gift card issued") }); qc.invalidateQueries({ queryKey: ["/api/admin/gift-cards"] }); setIssuing(false); },
@@ -1897,8 +2112,18 @@ function GiftCardsAdminPanel() {
       {issuing && (
         <Card><CardContent className="pt-4 space-y-3">
           <div className="grid grid-cols-2 gap-3">
-            <div><Label>{tr("amount", "Amount")}</Label><Input type="number" {...form.register("amount", { valueAsNumber: true })} data-testid="input-gc-amount" /></div>
-            <div><Label>{tr("currency", "Currency")}</Label><Input {...form.register("currency")} data-testid="input-gc-currency" /></div>
+            <div><Label>{tr("amount", "Amount")} ({gcCurrency})</Label><Input type="number" step={currencyStep(gcCurrency)} {...form.register("amount", { valueAsNumber: true })} data-testid="input-gc-amount" /></div>
+            <div>
+              <Label>{tr("currency", "Currency")}</Label>
+              <Select value={gcCurrency} onValueChange={v => form.setValue("currency", v)}>
+                <SelectTrigger data-testid="input-gc-currency"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {SUPPORTED_CURRENCY_CODES.map(code => (
+                    <SelectItem key={code} value={code}>{code} ({CURRENCY_CONFIGS[code].symbol})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div><Label>{tr("recipient_email", "Recipient Email")}</Label><Input {...form.register("recipientEmail")} data-testid="input-gc-email" /></div>
             <div><Label>{tr("valid_days", "Valid Days")}</Label><Input type="number" {...form.register("daysValid", { valueAsNumber: true })} data-testid="input-gc-days" /></div>
           </div>

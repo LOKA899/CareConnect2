@@ -543,73 +543,8 @@ export function registerCatalogRoutes(app: Express): void {
         }
       }
 
-      // Resolve promo eligibility against the same pre-promo taxable subtotal
-      // used by the booking route. This includes practitioner pricing, visit
-      // and platform fees, membership adjustments, and package pricing, while
-      // excluding tax and payment-method adjustments.
-      if (promoCode) {
-        const promo = await storage.getPromoCodeByCode(String(promoCode).trim().toUpperCase());
-        if (promo && promo.isActive) {
-          const now = new Date();
-          const inWindow = new Date(promo.validFrom) <= now && new Date(promo.validUntil) >= now;
-          const underLimit = promo.maxUses == null || (promo.usedCount ?? 0) < promo.maxUses;
-          const providerAllowed =
-            !promo.applicableProviders ||
-            promo.applicableProviders.length === 0 ||
-            !svcRaw?.providerId ||
-            promo.applicableProviders.includes(svcRaw.providerId);
-          const promoBaseCurrency = String(promo.baseCurrency ?? "USD").toUpperCase();
-          const minimumAmount = promo.minAmount == null
-            ? 0
-            : promoBaseCurrency === quoteCurrency
-              ? Number(promo.minAmount)
-              : fromUSDSync(
-                  toUSDSync(Number(promo.minAmount), promoBaseCurrency, quoteRates),
-                  quoteCurrency,
-                  quoteRates,
-                );
-          const prePromoSubtotal = await calculatePrePromoSubtotal({
-            service: svc ?? null,
-            subService: sub ?? null,
-            visitType,
-            sessions,
-            packagePrice: packagePrice ?? null,
-            membershipDiscount: membershipDiscountInput,
-            discount: null,
-            currency: quoteCurrency,
-            paymentMethod: resolvePaymentMethod(paymentMethod),
-            countryCode: quoteCountryCode,
-            providerId: (svcRaw as any)?.providerId ?? null,
-            providerType: null,
-            serviceCategory: (sub as any)?.category ?? null,
-            bookingCurrency: quoteCurrency,
-            providerCurrency: quoteCurrency,
-            rates: quoteRates,
-          });
-
-          if (inWindow && underLimit && providerAllowed && prePromoSubtotal >= minimumAmount) {
-            let promoValue = Number(promo.discountValue);
-            if (promo.discountType !== "percentage" && promoBaseCurrency !== quoteCurrency) {
-              promoValue = fromUSDSync(
-                toUSDSync(promoValue, promoBaseCurrency, quoteRates),
-                quoteCurrency,
-                quoteRates,
-              );
-            }
-            if (promo.discountType !== "percentage") {
-              promoValue = roundBookingAmount(promoValue, quoteCurrency);
-            }
-            discount = {
-              type: promo.discountType === "percentage" ? "percent" : "fixed",
-              value: promoValue,
-              code: promo.code,
-            };
-          }
-        }
-      }
-
-      // Resolve provider context so the revenue engine can apply admin-configured
-      // platform fee rules (country-scoped, provider-type-scoped, etc.).
+      // Resolve provider context and home-visit distance first so both promo
+      // eligibility and the final revenue engine use identical inputs.
       const quoteProviderType = (quoteProvider as any)?.providerType ?? null;
       const quoteServiceCategory = (sub as any)?.category ?? quoteProviderType ?? null;
       let quoteTravelDistanceKm: number | null = null;
@@ -629,6 +564,89 @@ export function registerCatalogRoutes(app: Express): void {
             { latitude: pLat, longitude: pLng },
             provCoords,
           );
+        }
+      }
+
+      // Resolve promo eligibility against the same pre-promo taxable subtotal
+      // used by the booking route. This includes practitioner pricing, visit
+      // and platform fees, travel fee, membership adjustments, and package
+      // pricing, while excluding tax and payment-method adjustments.
+      if (promoCode) {
+        const promo = await storage.getPromoCodeByCode(String(promoCode).trim().toUpperCase());
+        if (promo && promo.isActive) {
+          const now = new Date();
+          const inWindow = new Date(promo.validFrom) <= now && new Date(promo.validUntil) >= now;
+          const underLimit = promo.maxUses == null || (promo.usedCount ?? 0) < promo.maxUses;
+          const providerAllowed =
+            !promo.applicableProviders ||
+            promo.applicableProviders.length === 0 ||
+            !quoteProviderId ||
+            promo.applicableProviders.includes(quoteProviderId);
+          const promoCountry = String((promo as any).countryCode ?? "").trim().toUpperCase();
+          const countryAllowed = !promoCountry || promoCountry === String(quoteCountryCode ?? "").trim().toUpperCase();
+          let singleUseAllowed = true;
+          if ((promo as any).singleUsePerUser && req.user?.id) {
+            const used = await pool.query(
+              `SELECT 1 FROM appointments
+                WHERE patient_id = $1
+                  AND UPPER(promo_code) = $2
+                  AND status NOT IN ('cancelled', 'rejected')
+                LIMIT 1`,
+              [req.user.id, promo.code.toUpperCase()],
+            );
+            singleUseAllowed = used.rows.length === 0;
+          }
+          const promoBaseCurrency = String(promo.baseCurrency ?? "USD").toUpperCase();
+          const minimumAmount = promo.minAmount == null
+            ? 0
+            : promoBaseCurrency === quoteCurrency
+              ? Number(promo.minAmount)
+              : fromUSDSync(
+                  toUSDSync(Number(promo.minAmount), promoBaseCurrency, quoteRates),
+                  quoteCurrency,
+                  quoteRates,
+                );
+          const prePromoSubtotal = await calculatePrePromoSubtotal({
+            service: svc ?? null,
+            subService: sub ?? null,
+            subServiceId: sub?.id ?? subServiceId ?? null,
+            visitType,
+            sessions,
+            packagePrice: packagePrice ?? null,
+            membershipDiscount: membershipDiscountInput,
+            discount: null,
+            currency: quoteCurrency,
+            paymentMethod: resolvePaymentMethod(paymentMethod),
+            countryCode: quoteCountryCode,
+            providerId: quoteProviderId,
+            providerType: quoteProviderType,
+            serviceCategory: quoteServiceCategory,
+            travelDistanceKm: quoteTravelDistanceKm,
+            isEmergency: Boolean(isEmergency),
+            surgeMultiplier: Number(surgeMultiplier ?? 1) || 1,
+            bookingCurrency: quoteCurrency,
+            providerCurrency: quoteCurrency,
+            rates: quoteRates,
+          });
+
+          if (inWindow && underLimit && providerAllowed && countryAllowed && singleUseAllowed && prePromoSubtotal >= minimumAmount) {
+            let promoValue = Number(promo.discountValue);
+            if (promo.discountType !== "percentage" && promoBaseCurrency !== quoteCurrency) {
+              promoValue = fromUSDSync(
+                toUSDSync(promoValue, promoBaseCurrency, quoteRates),
+                quoteCurrency,
+                quoteRates,
+              );
+            }
+            if (promo.discountType !== "percentage") {
+              promoValue = roundBookingAmount(promoValue, quoteCurrency);
+            }
+            discount = {
+              type: promo.discountType === "percentage" ? "percent" : "fixed",
+              value: promoValue,
+              code: promo.code,
+            };
+          }
         }
       }
 

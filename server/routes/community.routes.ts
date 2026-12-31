@@ -17,7 +17,7 @@ import {
   requireGlobalAdmin,
   AuthRequest,
 } from "../middleware/auth";
-import { fromUSDSync, getRates, toUSDSync } from "../services/currency";
+import { fromUSDSync, getRates, toUSDSync, formatLocal } from "../services/currency";
 import { roundBookingAmount } from "../lib/math";
 import { getReferralConfig } from "./shared/helpers";
 import { publicApiLimiter } from "../middleware/rateLimiter";
@@ -29,11 +29,12 @@ export function registerCommunityRoutes(app: Express): void {
   // ── Promo code validation (used by booking page) ──────────────────────────
   app.post("/api/promo-codes/validate", publicApiLimiter, optionalAuth, async (req: AuthRequest, res: Response) => {
     try {
-      const { code, amount, currency, providerId } = req.body as {
+      const { code, amount, currency, providerId, countryCode } = req.body as {
         code?: string;
         amount?: number;
         currency?: string;
         providerId?: string;
+        countryCode?: string;
       };
       if (!code) return res.status(400).json({ message: "Code required" });
       const promo = await storage.getPromoCodeByCode(String(code).trim().toUpperCase());
@@ -46,6 +47,28 @@ export function registerCommunityRoutes(app: Express): void {
       }
       if (promo.maxUses != null && (promo.usedCount ?? 0) >= promo.maxUses) {
         return res.status(400).json({ message: "Promo code has reached its usage limit" });
+      }
+      let resolvedCountry = countryCode ? String(countryCode).trim().toUpperCase() : "";
+      if (!resolvedCountry && providerId) {
+        const prov = await storage.getProvider(providerId).catch(() => null);
+        resolvedCountry = String((prov as any)?.countryCode ?? "").trim().toUpperCase();
+      }
+      const promoCountry = String((promo as any).countryCode ?? "").trim().toUpperCase();
+      if (promoCountry && resolvedCountry && promoCountry !== resolvedCountry) {
+        return res.status(400).json({ message: "Promo code is not valid in this country" });
+      }
+      if ((promo as any).singleUsePerUser && req.user?.id) {
+        const usedByUser = await pool.query(
+          `SELECT 1 FROM appointments
+            WHERE patient_id = $1
+              AND UPPER(promo_code) = $2
+              AND status NOT IN ('cancelled', 'rejected')
+            LIMIT 1`,
+          [req.user.id, promo.code.toUpperCase()],
+        );
+        if (usedByUser.rows.length > 0) {
+          return res.status(400).json({ message: "You have already used this promo code" });
+        }
       }
       if (promo.applicableProviders && promo.applicableProviders.length > 0 && providerId && !promo.applicableProviders.includes(providerId)) {
         return res.status(400).json({ message: "Promo code not valid for this provider" });
@@ -64,7 +87,7 @@ export function registerCommunityRoutes(app: Express): void {
               rates,
             );
       if (promo.minAmount != null && baseAmount < minAmount) {
-        return res.status(400).json({ message: `Minimum order amount is ${promo.minAmount}` });
+        return res.status(400).json({ message: `Minimum order amount is ${formatLocal(minAmount, bookingCurrency)}` });
       }
       let discount = 0;
       if (promo.discountType === "percentage") {

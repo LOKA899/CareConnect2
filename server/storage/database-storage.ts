@@ -2366,7 +2366,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
          CASE
            WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
            WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
-           WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+           WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / (CASE WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text = 'IR' THEN 'IRR' WHEN country_code::text = 'HU' THEN 'HUF' ELSE '' END)) IN ('HUF','IRR','JPY','KRW') AND exchange_rate_used::numeric < 1 THEN 1.0 / exchange_rate_used::numeric ELSE exchange_rate_used::numeric END), 2)
            ELSE 0
          END
        ), 0) AS total
@@ -3766,7 +3766,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
           CASE
             WHEN a.commission_amount IS NOT NULL
               AND NULLIF(pe.exchange_rate_used::numeric, 0) IS NOT NULL
-            THEN a.commission_amount::numeric / NULLIF(pe.exchange_rate_used::numeric, 0)
+            THEN a.commission_amount::numeric / (CASE WHEN UPPER(COALESCE(a.booking_currency, pe.display_currency, a.display_currency, CASE WHEN pe.country_code::text = 'IR' THEN 'IRR' WHEN pe.country_code::text = 'HU' THEN 'HUF' ELSE '' END)) IN ('HUF','IRR','JPY','KRW') AND pe.exchange_rate_used::numeric < 1 THEN 1.0 / pe.exchange_rate_used::numeric ELSE pe.exchange_rate_used::numeric END)
             ELSE 0
           END
         ), 0) AS provider_commission,

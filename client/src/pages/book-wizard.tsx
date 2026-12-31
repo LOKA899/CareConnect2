@@ -2793,11 +2793,7 @@ export default function BookWizard() {
 
                   {/* Timing awareness panel (advances to Step 4 without locking 3-min hold yet) */}
                   {selectedSlot && allAdditionalSlotsPicked && (
-                    <BookingAwarenessPanel
-                      slot={selectedSlot}
-                      onBeginCheckout={() => void goToStep(4)}
-                      isLoading={false}
-                    />
+                    <BookingAwarenessPanel slot={selectedSlot} />
                   )}
 
                   {/* Step 3 Footer */}
@@ -3004,7 +3000,7 @@ export default function BookWizard() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-border/70 pt-6">
                     <div className="space-y-1.5">
                       <Label htmlFor="wizard-contact-name" className="text-sm font-medium">
-                        {t("booking.wizard.contact_name", "Full name")} *
+                        {t("booking.wizard.contact_name", "Contact name *")}
                       </Label>
                       <Input
                         id="wizard-contact-name"

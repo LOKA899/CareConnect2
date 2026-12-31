@@ -126,8 +126,21 @@ export function registerWalletRoutes(app: Express): void {
         return res.status(400).json({ message: "This appointment is already paid" });
       }
 
-       const amount = Number((existingPayment as any).remainingAmountUsd ?? (existingPayment as any).amount);
-       if (!Number.isFinite(amount) || amount <= 0) {
+      const rawRemainingUsd = (existingPayment as any).remainingAmountUsd;
+      let amount: number;
+      if (rawRemainingUsd !== null && rawRemainingUsd !== undefined && rawRemainingUsd !== "") {
+        amount = Number(rawRemainingUsd);
+      } else {
+        const payCurrency = String((existingPayment as any).currency || "USD").toUpperCase();
+        const rawAmt = Number((existingPayment as any).amount);
+        if (payCurrency === "USD") {
+          amount = rawAmt;
+        } else {
+          const rates = await getRates();
+          amount = round2(toUSDSync(rawAmt, payCurrency, rates));
+        }
+      }
+      if (!Number.isFinite(amount) || amount <= 0) {
         return res.status(400).json({ message: "Invalid appointment amount" });
       }
 

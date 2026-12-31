@@ -112,7 +112,7 @@ export function registerPaymentRoutes(app: Express): void {
           introKey: "email.gift_card.intro",
           details: [
             { label: "", labelKey: "email.gift_card.code", value: card.code },
-            { label: "", labelKey: "email.gift_card.value", value: formatLocal(amount, currency) },
+            { label: "", labelKey: "email.gift_card.value", value: formatLocal(cardAmount, currency) },
             { label: "", labelKey: "email.gift_card.valid_until", value: expiresAt.toISOString().slice(0, 10) },
           ],
           cta: "",
@@ -348,10 +348,11 @@ export function registerPaymentRoutes(app: Express): void {
     requirePermission(PERMISSIONS.PAYMENTS_MANAGE),
     async (req: AuthRequest, res: Response) => {
       try {
+        const defaultCcy = (req.user?.countryCode === "HU" ? "HUF" : req.user?.countryCode === "IR" ? "IRR" : "USD") as (typeof SUPPORTED_CURRENCY_CODES)[number];
         const parsed = z.object({
-          amount: z.coerce.number().positive().max(10000),
+          amount: z.coerce.number().positive().max(100_000_000),
           recipientEmail: z.string().email().optional().or(z.literal("")),
-          currency: z.enum(SUPPORTED_CURRENCY_CODES).optional().default("USD"),
+          currency: z.enum(SUPPORTED_CURRENCY_CODES).optional().default(defaultCcy),
           daysValid: z.coerce.number().int().min(1).max(730).optional().default(365),
         }).safeParse(req.body ?? {});
         if (!parsed.success) {
@@ -361,10 +362,12 @@ export function registerPaymentRoutes(app: Express): void {
         const code = generateGiftCardCode();
         const expiresAt = new Date();
         expiresAt.setDate(expiresAt.getDate() + daysValid);
+        const { roundCurrencyAmount } = await import("@shared/currency");
+        const roundedAmount = roundCurrencyAmount(amount, currency);
         const { rows } = await pool.query(
           `INSERT INTO gift_cards (code, purchaser_user_id, recipient_email, initial_amount, balance, currency, expires_at)
            VALUES ($1, $2, $3, $4, $4, $5, $6) RETURNING *`,
-          [code, req.user!.id, recipientEmail || null, round2(amount), currency, expiresAt],
+          [code, req.user!.id, recipientEmail || null, roundedAmount, currency, expiresAt],
         );
         res.status(201).json(rows[0]);
       } catch (e: any) { res.status(500).json({ message: e.message }); }

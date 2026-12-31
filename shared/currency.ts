@@ -57,6 +57,12 @@ export function nativeCurrencyForCountry(countryCode: string | null | undefined)
   const c = String(countryCode ?? "").trim().toUpperCase();
   if (c === "HU") return "HUF";
   if (c === "IR") return "IRR";
+  if (c === "GB" || c === "UK") return "GBP";
+  if (c === "JP") return "JPY";
+  if (c === "KR") return "KRW";
+  if (["DE", "FR", "ES", "IT", "NL", "AT", "BE", "FI", "IE", "PT", "GR", "SK", "SI", "LV", "LT", "EE", "CY", "MT", "LU", "HR"].includes(c)) {
+    return "EUR";
+  }
   return "USD";
 }
 

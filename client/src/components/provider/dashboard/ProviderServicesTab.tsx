@@ -1263,34 +1263,45 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
             </SheetTitle>
             <SheetDescription>{pricingService?.name}</SheetDescription>
           </SheetHeader>
+          {(() => {
+            const psCcy = String(pricingService?.currency || code || "USD").toUpperCase() as SupportedCurrency;
+            const psSym = getCurrencySymbol(psCcy);
+            const psStep = ["HUF", "IRR", "JPY", "KRW"].includes(psCcy) ? "1" : "0.01";
+            return (
           <div className="space-y-4 py-6">
             <div className="space-y-1.5">
-              <Label htmlFor="ps-price">{t("provider_dashboard.base_price", "Base price")}</Label>
-              <Input id="ps-price" type="number" step="0.01"
+              <Label htmlFor="ps-price">
+                {t("provider_dashboard.base_price", "Base price")} ({psSym} {psCcy})
+              </Label>
+              <Input id="ps-price" type="number" step={psStep} min="0"
                 value={pricingDraft.price ?? ""}
                 onChange={(e) => setPricingDraft({ ...pricingDraft, price: e.target.value })}
                 data-testid="input-pricing-base" />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="ps-home" className="flex items-center gap-1 text-xs"><Home className="h-3 w-3" /> {t("provider_dashboard.fee_home", "Home")}</Label>
-                <Input id="ps-home" type="number" step="0.01" value={pricingDraft.homeVisitFee ?? ""}
+                <Label htmlFor="ps-home" className="flex items-center gap-1 text-xs"><Home className="h-3 w-3" /> {t("provider_dashboard.fee_home", "Home")} ({psSym})</Label>
+                <Input id="ps-home" type="number" step={psStep} min="0" value={pricingDraft.homeVisitFee ?? ""}
                   onChange={(e) => setPricingDraft({ ...pricingDraft, homeVisitFee: e.target.value })}
                   data-testid="input-pricing-home" />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="ps-clinic" className="flex items-center gap-1 text-xs"><Building2 className="h-3 w-3" /> {t("provider_dashboard.fee_clinic", "Clinic")}</Label>
-                <Input id="ps-clinic" type="number" step="0.01" value={pricingDraft.clinicFee ?? ""}
+                <Label htmlFor="ps-clinic" className="flex items-center gap-1 text-xs"><Building2 className="h-3 w-3" /> {t("provider_dashboard.fee_clinic", "Clinic")} ({psSym})</Label>
+                <Input id="ps-clinic" type="number" step={psStep} min="0" value={pricingDraft.clinicFee ?? ""}
                   onChange={(e) => setPricingDraft({ ...pricingDraft, clinicFee: e.target.value })}
                   data-testid="input-pricing-clinic" />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="ps-online" className="flex items-center gap-1 text-xs"><Video className="h-3 w-3" /> {t("provider_dashboard.fee_online", "Online")}</Label>
-                <Input id="ps-online" type="number" step="0.01" value={pricingDraft.telemedicineFee ?? ""}
+                <Label htmlFor="ps-online" className="flex items-center gap-1 text-xs"><Video className="h-3 w-3" /> {t("provider_dashboard.fee_online", "Online")} ({psSym})</Label>
+                <Input id="ps-online" type="number" step={psStep} min="0" value={pricingDraft.telemedicineFee ?? ""}
                   onChange={(e) => setPricingDraft({ ...pricingDraft, telemedicineFee: e.target.value })}
                   data-testid="input-pricing-online" />
               </div>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              {t("provider_dashboard.home_fee_precedence_note", "All fees are in {{currency}}. Setting a Home fee above 0 uses your fee instead of platform travel fee rules.", { currency: psCcy })}
+            </p>
+            
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="ps-dur" className="flex items-center gap-1 text-xs"><Clock className="h-3 w-3" /> {t("provider_dashboard.duration", "Duration (min)")}</Label>
@@ -1306,6 +1317,8 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
               </div>
             </div>
           </div>
+            );
+          })()}
           <SheetFooter className="flex-row justify-end gap-2 sm:space-x-0">
             <Button variant="outline" onClick={() => setPricingService(null)} data-testid="button-pricing-cancel">
               {t("provider_dashboard.cancel", "Cancel")}
