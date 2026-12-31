@@ -221,7 +221,7 @@ export function ProviderPayoutPanel() {
             <CardTitle className="text-base">{t("provider_dashboard.settlement_details", "Settlement details")}</CardTitle>
              <CardDescription>{t("provider_dashboard.settlement_details_desc", "Provider-side settlement deductions are applied automatically when applicable.")}</CardDescription>
           </CardHeader>
-          <CardContent className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <CardContent className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">{t("provider_dashboard.gross_available", "Gross available")}</p><p className="font-semibold mt-1">{fmt(summary.grossAvailableBalance ?? 0)}</p></div>
              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">{t("provider_dashboard.pending_settlement_deduction", "Pending settlement deduction")}</p><p className="font-semibold mt-1 text-amber-700">−{fmt(summary.pendingSettlementDeduction ?? 0)}</p></div>
             {(summary.outstandingWalletDebt ?? 0) > 0 && (
@@ -238,7 +238,7 @@ export function ProviderPayoutPanel() {
       {/* Request Withdrawal Button */}
       <Card data-testid="card-request-payout">
         <CardHeader>
-          <div className="flex items-center justify-between flex-wrap gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <CardTitle className="flex items-center gap-2 text-base">
                 <ArrowDownToLine className="h-5 w-5 text-emerald-600" />
@@ -251,7 +251,7 @@ export function ProviderPayoutPanel() {
             <Button
               onClick={() => setDialogOpen(true)}
               disabled={available <= 0 || hasOpenRequest || !bankVerified || summaryLoading}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white"
               data-testid="button-request-payout"
             >
               <ArrowDownToLine className="h-4 w-4 mr-2" />
@@ -307,42 +307,44 @@ export function ProviderPayoutPanel() {
           ) : (
             <div className="space-y-3">
               {requests.map((r) => (
-                <div key={r.id} className="flex items-start gap-3 p-4 rounded-lg border bg-card hover:bg-accent/30 transition-colors" data-testid={`row-payout-${r.id}`}>
-                  <div className="mt-0.5">{statusIcon(r.status)}</div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-sm">
-                        {r.display_amount != null && r.display_currency
-                          ? formatInCurrency(Number(r.display_amount), r.display_currency)
-                          : fmt(Number(r.amount))}
-                      </span>
-                      {r.display_currency && r.display_currency !== "USD" && (
-                        <span className="text-xs text-muted-foreground">
-                          (≈ {formatInCurrency(Number(r.amount), "USD")})
+                <div key={r.id} className="flex flex-col sm:flex-row sm:items-start gap-3 p-4 rounded-lg border bg-card hover:bg-accent/30 transition-colors" data-testid={`row-payout-${r.id}`}>
+                  <div className="flex items-start gap-3 flex-1 min-w-0">
+                    <div className="mt-0.5 shrink-0">{statusIcon(r.status)}</div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm">
+                          {r.display_amount != null && r.display_currency
+                            ? formatInCurrency(Number(r.display_amount), r.display_currency)
+                            : fmt(Number(r.amount))}
                         </span>
+                        {r.display_currency && r.display_currency !== "USD" && (
+                          <span className="text-xs text-muted-foreground">
+                            (≈ {formatInCurrency(Number(r.amount), "USD")})
+                          </span>
+                        )}
+                         {statusBadge(r.status, t)}
+                         <span className="text-xs text-muted-foreground">{payoutMethodLabel(r.method, t)}</span>
+                      </div>
+                      {r.bank_name && (
+                        <p className="text-xs text-muted-foreground mt-0.5 break-words">{r.bank_name}{r.account_holder ? ` · ${r.account_holder}` : ""}</p>
                       )}
-                       {statusBadge(r.status, t)}
-                       <span className="text-xs text-muted-foreground">{payoutMethodLabel(r.method, t)}</span>
+                      {r.admin_note && (
+                        <p className="text-xs text-amber-700 bg-amber-50 rounded px-2 py-1 mt-1 border border-amber-100 break-words">{r.admin_note}</p>
+                      )}
+                      {r.payment_reference && (
+                         <p className="text-xs text-emerald-700 mt-1 break-words">{t("provider_dashboard.ref", "Ref:")} {r.payment_reference}</p>
+                      )}
+                      <p className="text-xs text-muted-foreground mt-1">
+                         {t("provider_dashboard.requested", "Requested")} {formatDate(r.created_at)}
+                         {r.paid_at ? ` · ${t("provider_dashboard.paid", "Paid")} ${formatDate(r.paid_at)}` : r.reviewed_at ? ` · ${t("provider_dashboard.reviewed", "Reviewed")} ${formatDate(r.reviewed_at)}` : ""}
+                      </p>
                     </div>
-                    {r.bank_name && (
-                      <p className="text-xs text-muted-foreground mt-0.5">{r.bank_name}{r.account_holder ? ` · ${r.account_holder}` : ""}</p>
-                    )}
-                    {r.admin_note && (
-                      <p className="text-xs text-amber-700 bg-amber-50 rounded px-2 py-1 mt-1 border border-amber-100">{r.admin_note}</p>
-                    )}
-                    {r.payment_reference && (
-                       <p className="text-xs text-emerald-700 mt-1">{t("provider_dashboard.ref", "Ref:")} {r.payment_reference}</p>
-                    )}
-                    <p className="text-xs text-muted-foreground mt-1">
-                       {t("provider_dashboard.requested", "Requested")} {formatDate(r.created_at)}
-                       {r.paid_at ? ` · ${t("provider_dashboard.paid", "Paid")} ${formatDate(r.paid_at)}` : r.reviewed_at ? ` · ${t("provider_dashboard.reviewed", "Reviewed")} ${formatDate(r.reviewed_at)}` : ""}
-                    </p>
                   </div>
                   {r.status === "pending" && (
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="text-red-600 hover:text-red-700 hover:bg-red-50 shrink-0 h-8 px-2 text-xs"
+                      className="text-red-600 hover:text-red-700 hover:bg-red-50 shrink-0 w-full sm:w-auto min-h-[38px] sm:min-h-0 sm:h-8 px-3 sm:px-2 text-xs"
                       onClick={() => cancelMutation.mutate(r.id)}
                       disabled={cancelMutation.isPending}
                       data-testid={`btn-cancel-payout-${r.id}`}
@@ -359,7 +361,7 @@ export function ProviderPayoutPanel() {
 
       {/* Withdrawal Request Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
            <DialogTitle>{t("provider_dashboard.request_withdrawal", "Request Withdrawal")}</DialogTitle>
             <DialogDescription>
@@ -379,6 +381,7 @@ export function ProviderPayoutPanel() {
                 min="1"
                 max={availablePayoutMax}
                 step="1"
+                className="h-10 sm:h-9"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder={`Max ${formatCount(Math.floor(availablePayoutMax))} ${payoutCurrency}`}
@@ -395,7 +398,7 @@ export function ProviderPayoutPanel() {
             <div className="space-y-1.5">
                <Label>{t("provider_dashboard.payment_method_required", "Payment Method *")}</Label>
               <Select value={method} onValueChange={setMethod}>
-                <SelectTrigger data-testid="select-payout-method">
+                <SelectTrigger className="h-10 sm:h-9" data-testid="select-payout-method">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -422,9 +425,9 @@ export function ProviderPayoutPanel() {
               <Textarea id="payout-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t("provider_dashboard.payout_notes_placeholder", "Any additional instructions for admin...")} rows={2} data-testid="input-payout-notes" />
             </div>
           </div>
-          <DialogFooter>
-             <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={createMutation.isPending}>{t("common.cancel", "Cancel")}</Button>
-            <Button onClick={handleSubmit} disabled={createMutation.isPending || !amount} className="bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="button-submit-payout">
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+             <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => setDialogOpen(false)} disabled={createMutation.isPending}>{t("common.cancel", "Cancel")}</Button>
+            <Button onClick={handleSubmit} disabled={createMutation.isPending || !amount} className="w-full sm:w-auto min-h-[44px] sm:min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="button-submit-payout">
                {createMutation.isPending ? t("provider_dashboard.submitting", "Submitting…") : t("provider_dashboard.submit_request", "Submit Request")}
             </Button>
           </DialogFooter>

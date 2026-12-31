@@ -376,10 +376,10 @@ export function StructuredScheduleEditor({
                    <span className="text-xs text-muted-foreground">{t("provider_dashboard.unavailable", "Unavailable")}</span>
                 )}
                 {day.enabled && (
-                  <div className="flex items-center gap-1 ml-auto flex-wrap">
+                  <div className="flex items-center gap-1 ml-0 sm:ml-auto w-full sm:w-auto flex-wrap">
                     {SE_PRESETS.map(p => (
                       <button key={p.label} type="button"
-                        className="text-[10px] px-1.5 py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                        className="min-h-[32px] sm:min-h-0 text-[10px] px-2 py-1 sm:px-1.5 sm:py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
                         onClick={() => applyPreset(d, p)}
                         data-testid={`button-preset-day-${d}-${p.label.toLowerCase().replace(/\s+/g, "-")}`}>
                         {t(`provider_dashboard.${p.label}`, p.label)}
@@ -387,7 +387,7 @@ export function StructuredScheduleEditor({
                     ))}
                     {idx > 0 && (
                       <button type="button"
-                        className="text-[10px] px-1.5 py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                        className="min-h-[32px] sm:min-h-0 text-[10px] px-2 py-1 sm:px-1.5 sm:py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
                         onClick={() => copyFromPrev(d)}
                          title={t("provider_dashboard.same_as", "Same as {{day}}", { day: t(`provider_dashboard.${SE_DAY_SHORT[orderedDayKeys[idx - 1]]}`, SE_DAY_SHORT_FALLBACK[orderedDayKeys[idx - 1]]) })}
                         data-testid={`button-copy-prev-${d}`}>
@@ -399,21 +399,21 @@ export function StructuredScheduleEditor({
               </div>
 
               {day.enabled && (
-                <div className="mt-3 space-y-2 pl-9">
+                <div className="mt-3 space-y-2 pl-0 sm:pl-9">
                   {day.windows.map((w, wi) => (
                     <div key={wi} className="flex items-center gap-2 flex-wrap" data-testid={`window-${d}-${wi}`}>
                       <Input type="time" value={w.start}
                         onChange={e => updateWindow(d, wi, "start", e.target.value)}
-                        className="w-28 h-8 text-sm tabular-nums"
+                        className="w-[116px] sm:w-28 h-10 sm:h-8 text-sm tabular-nums"
                         data-testid={`input-win-start-${d}-${wi}`} />
                       <span className="text-sm text-muted-foreground">–</span>
                       <Input type="time" value={w.end}
                         onChange={e => updateWindow(d, wi, "end", e.target.value)}
-                        className="w-28 h-8 text-sm tabular-nums"
+                        className="w-[116px] sm:w-28 h-10 sm:h-8 text-sm tabular-nums"
                         data-testid={`input-win-end-${d}-${wi}`} />
                       {day.windows.length > 1 && (
                         <Button size="sm" variant="ghost"
-                          className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
+                          className="h-9 w-9 sm:h-8 sm:w-8 p-0 text-muted-foreground hover:text-destructive"
                           onClick={() => removeWindow(d, wi)}
                           data-testid={`button-remove-window-${d}-${wi}`}>
                           <X className="h-3.5 w-3.5" />
@@ -425,7 +425,7 @@ export function StructuredScheduleEditor({
                     </div>
                   ))}
                   <button type="button"
-                    className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 transition-colors mt-1"
+                    className="min-h-[36px] sm:min-h-0 flex items-center gap-1 text-xs text-primary hover:text-primary/80 transition-colors mt-1"
                     onClick={() => addWindow(d)}
                     data-testid={`button-add-window-${d}`}>
                      <Plus className="h-3 w-3" /> {t("provider_dashboard.add_break_window", "Add break / extra window")}
@@ -437,11 +437,11 @@ export function StructuredScheduleEditor({
         })}
       </div>
 
-      <div className="flex items-center justify-between pt-2 border-t border-border">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-border">
         {isDirty
           ? <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">● {t("provider_dashboard.unsaved_changes", "Unsaved changes")}</p>
           : <p className="text-xs text-muted-foreground">{t("provider_dashboard.schedule_up_to_date", "Schedule up to date")}</p>}
-        <Button className="gap-2 rounded-xl" disabled={isSaving || !isDirty}
+        <Button className="w-full sm:w-auto min-h-[44px] sm:min-h-0 gap-2 rounded-xl" disabled={isSaving || !isDirty}
           onClick={() => { onSave(currentSchedule); setIsDirty(false); }}
           data-testid="button-save-schedule">
           {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -483,7 +483,7 @@ export function StructuredScheduleEditor({
           <div className="flex items-center justify-between gap-2 px-3 py-2.5">
             <button
               type="button"
-              className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-muted transition-colors shrink-0"
+              className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg hover:bg-muted transition-colors shrink-0"
               onClick={() => setPublishWeekOffset(o => o - 1)}
               data-testid="button-prev-week"
                aria-label={t("provider_dashboard.previous_week", "Previous week")}
@@ -491,7 +491,7 @@ export function StructuredScheduleEditor({
               <ChevronLeft className="h-4 w-4" />
             </button>
             <div className="text-center flex-1 min-w-0">
-              <p className="text-xs font-semibold text-foreground truncate">{fmtWeekRange(selectedWeekStart)}</p>
+              <p className="text-xs font-semibold text-foreground break-words sm:truncate">{fmtWeekRange(selectedWeekStart)}</p>
               <p className="text-[10px] text-muted-foreground">
                 {publishWeekOffset === 0
                    ? t("provider_dashboard.current_week", "Current week")
@@ -505,7 +505,7 @@ export function StructuredScheduleEditor({
             </div>
             <button
               type="button"
-              className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-muted transition-colors shrink-0"
+              className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg hover:bg-muted transition-colors shrink-0"
               onClick={() => setPublishWeekOffset(o => o + 1)}
               data-testid="button-next-week"
                aria-label={t("provider_dashboard.next_week", "Next week")}
@@ -591,7 +591,7 @@ export function StructuredScheduleEditor({
           <Button
             size="sm"
             variant="outline"
-            className="h-7 text-xs gap-1.5 rounded-lg text-destructive border-destructive/40 hover:bg-destructive/10"
+            className="min-h-[38px] sm:h-7 flex-1 sm:flex-initial text-xs gap-1.5 rounded-lg text-destructive border-destructive/40 hover:bg-destructive/10"
             onClick={() => setClearWeekDialogOpen(true)}
             disabled={clearWeekMut.isPending}
             data-testid="button-clear-week"
@@ -604,7 +604,7 @@ export function StructuredScheduleEditor({
           <Button
             size="sm"
             variant="outline"
-            className="h-7 text-xs gap-1.5 rounded-lg"
+            className="min-h-[38px] sm:h-7 flex-1 sm:flex-initial text-xs gap-1.5 rounded-lg"
             onClick={() => {
               setCopiedWeekStart(selectedWeekStart);
               toast({ title: t("provider_dashboard.week_copied", "Week copied"), description: t("provider_dashboard.schedule_captured", "Schedule for {{week}} captured.", { week: fmtWeekRange(selectedWeekStart) }) });
@@ -617,7 +617,7 @@ export function StructuredScheduleEditor({
           <Button
             size="sm"
             variant="default"
-            className="h-7 text-xs gap-1.5 rounded-lg"
+            className="min-h-[38px] sm:h-7 flex-1 sm:flex-initial text-xs gap-1.5 rounded-lg"
             disabled={!copiedWeekStart || cloneWeekMut.isPending}
             onClick={() => {
               setPasteTargetDate(getWeekMonday(publishWeekOffset + 1));
@@ -648,7 +648,7 @@ export function StructuredScheduleEditor({
 
         <Button
           variant="default"
-          className="gap-2 rounded-xl w-full"
+          className="gap-2 rounded-xl w-full min-h-[44px] sm:min-h-0"
           onClick={handlePublish}
           disabled={isPendingPublish || previewLoading}
           data-testid="button-publish-slots"
@@ -668,7 +668,7 @@ export function StructuredScheduleEditor({
 
       {/* ── Clear Week confirmation dialog ────────────────────────────── */}
       <Dialog open={clearWeekDialogOpen} onOpenChange={setClearWeekDialogOpen}>
-        <DialogContent>
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-md p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <Trash2 className="h-4 w-4" />
@@ -678,12 +678,13 @@ export function StructuredScheduleEditor({
               {t("provider_dashboard.clear_week_desc", "All open time slots for {{week}} will be permanently removed. Booked appointments and active holds are never touched.", { week: fmtWeekRange(selectedWeekStart) })}
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setClearWeekDialogOpen(false)} data-testid="button-clear-week-cancel">
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => setClearWeekDialogOpen(false)} data-testid="button-clear-week-cancel">
               {t("common.cancel", "Cancel")}
             </Button>
             <Button
               variant="destructive"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={clearWeekMut.isPending}
               onClick={() => { clearWeekMut.mutate(selectedWeekStart); setClearWeekDialogOpen(false); }}
               data-testid="button-clear-week-confirm"
@@ -697,7 +698,7 @@ export function StructuredScheduleEditor({
 
       {/* ── Paste Schedule confirmation dialog ───────────────────────── */}
       <Dialog open={pasteDialogOpen} onOpenChange={setPasteDialogOpen}>
-        <DialogContent>
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-md p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ClipboardPaste className="h-4 w-4" />
@@ -723,11 +724,12 @@ export function StructuredScheduleEditor({
               <p className="text-xs text-muted-foreground">{fmtWeekRange(pasteTargetDate)}</p>
             )}
           </div>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setPasteDialogOpen(false)} data-testid="button-paste-cancel">
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button variant="outline" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => setPasteDialogOpen(false)} data-testid="button-paste-cancel">
               {t("common.cancel", "Cancel")}
             </Button>
             <Button
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               disabled={!pasteTargetDate || cloneWeekMut.isPending}
               onClick={() => pasteTargetDate && cloneWeekMut.mutate(pasteTargetDate)}
               data-testid="button-paste-confirm"
@@ -859,7 +861,7 @@ export function ProviderOfficeHoursCard({
             disabled={!autoReplyEnabled}
             data-testid="input-auto-reply-message"
           />
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {autoReplyDirty ? (
               <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">● {t("provider_dashboard.unsaved_changes", "Unsaved changes")}</p>
             ) : (
@@ -868,7 +870,7 @@ export function ProviderOfficeHoursCard({
             <Button
               size="sm"
               variant="outline"
-              className="rounded-xl gap-2"
+              className="rounded-xl gap-2 min-h-[40px] sm:min-h-0"
               onClick={() => saveAutoReply.mutate()}
               disabled={saveAutoReply.isPending || !autoReplyDirty}
               data-testid="button-save-auto-reply"
@@ -921,7 +923,7 @@ export function AvailabilityExceptionsCard() {
         <CardDescription>{t("provider_dashboard.block_specific_dates_desc", "Block individual dates when you are unavailable (e.g. public holidays, personal days). Members will not be able to book on these dates.")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-3 items-end">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-3 sm:items-end">
           <div className="space-y-1">
             <Label className="text-xs">{t("provider_dashboard.date", "Date")}</Label>
             <Input
@@ -929,11 +931,11 @@ export function AvailabilityExceptionsCard() {
               value={date}
               min={todayStr}
               onChange={e => setDate(e.target.value)}
-              className="w-40"
+              className="w-full sm:w-40 min-h-[40px] sm:min-h-0"
               data-testid="input-exception-date"
             />
           </div>
-          <div className="space-y-1 flex-1">
+          <div className="space-y-1 sm:flex-1">
             <Label className="text-xs">{t("provider_dashboard.reason_optional", "Reason (optional)")}</Label>
             <Input
               value={reason}
@@ -943,6 +945,7 @@ export function AvailabilityExceptionsCard() {
             />
           </div>
           <Button
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
             onClick={() => addMut.mutate({ date, reason: reason || undefined })}
             disabled={!date || addMut.isPending}
             data-testid="button-add-exception"
@@ -958,15 +961,15 @@ export function AvailabilityExceptionsCard() {
         ) : (
           <div className="space-y-1">
             {(exceptions as any[]).map((ex: any) => (
-              <div key={ex.id} className="flex items-center justify-between p-2 rounded-md border" data-testid={`row-exception-${ex.date}`}>
-                <div>
+              <div key={ex.id} className="flex items-center justify-between gap-2 p-2.5 sm:p-2 rounded-md border" data-testid={`row-exception-${ex.date}`}>
+                <div className="min-w-0">
                   <span className="text-sm font-medium">{formatDate(ex.date) || ex.date}</span>
-                  {ex.reason && <span className="text-xs text-muted-foreground ml-2">{ex.reason}</span>}
+                  {ex.reason && <span className="text-xs text-muted-foreground ml-2 break-words">{ex.reason}</span>}
                 </div>
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="text-destructive hover:text-destructive h-7"
+                  className="text-destructive hover:text-destructive h-9 w-9 sm:h-7 sm:w-7 p-0 shrink-0"
                   onClick={() => deleteMut.mutate(ex.date)}
                   disabled={deleteMut.isPending}
                   data-testid={`button-remove-exception-${ex.date}`}
@@ -1017,7 +1020,7 @@ export function CancellationPolicyCard() {
         <CardDescription>{t("provider_dashboard.cancellation_policy_desc", "Set how many hours before an appointment a member can cancel for free. Cancellations within this window may incur a fee.")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1">
             <Label className="text-xs">{t("provider_dashboard.free_cancel_hours", "Free cancellation up to (hours before)")}</Label>
             <Input
@@ -1049,6 +1052,7 @@ export function CancellationPolicyCard() {
           </p>
         )}
         <Button
+          className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
           onClick={() => saveMut.mutate()}
           disabled={saveMut.isPending}
           data-testid="button-save-cancellation-policy"
@@ -1220,6 +1224,7 @@ export function WorkloadControlsCard({ provider }: { provider: any }) {
         </div>
 
         <Button
+          className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
           onClick={() => saveMut.mutate()}
           disabled={saveMut.isPending}
           data-testid="button-save-workload-settings"
@@ -1341,6 +1346,7 @@ export function ProviderTimeOffCard() {
           </div>
         </div>
         <Button
+          className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
           onClick={() => addMut.mutate({ startDate, endDate, reason: reason || undefined })}
           disabled={!startDate || !endDate || addMut.isPending}
           data-testid="button-add-time-off"
@@ -1359,15 +1365,15 @@ export function ProviderTimeOffCard() {
                   {t("provider_dashboard.time_off_upcoming", "Upcoming")}
                 </p>
                 {upcoming.map(it => (
-                  <div key={it.id} className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20" data-testid={`row-time-off-${it.id}`}>
-                    <div>
+                  <div key={it.id} className="flex items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/20" data-testid={`row-time-off-${it.id}`}>
+                    <div className="min-w-0">
                       <p className="text-sm font-medium">{fmtRange(it.startDate, it.endDate)}</p>
-                      {it.reason && <p className="text-xs text-muted-foreground">{it.reason}</p>}
+                      {it.reason && <p className="text-xs text-muted-foreground break-words">{it.reason}</p>}
                     </div>
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="text-destructive hover:text-destructive h-7"
+                      className="text-destructive hover:text-destructive h-9 w-9 sm:h-7 sm:w-7 p-0 shrink-0"
                       onClick={() => delMut.mutate(it.id)}
                       disabled={delMut.isPending}
                       data-testid={`button-remove-time-off-${it.id}`}

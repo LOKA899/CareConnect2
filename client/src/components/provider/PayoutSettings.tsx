@@ -271,11 +271,11 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
         {/* Active Verified Account (Read-only & locked) */}
         {activeAccount && (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/20 p-4 space-y-3" data-testid="card-active-bank-account">
-            <div className="flex items-start justify-between gap-3 flex-wrap">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Lock className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
-                  <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Lock className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                  <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200 break-words">
                     {activeAccount.bankName}
                   </p>
                   <Badge variant="outline" className="text-[10px] uppercase">
@@ -287,7 +287,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
                     </Badge>
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground break-words">
                   {activeAccount.accountHolder} · {activeAccount.accountNumberMasked}
                   {activeAccount.ibanMasked ? ` · IBAN ${activeAccount.ibanMasked}` : ""}
                   {activeAccount.swiftCode ? ` · SWIFT ${activeAccount.swiftCode}` : ""}
@@ -304,6 +304,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
                   type="button"
                   size="sm"
                   variant="outline"
+                  className="w-full sm:w-auto min-h-[40px] sm:min-h-0 shrink-0"
                   onClick={() => setShowChangeForm(true)}
                   data-testid="button-request-bank-change"
                 >
@@ -362,7 +363,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
         {!isLoading && isFormVisible && (
           <div className="space-y-4">
             {hasActive && showChangeForm && (
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-medium">
                   {t("provider_dashboard.new_bank_account_request", "Submit a new bank account for admin approval")}
                 </p>
@@ -370,6 +371,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
                   type="button"
                   variant="ghost"
                   size="sm"
+                  className="min-h-[36px] sm:min-h-0"
                   onClick={() => {
                     setShowChangeForm(false);
                     setDraft(EMPTY_DRAFT);
@@ -385,7 +387,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
               <div className="space-y-1.5">
                 <Label className="text-xs">{t("provider_dashboard.payout_rail", "Payment rail / region")}</Label>
                 <Select value={draft.paymentRail} onValueChange={(v) => set("paymentRail", v)}>
-                  <SelectTrigger data-testid="select-payment-rail">
+                  <SelectTrigger className="h-10 sm:h-9" data-testid="select-payment-rail">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -400,7 +402,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
               <div className="space-y-1.5">
                 <Label className="text-xs">{t("provider_dashboard.bank_payout_currency", "Account payout currency")}</Label>
                 <Select value={draft.payoutCurrency} onValueChange={(v) => set("payoutCurrency", v)}>
-                  <SelectTrigger data-testid="select-payout-currency">
+                  <SelectTrigger className="h-10 sm:h-9" data-testid="select-payout-currency">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -418,6 +420,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
               <div className="space-y-1.5">
                 <Label className="text-xs">{t("provider_dashboard.payout_bank_name", "Bank name")}</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={draft.bankName}
                   onChange={(e) => set("bankName", e.target.value)}
                   placeholder={t("provider_dashboard.payout_bank_placeholder", "e.g. OTP Bank, Chase, HSBC")}
@@ -429,6 +432,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
               <div className="space-y-1.5">
                 <Label className="text-xs">{t("provider_dashboard.payout_holder_name", "Account holder name")}</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={draft.accountHolder}
                   onChange={(e) => set("accountHolder", e.target.value)}
                   placeholder={t("provider_dashboard.payout_holder_placeholder", "Full legal name on account")}
@@ -440,6 +444,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
               <div className="space-y-1.5">
                 <Label className="text-xs">{t("provider_dashboard.payout_account_number", "Account number")}</Label>
                 <Input
+                  className="h-10 sm:h-9"
                   value={draft.accountNumber}
                   onChange={(e) => set("accountNumber", e.target.value)}
                   placeholder={t("provider_dashboard.payout_account_placeholder", "Bank account number")}
@@ -453,6 +458,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
                 <div className="space-y-1.5">
                   <Label className="text-xs">{t("provider_sweep.iban", "IBAN")}</Label>
                   <Input
+                    className="h-10 sm:h-9"
                     value={draft.ibanNumber}
                     onChange={(e) => set("ibanNumber", e.target.value)}
                     placeholder={t("provider_dashboard.payout_iban_placeholder", "e.g. HU42 1177 3016 1111 1018 0000 0000")}
@@ -465,6 +471,7 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
                 <div className="space-y-1.5">
                   <Label className="text-xs">{routingLabel}</Label>
                   <Input
+                    className="h-10 sm:h-9"
                     value={draft[routingField] as string}
                     onChange={(e) => set(routingField, e.target.value)}
                     placeholder={useSwift ? t("provider_dashboard.payout_swift_placeholder", "e.g. OTPVHUHB") : t("provider_dashboard.payout_routing_placeholder", "9-digit routing number")}
@@ -478,8 +485,9 @@ export function PayoutSettings({ providerData, isUnderReview = false }: Props) {
 
             <Separator />
 
-            <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
               <Button
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
                 onClick={handleSave}
                 disabled={submitMut.isPending}
                 data-testid="button-save-banking"

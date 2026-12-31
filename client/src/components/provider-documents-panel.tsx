@@ -96,9 +96,9 @@ function GovtIdNumberField() {
          {t("provider_dashboard.id_document_number", "ID / Document Number")}
          <span className="text-muted-foreground font-normal ml-1">({t("provider_dashboard.id_document_hint", "passport number, national ID, driver's licence number")})</span>
       </Label>
-      <div className="flex gap-2 items-center">
+      <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
         <Input
-          className="h-8 text-sm flex-1"
+          className="h-10 sm:h-8 text-sm flex-1"
           placeholder={t("provider_dashboard.id_document_placeholder", "e.g. A1234567 or 123-456-789")}
           value={value}
           onChange={e => setValue(e.target.value)}
@@ -106,7 +106,7 @@ function GovtIdNumberField() {
         />
         <Button
           size="sm"
-          className="h-8 text-xs shrink-0"
+          className="w-full sm:w-auto min-h-[40px] sm:min-h-0 sm:h-8 text-xs shrink-0"
           onClick={handleSave}
           disabled={saving || !value.trim()}
           data-testid="button-save-gov-id-number"
@@ -280,7 +280,7 @@ function ProfilePhotoSection() {
           <div className="h-8 w-28 bg-muted animate-pulse rounded-lg" />
         </div>
       ) : (
-        <div className="flex items-center gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <div className="shrink-0">
             {avatarUrl ? (
               <img
@@ -296,14 +296,14 @@ function ProfilePhotoSection() {
               </div>
             )}
           </div>
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 flex-1 min-w-0">
              <p className="text-xs text-muted-foreground">{t("provider_dashboard.photo_constraints", "JPG, PNG or WebP · Max 5 MB · Shown to members")}</p>
             <Button
               size="sm"
               variant={avatarUrl ? "outline" : "default"}
               disabled={uploading}
               onClick={() => fileRef.current?.click()}
-              className="h-8 text-xs w-fit"
+              className="w-full sm:w-fit min-h-[40px] sm:min-h-0 sm:h-8 text-xs"
               data-testid="button-upload-profile-photo"
             >
               {uploading
@@ -537,7 +537,7 @@ function UnifiedDocumentsSection({
         }`}
         data-testid={`doc-slot-${slot.type}`}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
           <div className="flex items-start gap-3 flex-1 min-w-0">
             <div className={`mt-0.5 rounded-lg p-1.5 shrink-0 ${
               s === "approved" ? "bg-emerald-100 dark:bg-emerald-900/40"
@@ -614,9 +614,9 @@ function UnifiedDocumentsSection({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-1 shrink-0 w-full sm:w-auto pt-1 sm:pt-0 border-t sm:border-t-0 border-border/50">
             {existing?.documentUrl && (
-              <Button size="icon" variant="ghost" className="h-8 w-8" asChild data-testid={`button-view-doc-${slot.type}`}>
+              <Button size="icon" variant="ghost" className="h-9 w-9 sm:h-8 sm:w-8" asChild data-testid={`button-view-doc-${slot.type}`}>
                 <a href={existing.documentUrl} target="_blank" rel="noopener noreferrer"><Eye className="h-3.5 w-3.5" /></a>
               </Button>
             )}
@@ -625,14 +625,14 @@ function UnifiedDocumentsSection({
                 <Button
                   size="sm"
                   variant={needsAction ? "default" : "ghost"}
-                  className={`h-8 text-xs px-2 ${needsAction ? "bg-primary text-primary-foreground" : ""}`}
+                  className={`flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 sm:h-8 text-xs px-2 ${needsAction ? "bg-primary text-primary-foreground" : ""}`}
                   onClick={() => (open ? setShowForm(null) : openSlotForm(slot, existing))}
                   data-testid={`button-replace-doc-${slot.type}`}
                 >
                    {needsAction ? <><Upload className="h-3.5 w-3.5 mr-1.5" />{t("provider_dashboard.reupload", "Re-upload")}</> : t("provider_dashboard.replace", "Replace")}
                 </Button>
                 <Button
-                  size="icon" variant="ghost" className="h-8 w-8 text-destructive"
+                  size="icon" variant="ghost" className="h-9 w-9 sm:h-8 sm:w-8 text-destructive"
                   onClick={() => deleteMutation.mutate(existing.id)}
                   disabled={deleteMutation.isPending}
                   data-testid={`button-delete-doc-${slot.type}`}
@@ -644,7 +644,7 @@ function UnifiedDocumentsSection({
               <Button
                 size="sm"
                 variant={slot.mandatory ? "default" : "outline"}
-                className="h-8 text-xs"
+                className="w-full sm:w-auto min-h-[38px] sm:min-h-0 sm:h-8 text-xs"
                 onClick={() => (open ? setShowForm(null) : openSlotForm(slot, existing))}
                 data-testid={`button-upload-doc-${slot.type}`}
               >
@@ -655,9 +655,9 @@ function UnifiedDocumentsSection({
         </div>
 
         {open && (
-          <div className="rounded-lg bg-muted/40 border p-3 space-y-2 mt-1">
+          <div className="rounded-lg bg-muted/40 border p-3 space-y-2.5 mt-1">
             {slot.expiryRequired !== "no" && (
-              <div className="space-y-1 max-w-[220px]">
+              <div className="space-y-1 w-full sm:max-w-[220px]">
                 <Label className="text-xs">
                    {t("provider_dashboard.expiry_date", "Expiry date")}
                   {slot.expiryRequired === "yes" && <span className="text-red-500 ml-1">*</span>}
@@ -668,7 +668,7 @@ function UnifiedDocumentsSection({
                   min={new Date().toISOString().slice(0, 10)}
                   value={getEffectiveExpiry(slot, existing)}
                   onChange={e => setExpiries(p => ({ ...p, [slot.type]: e.target.value }))}
-                  className="h-8 text-sm rounded-lg"
+                  className="h-10 sm:h-8 text-sm rounded-lg"
                   data-testid={`input-doc-expiry-${slot.type}`}
                 />
                 {slot.expiryRequired === "yes" && (
@@ -676,9 +676,9 @@ function UnifiedDocumentsSection({
                 )}
               </div>
             )}
-            <div className="flex gap-2 flex-wrap items-center">
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
               <Button
-                size="sm" className="h-8 text-xs" disabled={isUp}
+                size="sm" className="w-full sm:w-auto min-h-[40px] sm:min-h-0 sm:h-8 text-xs" disabled={isUp}
                 onClick={() => fileRefs.current[slot.type]?.click()}
                 data-testid={`button-choose-doc-file-${slot.type}`}
               >
@@ -687,7 +687,7 @@ function UnifiedDocumentsSection({
                <Button
                  size="sm"
                  variant="ghost"
-                 className="h-8 text-xs"
+                 className="w-full sm:w-auto min-h-[40px] sm:min-h-0 sm:h-8 text-xs"
                  onClick={() => {
                    setShowForm(null);
                    setExpiries((p) => {
@@ -739,7 +739,7 @@ function UnifiedDocumentsSection({
                 </p>
                 <ul className="space-y-1">
                   {needsActionDocs.map(({ slot, doc: d }) => (
-                    <li key={slot.type} className="text-xs text-orange-700 dark:text-orange-400 flex items-start justify-between gap-2">
+                    <li key={slot.type} className="text-xs text-orange-700 dark:text-orange-400 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <span className="font-medium">• {t(`provider_dashboard.doc_${slot.type}`, slot.label)}</span>
                         <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-orange-100 dark:bg-orange-900/50 text-[10px] font-medium text-orange-800 dark:text-orange-300">
@@ -752,7 +752,7 @@ function UnifiedDocumentsSection({
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-6 px-2 text-[11px] shrink-0 border-orange-300 text-orange-800 hover:bg-orange-100 dark:border-orange-700 dark:text-orange-200"
+                        className="w-full sm:w-auto min-h-[36px] sm:min-h-0 sm:h-6 px-3 sm:px-2 text-[11px] shrink-0 border-orange-300 text-orange-800 hover:bg-orange-100 dark:border-orange-700 dark:text-orange-200"
                         onClick={() => {
                           openSlotForm(slot, d);
                           setHighlightedDoc(slot.type);

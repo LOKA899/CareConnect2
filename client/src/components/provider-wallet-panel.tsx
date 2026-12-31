@@ -299,16 +299,17 @@ export function ProviderWalletPanel() {
       </div>
 
       <Tabs defaultValue="chart">
-        <div className="flex items-center justify-between mb-3">
-          <TabsList>
-            <TabsTrigger value="chart" data-testid="tab-wallet-chart">{t("provider_wallet.earnings_chart", "Earnings chart")}</TabsTrigger>
-            <TabsTrigger value="ledger" data-testid="tab-wallet-ledger">{t("provider_wallet.transaction_history", "Transaction history")}</TabsTrigger>
-            <TabsTrigger value="breakdown" data-testid="tab-wallet-breakdown">{t("provider_wallet.this_month", "This month")}</TabsTrigger>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 mb-3">
+          <TabsList className="w-full sm:w-auto overflow-x-auto justify-start">
+            <TabsTrigger value="chart" className="min-h-[38px] sm:min-h-0" data-testid="tab-wallet-chart">{t("provider_wallet.earnings_chart", "Earnings chart")}</TabsTrigger>
+            <TabsTrigger value="ledger" className="min-h-[38px] sm:min-h-0" data-testid="tab-wallet-ledger">{t("provider_wallet.transaction_history", "Transaction history")}</TabsTrigger>
+            <TabsTrigger value="breakdown" className="min-h-[38px] sm:min-h-0" data-testid="tab-wallet-breakdown">{t("provider_wallet.this_month", "This month")}</TabsTrigger>
           </TabsList>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             <Button
               variant="outline"
               size="sm"
+              className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-0"
               onClick={() => setTopUpOpen(true)}
               disabled={topUpMutation.isPending}
               data-testid="btn-provider-wallet-topup"
@@ -319,6 +320,7 @@ export function ProviderWalletPanel() {
             <Button
               variant="ghost"
               size="sm"
+              className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-0"
               onClick={() => refreshMutation.mutate()}
               disabled={refreshMutation.isPending}
               data-testid="btn-wallet-refresh"
@@ -382,15 +384,48 @@ export function ProviderWalletPanel() {
                 </div>
               ) : (
                 <>
-                  <div className="overflow-x-auto">
+                  <div className="md:hidden divide-y">
+                    {displayedLedger.map((entry) => {
+                      const amt = Number(entry.amount);
+                      const descText = ["platform_fee_deduction", "tax_deduction", "cash_platform_fee_deduction"].includes(entry.entryType)
+                        ? t("provider_wallet.settlement_deduction", "Provider settlement deduction")
+                        : (entry.description ?? "—");
+                      return (
+                        <div key={entry.id} className="p-4 space-y-2" data-testid={`row-ledger-mobile-${entry.id}`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {entryTypeBadge(entry.entryType, t)}
+                                <span className="text-xs text-muted-foreground">{formatDate(entry.createdAt)}</span>
+                              </div>
+                            </div>
+                            <span className={`font-semibold tabular-nums text-sm shrink-0 ${amt >= 0 ? "text-emerald-600" : "text-red-600"}`}>
+                              {amt >= 0 ? "+" : ""}{fmt(amt, (entry as any).currency)}
+                            </span>
+                          </div>
+                          <div className="text-xs text-muted-foreground break-words">
+                            <span className="font-medium text-foreground/80">{t("provider_wallet.description", "Description")}: </span>
+                            {descText}
+                          </div>
+                          <div className="flex items-center justify-between text-xs text-muted-foreground pt-1 border-t border-border/50">
+                            <span>{t("provider_wallet.balance_after", "Balance after")}</span>
+                            <span className="font-medium text-foreground tabular-nums">
+                              {entry.balanceAfter != null ? fmt(Number(entry.balanceAfter), (entry as any).currency) : "—"}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b bg-muted/50">
                           <th className="px-4 py-2 text-left text-xs font-medium text-muted-foreground">{t("provider_wallet.date", "Date")}</th>
                           <th className="px-4 py-2 text-left text-xs font-medium text-muted-foreground">{t("provider_wallet.type", "Type")}</th>
-                          <th className="px-4 py-2 text-left text-xs font-medium text-muted-foreground hidden sm:table-cell">{t("provider_wallet.description", "Description")}</th>
+                          <th className="px-4 py-2 text-left text-xs font-medium text-muted-foreground">{t("provider_wallet.description", "Description")}</th>
                           <th className="px-4 py-2 text-right text-xs font-medium text-muted-foreground">{t("provider_wallet.amount", "Amount")}</th>
-                          <th className="px-4 py-2 text-right text-xs font-medium text-muted-foreground hidden md:table-cell">{t("provider_wallet.balance_after", "Balance after")}</th>
+                          <th className="px-4 py-2 text-right text-xs font-medium text-muted-foreground">{t("provider_wallet.balance_after", "Balance after")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -400,7 +435,7 @@ export function ProviderWalletPanel() {
                             <tr key={entry.id} className="border-b last:border-0 hover:bg-muted/30" data-testid={`row-ledger-${entry.id}`}>
                               <td className="px-4 py-2.5 text-xs text-muted-foreground whitespace-nowrap">{formatDate(entry.createdAt)}</td>
                               <td className="px-4 py-2.5">{entryTypeBadge(entry.entryType, t)}</td>
-                              <td className="px-4 py-2.5 text-xs text-muted-foreground max-w-[200px] truncate hidden sm:table-cell">
+                              <td className="px-4 py-2.5 text-xs text-muted-foreground max-w-[200px] truncate">
                                 {["platform_fee_deduction", "tax_deduction", "cash_platform_fee_deduction"].includes(entry.entryType)
                                   ? t("provider_wallet.settlement_deduction", "Provider settlement deduction")
                                   : (entry.description ?? "—")}
@@ -408,7 +443,7 @@ export function ProviderWalletPanel() {
                               <td className={`px-4 py-2.5 text-right font-medium tabular-nums text-sm ${amt >= 0 ? "text-emerald-600" : "text-red-600"}`}>
                                 {amt >= 0 ? "+" : ""}{fmt(amt, (entry as any).currency)}
                               </td>
-                              <td className="px-4 py-2.5 text-right text-xs text-muted-foreground hidden md:table-cell">
+                              <td className="px-4 py-2.5 text-right text-xs text-muted-foreground">
                                 {entry.balanceAfter != null ? fmt(Number(entry.balanceAfter), (entry as any).currency) : "—"}
                               </td>
                             </tr>
@@ -422,6 +457,7 @@ export function ProviderWalletPanel() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        className="w-full sm:w-auto min-h-[40px] sm:min-h-0"
                         onClick={() => setShowAll(!showAll)}
                         data-testid="btn-ledger-toggle"
                       >
@@ -451,7 +487,7 @@ export function ProviderWalletPanel() {
                 <Skeleton className="h-40 w-full" />
               ) : (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="rounded-lg border p-4">
                       <p className="text-xs text-muted-foreground mb-1">{t("provider_wallet.net_income", "Net income")}</p>
                       <p className="text-lg font-bold text-emerald-600" data-testid="text-breakdown-net">

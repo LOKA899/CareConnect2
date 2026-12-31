@@ -357,12 +357,12 @@ function ProfileStrength({
   return (
     <div className={`rounded-xl border ${borderColor} ${cardBg} overflow-hidden`} data-testid="profile-strength-card">
       <button
-        className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors text-left"
+        className="w-full px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-3 sm:gap-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors text-left"
         onClick={() => setExpanded(!isExpanded)}
         data-testid="button-profile-strength-toggle"
       >
-        <div className="flex items-center gap-4">
-          <div className="relative h-14 w-14 shrink-0">
+        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+          <div className="relative h-12 w-12 sm:h-14 sm:w-14 shrink-0">
             <svg viewBox="0 0 36 36" className="h-full w-full -rotate-90">
               <circle cx="18" cy="18" r="15.5" fill="none" stroke="currentColor" className="text-muted-foreground/20" strokeWidth="3" />
               <circle cx="18" cy="18" r="15.5" fill="none" stroke="currentColor" className={ringColor} strokeWidth="3"
@@ -372,7 +372,7 @@ function ProfileStrength({
               <span className={`text-xs font-bold tabular-nums leading-none ${ringColor}`}>{pct}%</span>
             </div>
           </div>
-          <div>
+          <div className="min-w-0">
             <p className="text-sm font-semibold">
               {hasActionRequired
                 ? t("provider_dashboard.action_required_resubmit", "Action Required — Resubmission Needed")
@@ -391,7 +391,7 @@ function ProfileStrength({
       </button>
 
       {hasActionRequired && (
-        <div className="border-t border-rose-200 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/30 px-5 py-3.5 space-y-2.5" data-testid="profile-resubmit-details">
+        <div className="border-t border-rose-200 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/30 px-4 sm:px-5 py-3.5 space-y-2.5" data-testid="profile-resubmit-details">
           {provider?.rejectionReason && (
             <p className="text-xs text-rose-800 dark:text-rose-300">
               <span className="font-semibold">{t("provider_dashboard.admin_feedback", "Admin feedback:")}</span> {provider.rejectionReason}
@@ -404,7 +404,7 @@ function ProfileStrength({
               </p>
               <ul className="space-y-1.5">
                 {flaggedDocs.map((doc: any) => (
-                  <li key={doc.documentType} className="rounded-lg border border-rose-200/80 dark:border-rose-800/80 bg-background/80 px-3 py-2 flex items-start justify-between gap-3">
+                  <li key={doc.documentType} className="rounded-lg border border-rose-200/80 dark:border-rose-800/80 bg-background/80 px-3 py-2 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-3">
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-semibold text-foreground">{getProviderDocLabel(doc.documentType, t)}</span>
@@ -420,7 +420,7 @@ function ProfileStrength({
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-7 px-2.5 text-xs shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
+                        className="w-full sm:w-auto min-h-[36px] sm:min-h-0 sm:h-7 px-3 sm:px-2.5 text-xs shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
                         onClick={() => onOpenSection("verification", doc.documentType)}
                         data-testid={`button-resubmit-doc-${doc.documentType}`}
                       >
@@ -432,12 +432,12 @@ function ProfileStrength({
               </ul>
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
               <p className="text-xs text-rose-700 dark:text-rose-400">
                 {t("provider_dashboard.review_documents_and_resubmit", "Please review your profile details and documents, update any flagged items, and resubmit.")}
               </p>
               {!locked && (
-                <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs shrink-0" onClick={() => onOpenSection("verification")}>
+                <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-[36px] sm:min-h-0 sm:h-7 px-3 sm:px-2.5 text-xs shrink-0" onClick={() => onOpenSection("verification")}>
                   {t("provider_dashboard.check_documents", "Check Documents")} →
                 </Button>
               )}
@@ -447,7 +447,7 @@ function ProfileStrength({
       )}
 
       {isExpanded && (
-        <div className="border-t border-border/60 px-5 pb-5 pt-4">
+        <div className="border-t border-border/60 px-4 sm:px-5 pb-5 pt-4">
           <div className="space-y-1.5">
             {items.map((item) => (
               <div key={item.id}
@@ -483,14 +483,16 @@ function ProfileStrength({
                     </p>
                   )}
                 </div>
-                 <span className="text-xs text-muted-foreground tabular-nums shrink-0 mt-0.5">+{item.pts} {t("provider_dashboard.points", "pts")}</span>
-                {!item.done && !locked && (
-                  <Button size="sm" variant="ghost" className={`h-6 px-2 text-xs shrink-0 ${item.flaggedStatus ? "text-rose-700 hover:text-rose-800 dark:text-rose-300" : "text-primary hover:text-primary"}`}
-                    onClick={(e) => { e.stopPropagation(); onOpenSection(item.section, item.docType); }}
-                    data-testid={`button-strength-fix-${item.section}`}>
-                     {item.flaggedStatus ? `${t("provider_dashboard.reupload", "Re-upload")} →` : `${t("provider_dashboard.fix", "Fix")} →`}
-                  </Button>
-                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+                  <span className="text-xs text-muted-foreground tabular-nums">+{item.pts} {t("provider_dashboard.points", "pts")}</span>
+                  {!item.done && !locked && (
+                    <Button size="sm" variant="ghost" className={`min-h-[32px] sm:min-h-0 sm:h-6 px-2.5 sm:px-2 text-xs shrink-0 ${item.flaggedStatus ? "text-rose-700 hover:text-rose-800 dark:text-rose-300" : "text-primary hover:text-primary"}`}
+                      onClick={(e) => { e.stopPropagation(); onOpenSection(item.section, item.docType); }}
+                      data-testid={`button-strength-fix-${item.section}`}>
+                       {item.flaggedStatus ? `${t("provider_dashboard.reupload", "Re-upload")} →` : `${t("provider_dashboard.fix", "Fix")} →`}
+                    </Button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -538,7 +540,7 @@ function ProfileStrength({
                     </label>
                   </div>
                    <Button
-                    className="w-full"
+                    className="w-full min-h-[44px] sm:min-h-0"
                     onClick={() => submitMutation.mutate()}
                     disabled={submitMutation.isPending || !consentComplete}
                     data-testid="button-profile-strength-submit"
@@ -647,14 +649,14 @@ function OverviewPanel({
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-lg font-bold truncate">
+                  <h2 className="text-lg font-bold break-words sm:truncate">
                     {user?.firstName} {user?.lastName}
                   </h2>
                   <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${statusColors[status] ?? statusColors.draft}`}>
                     {statusLabels[status] ?? status}
                   </span>
                 </div>
-                <p className="text-sm text-muted-foreground mt-0.5 truncate">{user?.email}</p>
+                <p className="text-sm text-muted-foreground mt-0.5 break-all sm:truncate">{user?.email}</p>
                 {(provider?.displayTitle || provider?.providerCategory) ? (
                   <p className="text-xs text-primary mt-1 font-medium">
                     {[
@@ -674,15 +676,15 @@ function OverviewPanel({
                 )}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0 self-start">
               {provider?.id && (
-                <Button size="sm" variant="outline" className="gap-1.5 text-xs min-h-[36px]" asChild data-testid="button-overview-view-public-profile">
+                <Button size="sm" variant="outline" className="flex-1 sm:flex-initial gap-1.5 text-xs min-h-[40px] sm:min-h-[36px]" asChild data-testid="button-overview-view-public-profile">
                   <Link href={`/provider/${provider.id}`}>
                     <ExternalLink className="h-3.5 w-3.5" />{t("provider_dashboard.view_public_profile", "Public Profile")}
                   </Link>
                 </Button>
               )}
-              <Button size="sm" variant="outline" className="gap-1.5 text-xs min-h-[36px]" onClick={() => onNavigate("personal")} data-testid="button-overview-edit-profile">
+              <Button size="sm" variant="outline" className="flex-1 sm:flex-initial gap-1.5 text-xs min-h-[40px] sm:min-h-[36px]" onClick={() => onNavigate("personal")} data-testid="button-overview-edit-profile">
                 <Edit className="h-3.5 w-3.5" />{t("provider_dashboard.edit", "Edit")}
               </Button>
             </div>
@@ -690,7 +692,7 @@ function OverviewPanel({
         </div>
 
         {/* Verification / visibility pills */}
-        <div className="px-6 pb-4 flex flex-wrap gap-2">
+        <div className="px-4 sm:px-6 pb-4 flex flex-wrap gap-2">
           <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${provider?.isVerified ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400" : "border-border bg-muted/50 text-muted-foreground"}`}>
              <Shield className="h-3 w-3" />{provider?.isVerified ? t("provider_dashboard.verified_provider", "Verified provider") : t("provider_dashboard.not_yet_verified", "Not yet verified")}
           </span>
@@ -730,13 +732,13 @@ function OverviewPanel({
                 <sec.icon className="h-4 w-4" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <p className="text-sm font-medium truncate">{sec.label}</p>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <p className="text-sm font-medium break-words sm:truncate">{sec.label}</p>
                   {flaggedCount > 0 && sec.id === "verification" && (
                     <Badge className="h-4 px-1.5 text-[10px] bg-rose-500 text-white border-0">{flaggedCount}</Badge>
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground truncate">{sec.description}</p>
+                <p className="text-xs text-muted-foreground break-words sm:truncate">{sec.description}</p>
               </div>
               <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0 group-hover:text-primary transition-colors" />
             </button>
@@ -1415,15 +1417,15 @@ export function ProviderProfileTab({
       <SectionHeader icon={User} color="bg-blue-500/10 text-blue-600" title={t("provider_dashboard.personal_information", "Personal Information")} description={t("provider_dashboard.personal_information_desc", "Your name, contact details, profile photo, and city")} />
       <div className="space-y-5">
         {/* Avatar — display only; upload via Documents → Profile Photo */}
-        <div className="flex items-center gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <AvatarSM
             src={(user as any)?.avatarUrl}
             name={`${user?.firstName ?? ""} ${user?.lastName ?? ""}`.trim()}
             className="h-16 w-16 text-lg shrink-0"
           />
-          <div>
-            <p className="text-sm font-medium">{user?.firstName} {user?.lastName}</p>
-            <p className="text-xs text-muted-foreground">{user?.email}</p>
+          <div className="min-w-0">
+            <p className="text-sm font-medium break-words">{user?.firstName} {user?.lastName}</p>
+            <p className="text-xs text-muted-foreground break-all">{user?.email}</p>
             <p className="text-xs text-muted-foreground mt-1">{t("provider_dashboard.change_photo_hint", "To change your photo, go to")} <strong>{t("provider_dashboard.documents_profile_photo", "Documents → Profile Photo")}</strong></p>
           </div>
         </div>
@@ -1496,7 +1498,7 @@ export function ProviderProfileTab({
         </div>
 
         <div className="flex justify-end pt-2">
-          <Button size="sm" onClick={() => savePersonalMutation.mutate(personalData)}
+          <Button size="sm" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => savePersonalMutation.mutate(personalData)}
             disabled={savePersonalMutation.isPending || !personalDraft} data-testid="button-save-personal">
             {savePersonalMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
              {t("provider_dashboard.save_personal_info", "Save Personal Info")}
@@ -1550,12 +1552,12 @@ export function ProviderProfileTab({
               <div className="rounded-xl border border-indigo-200 dark:border-indigo-800 p-4 space-y-4 bg-indigo-50/30 dark:bg-indigo-950/10">
 
                 {/* ── Header row ─────────────────────────────────────────── */}
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 sm:gap-2">
                   <div>
-                    <p className="text-sm font-semibold flex items-center gap-2">
-                      <Stethoscope className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <p className="text-sm font-semibold flex items-center gap-2 flex-wrap">
+                      <Stethoscope className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                        {t("provider_dashboard.category_specialization", "Provider Category and Specialization")}
-                      {!categoryUnlocked && <Lock className="h-3.5 w-3.5 text-amber-500" />}
+                      {!categoryUnlocked && <Lock className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
                     </p>
                     <p className="text-xs text-muted-foreground mt-0.5">
                       {categoryUnlocked
@@ -1565,6 +1567,7 @@ export function ProviderProfileTab({
                   </div>
                   {!categoryUnlocked && (
                     <Button size="sm" variant="outline"
+                      className="w-full sm:w-auto min-h-[40px] sm:min-h-0 shrink-0"
                       onClick={() => {
                         setCategoryChangeDraft({
                           newCategory: provider?.providerCategory ?? "",
@@ -1743,14 +1746,16 @@ export function ProviderProfileTab({
                       />
                     </div>
 
-                    <div className="flex items-center justify-end gap-2 pt-1">
+                    <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-1">
                       <Button size="sm" variant="outline"
+                        className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
                         onClick={() => { setCategoryUnlocked(false); setCategoryChangeDraft({ newCategory: "", newSubcategory: "", newSpecialization: "", newDisplayTitle: "", reason: "" }); }}
                         data-testid="button-cancel-category-change"
                       >
                          {t("common.cancel", "Cancel")}
                       </Button>
                       <Button size="sm"
+                        className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
                         onClick={() => requestCategoryChangeMutation.mutate(categoryChangeDraft)}
                         disabled={
                           requestCategoryChangeMutation.isPending ||
@@ -1772,7 +1777,7 @@ export function ProviderProfileTab({
                   </div>
                 ) : (
                   /* ── Read-only view ─────────────────────────────────────── */
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                        <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-0.5">{t("provider_dashboard.category_label", "Category")}</p>
                        <p className="text-sm font-medium">{provider?.providerCategory ? getCategoryLabel(provider.providerCategory) : <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
@@ -1948,7 +1953,7 @@ export function ProviderProfileTab({
               )}
 
               <div className="flex justify-end">
-                <Button size="sm" onClick={() => saveCategoryMutation.mutate(categoryData)}
+                <Button size="sm" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => saveCategoryMutation.mutate(categoryData)}
                   disabled={saveCategoryMutation.isPending || !categoryDraft} data-testid="button-save-category">
                   {saveCategoryMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
                    {t("provider_dashboard.save_category", "Save Category")}
@@ -2026,7 +2031,7 @@ export function ProviderProfileTab({
               return (
                 <button key={lang} type="button" onClick={() => toggleLanguage(lang)}
                   data-testid={`lang-toggle-${lang}`}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${selected ? "bg-primary text-primary-foreground border-primary" : "bg-background text-muted-foreground border-border hover:border-primary/50"}`}>
+                  className={`px-3 py-1.5 min-h-[36px] sm:min-h-0 rounded-full text-xs font-medium border transition-colors ${selected ? "bg-primary text-primary-foreground border-primary" : "bg-background text-muted-foreground border-border hover:border-primary/50"}`}>
                   {lang}
                 </button>
               );
@@ -2035,7 +2040,7 @@ export function ProviderProfileTab({
         </div>
 
         <div className="flex justify-end">
-          <Button size="sm" onClick={() => saveProfessionalMutation.mutate(proBioData)}
+          <Button size="sm" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => saveProfessionalMutation.mutate(proBioData)}
             disabled={saveProfessionalMutation.isPending || !proBioDraft} data-testid="button-save-professional">
             {saveProfessionalMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
              {t("provider_dashboard.save_professional_info", "Save Professional Info")}
@@ -2047,8 +2052,8 @@ export function ProviderProfileTab({
 
         {/* ── Practice Currency — Required for approval ─────────────────── */}
         <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20 p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <Banknote className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Banknote className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
              <p className="text-sm font-semibold">{t("provider_dashboard.practice_currency", "Practice Currency")}</p>
              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/40 dark:text-red-400 dark:border-red-800">{t("provider_dashboard.required_for_approval", "Required for approval")}</span>
           </div>
@@ -2163,7 +2168,7 @@ export function ProviderProfileTab({
           <p className="text-xs text-muted-foreground mb-3">
              {t("provider_dashboard.home_visit_coverage_desc", "Set the maximum distance (km) you are willing to travel for home visits, measured from your practice address. Leave blank for no distance restriction.")}
           </p>
-          <div className="flex items-center gap-3 max-w-xs">
+          <div className="flex flex-wrap items-center gap-3 w-full sm:max-w-xs">
             <Input
               type="number"
               min={0}
@@ -2172,7 +2177,7 @@ export function ProviderProfileTab({
               value={workplaceData.maxTravelDistanceKm}
               onChange={(e) => setWorkplaceDraft((d) => ({ ...(d ?? workplaceData), maxTravelDistanceKm: e.target.value }))}
               data-testid="input-max-travel-distance"
-              className="w-36"
+              className="w-32 sm:w-36 h-10 sm:h-9"
             />
             <span className="text-sm text-muted-foreground">{t("provider_dashboard.kilometers", "km")}</span>
             {workplaceData.maxTravelDistanceKm && Number(workplaceData.maxTravelDistanceKm) > 0 && (
@@ -2245,6 +2250,7 @@ export function ProviderProfileTab({
 
         <div className="flex justify-end pt-2">
           <Button size="sm"
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
             onClick={() => {
               const isClinicMode = servicesData.serviceModes.includes("clinic_visit");
               if (isClinicMode && !workplaceData.clinicAddressLine1.trim() && !workplaceData.primaryServiceLocation.trim()) {
@@ -2300,7 +2306,7 @@ export function ProviderProfileTab({
           })}
         </div>
         <div className="flex justify-end">
-          <Button size="sm" onClick={() => saveServicesMutation.mutate(servicesData)}
+          <Button size="sm" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" onClick={() => saveServicesMutation.mutate(servicesData)}
             disabled={saveServicesMutation.isPending || !servicesDraft} data-testid="button-save-services">
             {saveServicesMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
             {t("provider_dashboard.save_service_delivery", "Save Service Delivery")}
@@ -2317,7 +2323,7 @@ export function ProviderProfileTab({
 
         {/* ── Mobile Number Verification ─────────────────────────────── */}
         <div className="rounded-xl border bg-card p-4 space-y-3" data-testid="section-mobile-verification">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-start sm:items-center gap-2">
             <div className="rounded-lg p-1.5 bg-primary/10 shrink-0">
               <Smartphone className="h-4 w-4 text-primary" />
             </div>
@@ -2332,7 +2338,7 @@ export function ProviderProfileTab({
             )}
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <Input
               type="tel"
               dir="ltr"
@@ -2342,11 +2348,12 @@ export function ProviderProfileTab({
                 setMobileValidationError(null);
               }}
               placeholder={userCountryHint === "IR" ? "+98 912 345 6789" : "+36 20 000 0000"}
-              className={`flex-1 ${mobileValidationError ? "border-destructive focus-visible:ring-destructive" : ""}`}
+              className={`flex-1 h-10 sm:h-9 ${mobileValidationError ? "border-destructive focus-visible:ring-destructive" : ""}`}
               data-testid="input-mobile-number"
             />
             <Button
               size="sm"
+              className="w-full sm:w-auto min-h-[42px] sm:min-h-0"
               onClick={() => {
                 const normalized = normalizePhoneNumber(mobileValue, userCountryHint);
                 if (!normalized) {
@@ -2476,7 +2483,7 @@ export function ProviderProfileTab({
 
             <div className="space-y-2">
                <Label>{t("provider_dashboard.payment_methods_accepted", "Payment Methods Accepted")}</Label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {PAYMENT_METHOD_OPTIONS.map(opt => {
                   const checked = prefData.paymentMethods.includes(opt.value);
                   return (
@@ -2485,7 +2492,7 @@ export function ProviderProfileTab({
                         const next = checked ? prefData.paymentMethods.filter((v: string) => v !== opt.value) : [...prefData.paymentMethods, opt.value];
                         setPrefDraft(p => ({ ...(p ?? prefData), paymentMethods: next }));
                       }}
-                      className={`flex items-center gap-2.5 px-3 py-3 rounded-xl border text-sm font-medium transition-all text-left ${checked ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:border-primary/40"}`}
+                      className={`flex items-center gap-2.5 px-3 py-3 min-h-[44px] rounded-xl border text-sm font-medium transition-all text-left ${checked ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:border-primary/40"}`}
                       data-testid={`button-pref-payment-${opt.value}`}>
                       <div className={`w-4 h-4 rounded-[4px] border flex items-center justify-center flex-shrink-0 ${checked ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
                         {checked && <CheckCircle className="w-3 h-3 text-white" />}
@@ -2508,7 +2515,7 @@ export function ProviderProfileTab({
             </div>
 
             <div className="flex justify-end">
-              <Button size="sm" disabled={savePreferencesMutation.isPending || !prefDraft}
+              <Button size="sm" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" disabled={savePreferencesMutation.isPending || !prefDraft}
                 onClick={() => savePreferencesMutation.mutate({
                   paymentMethods: prefData.paymentMethods,
                   preferredContactMethod: prefData.preferredContactMethod,
@@ -2535,10 +2542,10 @@ export function ProviderProfileTab({
               { icon: Monitor, label: t("provider_dashboard.in_app", "In-App"), desc: t("provider_dashboard.in_app_notifications_desc", "Notifications inside the platform"), key: "inAppEnabled", cap: true, capLabel: "", checked: notifPrefs?.inAppEnabled !== false },
             ].map(({ icon: Icon, label, desc, key, cap, capLabel, checked }) => (
               <div key={key}>
-                <div className="flex items-center justify-between py-2">
-                  <div className="flex items-start gap-3">
-                    <Icon className="h-4 w-4 text-muted-foreground mt-0.5" />
-                    <div>
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <Icon className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                    <div className="min-w-0">
                       <p className="text-sm font-medium">{label}</p>
                       <p className="text-xs text-muted-foreground">{desc} {cap === false && capLabel}</p>
                     </div>
@@ -2549,10 +2556,10 @@ export function ProviderProfileTab({
                 <Separator />
               </div>
             ))}
-            <div className="flex items-center justify-between py-2">
-              <div className="flex items-start gap-3">
-                <Smartphone className="h-4 w-4 text-muted-foreground mt-0.5" />
-                <div>
+            <div className="flex items-center justify-between gap-3 py-2">
+              <div className="flex items-start gap-3 min-w-0">
+                <Smartphone className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                <div className="min-w-0">
                   <p className="text-sm font-medium">{t("provider_dashboard.browser_push", "Browser Push")}</p>
                   <p className="text-xs text-muted-foreground">
                     {pushCap.supported ? (pushCap.configured ? t("provider_dashboard.realtime_push_alerts", "Real-time push alerts") : t("provider_dashboard.push_not_configured", "(push not configured on server)")) : t("provider_dashboard.push_not_supported", "(not supported in this browser)")}
@@ -2566,7 +2573,7 @@ export function ProviderProfileTab({
             <div className="space-y-2">
                 <p className="text-sm font-medium">{t("provider_dashboard.quiet_hours", "Quiet Hours")}</p>
                 <p className="text-xs text-muted-foreground">{t("provider_dashboard.quiet_hours_desc", "No notifications will be sent during these hours")}</p>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label htmlFor="provQhStart" className="text-xs">{t("provider_dashboard.from", "From")}</Label>
                   <Input id="provQhStart" type="time" data-testid="input-provider-quiet-start"
@@ -2630,6 +2637,7 @@ export function ProviderProfileTab({
             })}
             <div className="flex justify-end pt-1">
               <Button type="submit" size="sm"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
                 disabled={changePasswordMutation.isPending || (!isGoogleOnly && !passwordForm.currentPassword) || !passwordForm.newPassword}
                 data-testid="button-change-password">
                 {changePasswordMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1" />}

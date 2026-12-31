@@ -90,30 +90,30 @@ export default function ProviderClinicalDashboard() {
     <div className="min-h-screen flex flex-col">
       <Header />
       <main className="flex-1">
-    <div className="container mx-auto px-4 py-6 max-w-5xl space-y-6" data-testid="page-clinical-dashboard">
+    <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-6 max-w-5xl space-y-5 sm:space-y-6" data-testid="page-clinical-dashboard">
       {/* Header */}
-      <div className="flex items-center justify-between gap-4 flex-wrap">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Stethoscope className="h-6 w-6 text-primary" />
+          <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
+            <Stethoscope className="h-5 w-5 sm:h-6 sm:w-6 text-primary shrink-0" />
             {t("clinical_dashboard.heading", "Clinical Dashboard")}
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             {t("clinical_dashboard.subtitle", "Your active members, pending follow-ups, and recent clinical activity.")}
           </p>
         </div>
-        <Button variant="outline" size="sm" asChild>
+        <Button variant="outline" size="sm" className="w-full sm:w-auto min-h-[44px] sm:min-h-0" asChild>
           <Link href="/provider/dashboard">{t("common.back", "← Back to Dashboard")}</Link>
         </Button>
       </div>
 
       {/* Stats row */}
       {isLoading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
           {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
           {[
             { label: t("clinical_dashboard.active_patients", "Active Members"), value: data?.stats.activePatients ?? 0, icon: <Users className="h-5 w-5 text-blue-500" />, sub: t("clinical_dashboard.last_90d", "last 90 days") },
             { label: t("clinical_dashboard.pending_followups", "Pending Follow-ups"), value: data?.stats.pendingFollowUps ?? 0, icon: <CalendarDays className="h-5 w-5 text-orange-500" />, sub: t("clinical_dashboard.needs_booking", "needs booking") },
@@ -121,14 +121,14 @@ export default function ProviderClinicalDashboard() {
             { label: t("clinical_dashboard.active_plans", "Treatment Plans"), value: data?.stats.activeTreatmentPlans ?? 0, icon: <Target className="h-5 w-5 text-purple-500" />, sub: t("clinical_dashboard.in_progress", "in progress") },
           ].map((s) => (
             <Card key={s.label} data-testid={`stat-card-${s.label}`}>
-              <CardContent className="pt-4 pb-3">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="text-2xl font-bold">{s.value}</p>
-                    <p className="text-xs font-medium">{s.label}</p>
-                    <p className="text-xs text-muted-foreground">{s.sub}</p>
+              <CardContent className="p-3.5 sm:pt-4 sm:pb-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xl sm:text-2xl font-bold">{s.value}</p>
+                    <p className="text-xs font-medium break-words">{s.label}</p>
+                    <p className="text-xs text-muted-foreground break-words">{s.sub}</p>
                   </div>
-                  <div className="p-2 rounded-lg bg-muted/50">{s.icon}</div>
+                  <div className="p-1.5 sm:p-2 rounded-lg bg-muted/50 shrink-0">{s.icon}</div>
                 </div>
               </CardContent>
             </Card>
@@ -145,24 +145,24 @@ export default function ProviderClinicalDashboard() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex gap-2 flex-wrap">
-            <div className="relative flex-1 min-w-48">
-              <Search className="absolute start-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+          <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-2">
+            <div className="relative flex-1 w-full sm:min-w-48">
+              <Search className="absolute start-2.5 top-3 sm:top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 value={searchQ}
                 onChange={(e) => setSearchQ(e.target.value)}
                 placeholder={t("clinical_dashboard.search_placeholder", "Search members, prescriptions, diagnoses, notes...")}
-                className="pl-8"
+                className="pl-8 min-h-[40px] sm:min-h-0"
                 data-testid="input-clinical-search"
               />
             </div>
-            <div className="flex gap-1 flex-wrap">
+            <div className="flex gap-1.5 flex-wrap">
               {["all", "patients", "prescriptions", "diagnoses", "notes"].map((type) => (
                 <Button
                   key={type}
                   size="sm"
                   variant={searchType === type ? "default" : "outline"}
-                  className="h-9 text-xs capitalize"
+                  className="min-h-[38px] sm:h-9 text-xs capitalize"
                   onClick={() => setSearchType(type)}
                   data-testid={`button-search-type-${type}`}
                 >
@@ -186,13 +186,15 @@ export default function ProviderClinicalDashboard() {
               ) : (
                 <div className="divide-y">
                   {searchResults.results.map((result) => (
-                    <div key={`${result.result_type}-${result.id}`} className="flex items-center gap-3 p-3 hover:bg-muted/50" data-testid={`search-result-${result.id}`}>
-                      <span className="shrink-0">{STAT_TYPE_ICON[result.result_type] ?? <FileText className="h-4 w-4 text-muted-foreground" />}</span>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{result.title}</p>
-                        {result.subtitle && <p className="text-xs text-muted-foreground truncate">{result.subtitle}</p>}
+                    <div key={`${result.result_type}-${result.id}`} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 p-3 hover:bg-muted/50" data-testid={`search-result-${result.id}`}>
+                      <div className="flex items-start sm:items-center gap-2.5 flex-1 min-w-0">
+                        <span className="shrink-0 mt-0.5 sm:mt-0">{STAT_TYPE_ICON[result.result_type] ?? <FileText className="h-4 w-4 text-muted-foreground" />}</span>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium break-words sm:truncate">{result.title}</p>
+                          {result.subtitle && <p className="text-xs text-muted-foreground break-words sm:truncate">{result.subtitle}</p>}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0 pl-6 sm:pl-0">
                         {result.date && <span className="text-xs text-muted-foreground">{formatDate(result.date)}</span>}
                          <Badge variant="outline" className="text-[10px] capitalize py-0">
                            {t(`clinical_dashboard.result_${result.result_type}`, result.result_type.replace("_", " "))}
@@ -226,13 +228,13 @@ export default function ProviderClinicalDashboard() {
             ) : (
               <div className="space-y-2">
                 {data.upcomingAppointments.map((appt) => (
-                  <div key={appt.id} className="flex items-center gap-2 p-2 rounded-lg border" data-testid={`upcoming-appt-${appt.id}`}>
+                  <div key={appt.id} className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 sm:p-2 rounded-lg border" data-testid={`upcoming-appt-${appt.id}`}>
                     <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{appt.patient_name}</p>
+                      <p className="text-sm font-medium break-words sm:truncate">{appt.patient_name}</p>
                       <p className="text-xs text-muted-foreground">{appt.service_name ?? "—"} · {formatDate(appt.start_at)}</p>
                     </div>
-                       <Badge variant="secondary" className="text-[10px] capitalize">
+                       <Badge variant="secondary" className="text-[10px] capitalize shrink-0">
                          {reportStatusLabel(t, appt.status)}
                        </Badge>
                   </div>
@@ -298,7 +300,7 @@ export default function ProviderClinicalDashboard() {
                       <p className="text-xs font-medium text-primary">{note.patient_name}</p>
                       <span className="text-xs text-muted-foreground">{formatDate(note.created_at)}</span>
                     </div>
-                    <p className="text-sm line-clamp-2 text-muted-foreground">{note.content}</p>
+                    <p className="text-sm break-words sm:line-clamp-2 text-muted-foreground">{note.content}</p>
                   </div>
                 ))}
               </div>

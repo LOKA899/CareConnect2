@@ -188,7 +188,7 @@ function resolveEarningDisplay(
   };
 }
 
-function EarningBreakdownRow({ e, fmt }: { e: RichEarning; fmt: (n: number) => string }) {
+function EarningBreakdownContent({ e, fmt }: { e: RichEarning; fmt: (n: number) => string }) {
   const { t } = useTranslation();
   const {
     providerGross,
@@ -200,72 +200,78 @@ function EarningBreakdownRow({ e, fmt }: { e: RichEarning; fmt: (n: number) => s
   } = resolveEarningDisplay(e, fmt);
 
   return (
-    <TableRow className="bg-muted/20 hover:bg-muted/30">
-      <TableCell colSpan={8} className="pt-0 pb-3 px-4">
-        <div className="ml-2 border-l-2 border-primary/20 pl-4 mt-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <div className="md:ml-2 border-l-2 border-primary/20 pl-3 sm:pl-4 mt-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
 
-            {/* LEFT: Provider earnings waterfall */}
-            <div>
-              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
-                {t("provider_dashboard.earnings_breakdown", "Earnings Breakdown")}
-              </p>
-              <div className="space-y-1 text-sm">
-                <div className="flex justify-between gap-4">
-                    <span className="text-muted-foreground">{t("provider_dashboard.provider_gross", "Provider gross earnings")}</span>
-                  <span className="tabular-nums font-medium">{fmtPay(providerGross)}</span>
-                </div>
-                {providerCommission > 0 && (
-                  <div className="flex justify-between gap-4 pl-3">
-                     <span className="text-muted-foreground">{t("provider_dashboard.provider_commission", "Provider-side commission")}</span>
-                    <span className="tabular-nums font-medium text-orange-600">−{fmtPay(providerCommission)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-4 border-t pt-1 mt-1 font-bold text-emerald-700 dark:text-emerald-400">
-                   <span>{t("provider_dashboard.provider_net", "Provider net earnings")}</span>
-                  <span className="tabular-nums">{fmtPay(providerNet)}</span>
-                </div>
-                {offlineFee > 0 && (
-                  <div className="flex justify-between gap-4 text-orange-600">
-                     <span>{t("provider_dashboard.settlement_deduction", "Provider settlement deduction")}</span>
-                    <span className="tabular-nums font-medium">−{fmtPay(offlineFee)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-4 border-t pt-1 mt-1 font-bold text-emerald-700 dark:text-emerald-400">
-                   <span>{t("provider_dashboard.settlement", "Settlement")}</span>
-                  <span className="tabular-nums">{fmtPay(settlement)}</span>
-                </div>
-              </div>
+        {/* LEFT: Provider earnings waterfall */}
+        <div>
+          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+            {t("provider_dashboard.earnings_breakdown", "Earnings Breakdown")}
+          </p>
+          <div className="space-y-1 text-sm">
+            <div className="flex justify-between gap-4">
+              <span className="text-muted-foreground">{t("provider_dashboard.provider_gross", "Provider gross earnings")}</span>
+              <span className="tabular-nums font-medium">{fmtPay(providerGross)}</span>
             </div>
-
-            {/* Appointment metadata */}
-            <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-muted-foreground border-t pt-2">
-              {e.appointmentNumber && (
-                 <div><span className="font-medium text-foreground">{t("provider_dashboard.ref", "Ref:")}</span> {e.appointmentNumber}</div>
-              )}
-              {e.paymentStatus && (
-                 <div><span className="font-medium text-foreground">{t("provider_dashboard.payment", "Payment:")}</span> {e.paymentStatus}</div>
-              )}
-              {e.appointmentStatus && (
-                 <div><span className="font-medium text-foreground">{t("provider_dashboard.appt_status", "Appt status:")}</span> {e.appointmentStatus}</div>
-              )}
-              {e.paymentMethod && (
-                 <div><span className="font-medium text-foreground">{t("provider_dashboard.method", "Method:")}</span> {reportPaymentMethodLabel(t, e.paymentMethod)}</div>
-              )}
-              {e.cancelledBy && (
-                <div className="text-red-600">
-                   <span className="font-medium">{t("provider_dashboard.cancelled_by", "Cancelled by:")}</span> {e.cancelledBy}
-                   {e.cancelledAt && ` ${t("provider_dashboard.on", "on")} ${formatDate(e.cancelledAt)}`}
-                </div>
-              )}
-              <div>
-                 <span className="font-medium text-foreground">{t("provider_dashboard.payout", "Payout:")}</span>{" "}
-                 {e.status === "paid" ? t("provider_dashboard.paid", "paid") : t("provider_dashboard.pending", "pending")}
-                {e.payoutReference ? ` · ${e.payoutReference}` : ""}
+            {providerCommission > 0 && (
+              <div className="flex justify-between gap-4 pl-3">
+                <span className="text-muted-foreground">{t("provider_dashboard.provider_commission", "Provider-side commission")}</span>
+                <span className="tabular-nums font-medium text-orange-600">−{fmtPay(providerCommission)}</span>
               </div>
+            )}
+            <div className="flex justify-between gap-4 border-t pt-1 mt-1 font-bold text-emerald-700 dark:text-emerald-400">
+              <span>{t("provider_dashboard.provider_net", "Provider net earnings")}</span>
+              <span className="tabular-nums">{fmtPay(providerNet)}</span>
+            </div>
+            {offlineFee > 0 && (
+              <div className="flex justify-between gap-4 text-orange-600">
+                <span>{t("provider_dashboard.settlement_deduction", "Provider settlement deduction")}</span>
+                <span className="tabular-nums font-medium">−{fmtPay(offlineFee)}</span>
+              </div>
+            )}
+            <div className="flex justify-between gap-4 border-t pt-1 mt-1 font-bold text-emerald-700 dark:text-emerald-400">
+              <span>{t("provider_dashboard.settlement", "Settlement")}</span>
+              <span className="tabular-nums">{fmtPay(settlement)}</span>
             </div>
           </div>
         </div>
+
+        {/* Appointment metadata */}
+        <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs text-muted-foreground border-t pt-2">
+          {e.appointmentNumber && (
+            <div><span className="font-medium text-foreground">{t("provider_dashboard.ref", "Ref:")}</span> {e.appointmentNumber}</div>
+          )}
+          {e.paymentStatus && (
+            <div><span className="font-medium text-foreground">{t("provider_dashboard.payment", "Payment:")}</span> {e.paymentStatus}</div>
+          )}
+          {e.appointmentStatus && (
+            <div><span className="font-medium text-foreground">{t("provider_dashboard.appt_status", "Appt status:")}</span> {e.appointmentStatus}</div>
+          )}
+          {e.paymentMethod && (
+            <div><span className="font-medium text-foreground">{t("provider_dashboard.method", "Method:")}</span> {reportPaymentMethodLabel(t, e.paymentMethod)}</div>
+          )}
+          {e.cancelledBy && (
+            <div className="text-red-600">
+              <span className="font-medium">{t("provider_dashboard.cancelled_by", "Cancelled by:")}</span> {e.cancelledBy}
+              {e.cancelledAt && ` ${t("provider_dashboard.on", "on")} ${formatDate(e.cancelledAt)}`}
+            </div>
+          )}
+          <div>
+            <span className="font-medium text-foreground">{t("provider_dashboard.payout", "Payout:")}</span>{" "}
+            {e.status === "paid" ? t("provider_dashboard.paid", "paid") : t("provider_dashboard.pending", "pending")}
+            {e.payoutReference ? ` · ${e.payoutReference}` : ""}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EarningBreakdownRow({ e, fmt }: { e: RichEarning; fmt: (n: number) => string }) {
+  return (
+    <TableRow className="bg-muted/20 hover:bg-muted/30">
+      <TableCell colSpan={8} className="pt-0 pb-3 px-4">
+        <EarningBreakdownContent e={e} fmt={fmt} />
       </TableCell>
     </TableRow>
   );
@@ -379,11 +385,11 @@ export default function ProviderEarnings() {
         items={[{ label: t("provider_sweep.earnings.dashboard", "Provider Dashboard"), href: "/provider/dashboard" }, { label: t("provider_earnings.title", "Earnings") }]}
         fallback="/provider/dashboard"
       />
-      <main className="flex-1 container mx-auto px-4 py-8 max-w-6xl">
+      <main className="flex-1 container mx-auto px-3 sm:px-4 py-6 sm:py-8 max-w-6xl">
 
-        <div className="mb-6 flex items-start justify-between gap-4 flex-wrap">
+        <div className="mb-6 flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight" data-testid="heading-earnings">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight" data-testid="heading-earnings">
               {t("provider_earnings.title", "Earnings & Payouts")}
             </h1>
             <p className="text-muted-foreground mt-1 text-sm">
@@ -393,6 +399,7 @@ export default function ProviderEarnings() {
           <Button
             variant="outline"
             size="sm"
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
             onClick={handleExport}
             disabled={exporting || allEarnings.length === 0}
             data-testid="button-export-earnings"
@@ -406,13 +413,13 @@ export default function ProviderEarnings() {
         {/* ── Filter bar ── */}
         <Card className="mb-6" data-testid="card-earnings-filters">
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-medium flex items-center gap-2">
+            <CardTitle className="text-sm font-medium flex items-center flex-wrap gap-2">
               <Filter className="h-4 w-4" />
                {t("provider_dashboard.filter_earnings", "Filter earnings")}
               {isFiltered && (
                 <button
                   onClick={clearFilters}
-                  className="ml-auto flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                  className="ml-auto flex items-center gap-1 min-h-[36px] px-2 text-xs text-muted-foreground hover:text-foreground"
                   data-testid="button-clear-earnings-filters"
                 >
                    <X className="h-3 w-3" /> {t("provider_dashboard.clear_filters", "Clear filters")}
@@ -421,11 +428,11 @@ export default function ProviderEarnings() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="space-y-1">
                  <Label className="text-xs">{t("provider_dashboard.payment_status", "Payment status")}</Label>
                 <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger className="h-8 text-xs" data-testid="select-earnings-status-filter">
+                  <SelectTrigger className="min-h-[40px] sm:h-8 text-xs" data-testid="select-earnings-status-filter">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -438,7 +445,7 @@ export default function ProviderEarnings() {
               <div className="space-y-1">
                  <Label className="text-xs">{t("provider_dashboard.currency", "Currency")}</Label>
                 <Select value={currencyFilter} onValueChange={setCurrencyFilter}>
-                  <SelectTrigger className="h-8 text-xs" data-testid="select-currency-filter">
+                  <SelectTrigger className="min-h-[40px] sm:h-8 text-xs" data-testid="select-currency-filter">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -454,7 +461,7 @@ export default function ProviderEarnings() {
                   type="date"
                   value={dateFrom}
                   onChange={(e) => setDateFrom(e.target.value)}
-                  className="h-8 text-xs"
+                  className="min-h-[40px] sm:h-8 text-xs"
                   data-testid="input-earnings-date-from"
                 />
               </div>
@@ -465,7 +472,7 @@ export default function ProviderEarnings() {
                   value={dateTo}
                   min={dateFrom}
                   onChange={(e) => setDateTo(e.target.value)}
-                  className="h-8 text-xs"
+                  className="min-h-[40px] sm:h-8 text-xs"
                   data-testid="input-earnings-date-to"
                 />
               </div>
@@ -580,7 +587,109 @@ export default function ProviderEarnings() {
                    : t("provider_dashboard.no_earnings_yet", "No earnings yet. Complete appointments to start earning.")}
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              <div className="md:hidden divide-y">
+                {filteredEarnings.map((e) => {
+                  const expanded = expandedId === e.id;
+                  const hasRefund = e.refundStatus && e.refundStatus !== "none";
+                  const { providerGross, providerCommission, settlement, fmtPay } =
+                    resolveEarningDisplay(e, fmtMoney);
+                  return (
+                    <div
+                      key={e.id}
+                      className="p-4 space-y-3 cursor-pointer hover:bg-muted/20 transition-colors"
+                      onClick={() => setExpandedId(expanded ? null : e.id)}
+                      data-testid={`row-earning-mobile-${e.id}`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-sm font-semibold break-words">
+                            {e.serviceName ?? "—"}
+                          </div>
+                          {e.appointmentNumber && (
+                            <div className="text-[10px] text-muted-foreground font-mono">
+                              {e.appointmentNumber}
+                            </div>
+                          )}
+                          <div className="text-xs text-muted-foreground pt-0.5">
+                            {formatDate(e.appointmentDate ?? e.createdAt)}
+                            {e.startTime ? ` · ${e.startTime}` : ""}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-base tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+                            {fmtPay(settlement)}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">
+                            {t("provider_dashboard.settlement", "Settlement")}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs bg-muted/30 rounded-lg p-2.5">
+                        <div>
+                          <span className="text-muted-foreground block">{t("provider_dashboard.patient_label", "Member")}</span>
+                          <span className="font-medium text-foreground break-words">{patientName(e)}</span>
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground block">{t("provider_dashboard.provider_gross_short", "Provider gross")}</span>
+                          <span className="tabular-nums font-medium text-foreground">{fmtPay(providerGross)}</span>
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground block">{t("provider_dashboard.provider_deduction", "Provider deduction")}</span>
+                          <span className="tabular-nums font-medium text-foreground">
+                            {providerCommission > 0 ? `−${fmtPay(providerCommission)}` : "—"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground block">{t("provider_dashboard.type_label", "Type")}</span>
+                          <div className="mt-0.5">
+                            {visitBadge(e.visitType, (key, fallback, options) => String(t(key, fallback, options))) ?? "—"}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {["paid", "completed"].includes(e.paymentStatus ?? "") ? (
+                            <Badge className="bg-green-500/10 text-green-700 dark:text-green-400 border border-green-500/20 text-xs">
+                              {t("provider_dashboard.paid", "Paid")}
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20 text-xs">
+                              {e.paymentStatus ?? t("provider_dashboard.pending", "Pending")}
+                            </Badge>
+                          )}
+                          {hasRefund && (
+                            <Badge className="bg-red-500/10 text-red-700 border-red-500/20 text-xs">
+                              <AlertTriangle className="h-2.5 w-2.5 mr-0.5" />
+                              {t("provider_dashboard.refund", "Refund")}
+                            </Badge>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                          onClick={(ev) => { ev.stopPropagation(); setExpandedId(expanded ? null : e.id); }}
+                          aria-label={t("provider_dashboard.earnings_breakdown", "Earnings Breakdown")}
+                        >
+                          {expanded
+                            ? <ChevronUp className="h-4 w-4" />
+                            : <ChevronDown className="h-4 w-4" />}
+                        </button>
+                      </div>
+
+                      {expanded && (
+                        <div className="pt-2 border-t border-border/60" onClick={(ev) => ev.stopPropagation()}>
+                          <EarningBreakdownContent e={e} fmt={fmtMoney} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-muted/30">
@@ -685,6 +794,7 @@ export default function ProviderEarnings() {
                   </TableBody>
                 </Table>
               </div>
+              </>
             )}
           </CardContent>
         </Card>

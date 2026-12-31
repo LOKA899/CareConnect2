@@ -163,18 +163,19 @@ export function ProviderGalleryManager() {
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <ImageIcon className="h-5 w-5 text-primary" />
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <ImageIcon className="h-5 w-5 text-primary shrink-0" />
           <span className="font-medium">{t("provider_gallery.title", "Gallery")}</span>
           <Badge variant="secondary">{images.length} / {MAX_IMAGES}</Badge>
-          <span className="text-xs text-muted-foreground hidden sm:inline">
+          <span className="text-xs text-muted-foreground">
             · {t("provider_gallery.stored_cloudinary", "Stored on Cloudinary")}
           </span>
         </div>
         <Button
           size="sm"
           variant="outline"
+          className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
           disabled={images.length >= MAX_IMAGES || uploading}
           onClick={() => fileInputRef.current?.click()}
           data-testid="button-add-gallery-image"
@@ -215,7 +216,7 @@ export function ProviderGalleryManager() {
             <Button
               size="sm"
               variant="outline"
-              className="mt-4"
+              className="mt-4 min-h-[44px] sm:min-h-0"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
               data-testid="button-add-first-gallery-image"
@@ -252,52 +253,52 @@ export function ProviderGalleryManager() {
                     caption={null}
                   />
                   {/* Action overlay (always visible on touch/mobile, hover/focus on desktop) */}
-                  <div className="absolute inset-x-0 bottom-0 sm:inset-0 rounded-b-xl sm:rounded-xl bg-black/50 sm:bg-black/40 p-1.5 sm:p-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity flex items-center justify-center gap-1">
+                  <div className="absolute inset-x-0 bottom-0 sm:inset-0 rounded-b-xl sm:rounded-xl bg-black/55 sm:bg-black/40 p-1.5 sm:p-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity flex items-center justify-around sm:justify-center gap-1">
                     <Button
                       size="icon"
                       variant="secondary"
-                      className="h-7 w-7"
+                      className="h-8 w-8 sm:h-7 sm:w-7"
                       onClick={() => moveImage(idx, "up")}
                       disabled={idx === 0 || reorderMutation.isPending}
                       title={t("provider_gallery.move_left", "Move left")}
                       data-testid={`button-move-up-${img.id}`}
                     >
-                      <ChevronUp className="h-3 w-3" />
+                      <ChevronUp className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                     <Button
                       size="icon"
                       variant="secondary"
-                      className="h-7 w-7"
+                      className="h-8 w-8 sm:h-7 sm:w-7"
                       onClick={() => moveImage(idx, "down")}
                       disabled={idx === images.length - 1 || reorderMutation.isPending}
                       title={t("provider_gallery.move_right", "Move right")}
                       data-testid={`button-move-down-${img.id}`}
                     >
-                      <ChevronDown className="h-3 w-3" />
+                      <ChevronDown className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                     <Button
                       size="icon"
                       variant="secondary"
-                      className="h-7 w-7"
+                      className="h-8 w-8 sm:h-7 sm:w-7"
                       onClick={() => startEdit(img)}
                       title={t("provider_gallery.edit_caption", "Edit caption")}
                       data-testid={`button-edit-caption-${img.id}`}
                     >
-                      <Pencil className="h-3 w-3" />
+                      <Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                     <Button
                       size="icon"
                       variant="destructive"
-                      className="h-7 w-7"
+                      className="h-8 w-8 sm:h-7 sm:w-7"
                       onClick={() => deleteMutation.mutate(img.id)}
                       disabled={deleteMutation.isPending && deleteMutation.variables === img.id}
                       title={t("provider_gallery.delete_photo", "Delete photo")}
                       data-testid={`button-delete-gallery-${img.id}`}
                     >
                       {deleteMutation.isPending && deleteMutation.variables === img.id ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 sm:h-3 sm:w-3 animate-spin" />
                       ) : (
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       )}
                     </Button>
                   </div>
@@ -317,7 +318,7 @@ export function ProviderGalleryManager() {
                       value={editCaption}
                       onChange={e => setEditCaption(e.target.value)}
                       placeholder={t("provider_gallery.caption_placeholder", "Add caption…")}
-                      className="h-7 text-xs"
+                      className="h-9 sm:h-7 text-xs"
                       autoFocus
                       onKeyDown={e => {
                         if (e.key === "Enter") updateMutation.mutate({ id: img.id, caption: editCaption });
@@ -328,26 +329,26 @@ export function ProviderGalleryManager() {
                     <Button
                       size="icon"
                       variant="ghost"
-                      className="h-7 w-7 shrink-0"
+                      className="h-9 w-9 sm:h-7 sm:w-7 shrink-0"
                       onClick={() => updateMutation.mutate({ id: img.id, caption: editCaption })}
                       disabled={updateMutation.isPending}
                       data-testid={`button-save-caption-${img.id}`}
                     >
-                      <Check className="h-3 w-3" />
+                      <Check className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                     <Button
                       size="icon"
                       variant="ghost"
-                      className="h-7 w-7 shrink-0"
+                      className="h-9 w-9 sm:h-7 sm:w-7 shrink-0"
                       onClick={() => setEditingId(null)}
                       data-testid={`button-cancel-caption-${img.id}`}
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </Button>
                   </div>
                 ) : (
                   <p
-                    className="text-xs text-muted-foreground truncate cursor-pointer hover:text-foreground transition-colors"
+                    className="text-xs text-muted-foreground break-words sm:truncate cursor-pointer hover:text-foreground transition-colors"
                     onClick={() => startEdit(img)}
                     data-testid={`text-caption-${img.id}`}
                   >

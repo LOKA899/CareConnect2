@@ -14,20 +14,20 @@ export default function BecomeProvider() {
   const getActionButton = () => {
     if (!isAuthenticated) {
       return (
-        <Button size="lg" asChild>
+        <Button size="lg" className="w-full sm:w-auto min-h-[44px]" asChild>
           <Link href="/register">{t("provider_dashboard.become_create_account", "Get Started - Create Account")}</Link>
         </Button>
       );
     }
     if (user?.role === "provider") {
       return (
-        <Button size="lg" asChild>
+        <Button size="lg" className="w-full sm:w-auto min-h-[44px]" asChild>
           <Link href="/provider/dashboard">{t("provider_dashboard.become_go_dashboard", "Go to Dashboard")}</Link>
         </Button>
       );
     }
     return (
-      <Button size="lg" asChild>
+      <Button size="lg" className="w-full sm:w-auto min-h-[44px]" asChild>
         <Link href="/provider/dashboard">{t("provider_dashboard.become_complete_setup", "Complete Provider Setup")}</Link>
       </Button>
     );
@@ -37,21 +37,21 @@ export default function BecomeProvider() {
     <div className="min-h-screen flex flex-col">
       <Header />
       <main className="flex-1">
-        <section className="py-16 bg-gradient-to-b from-primary/5 to-background">
+        <section className="py-10 sm:py-16 bg-gradient-to-b from-primary/5 to-background">
           <div className="container mx-auto px-4 text-center">
-            <h1 className="text-4xl font-bold mb-4">{t("provider_dashboard.become_title", "Become a Healthcare Provider")}</h1>
-            <p className="text-xl text-muted-foreground max-w-2xl mx-auto mb-8">
+            <h1 className="text-2xl sm:text-4xl font-bold mb-3 sm:mb-4">{t("provider_dashboard.become_title", "Become a Healthcare Provider")}</h1>
+            <p className="text-base sm:text-xl text-muted-foreground max-w-2xl mx-auto mb-6 sm:mb-8">
               {t("provider_dashboard.become_subtitle", "Join our network of trusted healthcare professionals and grow your practice with Golden Life.")}
             </p>
             {getActionButton()}
           </div>
         </section>
 
-        <section className="py-16">
+        <section className="py-10 sm:py-16">
           <div className="container mx-auto px-4 max-w-5xl">
-            <h2 className="text-2xl font-semibold text-center mb-12">{t("provider_dashboard.become_why_join", "Why Join Golden Life?")}</h2>
+            <h2 className="text-xl sm:text-2xl font-semibold text-center mb-8 sm:mb-12">{t("provider_dashboard.become_why_join", "Why Join Golden Life?")}</h2>
             
-            <div className="grid md:grid-cols-3 gap-6 mb-16">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-6 mb-10 sm:mb-16">
               <Card>
                 <CardHeader>
                   <div className="p-2 bg-primary/10 rounded-lg w-fit mb-2">
