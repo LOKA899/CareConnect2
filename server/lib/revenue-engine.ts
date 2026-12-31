@@ -17,6 +17,7 @@
 
 import { computeFinalPrice, type PricingInput, type PricingBreakdown } from "./pricing";
 import { round2, roundBookingAmount } from "./math";
+import { nativeCurrencyForCountry } from "@shared/currency";
 import {
   TAX_ENGINE_VERSION,
   calculateResolvedTax,
@@ -52,10 +53,10 @@ export interface RevenueEngineInput extends PricingInput {
   /** Pre-loaded rules (used by simulator to avoid extra DB round-trips) */
   _preloaded?: RevenueRuleSet;
   /**
-   * P-FINAL Rule 1 & 2: Native booking currency (ISO code, e.g. "HUF", "IRR", "USD").
-   * Service prices and all returned amounts are in this currency.
-   * All percentage-based fees are calculated in this currency.
-   * Fixed USD fees from rules are skipped (Rule 3 compliance).
+   * Local-currency-first booking currency (ISO code, e.g. "HUF", "IRR", "USD").
+   * Service prices, local rules, and all returned amounts are in this currency.
+   * Amounts configured in another explicit currency convert via `rates`;
+   * USD is retained only in `finalTotalUsd` for admin overview/settlement.
    */
   bookingCurrency?: string | null;
   /**
@@ -239,98 +240,239 @@ const n = (v: unknown, fb = 0): number => {
   return Number.isFinite(x) ? x : fb;
 };
 
+function resolveRuleCurrency(
+  rule: { currency?: string | null; countryCode?: string | null } | null | undefined,
+  fallbackCurrency: string,
+): string {
+  const explicit = rule?.currency ? String(rule.currency).trim().toUpperCase() : "";
+  if (explicit) return explicit;
+  if (rule?.countryCode) return nativeCurrencyForCountry(rule.countryCode);
+  return String(fallbackCurrency || "USD").trim().toUpperCase();
+}
+
+/**
+ * Convert a rule or catalog amount from its configured currency into bookingCurrency.
+ * When sourceCurrency === bookingCurrency (the normal local-currency setup),
+ * the amount is returned directly with zero FX conversion.
+ */
+function toBookingCurrency(
+  amount: number,
+  sourceCurrency?: string | null,
+  bookingCurrency?: string | null,
+  rates?: Record<string, number> | null,
+  contextLabel?: string,
+): number {
+  const val = n(amount, 0);
+  if (val === 0) return 0;
+  const dst = String(bookingCurrency || "USD").trim().toUpperCase();
+  const src = String(sourceCurrency || dst).trim().toUpperCase();
+  if (src === dst) return val;
+  const srcRate = src === "USD" ? 1 : (rates ? n(rates[src], 0) : 0);
+  const dstRate = dst === "USD" ? 1 : (rates ? n(rates[dst], 0) : 0);
+  if (srcRate > 0 && dstRate > 0) {
+    return (val / srcRate) * dstRate;
+  }
+  throw new Error(
+    `Missing FX rate for ${src}→${dst} when converting ${val}` +
+      (contextLabel ? ` (${contextLabel})` : ""),
+  );
+}
+
+function normalizeSubServiceForCurrency(
+  input: RevenueEngineInput,
+  bookingCurrency: string,
+): RevenueEngineInput["subService"] {
+  const sub = input.subService;
+  if (!sub) return sub;
+  const subCurrency = String((sub as any).currency || "").trim().toUpperCase();
+  if (!subCurrency || subCurrency === bookingCurrency.toUpperCase()) return sub;
+  return {
+    ...sub,
+    basePrice: String(
+      toBookingCurrency(n(sub.basePrice, 0), subCurrency, bookingCurrency, input.rates, "subService:basePrice"),
+    ),
+    platformFee: String(
+      toBookingCurrency(n(sub.platformFee, 0), subCurrency, bookingCurrency, input.rates, "subService:platformFee"),
+    ),
+  };
+}
+
 function matchesScope(
   rule: Pick<PlatformFeeRule, "targetScope" | "countryCode" | "providerType" | "serviceCategory" | "modality">,
   ctx: { countryCode?: string | null; providerType?: string | null; serviceCategory?: string | null; modality?: string | null }
 ): boolean {
-  if (rule.targetScope === "global") return true;
-  if (rule.targetScope === "country")       return !rule.countryCode    || rule.countryCode    === ctx.countryCode;
-  if (rule.targetScope === "provider_type") return !rule.providerType   || rule.providerType   === ctx.providerType;
-  if (rule.targetScope === "category")      return !rule.serviceCategory|| rule.serviceCategory=== ctx.serviceCategory;
-  if (rule.targetScope === "modality")      return !rule.modality       || rule.modality       === ctx.modality;
+  const normCountry = (v?: string | null) => String(v ?? "").trim().toUpperCase();
+  const ruleCountry = normCountry(rule.countryCode);
+  const ctxCountry = normCountry(ctx.countryCode);
+  if (ruleCountry && ruleCountry !== ctxCountry) return false;
+  if (rule.providerType && rule.providerType !== ctx.providerType) return false;
+  if (rule.serviceCategory && rule.serviceCategory !== ctx.serviceCategory) return false;
+  if (rule.modality && rule.modality !== ctx.modality) return false;
+  if (rule.targetScope === "global" || rule.targetScope === "country" || rule.targetScope === "provider_type" || rule.targetScope === "category" || rule.targetScope === "modality") {
+    return true;
+  }
   return false;
 }
 
-function applyFeeRule(rule: PlatformFeeRule, base: number, bookingCurrency?: string): number {
+function selectPlatformFeeRule(
+  rules: PlatformFeeRule[],
+  ctx: { countryCode?: string | null; providerType?: string | null; serviceCategory?: string | null; modality?: string | null },
+): PlatformFeeRule | undefined {
+  const matched = rules.filter(r => matchesScope(r, ctx));
+  if (!matched.length) return undefined;
+  const ctxCountry = String(ctx.countryCode ?? "").trim().toUpperCase();
+  matched.sort((a, b) => {
+    const aExact = ctxCountry && String(a.countryCode ?? "").trim().toUpperCase() === ctxCountry ? 0 : 1;
+    const bExact = ctxCountry && String(b.countryCode ?? "").trim().toUpperCase() === ctxCountry ? 0 : 1;
+    if (aExact !== bExact) return aExact - bExact;
+    return n(a.priority, 100) - n(b.priority, 100);
+  });
+  return matched[0];
+}
+
+function applyFeeRule(
+  rule: PlatformFeeRule,
+  base: number,
+  bookingCurrency?: string,
+  rates?: Record<string, number> | null,
+): number {
+  const ccy = bookingCurrency || "USD";
+  const ruleCurrency = resolveRuleCurrency(rule as any, ccy);
   const pct   = n(rule.percentValue, 0);
-  const fixed = n(rule.fixedAmount,  0);
+  const fixedLocal = toBookingCurrency(
+    n(rule.fixedAmount, 0),
+    ruleCurrency,
+    ccy,
+    rates,
+    `platformFee:${rule.name}:fixedAmount`,
+  );
   let fee = 0;
-  // Historical rows use both "percent" and "percentage"; treat them as the
-  // same persisted rule type so legacy admin configuration remains effective.
+  // Historical rows use both "percent"/"percentage" and "fixed"/"flat".
   if (rule.feeType === "percent" || rule.feeType === "percentage") {
     fee = base * (pct / 100);
-  } else if (rule.feeType === "fixed") {
-    // P-FINAL Rule 3: Fixed USD fees are banned for non-USD booking currencies.
-    // They are exchange-rate sensitive and violate pricing stability.
-    // Log a compliance warning and treat as 0 — convert the rule to percentage.
-    if (bookingCurrency && bookingCurrency !== "USD") {
-      console.warn(
-        `[revenue-engine] Rule-3 violation: fee rule "${rule.name}" uses feeType=fixed ` +
-        `(fixed_amount=${fixed} USD) but booking currency is ${bookingCurrency}. ` +
-        `Fixed USD fees are banned. Treating as 0 — please convert to percentage.`
-      );
-      fee = 0;
-    } else {
-      fee = fixed;
-    }
+  } else if (rule.feeType === "fixed" || rule.feeType === "flat") {
+    fee = fixedLocal;
   } else if (rule.feeType === "hybrid") {
-    // For hybrid in non-USD: apply percent component only; skip fixed USD component.
-    const fixedComponent = (bookingCurrency && bookingCurrency !== "USD") ? 0 : fixed;
-    fee = base * (pct / 100) + fixedComponent;
+    fee = base * (pct / 100) + fixedLocal;
   }
-  // Only apply min/max if explicitly set to a positive value.
-  // A stored value of 0 means "not configured" (the form defaults to 0),
-  // NOT "cap the fee at zero". Treating 0 as a cap would silently zero out
-  // every platform fee rule, which is the bug we are fixing here.
   const minFeeParsed = n(rule.minFee, 0);
   const maxFeeParsed = n(rule.maxFee, 0);
-  if (minFeeParsed > 0) fee = Math.max(fee, minFeeParsed);
-  if (maxFeeParsed > 0) fee = Math.min(fee, maxFeeParsed);
-  return roundBookingAmount(fee, bookingCurrency);
+  if (minFeeParsed > 0) {
+    const minLocal = toBookingCurrency(minFeeParsed, ruleCurrency, ccy, rates, `platformFee:${rule.name}:minFee`);
+    if (minLocal > 0) fee = Math.max(fee, minLocal);
+  }
+  if (maxFeeParsed > 0) {
+    const maxLocal = toBookingCurrency(maxFeeParsed, ruleCurrency, ccy, rates, `platformFee:${rule.name}:maxFee`);
+    if (maxLocal > 0) fee = Math.min(fee, maxLocal);
+  }
+  return roundBookingAmount(fee, ccy);
 }
 
 function selectCommissionRule(
   rules: CommissionRule[],
   ctx: { providerId?: string | null; providerType?: string | null; serviceCategory?: string | null; countryCode?: string | null }
 ): CommissionRule | null {
-  // Most specific first: provider_specific > category_specific > tier > global
+  // Most specific first: provider(_specific) > category(_specific) > promotional > provider_type/tier > country > global
   const specificity: Record<string, number> = {
     provider_specific: 0,
+    provider:          0,
     category_specific: 1,
+    category:          1,
     promotional:       2,
+    provider_type:     3,
     tier:              3,
-    global:            4,
+    country:           4,
+    global:            5,
   };
-  const active = rules
-    .filter(r => {
-      if (r.commissionType === "provider_specific") return r.providerId === ctx.providerId;
-      if (r.commissionType === "category_specific") return !r.serviceCategory || r.serviceCategory === ctx.serviceCategory;
-      if (r.commissionType === "tier")              return !r.providerType    || r.providerType    === ctx.providerType;
-      if (r.commissionType === "global")            return true;
-      return true;
-    })
-    .filter(r => !r.countryCode || r.countryCode === ctx.countryCode);
-  active.sort((a, b) => (specificity[a.commissionType] ?? 9) - (specificity[b.commissionType] ?? 9));
+  const ctxCountry = String(ctx.countryCode ?? "").trim().toUpperCase();
+  const active = rules.filter(r => {
+    const ruleCountry = String(r.countryCode ?? "").trim().toUpperCase();
+    if (ruleCountry && ruleCountry !== ctxCountry) return false;
+    if (r.providerId && r.providerId !== ctx.providerId) return false;
+    if (r.serviceCategory && r.serviceCategory !== ctx.serviceCategory) return false;
+    if (r.providerType && r.providerType !== ctx.providerType) return false;
+    if (r.commissionType === "provider_specific" || r.commissionType === "provider") {
+      return Boolean(r.providerId) && r.providerId === ctx.providerId;
+    }
+    if (r.commissionType === "category_specific" || r.commissionType === "category") {
+      return !r.serviceCategory || r.serviceCategory === ctx.serviceCategory;
+    }
+    if (r.commissionType === "provider_type" || r.commissionType === "tier") {
+      return !r.providerType || r.providerType === ctx.providerType;
+    }
+    if (r.commissionType === "country") {
+      return !ruleCountry || ruleCountry === ctxCountry;
+    }
+    return true;
+  });
+  active.sort((a, b) => {
+    const aExact = ctxCountry && String(a.countryCode ?? "").trim().toUpperCase() === ctxCountry ? 0 : 1;
+    const bExact = ctxCountry && String(b.countryCode ?? "").trim().toUpperCase() === ctxCountry ? 0 : 1;
+    if (aExact !== bExact) return aExact - bExact;
+    const specDiff = (specificity[a.commissionType] ?? 9) - (specificity[b.commissionType] ?? 9);
+    if (specDiff !== 0) return specDiff;
+    return n(a.priority, 100) - n(b.priority, 100);
+  });
   return active[0] ?? null;
+}
+
+function selectPaymentMethodRule(
+  rules: PaymentMethodRule[],
+  paymentMethod: string | null | undefined,
+  countryCode: string | null | undefined,
+  bookingCurrency: string,
+): PaymentMethodRule | undefined {
+  const pm = paymentMethod ?? "cash";
+  const ctxCountry = String(countryCode ?? "").trim().toUpperCase();
+  const ccy = String(bookingCurrency || "USD").trim().toUpperCase();
+  const matched = rules.filter(r => {
+    if (r.paymentMethod !== pm) return false;
+    const ruleCountry = String((r as any).countryCode ?? "").trim().toUpperCase();
+    if (ruleCountry && ruleCountry !== ctxCountry) return false;
+    if (r.allowedCountries?.length && !r.allowedCountries.map(c => String(c).toUpperCase()).includes(ctxCountry)) {
+      return false;
+    }
+    if (r.allowedCurrencies?.length && !r.allowedCurrencies.map(c => String(c).toUpperCase()).includes(ccy)) {
+      return false;
+    }
+    return true;
+  });
+  if (!matched.length) return undefined;
+  matched.sort((a, b) => {
+    const aCountry = String((a as any).countryCode ?? "").trim().toUpperCase();
+    const bCountry = String((b as any).countryCode ?? "").trim().toUpperCase();
+    const aExact = ctxCountry && (aCountry === ctxCountry || a.allowedCountries?.some(c => String(c).toUpperCase() === ctxCountry)) ? 0 : 1;
+    const bExact = ctxCountry && (bCountry === ctxCountry || b.allowedCountries?.some(c => String(c).toUpperCase() === ctxCountry)) ? 0 : 1;
+    if (aExact !== bExact) return aExact - bExact;
+    return n(a.priority, 100) - n(b.priority, 100);
+  });
+  return matched[0];
 }
 
 function paymentAdjustmentParts(
   rule: PaymentMethodRule | undefined,
   subtotal: number,
   bookingCurrency?: string,
+  rates?: Record<string, number> | null,
 ): { surcharge: number; discount: number } {
   if (!rule) return { surcharge: 0, discount: 0 };
+  const ccy = bookingCurrency || "USD";
+  const ruleCurrency = resolveRuleCurrency(rule as any, ccy);
   const val = n(rule.surchargeValue, 0);
   const disc = n(rule.discountValue, 0);
   let surcharge = 0;
   let discount = 0;
   if (rule.surchargeType === "percent") surcharge += subtotal * (val / 100);
-  if (rule.surchargeType === "fixed") surcharge += val;
+  if (rule.surchargeType === "fixed" || rule.surchargeType === "flat") {
+    surcharge += toBookingCurrency(val, ruleCurrency, ccy, rates, `paymentMethod:${rule.paymentMethod}:surcharge`);
+  }
   if (rule.discountType === "percent") discount += subtotal * (disc / 100);
-  if (rule.discountType === "fixed") discount += disc;
+  if (rule.discountType === "fixed" || rule.discountType === "flat") {
+    discount += toBookingCurrency(disc, ruleCurrency, ccy, rates, `paymentMethod:${rule.paymentMethod}:discount`);
+  }
   return {
-    surcharge: roundBookingAmount(surcharge, bookingCurrency),
-    discount: roundBookingAmount(discount, bookingCurrency),
+    surcharge: roundBookingAmount(surcharge, ccy),
+    discount: roundBookingAmount(discount, ccy),
   };
 }
 
@@ -346,28 +488,52 @@ function replaceTaxLines(
   ];
 }
 
-function computeTravelFee(
+function resolveTravelFee(
   rules: TravelFeeRule[],
   visitType: string,
   distanceKm: number | null | undefined,
   ctx: { countryCode?: string | null; providerType?: string | null },
   bookingCurrency?: string,
-): number {
-  if (visitType !== "home") return 0;
-  const applicable = rules.filter(r =>
-    (!r.countryCode   || r.countryCode   === ctx.countryCode) &&
-    (!r.providerType  || r.providerType  === ctx.providerType)
-  );
-  if (!applicable.length) return 0;
-  const rule = applicable[0];
-  const dist = distanceKm ?? 0;
-  if (rule.feeType === "flat")     return roundBookingAmount(n(rule.flatAmount, 0), bookingCurrency);
-  if (rule.feeType === "distance") return roundBookingAmount(dist * n(rule.perKmRate, 0), bookingCurrency);
-  if (rule.feeType === "radius") {
-    const radius = n(rule.radiusKm, 0);
-    return dist <= radius ? 0 : roundBookingAmount((dist - radius) * n(rule.perKmRate, 0), bookingCurrency);
+  rates?: Record<string, number> | null,
+  providerHasTravelFee = false,
+): { amount: number; rule: TravelFeeRule | null } {
+  if (visitType !== "home" || providerHasTravelFee) {
+    return { amount: 0, rule: null };
   }
-  return roundBookingAmount(n(rule.flatAmount, 0), bookingCurrency);
+  const ctxCountry = String(ctx.countryCode ?? "").trim().toUpperCase();
+  const applicable = rules.filter(r => {
+    const ruleCountry = String(r.countryCode ?? "").trim().toUpperCase();
+    return (!ruleCountry || ruleCountry === ctxCountry) &&
+      (!r.providerType || r.providerType === ctx.providerType);
+  });
+  if (!applicable.length) return { amount: 0, rule: null };
+  applicable.sort((a, b) => {
+    const aExact = ctxCountry && String(a.countryCode ?? "").trim().toUpperCase() === ctxCountry ? 0 : 1;
+    const bExact = ctxCountry && String(b.countryCode ?? "").trim().toUpperCase() === ctxCountry ? 0 : 1;
+    if (aExact !== bExact) return aExact - bExact;
+    return n(a.priority, 100) - n(b.priority, 100);
+  });
+  const rule = applicable[0];
+  const dist = Math.max(0, n(distanceKm, 0));
+  const ccy = bookingCurrency || "USD";
+  const ruleCurrency = resolveRuleCurrency(rule as any, ccy);
+  let amountInRuleCurrency = 0;
+  if (rule.feeType === "provider_defined") {
+    return { amount: 0, rule };
+  } else if (rule.feeType === "distance" || rule.feeType === "per_km") {
+    amountInRuleCurrency = dist * n(rule.perKmRate, 0);
+  } else if (rule.feeType === "radius") {
+    const radius = Math.max(0, n(rule.radiusKm, 0));
+    amountInRuleCurrency = dist <= radius ? 0 : (dist - radius) * n(rule.perKmRate, 0);
+  } else {
+    // "flat", "platform_defined", "zone", "tiered"
+    amountInRuleCurrency = n(rule.flatAmount, 0);
+  }
+  const localAmount = toBookingCurrency(amountInRuleCurrency, ruleCurrency, ccy, rates, `travelFee:${rule.name}`);
+  return {
+    amount: roundBookingAmount(localAmount, ccy),
+    rule,
+  };
 }
 
 // ── Main engine ──────────────────────────────────────────────────────────────
@@ -390,7 +556,13 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
   const roundAmount = (value: number) => roundBookingAmount(value, bookingCurrency);
 
   // 1. Base pricing via legacy kernel (handles membership, promo, surge, tax)
-  const base: PricingBreakdown = computeFinalPrice({ ...input, currency: bookingCurrency, deferTax: true });
+  const normalizedSub = normalizeSubServiceForCurrency(input, bookingCurrency);
+  const base: PricingBreakdown = computeFinalPrice({
+    ...input,
+    subService: normalizedSub,
+    currency: bookingCurrency,
+    deferTax: true,
+  });
   const appliedRules: AppliedRule[] = [];
 
   const ctx = {
@@ -401,11 +573,17 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
   };
 
   // 2. Platform fee override from rules engine (replaces hardcoded fee if rule found)
-  //    P-FINAL Rule 3: applyFeeRule warns + zeroes fixed fees for non-USD currencies.
   let enginePlatformFee = base.platformFee;
-  const pfRule = rules.platformFeeRules.find(r => matchesScope(r, ctx));
+  const pfRule = selectPlatformFeeRule(rules.platformFeeRules, ctx);
+  const usePackage = typeof input.packagePrice === "number" && input.packagePrice > 0;
   if (pfRule) {
-    enginePlatformFee = applyFeeRule(pfRule, base.base, bookingCurrency);
+    enginePlatformFee = applyFeeRule(pfRule, base.base, bookingCurrency, input.rates);
+    if (input.membershipDiscount && !usePackage) {
+      const pfDiscPct = Math.min(100, Math.max(0, n(input.membershipDiscount.platformFeeDiscount, 0)));
+      if (pfDiscPct > 0) {
+        enginePlatformFee = roundAmount(enginePlatformFee * (1 - pfDiscPct / 100));
+      }
+    }
     console.log(`[revenue-engine] platform fee rule matched: "${pfRule.name}" → ${enginePlatformFee} ${bookingCurrency} (base=${base.base})`);
     appliedRules.push({
       ruleType: "platform_fee",
@@ -429,32 +607,45 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
   // RX-02: apply membership reduced_commission benefit (subtracts percentage points)
   const membershipReduction = Math.max(0, input.membershipReducedCommissionPercent ?? 0);
   const commissionRate   = Math.max(0, baseCommissionRate - membershipReduction);
-  const commissionAmount = roundAmount(base.base * (commissionRate / 100));
+  const commFixedLocal = commRule
+    ? toBookingCurrency(
+        n(commRule.fixedAmount, 0),
+        resolveRuleCurrency(commRule as any, bookingCurrency),
+        bookingCurrency,
+        input.rates,
+        `commission:${commRule.name}`,
+      )
+    : 0;
+  const commissionAmount = roundAmount(base.base * (commissionRate / 100) + commFixedLocal);
   if (commRule) {
     appliedRules.push({
       ruleType: "commission",
       ruleName: commRule.name,
       impact: membershipReduction > 0
         ? `${baseCommissionRate}% − ${membershipReduction}% member reduction = ${commissionRate}% → ${commissionAmount} ${bookingCurrency}`
-        : `${commissionRate}% commission = ${commissionAmount} ${bookingCurrency}`,
+        : `${commissionRate}% commission${commFixedLocal > 0 ? ` + ${roundAmount(commFixedLocal)}` : ""} = ${commissionAmount} ${bookingCurrency}`,
     });
   }
 
   // 4. Travel fee
-  // Travel is a service-related charge, so it must be known before payment
-  // adjustments and tax bases are calculated.
-  const engineTravelFee = computeTravelFee(
+  // Provider-defined service homeVisitFee takes precedence over admin rules.
+  // Admin travel fee rules use their own configured currency (converted only
+  // if different from bookingCurrency).
+  const providerHasTravelFee = input.visitType === "home" && base.visitTypeFee > 0;
+  const travelResult = resolveTravelFee(
     rules.travelFeeRules,
     input.visitType,
     input.travelDistanceKm,
     ctx,
     bookingCurrency,
+    input.rates,
+    providerHasTravelFee,
   );
+  const engineTravelFee = travelResult.amount;
   if (engineTravelFee > 0) {
-    const tfRule = rules.travelFeeRules[0];
     appliedRules.push({
       ruleType: "travel_fee",
-      ruleName: tfRule?.name ?? "Travel fee",
+      ruleName: travelResult.rule?.name ?? "Travel fee",
       impact: `Travel fee ${engineTravelFee} ${bookingCurrency}`,
     });
   }
@@ -463,13 +654,24 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
   // Policy: payment discounts reduce the taxable base; surcharges increase the
   // platform taxable bucket. Calculate against the final pre-payment subtotal
   // so quote and booking cannot diverge when travel/platform fees are present.
-  const pmRule = rules.paymentMethodRules.find(r =>
-    r.paymentMethod === (input.paymentMethod ?? "cash") &&
-    (!r.allowedCountries?.length || r.allowedCountries.includes(input.countryCode ?? ""))
+  const pmRule = selectPaymentMethodRule(
+    rules.paymentMethodRules,
+    input.paymentMethod,
+    input.countryCode,
+    bookingCurrency,
   );
-  const platformFeeDelta = roundAmount(enginePlatformFee - base.platformFee);
-  const paymentBase = roundAmount(Math.max(0, base.total + platformFeeDelta + engineTravelFee));
-  const paymentParts = paymentAdjustmentParts(pmRule, paymentBase, bookingCurrency);
+  const effectivePreDiscount = roundAmount(
+    Math.max(0, base.base - base.membershipDiscount + enginePlatformFee + base.visitTypeFee + base.surge + base.emergencyFee + engineTravelFee),
+  );
+  let effectiveDiscount = base.discount;
+  if (input.discount?.type === "percent") {
+    const pct = Math.min(100, Math.max(0, n(input.discount.value, 0)));
+    effectiveDiscount = roundAmount(Math.min(effectivePreDiscount, effectivePreDiscount * (pct / 100)));
+  } else if (input.discount?.type === "fixed") {
+    effectiveDiscount = roundAmount(Math.min(effectivePreDiscount, Math.max(0, n(input.discount.value, 0))));
+  }
+  const paymentBase = roundAmount(Math.max(0, effectivePreDiscount - effectiveDiscount));
+  const paymentParts = paymentAdjustmentParts(pmRule, paymentBase, bookingCurrency, input.rates);
   const paymentSurcharge = roundAmount(paymentParts.surcharge - paymentParts.discount);
   if (pmRule && paymentSurcharge !== 0) {
     appliedRules.push({
@@ -480,9 +682,6 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
   }
 
   // 6. Final patient payable (in bookingCurrency)
-  // base.total already contains base.platformFee from computeFinalPrice.
-  // When the engine overrides with a rule-based fee, add the delta so the
-  // patient is actually charged the rule amount, not the sub-service default.
   // Surcharges are fixed by and paid directly to the service provider, so they
   // belong in the provider's taxable service subtotal — never the platform fee.
   const serviceGrossSubtotal = roundAmount(Math.max(
@@ -493,13 +692,13 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
     serviceSubtotal: serviceGrossSubtotal,
     platformSubtotal: Math.max(0, enginePlatformFee),
     currency: bookingCurrency,
-    discount: base.discount,
+    discount: effectiveDiscount,
     paymentDiscount: paymentParts.discount,
     // Rates are supplied only by calculateResolvedTax() from canonical rules.
     serviceTaxRatePercent: 0,
     platformTaxRatePercent: 0,
   }, taxRules);
-  const taxableSubtotal = roundAmount(base.taxableSubtotal + platformFeeDelta + paymentSurcharge + engineTravelFee);
+  const taxableSubtotal = roundAmount(Math.max(0, paymentBase + paymentSurcharge));
   const total = roundAmount(taxableSubtotal + taxBreakdown.totalTax);
   const patientPayable = total;
 
@@ -523,8 +722,14 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
     )
     .map(r => {
       const pct = n(r.sharePercent, 0);
-      const fixed = n(r.fixedAmount, 0);
-      const amount = roundAmount(platformRevenue * (pct / 100) + fixed);
+      const fixedLocal = toBookingCurrency(
+        n(r.fixedAmount, 0),
+        resolveRuleCurrency(r as any, bookingCurrency),
+        bookingCurrency,
+        input.rates,
+        `revenueShare:${r.name}`,
+      );
+      const amount = roundAmount(platformRevenue * (pct / 100) + fixedLocal);
       return {
         participantType: r.participantType,
         label: r.name,
@@ -537,19 +742,26 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
   // Exchange rates are caller-supplied to avoid an extra DB round-trip.
   let finalTotalUsd = patientPayable;
   if (bookingCurrency !== "USD" && input.rates) {
-    const rate = n(input.rates[bookingCurrency], 1);
-    finalTotalUsd = rate > 0 ? round2(patientPayable / rate) : patientPayable;
+    const rate = n(input.rates[bookingCurrency], 0);
+    if (rate <= 0) {
+      throw new Error(`Missing FX rate for ${bookingCurrency}→USD when computing finalTotalUsd`);
+    }
+    finalTotalUsd = round2(patientPayable / rate);
   }
 
   // 10. Update the lines array to reflect engine overrides.
   // computeFinalPrice() uses base.platformFee in its lines; the engine may have
   // overridden this via a rule. We must update the line so the stored
   // pricingBreakdown.lines accurately matches the actual amounts charged to the patient.
-  let updatedLines = base.lines.map(l =>
-    /platform\s*fee/i.test(l.label)
-       ? { ...l, amount: roundAmount(enginePlatformFee) }
-      : l,
-  );
+  let updatedLines = base.lines.map(l => {
+    if (/platform\s*fee/i.test(l.label)) {
+      return { ...l, amount: roundAmount(enginePlatformFee) };
+    }
+    if (/^discount\b/i.test(l.label) && effectiveDiscount !== base.discount) {
+      return { ...l, amount: -roundAmount(effectiveDiscount) };
+    }
+    return l;
+  });
   if (engineTravelFee > 0) {
     const taxIdx = updatedLines.findIndex(l => /^tax\b/i.test(l.label));
     const travelLine = { label: "Travel fee", amount: engineTravelFee };
@@ -571,6 +783,7 @@ export async function runRevenueEngine(input: RevenueEngineInput): Promise<Reven
 
   return {
     ...base,
+    discount: effectiveDiscount,
     serviceGrossSubtotal,
     lines: updatedLines,
     taxableSubtotal,
@@ -624,7 +837,13 @@ export function runRevenueEngineSync(
   const providerCurrency = input.providerCurrency || bookingCurrency;
   const roundAmount = (value: number) => roundBookingAmount(value, bookingCurrency);
 
-  const base = computeFinalPrice({ ...input, currency: bookingCurrency, deferTax: true });
+  const normalizedSubSy = normalizeSubServiceForCurrency(input, bookingCurrency);
+  const base = computeFinalPrice({
+    ...input,
+    subService: normalizedSubSy,
+    currency: bookingCurrency,
+    deferTax: true,
+  });
   const appliedRules: AppliedRule[] = [];
 
   const ctx = {
@@ -635,9 +854,16 @@ export function runRevenueEngineSync(
   };
 
   let enginePlatformFee = base.platformFee;
-  const pfRule = rules.platformFeeRules.find(r => matchesScope(r, ctx));
+  const pfRule = selectPlatformFeeRule(rules.platformFeeRules, ctx);
+  const usePackageSy = typeof input.packagePrice === "number" && input.packagePrice > 0;
   if (pfRule) {
-    enginePlatformFee = applyFeeRule(pfRule, base.base, bookingCurrency);
+    enginePlatformFee = applyFeeRule(pfRule, base.base, bookingCurrency, input.rates);
+    if (input.membershipDiscount && !usePackageSy) {
+      const pfDiscPct = Math.min(100, Math.max(0, n(input.membershipDiscount.platformFeeDiscount, 0)));
+      if (pfDiscPct > 0) {
+        enginePlatformFee = roundAmount(enginePlatformFee * (1 - pfDiscPct / 100));
+      }
+    }
     appliedRules.push({ ruleType: "platform_fee", ruleName: pfRule.name, impact: `${enginePlatformFee} ${bookingCurrency}` });
   }
 
@@ -646,31 +872,62 @@ export function runRevenueEngineSync(
     serviceCategory: input.serviceCategory, countryCode: input.countryCode,
   });
   // No commission rule configured → 0% (never silently apply a hardcoded rate).
-  const commissionRate   = commRule ? n(commRule.commissionPercent, 0) : 0;
-   const commissionAmount = roundAmount(base.base * (commissionRate / 100));
+  const baseCommissionRateSy = commRule ? n(commRule.commissionPercent, 0) : 0;
+  const membershipReductionSy = Math.max(0, input.membershipReducedCommissionPercent ?? 0);
+  const commissionRate   = Math.max(0, baseCommissionRateSy - membershipReductionSy);
+  const commFixedLocalSy = commRule
+    ? toBookingCurrency(
+        n(commRule.fixedAmount, 0),
+        resolveRuleCurrency(commRule as any, bookingCurrency),
+        bookingCurrency,
+        input.rates,
+        `commission:${commRule.name}`,
+      )
+    : 0;
+  const commissionAmount = roundAmount(base.base * (commissionRate / 100) + commFixedLocalSy);
   if (commRule) appliedRules.push({ ruleType: "commission", ruleName: commRule.name, impact: `${commissionRate}%` });
 
-   const engineTravelFee = computeTravelFee(rules.travelFeeRules, input.visitType, input.travelDistanceKm, ctx, bookingCurrency);
+  const providerHasTravelFee = input.visitType === "home" && base.visitTypeFee > 0;
+  const travelResult = resolveTravelFee(
+    rules.travelFeeRules,
+    input.visitType,
+    input.travelDistanceKm,
+    ctx,
+    bookingCurrency,
+    input.rates,
+    providerHasTravelFee,
+  );
+  const engineTravelFee = travelResult.amount;
   if (engineTravelFee > 0) {
-    const tfRule = rules.travelFeeRules[0];
     appliedRules.push({
       ruleType: "travel_fee",
-      ruleName: tfRule?.name ?? "Travel fee",
+      ruleName: travelResult.rule?.name ?? "Travel fee",
       impact: `Travel fee ${engineTravelFee} ${bookingCurrency}`,
     });
   }
 
-  const pmRule = rules.paymentMethodRules.find(r =>
-    r.paymentMethod === (input.paymentMethod ?? "cash") &&
-    (!r.allowedCountries?.length || r.allowedCountries.includes(input.countryCode ?? ""))
+  const pmRule = selectPaymentMethodRule(
+    rules.paymentMethodRules,
+    input.paymentMethod,
+    input.countryCode,
+    bookingCurrency,
   );
-   const platformFeeDelta = roundAmount(enginePlatformFee - base.platformFee);
-   const paymentBase = roundAmount(Math.max(0, base.total + platformFeeDelta + engineTravelFee));
-   const paymentParts = paymentAdjustmentParts(pmRule, paymentBase, bookingCurrency);
-   const paymentSurcharge = roundAmount(paymentParts.surcharge - paymentParts.discount);
- 
-   // Surcharges are fixed by and paid directly to the service provider.
-   const serviceGrossSubtotal = roundAmount(Math.max(
+  const effectivePreDiscountSy = roundAmount(
+    Math.max(0, base.base - base.membershipDiscount + enginePlatformFee + base.visitTypeFee + base.surge + base.emergencyFee + engineTravelFee),
+  );
+  let effectiveDiscountSy = base.discount;
+  if (input.discount?.type === "percent") {
+    const pct = Math.min(100, Math.max(0, n(input.discount.value, 0)));
+    effectiveDiscountSy = roundAmount(Math.min(effectivePreDiscountSy, effectivePreDiscountSy * (pct / 100)));
+  } else if (input.discount?.type === "fixed") {
+    effectiveDiscountSy = roundAmount(Math.min(effectivePreDiscountSy, Math.max(0, n(input.discount.value, 0))));
+  }
+  const paymentBase = roundAmount(Math.max(0, effectivePreDiscountSy - effectiveDiscountSy));
+  const paymentParts = paymentAdjustmentParts(pmRule, paymentBase, bookingCurrency, input.rates);
+  const paymentSurcharge = roundAmount(paymentParts.surcharge - paymentParts.discount);
+
+  // Surcharges are fixed by and paid directly to the service provider.
+  const serviceGrossSubtotal = roundAmount(Math.max(
     0,
     base.base - base.membershipDiscount + base.visitTypeFee + base.surge + base.emergencyFee + engineTravelFee + paymentParts.surcharge,
   ));
@@ -678,43 +935,63 @@ export function runRevenueEngineSync(
     serviceSubtotal: serviceGrossSubtotal,
     platformSubtotal: Math.max(0, enginePlatformFee),
     currency: bookingCurrency,
-    discount: base.discount,
+    discount: effectiveDiscountSy,
     paymentDiscount: paymentParts.discount,
     // Rates are supplied only by calculateResolvedTax() from canonical rules.
     serviceTaxRatePercent: 0,
     platformTaxRatePercent: 0,
   }, input._taxRules ?? {});
-   const taxableSubtotal = roundAmount(base.taxableSubtotal + platformFeeDelta + paymentSurcharge + engineTravelFee);
-   const total = roundAmount(taxableSubtotal + taxBreakdown.totalTax);
+  const taxableSubtotal = roundAmount(Math.max(0, paymentBase + paymentSurcharge));
+  const total = roundAmount(taxableSubtotal + taxBreakdown.totalTax);
   const patientPayable  = total;
-   const providerGrossEarnings = roundAmount(
+  const providerGrossEarnings = roundAmount(
     taxBreakdown.serviceTaxableSubtotal + taxBreakdown.serviceTax,
   );
-   const providerEarnings = roundAmount(Math.max(0, providerGrossEarnings - commissionAmount));
-   const platformRevenue = roundAmount(enginePlatformFee + commissionAmount);
+  const providerEarnings = roundAmount(Math.max(0, providerGrossEarnings - commissionAmount));
+  const platformRevenue = roundAmount(enginePlatformFee + commissionAmount);
 
   const revenueShares: RevenueShare[] = rules.revenueShareRules
-    .filter(r => (!r.countryCode || r.countryCode === input.countryCode))
-    .map(r => ({
-      participantType: r.participantType,
-      label: r.name,
-       amount: roundAmount(platformRevenue * (n(r.sharePercent, 0) / 100) + n(r.fixedAmount, 0)),
-      percent: n(r.sharePercent, 0),
-    }));
+    .filter(r =>
+      (!r.countryCode     || r.countryCode     === input.countryCode) &&
+      (!r.providerType    || r.providerType    === input.providerType) &&
+      (!r.serviceCategory || r.serviceCategory === input.serviceCategory)
+    )
+    .map(r => {
+      const fixedLocal = toBookingCurrency(
+        n(r.fixedAmount, 0),
+        resolveRuleCurrency(r as any, bookingCurrency),
+        bookingCurrency,
+        input.rates,
+        `revenueShare:${r.name}`,
+      );
+      return {
+        participantType: r.participantType,
+        label: r.name,
+        amount: roundAmount(platformRevenue * (n(r.sharePercent, 0) / 100) + fixedLocal),
+        percent: n(r.sharePercent, 0),
+      };
+    });
 
   // P-FINAL Rule 7: finalTotalUsd for reporting (use caller-supplied rates if available)
   let finalTotalUsd = patientPayable;
   if (bookingCurrency !== "USD" && input.rates) {
-    const rate = n(input.rates[bookingCurrency], 1);
-    finalTotalUsd = rate > 0 ? round2(patientPayable / rate) : patientPayable;
+    const rate = n(input.rates[bookingCurrency], 0);
+    if (rate <= 0) {
+      throw new Error(`Missing FX rate for ${bookingCurrency}→USD when computing finalTotalUsd`);
+    }
+    finalTotalUsd = round2(patientPayable / rate);
   }
 
   // Update lines to reflect engine overrides (same as async version above).
-  let updatedLinesSy = base.lines.map(l =>
-    /platform\s*fee/i.test(l.label)
-       ? { ...l, amount: roundAmount(enginePlatformFee) }
-      : l,
-  );
+  let updatedLinesSy = base.lines.map(l => {
+    if (/platform\s*fee/i.test(l.label)) {
+      return { ...l, amount: roundAmount(enginePlatformFee) };
+    }
+    if (/^discount\b/i.test(l.label) && effectiveDiscountSy !== base.discount) {
+      return { ...l, amount: -roundAmount(effectiveDiscountSy) };
+    }
+    return l;
+  });
   if (engineTravelFee > 0) {
     const taxIdx = updatedLinesSy.findIndex(l => /^tax\b/i.test(l.label));
     const travelLine = { label: "Travel fee", amount: engineTravelFee };
@@ -735,6 +1012,7 @@ export function runRevenueEngineSync(
 
   return {
     ...base,
+    discount: effectiveDiscountSy,
     serviceGrossSubtotal,
     lines: updatedLinesSy,
     taxableSubtotal,

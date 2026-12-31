@@ -52,9 +52,12 @@ export interface ProviderSettlement {
 export function calculateProviderSettlement(input: ProviderSettlementInput): ProviderSettlement {
   const paymentMethod = String(input.paymentMethod || "card").toLowerCase();
   const isOffline = OFFLINE_PAYMENT_METHODS.has(paymentMethod);
-  const exchangeRateUsed = Number(input.rates[input.bookingCurrency] ?? 1) > 0
-    ? Number(input.rates[input.bookingCurrency] ?? 1)
-    : 1;
+  const ccy = String(input.bookingCurrency || "USD").trim().toUpperCase();
+  const rawRate = Number(input.rates[ccy]);
+  if (ccy !== "USD" && (!Number.isFinite(rawRate) || rawRate <= 0)) {
+    throw new Error(`Missing FX rate for ${ccy} in provider settlement`);
+  }
+  const exchangeRateUsed = ccy === "USD" ? 1 : rawRate;
 
   const roundLocal = (value: number) => roundBookingAmount(value, input.bookingCurrency);
   const providerNetEarningsLocal = roundLocal(Math.max(0, Number(input.providerNetEarningsLocal) || 0));

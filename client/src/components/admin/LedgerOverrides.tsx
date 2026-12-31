@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { reportAuditActionLabel } from "@/lib/report-localization";
 import { apiRequest } from "@/lib/queryClient";
-import { useAdminCurrency } from "@/lib/currency";
+import { useAdminCurrency, formatInCurrency } from "@/lib/currency";
+import { nativeCurrencyForCountry } from "@shared/currency";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -224,7 +225,9 @@ export function LedgerOverrides() {
                     </p>
                   </div>
                   <div className="flex items-center gap-3 flex-shrink-0">
-                    <span className="text-sm font-semibold">{fmt(parseFloat(row.total_amount || "0"))}</span>
+                    <span className="text-sm font-semibold">
+                      {formatInCurrency(parseFloat(row.total_amount || "0"), nativeCurrencyForCountry(row.country_code))}
+                    </span>
                     <ChevronRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
                   </div>
                 </div>
@@ -310,7 +313,7 @@ export function LedgerOverrides() {
                 <Label className="text-sm">
                   {tr("amount_usd", "Amount (USD)")}{" "}
                   <span className="text-muted-foreground font-normal">
-                    · {tr("original", "original")}: {fmt(parseFloat(selected?.total_amount || "0"))}
+                    · {tr("original", "original")}: {formatInCurrency(parseFloat(selected?.total_amount || "0"), nativeCurrencyForCountry(selected?.country_code))}
                   </span>
                 </Label>
                 <Input

@@ -51,7 +51,7 @@ import { trackEvent } from "../services/analyticsTracker";
 import { getRates, fromUSDSync, toUSDSync, formatSync } from "../services/currency";
 import { getStripe, isStripeConfigured, createCheckoutSession } from "../stripe";
 import { round2, roundBookingAmount } from "../lib/math";
-import { currencyFractionDigits } from "@shared/currency";
+import { currencyFractionDigits, nativeCurrencyForCountry } from "@shared/currency";
 import { paymentLimiter } from "../middleware/rateLimiter";
 import {
   uploadAvatarImage,
@@ -641,7 +641,11 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
     if (!Number.isFinite(_prAmtUSD) || _prAmtUSD <= 0) {
       return res.status(400).json({ message: "Requested amount is too small after currency conversion." });
     }
-    const _prRate = _prRates[_prDisplayCurrency] ?? 1;
+    const _prRateRaw = Number(_prRates[_prDisplayCurrency]);
+    if (_prDisplayCurrency !== "USD" && (!Number.isFinite(_prRateRaw) || _prRateRaw <= 0)) {
+      return res.status(503).json({ message: `Exchange rate unavailable for ${_prDisplayCurrency}. Please try again shortly.` });
+    }
+    const _prRate = _prDisplayCurrency === "USD" ? 1 : _prRateRaw;
 
     const client = await pool.connect();
     try {
@@ -685,6 +689,46 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
          await client.query("ROLLBACK");
          client.release();
          return res.status(400).json({ message: "You already have an open payout request. Please wait for it to be processed." });
+       }
+
+       // Enforce active admin payout_config min/max limits for the provider's country
+       const cfgRes = await client.query(`
+         SELECT min_payout_amount, max_payout_amount, currency, country_code
+         FROM payout_config
+         WHERE enabled = true
+           AND (country_code IS NULL OR UPPER(country_code) = UPPER($1))
+         ORDER BY CASE WHEN country_code IS NOT NULL AND UPPER(country_code) = UPPER($1) THEN 0 ELSE 1 END,
+                  updated_at DESC NULLS LAST
+         LIMIT 1
+       `, [provider.countryCode || "HU"]);
+       const pCfg = cfgRes.rows[0];
+       if (pCfg) {
+         const cfgCurrency = String(pCfg.currency || (pCfg.country_code ? nativeCurrencyForCountry(pCfg.country_code) : "USD")).trim().toUpperCase();
+         const toDisplay = (val: number) => {
+           if (cfgCurrency === _prDisplayCurrency) return roundBookingAmount(val, _prDisplayCurrency);
+           const usdVal = cfgCurrency === "USD" ? val : toUSDSync(val, cfgCurrency, _prRates);
+           return roundBookingAmount(fromUSDSync(usdVal, _prDisplayCurrency, _prRates), _prDisplayCurrency);
+         };
+         if (pCfg.min_payout_amount != null) {
+           const minDisplay = toDisplay(Number(pCfg.min_payout_amount));
+           if (_prLocalAmount < minDisplay) {
+             await client.query("ROLLBACK");
+             client.release();
+             return res.status(400).json({
+               message: `Minimum payout amount is ${minDisplay.toLocaleString()} ${_prDisplayCurrency}.`,
+             });
+           }
+         }
+         if (pCfg.max_payout_amount != null && Number(pCfg.max_payout_amount) > 0) {
+           const maxDisplay = toDisplay(Number(pCfg.max_payout_amount));
+           if (_prLocalAmount > maxDisplay) {
+             await client.query("ROLLBACK");
+             client.release();
+             return res.status(400).json({
+               message: `Maximum payout amount is ${maxDisplay.toLocaleString()} ${_prDisplayCurrency}.`,
+             });
+           }
+         }
        }
 
        const grossAvailableBeforeFee = Number(walletRow?.available_balance || 0);

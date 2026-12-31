@@ -86,7 +86,8 @@ export async function syncRates(): Promise<void> {
          VALUES ($1, $2, $3)
          ON CONFLICT (currency_code) DO UPDATE
            SET rate_from_usd = EXCLUDED.rate_from_usd,
-               fetched_at    = EXCLUDED.fetched_at`,
+               fetched_at    = EXCLUDED.fetched_at
+         WHERE COALESCE(currency_rates.is_manual_override, false) = false`,
         [currency, rate, now],
       );
     }
@@ -96,16 +97,26 @@ export async function syncRates(): Promise<void> {
   }
 }
 
+function resolveRateOrThrow(currency: string, rates: Record<string, number>): number {
+  const code = String(currency || "USD").trim().toUpperCase();
+  if (code === "USD") return 1;
+  const rate = Number(rates?.[code]);
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new Error(`Missing or invalid exchange rate for currency ${code}`);
+  }
+  return rate;
+}
+
 /** Convert a USD amount to the target currency. */
 export function fromUSDSync(amountUSD: number, toCurrency: string, rates: Record<string, number>): number {
-  const rate = rates[toCurrency] ?? 1;
+  const rate = resolveRateOrThrow(toCurrency, rates);
   return amountUSD * rate;
 }
 
 /** Convert an amount in a given currency to USD. */
 export function toUSDSync(amount: number, fromCurrency: string, rates: Record<string, number>): number {
-  const rate = rates[fromCurrency] ?? 1;
-  return rate === 0 ? amount : amount / rate;
+  const rate = resolveRateOrThrow(fromCurrency, rates);
+  return amount / rate;
 }
 
 /**
@@ -114,7 +125,7 @@ export function toUSDSync(amount: number, fromCurrency: string, rates: Record<st
  * All amounts are in full units (not cents).
  */
 export function convertUSDToLocal(amountUSD: number, targetCurrency: string, rates: Record<string, number>): number {
-  const rate = rates[targetCurrency] ?? 1;
+  const rate = resolveRateOrThrow(targetCurrency, rates);
   return roundCurrencyAmount(amountUSD * rate, targetCurrency);
 }
 
@@ -124,10 +135,8 @@ export function convertUSDToLocal(amountUSD: number, targetCurrency: string, rat
  * All amounts are in full units (not cents).
  */
 export function convertLocalToUSD(localAmount: number, sourceCurrency: string, rates: Record<string, number>): number {
-  const rate = rates[sourceCurrency] ?? 1;
-  return rate === 0
-    ? roundCurrencyAmount(localAmount, "USD")
-    : roundCurrencyAmount(localAmount / rate, "USD");
+  const rate = resolveRateOrThrow(sourceCurrency, rates);
+  return roundCurrencyAmount(localAmount / rate, "USD");
 }
 
 /** Format a USD amount as display currency string. */
@@ -149,18 +158,21 @@ export function formatLocal(amount: number, currency: string): string {
   return formatCurrencyAmount(amount, currency);
 }
 
+const STRIPE_ZERO_DECIMAL_CURRENCIES = new Set(["JPY", "KRW"]);
+
 /**
- * Convert a USD amount to Stripe's integer unit_amount.
- * Zero-decimal currencies (HUF, IRR) → round to integer, NO ×100.
- * Standard currencies → ×100 (cents).
- *
- * NOTE: The platform charges in USD only, so `currency` is always "usd"
- * in practice. This helper is kept correct for completeness.
+ * Convert an amount in full currency units to Stripe's integer unit_amount.
+ * Stripe treats JPY and KRW as zero-decimal (×1).
+ * Stripe treats HUF, USD, EUR, and GBP as two-decimal (×100).
+ * (IRR is not supported by Stripe Checkout.)
  */
-export function toStripeAmount(amountUSD: number, currency: string): number {
+export function toStripeAmount(amount: number, currency: string): number {
   const normalized = normalizeCurrencyCode(currency);
-  const rounded = roundCurrencyAmount(amountUSD, normalized);
-  return Math.round(rounded * (CURRENCY_CONFIGS[normalized].fractionDigits === 0 ? 1 : 100));
+  if (normalized === "IRR") {
+    throw new Error("IRR is not supported by Stripe Checkout");
+  }
+  const rounded = roundCurrencyAmount(amount, normalized);
+  return Math.round(rounded * (STRIPE_ZERO_DECIMAL_CURRENCIES.has(normalized) ? 1 : 100));
 }
 
 /**

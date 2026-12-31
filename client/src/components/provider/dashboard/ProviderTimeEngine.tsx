@@ -11,7 +11,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { formatInCurrency } from "@/lib/currency";
+import { formatInCurrency, useCurrency, getCurrencyConfigForCountry } from "@/lib/currency";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -555,10 +555,19 @@ function LeavesTab() {
 function SurgePricingTab() {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const { code } = useCurrency();
 
   const { data: prefs, isLoading } = useQuery<any>({
     queryKey: ["/api/provider/profile"],
   });
+  const localCurrency = String(
+    getCurrencyConfigForCountry(prefs?.countryCode)?.code ??
+      prefs?.currency ??
+      code ??
+      "USD",
+  ).toUpperCase();
+  const isWholeUnit = ["HUF", "IRR", "JPY", "KRW"].includes(localCurrency);
+  const feeStep = isWholeUnit ? 1 : 0.01;
 
   const [baseConsultation, setBaseConsultation] = useState<string>("");
   const [baseHomeVisit, setBaseHomeVisit] = useState<string>("");
@@ -600,7 +609,7 @@ function SurgePricingTab() {
         <Input
           type="number"
           min={0}
-          step={0.01}
+          step={feeStep}
           className="w-28 h-8 text-sm"
           value={base}
           onChange={(e) => onChange(e.target.value)}
@@ -608,14 +617,14 @@ function SurgePricingTab() {
         />
       </td>
       <td className="py-3 pr-4">
-        <span className="text-sm text-blue-600 font-mono" data-testid={`text-standard-${testPrefix}`}>{formatInCurrency(derived(base, "standard"), "USD")}</span>
+        <span className="text-sm text-blue-600 font-mono" data-testid={`text-standard-${testPrefix}`}>{formatInCurrency(derived(base, "standard"), localCurrency)}</span>
       </td>
       <td className="py-3 pr-4">
-        <span className="text-sm text-amber-600 font-mono" data-testid={`text-peak-${testPrefix}`}>{formatInCurrency(derived(base, "peak"), "USD")}</span>
+        <span className="text-sm text-amber-600 font-mono" data-testid={`text-peak-${testPrefix}`}>{formatInCurrency(derived(base, "peak"), localCurrency)}</span>
         <span className="text-xs text-muted-foreground ml-1">(+20%)</span>
       </td>
       <td className="py-3">
-        <span className="text-sm text-emerald-600 font-mono" data-testid={`text-offpeak-${testPrefix}`}>{formatInCurrency(derived(base, "off_peak"), "USD")}</span>
+        <span className="text-sm text-emerald-600 font-mono" data-testid={`text-offpeak-${testPrefix}`}>{formatInCurrency(derived(base, "off_peak"), localCurrency)}</span>
         <span className="text-xs text-muted-foreground ml-1">(−15%)</span>
       </td>
     </tr>
@@ -641,7 +650,7 @@ function SurgePricingTab() {
               <thead>
                 <tr className="border-b text-xs text-muted-foreground uppercase tracking-wide">
                   <th className="text-left py-2 pr-4">{t("provider_dashboard.time_service_type", "Service type")}</th>
-                  <th className="text-left py-2 pr-4">{t("provider_dashboard.time_base_usd", "Base (USD)")}</th>
+                  <th className="text-left py-2 pr-4">{t("provider_dashboard.time_base_currency", "Base ({{currency}})", { currency: localCurrency })}</th>
                   <th className="text-left py-2 pr-4 text-blue-600">{t("provider_dashboard.time_standard", "Standard")}</th>
                   <th className="text-left py-2 pr-4 text-amber-600">{t("provider_dashboard.time_peak", "Peak (+20%)")}</th>
                   <th className="text-left py-2 text-emerald-600">{t("provider_dashboard.time_off_peak", "Off-Peak (−15%)")}</th>
@@ -687,7 +696,8 @@ function SurgePricingTab() {
       <Alert>
         <Clock className="h-4 w-4" />
         <AlertDescription className="text-sm">
-          <strong>{t("provider_dashboard.time_how_tiers_work", "How tiers work:")}</strong> {t("provider_dashboard.time_tiers_desc", "Assign a pricing tier to each time window in the Weekly Template tab. When a member books a slot in a Peak window, the system automatically applies the +20% surcharge to the slot price. Off-Peak windows receive a −15% discount to fill slower hours.")}
+          <strong>{t("provider_dashboard.time_how_tiers_work", "How tiers work:")}</strong> {t("provider_dashboard.time_tiers_desc", "Assign a pricing tier to each time window in the Weekly Template tab. When a member books a slot in a Peak window, the system automatically applies the +20% surcharge to the slot price. Off-Peak windows receive a −15% discount to fill slower hours.")}{" "}
+          {t("provider_dashboard.travel_fee_per_service_note", "Note: Actual checkout home visit / travel fees are configured per service in the Services tab.")}
         </AlertDescription>
       </Alert>
     </div>

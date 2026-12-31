@@ -808,17 +808,6 @@ export function ProviderProfileTab({
     isActive?: boolean;
     deletedAt?: string | null;
   };
-  type DbSubServiceRow = {
-    id: string;
-    category?: string | null;
-    catalogServiceId?: string | null;
-    name: string;
-    nameEn?: string | null;
-    nameHu?: string | null;
-    nameFa?: string | null;
-    isActive?: boolean;
-    deletedAt?: string | null;
-  };
   const { data: dbCategories = [] } = useQuery<DbCategoryRow[]>({
     queryKey: ["/api/categories"],
     staleTime: 60_000,
@@ -827,13 +816,8 @@ export function ProviderProfileTab({
     queryKey: ["/api/catalog-services"],
     staleTime: 60_000,
   });
-  const { data: dbSubServices = [] } = useQuery<DbSubServiceRow[]>({
-    queryKey: ["/api/sub-services"],
-    staleTime: 60_000,
-  });
   const activeDbCategories = dbCategories.filter((c) => c && !c.deletedAt && c.isActive !== false && c.name?.trim());
   const activeDbGroups = dbCatalogGroups.filter((g) => g && !g.deletedAt && g.isActive !== false && g.name?.trim());
-  const activeDbSubServices = dbSubServices.filter((s) => s && !s.deletedAt && s.isActive !== false && s.name?.trim());
 
   const findDbCategory = (nameOrSlug?: string | null) => {
     const key = String(nameOrSlug ?? "").trim().toLowerCase();
@@ -866,21 +850,6 @@ export function ProviderProfileTab({
     if (!key) return undefined;
     return getGroupsForCategory(cat).find((g) => g.name.trim().toLowerCase() === key);
   };
-  const getSubServicesForSelection = (cat?: DbCategoryRow, groupName?: string | null): DbSubServiceRow[] => {
-    if (!cat) return [];
-    const matchedGroup = findGroupInCategory(cat, groupName);
-    if (matchedGroup) {
-      const byGroup = activeDbSubServices.filter((s) => s.catalogServiceId === matchedGroup.id);
-      if (byGroup.length > 0) return byGroup;
-    }
-    const catGroupIds = new Set(getGroupsForCategory(cat).map((g) => g.id));
-    const slugKey = cat.slug.trim().toLowerCase();
-    return activeDbSubServices.filter(
-      (s) =>
-        (s.catalogServiceId && catGroupIds.has(s.catalogServiceId)) ||
-        (s.category?.trim().toLowerCase() === slugKey),
-    );
-  };
   const getCategoryLabel = (nameOrSlug?: string | null): string => {
     const raw = String(nameOrSlug ?? "").trim();
     if (!raw) return "";
@@ -903,17 +872,6 @@ export function ProviderProfileTab({
         : localizeCatalogGroup(t, grp.name);
     }
     return localizeCatalogGroup(t, raw);
-  };
-  const getSubServiceLabel = (subName?: string | null, cat?: DbCategoryRow): string => {
-    const raw = String(subName ?? "").trim();
-    if (!raw) return "";
-    const slugKey = cat?.slug?.trim().toLowerCase();
-    const sub = activeDbSubServices.find(
-      (s) =>
-        s.name.trim().toLowerCase() === raw.toLowerCase() &&
-        (!slugKey || s.category?.trim().toLowerCase() === slugKey),
-    ) ?? activeDbSubServices.find((s) => s.name.trim().toLowerCase() === raw.toLowerCase());
-    return sub ? localizeCatalogName(t, sub, i18n.language) : localizeMedicalTerm(raw, t, i18n.language);
   };
   const providerCategoryOptions = mergeUniqueOptions(
     activeDbCategories.map((c) => c.name.trim()),
@@ -1554,13 +1512,11 @@ export function ProviderProfileTab({
             const pendingDisplayTitle = (provider as any)?.pendingDisplayTitle as string | undefined;
             const hasPending = !!(pendingCategory || pendingSubcat || pendingSpecialization || pendingDisplayTitle);
             // Fall back to the provider's current category so the Group (Sub-Category),
-            // Sub-Service (Specialization), and Display Title selects stay visible even
-            // when the provider only wants to change those fields.
+            // Specialization, and Display Title selects stay visible even when the
+            // provider only wants to change those fields.
             const effectiveEditCategory = categoryChangeDraft.newCategory || provider?.providerCategory || "";
-            const effectiveEditSubcat   = categoryChangeDraft.newSubcategory || provider?.providerSubcategory || "";
             const editDbCat = findDbCategory(effectiveEditCategory);
             const editGroupRows = getGroupsForCategory(editDbCat);
-            const editSubServiceRows = getSubServicesForSelection(editDbCat, effectiveEditSubcat);
             const editAdminSpecs = Array.isArray(editDbCat?.specializations) ? editDbCat.specializations : [];
             const editAdminTitles = Array.isArray(editDbCat?.displayTitles) ? editDbCat.displayTitles : [];
             const isSameEditCategory = effectiveEditCategory === (provider?.providerCategory ?? "");
@@ -1571,7 +1527,7 @@ export function ProviderProfileTab({
             );
             const editSpecOptions = mergeUniqueOptions(
               editAdminSpecs,
-              editSubServiceRows.map((s) => s.name),
+              [],
               categoryChangeDraft.newSpecialization || (isSameEditCategory ? (provider as any)?.specialization : ""),
             );
             const editTitleOptions = mergeUniqueOptions(
@@ -1637,7 +1593,7 @@ export function ProviderProfileTab({
                       )}
                       {pendingSpecialization && (
                         <p className="text-xs text-amber-700 dark:text-amber-300">
-                           {t("provider_dashboard.specialization", "Specialization")}: <span className="font-medium">{getSubServiceLabel(pendingSpecialization, findDbCategory(pendingCategory || provider?.providerCategory))}</span>
+                           {t("provider_dashboard.specialization", "Specialization")}: <span className="font-medium">{localizeMedicalTerm(pendingSpecialization, t, i18n.language)}</span>
                         </p>
                       )}
                       {pendingDisplayTitle && (
@@ -1688,7 +1644,7 @@ export function ProviderProfileTab({
                           {editGroupRows.length > 0 ? (
                             <Select
                               value={categoryChangeDraft.newSubcategory || "__none__"}
-                              onValueChange={(v) => setCategoryChangeDraft(d => ({ ...d, newSubcategory: v === "__none__" ? "" : v, newSpecialization: "" }))}
+                              onValueChange={(v) => setCategoryChangeDraft(d => ({ ...d, newSubcategory: v === "__none__" ? "" : v }))}
                             >
                               <SelectTrigger data-testid="select-new-subcategory">
                                 <SelectValue placeholder={t("provider_dashboard.select_subcategory", "Select sub-category...")} />
@@ -1712,7 +1668,7 @@ export function ProviderProfileTab({
 
                         <div className="space-y-1.5">
                           <Label>{t("provider_dashboard.new_specialization", "New Specialization")}</Label>
-                          {editAdminSpecs.length > 0 || editSubServiceRows.length > 0 ? (
+                          {editAdminSpecs.length > 0 ? (
                             <Select
                               value={categoryChangeDraft.newSpecialization || "__none__"}
                               onValueChange={(v) => setCategoryChangeDraft(d => ({ ...d, newSpecialization: v === "__none__" ? "" : v }))}
@@ -1723,7 +1679,7 @@ export function ProviderProfileTab({
                               <SelectContent>
                                 <SelectItem value="__none__">— {t("provider_dashboard.none", "None")} —</SelectItem>
                                 {editSpecOptions.map((sp) => (
-                                  <SelectItem key={sp} value={sp}>{getSubServiceLabel(sp, editDbCat)}</SelectItem>
+                                  <SelectItem key={sp} value={sp}>{localizeMedicalTerm(sp, t, i18n.language)}</SelectItem>
                                 ))}
                               </SelectContent>
                             </Select>
@@ -1817,7 +1773,7 @@ export function ProviderProfileTab({
                     </div>
                     <div>
                        <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-0.5">{t("provider_dashboard.specialization", "Specialization")}</p>
-                       <p className="text-sm font-medium">{provider?.specialization ? getSubServiceLabel(provider.specialization, findDbCategory(provider?.providerCategory)) : <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
+                       <p className="text-sm font-medium">{provider?.specialization ? localizeMedicalTerm(provider.specialization, t, i18n.language) : <span className="italic text-muted-foreground/60">{t("provider_dashboard.not_set", "Not set")}</span>}</p>
                     </div>
                     <div>
                        <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-0.5">{t("provider_dashboard.display_title", "Display Title")}</p>
@@ -1832,7 +1788,6 @@ export function ProviderProfileTab({
           // ── UNLOCKED: editable selects (not yet approved) ───────────────
           const selDbCat = findDbCategory(categoryData.providerCategory);
           const selGroupRows = getGroupsForCategory(selDbCat);
-          const selSubServiceRows = getSubServicesForSelection(selDbCat, categoryData.providerSubcategory);
           const selAdminSpecs = Array.isArray(selDbCat?.specializations) ? selDbCat.specializations : [];
           const selAdminTitles = Array.isArray(selDbCat?.displayTitles) ? selDbCat.displayTitles : [];
           const selGroupOptions = mergeUniqueOptions(
@@ -1842,7 +1797,7 @@ export function ProviderProfileTab({
           );
           const selSpecOptions = mergeUniqueOptions(
             selAdminSpecs,
-            selSubServiceRows.map((s) => s.name),
+            [],
             categoryData.providerSpecialization,
           );
           const selTitleOptions = mergeUniqueOptions(
@@ -1896,7 +1851,7 @@ export function ProviderProfileTab({
                         value={categoryData.providerSubcategory || "__none__"}
                         onValueChange={(v) => {
                           const val = v === "__none__" ? "" : v;
-                          setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), providerSubcategory: val, providerSpecialization: "" }));
+                          setCategoryDraft((_d) => ({ ...(categoryDraft ?? categoryData), providerSubcategory: val }));
                         }}
                       >
                         <SelectTrigger data-testid="select-provider-subcategory">
@@ -1921,7 +1876,7 @@ export function ProviderProfileTab({
 
                   <div className="space-y-1.5">
                     <Label>{t("provider_dashboard.specialization", "Specialization")} <span className="text-destructive">*</span></Label>
-                    {selAdminSpecs.length > 0 || selSubServiceRows.length > 0 ? (
+                    {selAdminSpecs.length > 0 ? (
                       <Select
                         value={categoryData.providerSpecialization || "__none__"}
                         onValueChange={(v) => {
@@ -1935,7 +1890,7 @@ export function ProviderProfileTab({
                         <SelectContent>
                           <SelectItem value="__none__">— {t("provider_dashboard.select_specialization", "Select specialization")} —</SelectItem>
                           {selSpecOptions.map((sp) => (
-                            <SelectItem key={sp} value={sp}>{getSubServiceLabel(sp, selDbCat)}</SelectItem>
+                            <SelectItem key={sp} value={sp}>{localizeMedicalTerm(sp, t, i18n.language)}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>

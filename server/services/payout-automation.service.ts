@@ -240,7 +240,14 @@ export async function runBatchPayout(
       const rates = await getRates();
       const countryCode = lockedWallet.rows[0].country_code ?? "HU";
       const localCurrency = nativeCurrencyForCountry(countryCode);
-      const exchangeRate = rates[localCurrency] ?? 1;
+      const exchangeRateRaw = Number(rates[localCurrency]);
+      if (localCurrency !== "USD" && (!Number.isFinite(exchangeRateRaw) || exchangeRateRaw <= 0)) {
+        await client.query("ROLLBACK");
+        client.release();
+        results.push({ providerId: provider.providerId, status: "skipped", amountUsd: 0, reason: `Missing FX rate for ${localCurrency}` });
+        continue;
+      }
+      const exchangeRate = localCurrency === "USD" ? 1 : exchangeRateRaw;
       const localAmount = roundCurrencyAmount(
         fromUSDSync(requestedAmount, localCurrency, rates),
         localCurrency,

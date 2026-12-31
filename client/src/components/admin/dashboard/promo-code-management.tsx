@@ -3,7 +3,8 @@ import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/hooks/use-toast";
-import { useAdminCurrency } from "@/lib/currency";
+import { formatInCurrency } from "@/lib/currency";
+import { SUPPORTED_CURRENCY_CODES, CURRENCY_CONFIGS, nativeCurrencyForCountry, currencyFractionDigits } from "@shared/currency";
 import { useForm } from "react-hook-form";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -62,7 +63,6 @@ export function PromoCodeManagement({
 }: {
   providers?: ProviderWithUser[];
 }) {
-  const { format: fmtMoney } = useAdminCurrency();
   const { t } = useTranslation();
   const { toast } = useToast();
   const [editing, setEditing] = useState<PromoCode | null>(null);
@@ -86,6 +86,8 @@ export function PromoCodeManagement({
     description: string;
     discountType: "percentage" | "fixed";
     discountValue: number;
+    countryCode: string;
+    baseCurrency: string;
     maxUses: string;
     validFrom: string;
     validUntil: string;
@@ -106,6 +108,8 @@ export function PromoCodeManagement({
       description: "",
       discountType: "percentage",
       discountValue: 10,
+      countryCode: "HU",
+      baseCurrency: "HUF",
       maxUses: "",
       validFrom: todayStr(),
       validUntil: thirtyDaysOut(),
@@ -117,6 +121,8 @@ export function PromoCodeManagement({
 
   const watchDiscountType = promoForm.watch("discountType");
   const watchDiscountValue = promoForm.watch("discountValue");
+  const watchBaseCurrency = promoForm.watch("baseCurrency") || "HUF";
+  const amountStep = currencyFractionDigits(watchBaseCurrency) === 0 ? "1" : "0.01";
 
   const openCreate = () => {
     setEditing(null);
@@ -125,6 +131,8 @@ export function PromoCodeManagement({
       description: "",
       discountType: "percentage",
       discountValue: 10,
+      countryCode: "HU",
+      baseCurrency: "HUF",
       maxUses: "",
       validFrom: todayStr(),
       validUntil: thirtyDaysOut(),
@@ -137,11 +145,15 @@ export function PromoCodeManagement({
 
   const openEdit = (promo: PromoCode) => {
     setEditing(promo);
+    const cc = String((promo as any).countryCode || "HU").toUpperCase();
+    const ccy = String((promo as any).baseCurrency || nativeCurrencyForCountry(cc)).toUpperCase();
     promoForm.reset({
       code: promo.code,
       description: promo.description || "",
       discountType: promo.discountType as "percentage" | "fixed",
       discountValue: Number(promo.discountValue),
+      countryCode: cc,
+      baseCurrency: ccy,
       maxUses: promo.maxUses != null ? String(promo.maxUses) : "",
       validFrom: new Date(promo.validFrom).toISOString().split("T")[0],
       validUntil: new Date(promo.validUntil).toISOString().split("T")[0],
@@ -159,6 +171,8 @@ export function PromoCodeManagement({
         description: data.description?.trim() || null,
         discountType: data.discountType,
         discountValue: Number(data.discountValue),
+        countryCode: data.countryCode || "HU",
+        baseCurrency: data.baseCurrency || nativeCurrencyForCountry(data.countryCode),
         maxUses: data.maxUses ? parseInt(data.maxUses, 10) : null,
         validFrom: data.validFrom,
         validUntil: data.validUntil,
@@ -572,7 +586,7 @@ export function PromoCodeManagement({
                     <p className="text-lg font-bold text-primary leading-none">
                       {promo.discountType === "percentage"
                         ? `${Number(promo.discountValue)}%`
-                        : `${fmtMoney(promo.discountValue)} USD`}
+                        : formatInCurrency(Number(promo.discountValue), String((promo as any).baseCurrency || "USD"))}
                     </p>
                     <p className="text-[10px] text-muted-foreground uppercase tracking-wide mt-0.5">
                       {promo.discountType === "percentage"
@@ -580,7 +594,7 @@ export function PromoCodeManagement({
                             "admin_dashboard.promo_type_percentage",
                             "Percentage",
                           )
-                        : t("admin_dashboard.promo_type_fixed", "Fixed")}
+                        : `${t("admin_dashboard.promo_type_fixed", "Fixed")} · ${String((promo as any).baseCurrency || "USD")}`}
                     </p>
                   </div>
                 </div>
@@ -590,11 +604,16 @@ export function PromoCodeManagement({
                     <CalendarDays className="h-3 w-3" />
                     {formatDateRange(promo.validFrom, promo.validUntil)}
                   </div>
+                  {(promo as any).countryCode && (
+                    <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                      {(promo as any).countryCode}
+                    </Badge>
+                  )}
                   {promo.minAmount && (
                     <div className="flex items-center gap-1">
                       <Tag className="h-3 w-3" />
                       {t("admin_dashboard.promo_min", "Min")}{" "}
-                      {fmtMoney(promo.minAmount)} USD
+                      {formatInCurrency(Number(promo.minAmount), String((promo as any).baseCurrency || "USD"))}
                     </div>
                   )}
                   {promo.applicableProviders &&
@@ -813,6 +832,60 @@ export function PromoCodeManagement({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
                     control={promoForm.control}
+                    name="countryCode"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t("admin_dashboard.country", "Country")}</FormLabel>
+                        <Select
+                          value={field.value || "HU"}
+                          onValueChange={(v) => {
+                            field.onChange(v);
+                            promoForm.setValue("baseCurrency", nativeCurrencyForCountry(v));
+                          }}
+                        >
+                          <FormControl>
+                            <SelectTrigger data-testid="select-promo-country">
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="HU">HU — Hungary</SelectItem>
+                            <SelectItem value="IR">IR — Iran</SelectItem>
+                            <SelectItem value="US">US — United States</SelectItem>
+                            <SelectItem value="DE">DE — Germany</SelectItem>
+                            <SelectItem value="GB">GB — United Kingdom</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={promoForm.control}
+                    name="baseCurrency"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t("admin_dashboard.currency", "Currency")}</FormLabel>
+                        <Select value={field.value || "HUF"} onValueChange={field.onChange}>
+                          <FormControl>
+                            <SelectTrigger data-testid="select-promo-currency">
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {SUPPORTED_CURRENCY_CODES.map((code) => (
+                              <SelectItem key={code} value={code}>
+                                {code} ({CURRENCY_CONFIGS[code].symbol})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={promoForm.control}
                     name="discountType"
                     render={({ field }) => (
                       <FormItem>
@@ -887,15 +960,15 @@ export function PromoCodeManagement({
                                 "admin_dashboard.discount_value_pct_label",
                                 "Discount (%)",
                               )
-                            : t(
+                            : `${t(
                                 "admin_dashboard.discount_value_amount_label",
                                 "Discount amount",
-                              )}
+                              )} (${watchBaseCurrency})`}
                         </FormLabel>
                         <FormControl>
                           <Input
                             type="number"
-                            step="0.01"
+                            step={watchDiscountType === "percentage" ? "0.01" : amountStep}
                             min="0"
                             {...field}
                             onChange={(e) =>
@@ -914,7 +987,8 @@ export function PromoCodeManagement({
                               )
                             : t(
                                 "admin_dashboard.discount_value_dollar_hint",
-                                "Flat amount deducted",
+                                "Flat amount deducted in {{currency}}",
+                                { currency: watchBaseCurrency },
                               )}
                         </FormDescription>
                         <FormMessage />
@@ -930,8 +1004,8 @@ export function PromoCodeManagement({
                         "admin_dashboard.promo_preview",
                         "On a {{base}} order, a customer saves {{savings}}.",
                         {
-                          base: fmtMoney(100),
-                          savings: fmtMoney(previewSavings),
+                          base: formatInCurrency(watchDiscountType === "percentage" ? 100 : (currencyFractionDigits(watchBaseCurrency) === 0 ? 10000 : 100), watchBaseCurrency),
+                          savings: formatInCurrency(previewSavings, watchBaseCurrency),
                         },
                       )}
                     </span>
@@ -1068,12 +1142,12 @@ export function PromoCodeManagement({
                           {t(
                             "admin_dashboard.min_amount_label",
                             "Minimum order",
-                          )}
+                          )} ({watchBaseCurrency})
                         </FormLabel>
                         <FormControl>
                           <Input
                             type="number"
-                            step="0.01"
+                            step={amountStep}
                             min="0"
                             placeholder={
                               t(

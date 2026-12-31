@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { pool } from "../../db";
-import { authenticateToken, requireAdmin } from "../../middleware/auth";
+import { authenticateToken, requireAdmin, requireGlobalAdmin } from "../../middleware/auth";
 import { getRates, syncRates, invalidateRateCache, SUPPORTED_CURRENCIES } from "../../services/currency";
 import { DEFAULT_EXCHANGE_RATES } from "@shared/currency";
 
@@ -49,9 +49,14 @@ export function registerAdminCurrencyRatesRoutes(app: Express): void {
    * PATCH /api/admin/currency-rates/:code
    * Override a single rate. Marks it as manual and invalidates the cache.
    */
-  app.patch("/api/admin/currency-rates/:code", authenticateToken, requireAdmin, async (req, res) => {
+  app.patch("/api/admin/currency-rates/:code", authenticateToken, requireAdmin, requireGlobalAdmin, async (req, res) => {
     const code = req.params.code.toUpperCase();
     const { rate } = req.body as { rate?: number };
+
+    if (!SUPPORTED_CURRENCIES.includes(code as any)) {
+      res.status(400).json({ error: `Unsupported currency code: ${code}` });
+      return;
+    }
 
     if (!rate || typeof rate !== "number" || !Number.isFinite(rate) || rate <= 0) {
       res.status(400).json({ error: "rate must be a positive number" });
@@ -88,7 +93,7 @@ export function registerAdminCurrencyRatesRoutes(app: Express): void {
    * POST /api/admin/currency-rates/sync
    * Triggers a live fetch from open.er-api.com and refreshes the DB.
    */
-  app.post("/api/admin/currency-rates/sync", authenticateToken, requireAdmin, async (_req, res) => {
+  app.post("/api/admin/currency-rates/sync", authenticateToken, requireAdmin, requireGlobalAdmin, async (_req, res) => {
     try {
       await syncRates();
       invalidateRateCache();
@@ -108,8 +113,12 @@ export function registerAdminCurrencyRatesRoutes(app: Express): void {
    * POST /api/admin/currency-rates/:code/reset
    * Removes the manual override flag so the next live sync takes over.
    */
-  app.post("/api/admin/currency-rates/:code/reset", authenticateToken, requireAdmin, async (req, res) => {
+  app.post("/api/admin/currency-rates/:code/reset", authenticateToken, requireAdmin, requireGlobalAdmin, async (req, res) => {
     const code = req.params.code.toUpperCase();
+    if (!SUPPORTED_CURRENCIES.includes(code as any)) {
+      res.status(400).json({ error: `Unsupported currency code: ${code}` });
+      return;
+    }
     try {
       await pool.query(
         `UPDATE currency_rates SET is_manual_override = false WHERE currency_code = $1`,

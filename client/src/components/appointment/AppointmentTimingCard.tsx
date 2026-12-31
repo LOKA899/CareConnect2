@@ -315,11 +315,11 @@ function Row({ label, value, highlight = false }: { label: string; value: React.
  */
 interface BookingAwarenessPanelProps {
   slot: { date: string; startTime: string; endTime: string };
-  onBeginCheckout: () => void;
-  isLoading: boolean;
+  onBeginCheckout?: () => void;
+  isLoading?: boolean;
 }
 
-export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading }: BookingAwarenessPanelProps) {
+export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false }: BookingAwarenessPanelProps) {
   const { t } = useTranslation();
   const translate: TimingTranslator = (key, fallback, options) => String(t(key, fallback, options));
   const [tick, setTick] = useState(0);
@@ -391,21 +391,23 @@ export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading }: Book
         </div>
       )}
 
-      {/* CTA */}
-      <button
-        type="button"
-        onClick={onBeginCheckout}
-        disabled={isLoading}
-        data-testid="button-begin-checkout"
-        className="w-full rounded-lg bg-primary text-primary-foreground text-sm font-semibold py-2.5 hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-      >
-        {isLoading ? (
-          <>
-            <span className="h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
-            {t("member_time.reserving_slot", "Reserving slot…")}
-          </>
-        ) : t("member_time.begin_checkout", "Begin checkout →")}
-      </button>
+      {/* Optional CTA (omitted when footer handles navigation) */}
+      {onBeginCheckout && (
+        <button
+          type="button"
+          onClick={onBeginCheckout}
+          disabled={isLoading}
+          data-testid="button-begin-checkout"
+          className="w-full rounded-lg bg-primary text-primary-foreground text-sm font-semibold py-2.5 hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+        >
+          {isLoading ? (
+            <>
+              <span className="h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
+              {t("member_time.reserving_slot", "Reserving slot…")}
+            </>
+          ) : t("member_time.begin_checkout", "Begin checkout →")}
+        </button>
+      )}
     </div>
   );
 }

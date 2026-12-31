@@ -105,7 +105,7 @@ export function registerAdminHomeRoutes(app: Express): void {
             (SELECT COALESCE(SUM(CASE
                 WHEN final_total_usd IS NOT NULL THEN final_total_usd::numeric
                 WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text IN ('HU','IR') THEN '' ELSE 'USD' END)) = 'USD' THEN COALESCE(total_amount, 0)::numeric
-                WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / exchange_rate_used::numeric, 2)
+                WHEN exchange_rate_used IS NOT NULL AND exchange_rate_used::numeric > 0 THEN ROUND(COALESCE(total_amount, 0)::numeric / (CASE WHEN UPPER(COALESCE(booking_currency, display_currency, CASE WHEN country_code::text = 'IR' THEN 'IRR' WHEN country_code::text = 'HU' THEN 'HUF' ELSE '' END)) IN ('HUF','IRR','JPY','KRW') AND exchange_rate_used::numeric < 1 THEN 1.0 / exchange_rate_used::numeric ELSE exchange_rate_used::numeric END), 2)
                 ELSE 0
               END), 0) FROM appointments
               WHERE start_at::date = CURRENT_DATE AND payment_status = 'completed' ${ccClause}) AS revenue_today

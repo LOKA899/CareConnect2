@@ -525,7 +525,9 @@ function ProviderDetail({ providerId, onBack }: { providerId: string; onBack: ()
                     )}
                     {visibleEarnings.map(e => {
                       const rowCcy = resolveBookingCurrency({ booking_currency: e.booking_currency, country_code: cc });
-                      const lockedRate = n(e.booking_exchange_rate_used) > 0 ? n(e.booking_exchange_rate_used) : null;
+                      const rawLockedRate = n(e.booking_exchange_rate_used);
+                      const isZeroDecRow = ["HUF", "IRR", "JPY", "KRW"].includes(rowCcy);
+                      const lockedRate = rawLockedRate > 0 ? (isZeroDecRow && rawLockedRate < 1 ? 1 / rawLockedRate : rawLockedRate) : null;
                       const grossDual = e.booking_total_amount != null && rowCcy !== "USD"
                         ? formatNativeWithUsd(e.booking_total_amount, rowCcy, e.total_amount, lockedRate)
                         : null;

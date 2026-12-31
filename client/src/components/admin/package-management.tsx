@@ -1,11 +1,16 @@
 import { formatDate } from "@/lib/datetime";
 import { useState, useMemo, useEffect } from "react";
 import {
-  useAdminCurrency,
   formatInCurrency,
   getCurrencySymbol,
   formatNativeWithUsd,
 } from "@/lib/currency";
+import {
+  SUPPORTED_CURRENCY_CODES,
+  CURRENCY_CONFIGS,
+  nativeCurrencyForCountry,
+  currencyFractionDigits,
+} from "@shared/currency";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -173,8 +178,8 @@ type PackageFormData = {
 };
 
 const DEFAULT_FORM: PackageFormData = {
-  name: "", description: "", countryCode: "", durationDays: 30, price: "0.00",
-  currency: "USD", targetUserType: "patient", isActive: true, maxPurchases: "",
+  name: "", description: "", countryCode: "HU", durationDays: 30, price: "0",
+  currency: "HUF", targetUserType: "patient", isActive: true, maxPurchases: "",
   sortOrder: 0, benefits: [],
 };
 
@@ -208,7 +213,7 @@ function PackageFormDialog({
           sortOrder: initial.sortOrder,
           benefits: initial.benefits.map(b => ({ ...b })),
         }
-      : { ...DEFAULT_FORM, currency: "USD" },
+      : { ...DEFAULT_FORM },
   );
 
   useEffect(() => {
@@ -228,10 +233,7 @@ function PackageFormDialog({
           benefits: initial.benefits.map(b => ({ ...b })),
         });
       } else {
-        setForm({
-          ...DEFAULT_FORM,
-          currency: "USD",
-        });
+        setForm({ ...DEFAULT_FORM });
       }
     }
   }, [open, initial]);
@@ -241,7 +243,7 @@ function PackageFormDialog({
     setForm(p => {
       if (k === "countryCode") {
         const nextCc = String(v || "").toUpperCase();
-        const derivedCurrency = nextCc === "IR" ? "IRR" : nextCc === "HU" ? "HUF" : "USD";
+        const derivedCurrency = nativeCurrencyForCountry(nextCc);
         return { ...p, countryCode: nextCc, currency: initial ? p.currency : derivedCurrency };
       }
       return { ...p, [k]: v };
@@ -312,7 +314,7 @@ function PackageFormDialog({
                   data-testid="input-pkg-price"
                   type="number"
                   min="0"
-                  step="0.01"
+                  step={currencyFractionDigits(form.currency) === 0 ? "1" : "0.01"}
                   value={form.price}
                   onChange={e => setField("price", e.target.value)}
                   className="pl-8"
@@ -324,11 +326,11 @@ function PackageFormDialog({
               <Select value={form.currency} onValueChange={v => setField("currency", v)}>
                 <SelectTrigger data-testid="select-pkg-currency"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="USD">USD ($)</SelectItem>
-                  <SelectItem value="EUR">EUR (€)</SelectItem>
-                  <SelectItem value="HUF">HUF (Ft)</SelectItem>
-                  <SelectItem value="IRR">IRR (﷼)</SelectItem>
-                  <SelectItem value="GBP">GBP (£)</SelectItem>
+                  {SUPPORTED_CURRENCY_CODES.map(code => (
+                    <SelectItem key={code} value={code}>
+                      {code} ({CURRENCY_CONFIGS[code]?.symbol ?? code})
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -352,9 +354,13 @@ function PackageFormDialog({
               <Select value={form.countryCode || "__global__"} onValueChange={v => setField("countryCode", v === "__global__" ? "" : v)}>
                 <SelectTrigger data-testid="select-pkg-country"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__global__">{configText(t, "global_all_countries", "Global (all countries)")}</SelectItem>
-                  <SelectItem value="HU">{configText(t, "hungary", "Hungary")}</SelectItem>
-                  <SelectItem value="IR">{configText(t, "iran", "Iran")}</SelectItem>
+                  <SelectItem value="HU">HU — Hungary (HUF)</SelectItem>
+                  <SelectItem value="IR">IR — Iran (IRR)</SelectItem>
+                  <SelectItem value="US">US — United States (USD)</SelectItem>
+                  <SelectItem value="DE">DE — Germany (EUR)</SelectItem>
+                  <SelectItem value="GB">GB — United Kingdom (GBP)</SelectItem>
+                  <SelectItem value="JP">JP — Japan (JPY)</SelectItem>
+                  <SelectItem value="KR">KR — South Korea (KRW)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -422,7 +428,6 @@ export default function PackageManagement() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const c = (key: string, fallback: string, options?: Record<string, unknown>) => configText(t, key, fallback, options);
-  const { format: fmtMoney } = useAdminCurrency();
   const [tab, setTab] = useState("packages");
   const [search, setSearch] = useState("");
   const [filterCountry, setFilterCountry] = useState("all");
@@ -591,9 +596,13 @@ export default function PackageManagement() {
                 </SelectTrigger>
                 <SelectContent>
                    <SelectItem value="all">{c("all_countries", "All countries")}</SelectItem>
-                   <SelectItem value="global">{c("global", "Global")}</SelectItem>
                    <SelectItem value="HU">{c("hungary", "Hungary")}</SelectItem>
                    <SelectItem value="IR">{c("iran", "Iran")}</SelectItem>
+                   <SelectItem value="US">United States</SelectItem>
+                   <SelectItem value="DE">Germany</SelectItem>
+                   <SelectItem value="GB">United Kingdom</SelectItem>
+                   <SelectItem value="JP">Japan</SelectItem>
+                   <SelectItem value="KR">South Korea</SelectItem>
                 </SelectContent>
               </Select>
               <Select value={filterTarget} onValueChange={setFilterTarget}>
@@ -802,7 +811,7 @@ export default function PackageManagement() {
                 const byCurrency = new Map<string, { local: number; usd: number; count: number }>();
                 for (const p of purchasesData.purchases) {
                   const ccy = (p.resolved_currency || p.currency || "USD").toUpperCase();
-                  const localAmt = Number(p.price_paid || 0);
+                  const localAmt = Number((p as any).total_amount ?? p.price_paid ?? 0);
                   const usdAmt = Number(p.resolved_amount_usd ?? p.amount_usd ?? (ccy === "USD" ? localAmt : 0));
                   const prev = byCurrency.get(ccy) ?? { local: 0, usd: 0, count: 0 };
                   byCurrency.set(ccy, { local: prev.local + localAmt, usd: prev.usd + usdAmt, count: prev.count + 1 });

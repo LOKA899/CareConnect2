@@ -3657,6 +3657,45 @@ export async function runBookingPricingSnapshotMigration(): Promise<void> {
     ON sub_service_tax_rules(sub_service_id, country_code, effective_from)
   `);
   await pool.query(`ALTER TABLE sub_services DROP COLUMN IF EXISTS tax_percentage`);
+  await pool.query(`ALTER TABLE sub_services ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'USD'`).catch(() => {});
+  await pool.query(`ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS country_code TEXT`).catch(() => {});
+  await pool.query(`ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS single_use_per_user BOOLEAN NOT NULL DEFAULT false`).catch(() => {});
+  await pool.query(`ALTER TABLE promo_codes ALTER COLUMN discount_value TYPE NUMERIC(16,2)`).catch(() => {});
+  await pool.query(`ALTER TABLE promo_codes ALTER COLUMN min_amount TYPE NUMERIC(16,2)`).catch(() => {});
+  for (const ruleTable of [
+    "platform_fee_rules",
+    "commission_rules",
+    "payment_method_rules",
+    "travel_fee_rules",
+    "payout_config",
+    "revenue_share_rules",
+    "wallet_rules",
+  ]) {
+    await pool.query(
+      `ALTER TABLE "${ruleTable}" ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'USD'`,
+    ).catch(() => {});
+    if (ruleTable !== "payment_method_rules") {
+      await pool.query(`
+        UPDATE "${ruleTable}"
+        SET currency = CASE UPPER(COALESCE(country_code, ''))
+          WHEN 'HU' THEN 'HUF'
+          WHEN 'IR' THEN 'IRR'
+          WHEN 'GB' THEN 'GBP'
+          WHEN 'UK' THEN 'GBP'
+          WHEN 'JP' THEN 'JPY'
+          WHEN 'KR' THEN 'KRW'
+          WHEN 'DE' THEN 'EUR'
+          WHEN 'FR' THEN 'EUR'
+          WHEN 'ES' THEN 'EUR'
+          WHEN 'IT' THEN 'EUR'
+          WHEN 'NL' THEN 'EUR'
+          WHEN 'AT' THEN 'EUR'
+          ELSE currency
+        END
+        WHERE country_code IS NOT NULL AND UPPER(COALESCE(currency, 'USD')) = 'USD'
+      `).catch(() => {});
+    }
+  }
   await pool.query(`
     ALTER TABLE tax_settings
       ADD COLUMN IF NOT EXISTS effective_from TIMESTAMPTZ,
@@ -3727,6 +3766,66 @@ export async function runBookingPricingSnapshotMigration(): Promise<void> {
       END $$;
     `).catch(() => {});
   }
+  // Widen remaining NUMERIC(10,2) monetary columns to NUMERIC(16,2) so high-value IRR amounts (>= 100M) never overflow.
+  const widenCols: Array<[string, string]> = [
+    ["appointments", "service_subtotal"],
+    ["appointments", "service_tax_amount"],
+    ["appointments", "platform_taxable_subtotal"],
+    ["appointments", "platform_tax_amount"],
+    ["appointments", "payment_gateway_fee_amount"],
+    ["appointments", "admin_fee_amount"],
+    ["appointments", "commission_amount"],
+    ["appointments", "provider_gross_earnings_snapshot"],
+    ["appointments", "provider_net_earnings_snapshot"],
+    ["appointments", "payment_surcharge_amount"],
+    ["appointments", "travel_fee_snapshot"],
+    ["appointments", "platform_revenue_snapshot"],
+    ["appointments", "tax_amount"],
+    ["appointments", "total_amount"],
+    ["appointments", "platform_fee_amount"],
+    ["appointments", "promo_discount"],
+    ["appointments", "service_price_snapshot"],
+    ["appointments", "package_discount_amount"],
+    ["appointments", "refund_amount"],
+    ["user_packages", "tax_amount"],
+    ["user_packages", "total_amount"],
+    ["platform_fee_rules", "fixed_amount"],
+    ["platform_fee_rules", "min_fee"],
+    ["platform_fee_rules", "max_fee"],
+    ["commission_rules", "fixed_amount"],
+    ["travel_fee_rules", "flat_amount"],
+    ["travel_fee_rules", "per_km_rate"],
+    ["payout_config", "min_payout_amount"],
+    ["payout_config", "max_payout_amount"],
+    ["revenue_share_rules", "fixed_amount"],
+    ["wallet_rules", "min_transaction_amount"],
+    ["wallet_rules", "max_balance_usd"],
+    ["booking_revenue_shares", "amount"],
+    ["group_sessions", "price_per_user"],
+    ["group_session_participants", "amount_paid"],
+  ];
+  const widenValues = widenCols.map(([t, c]) => `('${t}','${c}')`).join(",");
+  await pool.query(`
+    DO $$
+    DECLARE
+      rec record;
+    BEGIN
+      FOR rec IN
+        SELECT v.tbl, v.col
+        FROM (VALUES ${widenValues}) AS v(tbl, col)
+        JOIN information_schema.columns c
+          ON c.table_schema = 'public'
+         AND c.table_name = v.tbl
+         AND c.column_name = v.col
+        WHERE c.data_type = 'numeric'
+          AND COALESCE(c.numeric_precision, 0) < 16
+      LOOP
+        EXECUTE format('ALTER TABLE %I ALTER COLUMN %I TYPE NUMERIC(16,2)', rec.tbl, rec.col);
+      END LOOP;
+    END $$;
+  `).catch((err: any) => {
+    console.warn('[db] NUMERIC(16,2) widen migration warning:', err?.message);
+  });
   // Safe test-data backfill for historical user_packages and payout_requests rows lacking FX snapshots using live rates
   const { getRates } = await import("./services/currency");
   const liveRates = await getRates().catch(() => ({} as Record<string, number>));

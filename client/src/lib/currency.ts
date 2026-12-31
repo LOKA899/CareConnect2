@@ -431,6 +431,22 @@ export function resolveBookingCurrency(row: {
   return nativeCurrencyForCountry(row?.country_code || row?.countryCode || row?.provider_country);
 }
 
+const ZERO_DECIMAL_FX_CURRENCIES = new Set(["HUF", "IRR", "JPY", "KRW"]);
+
+export function normalizeLocalPerUsdRate(
+  explicitRate: number | string | null | undefined,
+  currency: string | null | undefined,
+): number | null {
+  const rateNum = Number(explicitRate ?? 0);
+  if (!Number.isFinite(rateNum) || rateNum <= 0) return null;
+  const ccy = normalizeCurrencyCode(currency || "USD");
+  if (ccy === "USD") return 1;
+  if (ZERO_DECIMAL_FX_CURRENCIES.has(ccy) && rateNum < 1) {
+    return 1 / rateNum;
+  }
+  return rateNum;
+}
+
 export function convertUsdToCurrency(
   amountUsd: number | string | null | undefined,
   targetCurrency: string | null | undefined,
@@ -440,9 +456,9 @@ export function convertUsdToCurrency(
   const safeUsd = Number.isFinite(usd) ? usd : 0;
   const target = normalizeCurrencyCode(targetCurrency || "USD");
   if (target === "USD") return roundCurrencyAmount(safeUsd, "USD");
-  const rateNum = Number(explicitRate ?? 0);
-  if (Number.isFinite(rateNum) && rateNum > 0) {
-    return roundCurrencyAmount(safeUsd * rateNum, target);
+  const normalizedRate = normalizeLocalPerUsdRate(explicitRate, target);
+  if (normalizedRate !== null) {
+    return roundCurrencyAmount(safeUsd * normalizedRate, target);
   }
   return convertBetweenCurrencies(safeUsd, "USD", target);
 }
@@ -473,16 +489,19 @@ export function formatNativeWithUsd(
     return { primary, usd: null, rateLabel: null, currency: "USD" };
   }
   const usdOverride = amountUsd != null && amountUsd !== "" ? Number(amountUsd) : NaN;
-  const rateNum = Number(explicitRate ?? 0);
+  const normalizedRate = normalizeLocalPerUsdRate(explicitRate, ccy);
   const usdVal = Number.isFinite(usdOverride)
     ? usdOverride
-    : (Number.isFinite(rateNum) && rateNum > 0
-      ? safeLocal / rateNum
+    : (normalizedRate !== null
+      ? safeLocal / normalizedRate
       : convertBetweenCurrencies(safeLocal, ccy, "USD"));
+  const rateLabel = normalizedRate !== null
+    ? `@ ${normalizedRate.toLocaleString(undefined, { maximumFractionDigits: ZERO_DECIMAL_FX_CURRENCIES.has(ccy) ? 2 : 6 })}`
+    : null;
   return {
     primary,
     usd: formatInCurrency(usdVal, "USD"),
-    rateLabel: Number.isFinite(rateNum) && rateNum > 0 ? `@ ${rateNum}` : null,
+    rateLabel,
     currency: ccy,
   };
 }

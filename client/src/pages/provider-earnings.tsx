@@ -156,10 +156,11 @@ function resolveEarningDisplay(
   const localNet = Number(e.providerNetEarningsLocal ?? e.providerNetEarningsSnapshot ?? 0);
   const hasLocal = displayCurrency !== "USD" && (localGross > 0 || localNet > 0);
   const rawRate = Number(e.exchangeRateUsed ?? 0);
+  const isZeroDec = ["HUF", "IRR", "JPY", "KRW"].includes(displayCurrency);
   const usdToLocal = rawRate > 0
-    ? (["HUF", "IRR", "JPY", "KRW"].includes(displayCurrency) && rawRate > 1 ? rawRate : 1 / rawRate)
-    : 1;
-  const toDisplay = (usd: number) => hasLocal ? usd * usdToLocal : usd;
+    ? (isZeroDec && rawRate < 1 ? 1 / rawRate : rawRate)
+    : 0;
+  const toDisplay = (usd: number) => (hasLocal && usdToLocal > 0) ? usd * usdToLocal : usd;
   const grossUsd = Number(e.providerGrossEarningsUsd ?? e.grossProviderPayoutUsd ?? 0);
   const netUsd = Number(e.providerNetEarningsUsd ?? e.grossProviderPayoutUsd ?? 0);
   const commissionUsd = Math.max(0, grossUsd - netUsd);

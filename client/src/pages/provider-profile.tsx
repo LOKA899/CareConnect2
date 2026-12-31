@@ -274,7 +274,8 @@ export default function ProviderProfile() {
       case "nursing":
         return t("common.nursing_pros", "Maternal, Nursing & Allied Health Support");
       default:
-        return reportProviderTypeLabel(t, type);
+        if (!type) return provider.providerCategory || t("common.healthcare", "Healthcare");
+        return type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     }
   };
 

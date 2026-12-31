@@ -16,8 +16,13 @@ import {
   loadTaxRules,
   type TaxRuleSet,
 } from "../../lib/tax-engine";
+import { getRates } from "../../services/currency";
+import { SUPPORTED_CURRENCY_CODES, nativeCurrencyForCountry } from "@shared/currency";
 
 const mw = [authenticateToken, requireAdmin];
+const optCurrency = z.enum(SUPPORTED_CURRENCY_CODES).optional();
+const deriveCurrency = (currency?: string | null, countryCode?: string | null): string =>
+  currency ? currency.toUpperCase() : nativeCurrencyForCountry(countryCode);
 
 const optStr = (max = 200) => z.string().trim().max(max).nullable().optional();
 const optIsoTs = z.string().trim().max(64).refine((v) => !v || !Number.isNaN(Date.parse(v)), "Invalid timestamp").nullable().optional();
@@ -33,8 +38,9 @@ const platformFeeRuleCreateSchema = z.object({
   fixedAmount: finiteNum(0, 100000000).optional().default(0),
   minFee: finiteNum(0, 100000000).nullable().optional(),
   maxFee: finiteNum(0, 100000000).nullable().optional(),
-  targetScope: z.enum(["global", "country", "provider_type", "category", "modality"]).optional().default("global"),
+  targetScope: z.enum(["global", "country", "provider_type", "category", "modality"]).optional().default("country"),
   countryCode: optStr(10),
+  currency: optCurrency,
   providerType: optStr(80),
   serviceCategory: optStr(120),
   modality: optStr(40),
@@ -48,7 +54,7 @@ const commissionRuleCreateSchema = z.object({
   description: optStr(1000),
   enabled: z.boolean().optional().default(true),
   priority: finiteNum(0, 100000).optional().default(100),
-  commissionType: z.enum(["global", "provider", "provider_type", "category", "tier", "country"]).optional().default("global"),
+  commissionType: z.enum(["global", "provider", "provider_specific", "provider_type", "category", "category_specific", "promotional", "tier", "country"]).optional().default("tier"),
   commissionPercent: finiteNum(0, 100).optional().default(10),
   fixedAmount: finiteNum(0, 100000000).optional().default(0),
   providerId: optStr(128),
@@ -56,6 +62,7 @@ const commissionRuleCreateSchema = z.object({
   serviceCategory: optStr(120),
   tier: optStr(60),
   countryCode: optStr(10),
+  currency: optCurrency,
   effectiveFrom: optIsoTs,
   effectiveTo: optIsoTs,
 });
@@ -72,6 +79,7 @@ const paymentMethodRuleCreateSchema = z.object({
   discountValue: finiteNum(0, 100000000).optional().default(0),
   allowedCountries: z.array(z.string().trim().max(10)).max(50).nullable().optional(),
   allowedCurrencies: z.array(z.string().trim().max(10)).max(50).nullable().optional(),
+  currency: optCurrency,
   priority: finiteNum(0, 100000).optional().default(100),
   notes: optStr(1000),
 });
@@ -82,7 +90,16 @@ const travelFeeRuleCreateSchema = z.object({
   description: optStr(1000),
   enabled: z.boolean().optional().default(true),
   priority: finiteNum(0, 100000).optional().default(100),
-  feeType: z.enum(["flat", "per_km", "tiered", "zone"]).optional().default("flat"),
+  feeType: z.enum([
+    "flat",
+    "distance",
+    "radius",
+    "per_km",
+    "tiered",
+    "zone",
+    "provider_defined",
+    "platform_defined",
+  ]).optional().default("flat"),
   flatAmount: finiteNum(0, 100000000).optional().default(0),
   perKmRate: finiteNum(0, 100000000).optional().default(0),
   minDistanceKm: finiteNum(0, 10000).nullable().optional(),
@@ -90,6 +107,7 @@ const travelFeeRuleCreateSchema = z.object({
   radiusKm: finiteNum(0, 10000).nullable().optional(),
   zoneDefinition: z.record(z.unknown()).nullable().optional(),
   countryCode: optStr(10),
+  currency: optCurrency,
   providerType: optStr(80),
   effectiveFrom: optIsoTs,
   effectiveTo: optIsoTs,
@@ -100,13 +118,14 @@ const payoutConfigCreateSchema = z.object({
   name: z.string().trim().min(1, "name is required").max(160),
   description: optStr(1000),
   enabled: z.boolean().optional().default(true),
-  schedule: z.enum(["daily", "weekly", "biweekly", "monthly", "manual"]).optional().default("weekly"),
+  schedule: z.enum(["instant", "daily", "weekly", "biweekly", "monthly", "manual"]).optional().default("weekly"),
   reservePercent: finiteNum(0, 100).optional().default(0),
   holdbackPercent: finiteNum(0, 100).optional().default(0),
   refundProtectionPercent: finiteNum(0, 100).optional().default(5),
   minPayoutAmount: finiteNum(0, 100000000).optional().default(10),
   maxPayoutAmount: finiteNum(0, 100000000).nullable().optional(),
   countryCode: optStr(10),
+  currency: optCurrency,
   providerType: optStr(80),
 });
 const payoutConfigPatchSchema = payoutConfigCreateSchema.partial();
@@ -116,10 +135,11 @@ const shareRuleCreateSchema = z.object({
   description: optStr(1000),
   enabled: z.boolean().optional().default(true),
   priority: finiteNum(0, 100000).optional().default(100),
-  participantType: z.enum(["platform", "provider", "referrer", "partner", "clinic"]).optional().default("platform"),
+  participantType: z.enum(["platform", "provider", "clinic", "franchise", "referrer", "referral_partner", "partner"]).optional().default("platform"),
   sharePercent: finiteNum(0, 100).optional().default(0),
   fixedAmount: finiteNum(0, 100000000).optional().default(0),
   countryCode: optStr(10),
+  currency: optCurrency,
   providerType: optStr(80),
   serviceCategory: optStr(120),
   effectiveFrom: optIsoTs,
@@ -137,6 +157,7 @@ const walletRuleCreateSchema = z.object({
   canCombineWithMembership: z.boolean().optional().default(true),
   minTransactionAmount: finiteNum(0, 100000000).optional().default(0),
   countryCode: optStr(10),
+  currency: optCurrency,
   notes: optStr(1000),
 });
 const walletRulePatchSchema = walletRuleCreateSchema.omit({ creditType: true }).partial();
@@ -177,6 +198,7 @@ const revenueSimulateSchema = z.object({
   sessions: z.coerce.number().int().min(1).max(100).optional().default(1),
   paymentMethod: z.string().trim().max(40).optional().default("cash"),
   countryCode: optStr(10),
+  subServiceId: optStr(80),
   providerType: optStr(80),
   serviceCategory: optStr(120),
   travelDistanceKm: finiteNum(0, 10000).nullable().optional(),
@@ -235,25 +257,26 @@ export function registerRevenueBillingRoutes(app: Express): void {
         name, description, enabled, priority,
         feeType, percentValue, fixedAmount,
         minFee, maxFee, targetScope,
-        countryCode, providerType, serviceCategory, modality,
+        countryCode, currency, providerType, serviceCategory, modality,
         effectiveFrom, effectiveTo,
       } = parsed.data;
+      const resolvedCurrency = deriveCurrency(currency, countryCode);
       const { rows } = await pool.query(
         `INSERT INTO platform_fee_rules
            (name, description, enabled, priority, fee_type, percent_value, fixed_amount,
-            min_fee, max_fee, target_scope, country_code, provider_type, service_category,
+            min_fee, max_fee, target_scope, country_code, currency, provider_type, service_category,
             modality, effective_from, effective_to, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW(),NOW())
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),NOW())
          RETURNING *`,
         [name, description ?? null, enabled, priority, feeType, percentValue, fixedAmount,
          (minFee != null && minFee > 0) ? minFee : null,
          (maxFee != null && maxFee > 0) ? maxFee : null,
          targetScope,
-         countryCode ?? null, providerType ?? null, serviceCategory ?? null, modality ?? null,
+         countryCode ?? null, resolvedCurrency, providerType ?? null, serviceCategory ?? null, modality ?? null,
          effectiveFrom ?? null, effectiveTo ?? null]
       );
       invalidateRevenueRulesCache();
-      res.status(201).json(rows[0]);
+      res.status(201).json(camelize(rows[0]));
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
@@ -267,7 +290,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
         name: "name", description: "description", enabled: "enabled", priority: "priority",
         feeType: "fee_type", percentValue: "percent_value", fixedAmount: "fixed_amount",
         minFee: "min_fee", maxFee: "max_fee", targetScope: "target_scope",
-        countryCode: "country_code", providerType: "provider_type",
+        countryCode: "country_code", currency: "currency", providerType: "provider_type",
         serviceCategory: "service_category", modality: "modality",
         effectiveFrom: "effective_from", effectiveTo: "effective_to",
       };
@@ -319,22 +342,23 @@ export function registerRevenueBillingRoutes(app: Express): void {
       const {
         name, description, enabled, priority,
         commissionType, commissionPercent, fixedAmount,
-        providerId, providerType, serviceCategory, tier, countryCode,
+        providerId, providerType, serviceCategory, tier, countryCode, currency,
         effectiveFrom, effectiveTo,
       } = parsed.data;
+      const resolvedCurrency = deriveCurrency(currency, countryCode);
       const { rows } = await pool.query(
         `INSERT INTO commission_rules
            (name, description, enabled, priority, commission_type, commission_percent,
             fixed_amount, provider_id, provider_type, service_category, tier,
-            country_code, effective_from, effective_to, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW())
+            country_code, currency, effective_from, effective_to, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW(),NOW())
          RETURNING *`,
         [name, description ?? null, enabled, priority, commissionType, commissionPercent,
          fixedAmount, providerId ?? null, providerType ?? null, serviceCategory ?? null,
-         tier ?? null, countryCode ?? null, effectiveFrom ?? null, effectiveTo ?? null]
+         tier ?? null, countryCode ?? null, resolvedCurrency, effectiveFrom ?? null, effectiveTo ?? null]
       );
       invalidateRevenueRulesCache();
-      res.status(201).json(rows[0]);
+      res.status(201).json(camelize(rows[0]));
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
@@ -349,7 +373,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
         commissionType: "commission_type", commissionPercent: "commission_percent",
         fixedAmount: "fixed_amount", providerId: "provider_id", providerType: "provider_type",
         serviceCategory: "service_category", tier: "tier", countryCode: "country_code",
-        effectiveFrom: "effective_from", effectiveTo: "effective_to",
+        currency: "currency", effectiveFrom: "effective_from", effectiveTo: "effective_to",
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
@@ -393,28 +417,31 @@ export function registerRevenueBillingRoutes(app: Express): void {
         paymentMethod, label, enabled, maintenanceMode,
         surchargeType, surchargeValue,
         discountType, discountValue,
-        allowedCountries, allowedCurrencies, priority, notes,
+        allowedCountries, allowedCurrencies, currency, priority, notes,
       } = parsed.data;
+      const resolvedCurrency = currency
+        ? currency.toUpperCase()
+        : (allowedCurrencies?.[0] ? String(allowedCurrencies[0]).toUpperCase() : nativeCurrencyForCountry(allowedCountries?.[0]));
       const { rows } = await pool.query(
         `INSERT INTO payment_method_rules
            (payment_method, label, enabled, maintenance_mode,
             surcharge_type, surcharge_value, discount_type, discount_value,
-            allowed_countries, allowed_currencies, priority, notes, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
+            allowed_countries, allowed_currencies, currency, priority, notes, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),NOW())
          ON CONFLICT (payment_method) DO UPDATE SET
            label=EXCLUDED.label, enabled=EXCLUDED.enabled,
            maintenance_mode=EXCLUDED.maintenance_mode,
            surcharge_type=EXCLUDED.surcharge_type, surcharge_value=EXCLUDED.surcharge_value,
            discount_type=EXCLUDED.discount_type, discount_value=EXCLUDED.discount_value,
            allowed_countries=EXCLUDED.allowed_countries, allowed_currencies=EXCLUDED.allowed_currencies,
-           priority=EXCLUDED.priority, notes=EXCLUDED.notes, updated_at=NOW()
+           currency=EXCLUDED.currency, priority=EXCLUDED.priority, notes=EXCLUDED.notes, updated_at=NOW()
          RETURNING *`,
         [paymentMethod, label, enabled, maintenanceMode,
          surchargeType, surchargeValue, discountType, discountValue,
-         allowedCountries ?? null, allowedCurrencies ?? null, priority, notes ?? null]
+         allowedCountries ?? null, allowedCurrencies ?? null, resolvedCurrency, priority, notes ?? null]
       );
       invalidateRevenueRulesCache();
-      res.status(201).json(rows[0]);
+      res.status(201).json(camelize(rows[0]));
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
@@ -429,7 +456,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
         surchargeType: "surcharge_type", surchargeValue: "surcharge_value",
         discountType: "discount_type", discountValue: "discount_value",
         allowedCountries: "allowed_countries", allowedCurrencies: "allowed_currencies",
-        priority: "priority", notes: "notes",
+        currency: "currency", priority: "priority", notes: "notes",
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
@@ -475,23 +502,24 @@ export function registerRevenueBillingRoutes(app: Express): void {
         name, description, enabled, priority,
         feeType, flatAmount, perKmRate,
         minDistanceKm, maxDistanceKm, radiusKm, zoneDefinition,
-        countryCode, providerType, effectiveFrom, effectiveTo,
+        countryCode, currency, providerType, effectiveFrom, effectiveTo,
       } = parsed.data;
+      const resolvedCurrency = deriveCurrency(currency, countryCode);
       const { rows } = await pool.query(
         `INSERT INTO travel_fee_rules
            (name, description, enabled, priority, fee_type, flat_amount, per_km_rate,
             min_distance_km, max_distance_km, radius_km, zone_definition,
-            country_code, provider_type, effective_from, effective_to, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW(),NOW())
+            country_code, currency, provider_type, effective_from, effective_to, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW(),NOW())
          RETURNING *`,
         [name, description ?? null, enabled, priority, feeType, flatAmount, perKmRate,
          minDistanceKm ?? null, maxDistanceKm ?? null, radiusKm ?? null,
          zoneDefinition ? JSON.stringify(zoneDefinition) : null,
-         countryCode ?? null, providerType ?? null,
+         countryCode ?? null, resolvedCurrency, providerType ?? null,
          effectiveFrom ?? null, effectiveTo ?? null]
       );
       invalidateRevenueRulesCache();
-      res.status(201).json(rows[0]);
+      res.status(201).json(camelize(rows[0]));
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
@@ -505,12 +533,16 @@ export function registerRevenueBillingRoutes(app: Express): void {
         name: "name", description: "description", enabled: "enabled", priority: "priority",
         feeType: "fee_type", flatAmount: "flat_amount", perKmRate: "per_km_rate",
         minDistanceKm: "min_distance_km", maxDistanceKm: "max_distance_km", radiusKm: "radius_km",
-        countryCode: "country_code", providerType: "provider_type",
+        zoneDefinition: "zone_definition",
+        countryCode: "country_code", currency: "currency", providerType: "provider_type",
         effectiveFrom: "effective_from", effectiveTo: "effective_to",
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
-        if (key in fields && fields[key] !== undefined) { setClauses.push(`${col} = $${idx++}`); values.push(fields[key]); }
+        if (key in fields && fields[key] !== undefined) {
+          setClauses.push(`${col} = $${idx++}`);
+          values.push(key === "zoneDefinition" && fields[key] !== null ? JSON.stringify(fields[key]) : fields[key]);
+        }
       }
       if (!setClauses.length) return res.status(400).json({ error: "No editable fields supplied" });
       setClauses.push(`updated_at = NOW()`); values.push(id);
@@ -549,20 +581,21 @@ export function registerRevenueBillingRoutes(app: Express): void {
       const {
         name, description, enabled, schedule,
         reservePercent, holdbackPercent, refundProtectionPercent,
-        minPayoutAmount, maxPayoutAmount, countryCode, providerType,
+        minPayoutAmount, maxPayoutAmount, countryCode, currency, providerType,
       } = parsed.data;
+      const resolvedCurrency = deriveCurrency(currency, countryCode);
       const { rows } = await pool.query(
         `INSERT INTO payout_config
            (name, description, enabled, schedule, reserve_percent, holdback_percent,
             refund_protection_percent, min_payout_amount, max_payout_amount,
-            country_code, provider_type, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
+            country_code, currency, provider_type, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
          RETURNING *`,
         [name, description ?? null, enabled, schedule, reservePercent, holdbackPercent,
          refundProtectionPercent, minPayoutAmount, maxPayoutAmount ?? null,
-         countryCode ?? null, providerType ?? null]
+         countryCode ?? null, resolvedCurrency, providerType ?? null]
       );
-      res.status(201).json(rows[0]);
+      res.status(201).json(camelize(rows[0]));
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
@@ -577,7 +610,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
         reservePercent: "reserve_percent", holdbackPercent: "holdback_percent",
         refundProtectionPercent: "refund_protection_percent",
         minPayoutAmount: "min_payout_amount", maxPayoutAmount: "max_payout_amount",
-        countryCode: "country_code", providerType: "provider_type",
+        countryCode: "country_code", currency: "currency", providerType: "provider_type",
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
@@ -620,21 +653,22 @@ export function registerRevenueBillingRoutes(app: Express): void {
       const {
         name, description, enabled, priority,
         participantType, sharePercent, fixedAmount,
-        countryCode, providerType, serviceCategory, effectiveFrom, effectiveTo,
+        countryCode, currency, providerType, serviceCategory, effectiveFrom, effectiveTo,
       } = parsed.data;
+      const resolvedCurrency = deriveCurrency(currency, countryCode);
       const { rows } = await pool.query(
         `INSERT INTO revenue_share_rules
            (name, description, enabled, priority, participant_type, share_percent, fixed_amount,
-            country_code, provider_type, service_category, effective_from, effective_to,
+            country_code, currency, provider_type, service_category, effective_from, effective_to,
             created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),NOW())
          RETURNING *`,
         [name, description ?? null, enabled, priority, participantType, sharePercent, fixedAmount,
-         countryCode ?? null, providerType ?? null, serviceCategory ?? null,
+         countryCode ?? null, resolvedCurrency, providerType ?? null, serviceCategory ?? null,
          effectiveFrom ?? null, effectiveTo ?? null]
       );
       invalidateRevenueRulesCache();
-      res.status(201).json(rows[0]);
+      res.status(201).json(camelize(rows[0]));
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
@@ -647,7 +681,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
       const colMap: Record<string, string> = {
         name: "name", description: "description", enabled: "enabled", priority: "priority",
         participantType: "participant_type", sharePercent: "share_percent",
-        fixedAmount: "fixed_amount", countryCode: "country_code",
+        fixedAmount: "fixed_amount", countryCode: "country_code", currency: "currency",
         providerType: "provider_type", serviceCategory: "service_category",
         effectiveFrom: "effective_from", effectiveTo: "effective_to",
       };
@@ -692,27 +726,28 @@ export function registerRevenueBillingRoutes(app: Express): void {
       const {
         creditType, label, enabled, maxBalanceUsd, expiryDays,
         canCombineWithPromo, canCombineWithMembership,
-        minTransactionAmount, countryCode, notes,
+        minTransactionAmount, countryCode, currency, notes,
       } = parsed.data;
+      const resolvedCurrency = deriveCurrency(currency, countryCode);
       const { rows } = await pool.query(
         `INSERT INTO wallet_rules
            (credit_type, label, enabled, max_balance_usd, expiry_days,
             can_combine_with_promo, can_combine_with_membership,
-            min_transaction_amount, country_code, notes, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),NOW())
+            min_transaction_amount, country_code, currency, notes, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
          ON CONFLICT (credit_type) DO UPDATE SET
            label=EXCLUDED.label, enabled=EXCLUDED.enabled,
            max_balance_usd=EXCLUDED.max_balance_usd, expiry_days=EXCLUDED.expiry_days,
            can_combine_with_promo=EXCLUDED.can_combine_with_promo,
            can_combine_with_membership=EXCLUDED.can_combine_with_membership,
            min_transaction_amount=EXCLUDED.min_transaction_amount,
-           country_code=EXCLUDED.country_code, notes=EXCLUDED.notes, updated_at=NOW()
+           country_code=EXCLUDED.country_code, currency=EXCLUDED.currency, notes=EXCLUDED.notes, updated_at=NOW()
          RETURNING *`,
         [creditType, label, enabled, maxBalanceUsd ?? null, expiryDays ?? null,
          canCombineWithPromo, canCombineWithMembership, minTransactionAmount,
-         countryCode ?? null, notes ?? null]
+         countryCode ?? null, resolvedCurrency, notes ?? null]
       );
-      res.status(201).json(rows[0]);
+      res.status(201).json(camelize(rows[0]));
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
@@ -727,7 +762,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
         expiryDays: "expiry_days", canCombineWithPromo: "can_combine_with_promo",
         canCombineWithMembership: "can_combine_with_membership",
         minTransactionAmount: "min_transaction_amount",
-        countryCode: "country_code", notes: "notes",
+        countryCode: "country_code", currency: "currency", notes: "notes",
       };
       const setClauses: string[] = []; const values: unknown[] = []; let idx = 1;
       for (const [key, col] of Object.entries(colMap)) {
@@ -760,26 +795,26 @@ export function registerRevenueBillingRoutes(app: Express): void {
       const [cr, pfr, pmr, tfr, rsr] = await Promise.all([
         pool.query(
           `SELECT id, name, commission_type, commission_percent, fixed_amount,
-                  provider_type, service_category, country_code, tier, priority, enabled
+                  provider_type, service_category, country_code, currency, tier, priority, enabled
            FROM commission_rules ORDER BY priority ASC, created_at DESC`
         ),
         pool.query(
-          `SELECT id, name, fee_type, percent_value, fixed_amount, target_scope,
-                  country_code, provider_type, service_category, modality, priority, enabled
+          `SELECT id, name, fee_type, percent_value, fixed_amount, min_fee, max_fee, target_scope,
+                  country_code, currency, provider_type, service_category, modality, priority, enabled
            FROM platform_fee_rules ORDER BY priority ASC, created_at DESC`
         ),
         pool.query(
           `SELECT id, payment_method, label, enabled, surcharge_type, surcharge_value,
-                  discount_type, discount_value, maintenance_mode, priority
+                  discount_type, discount_value, currency, allowed_countries, allowed_currencies, maintenance_mode, priority
            FROM payment_method_rules ORDER BY priority ASC`
         ),
         pool.query(
           `SELECT id, name, fee_type, flat_amount, per_km_rate, min_distance_km, max_distance_km,
-                  radius_km, country_code, provider_type, priority, enabled
+                  radius_km, country_code, currency, provider_type, priority, enabled
            FROM travel_fee_rules ORDER BY priority ASC`
         ),
         pool.query(
-          `SELECT id, name, participant_type, share_percent, priority, enabled
+          `SELECT id, name, participant_type, share_percent, fixed_amount, country_code, currency, priority, enabled
            FROM revenue_share_rules ORDER BY priority ASC`
         ),
       ]);
@@ -1028,6 +1063,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
         sessions,
         paymentMethod,
         countryCode,
+        subServiceId,
         providerType,
         serviceCategory,
         travelDistanceKm,
@@ -1049,12 +1085,15 @@ export function registerRevenueBillingRoutes(app: Express): void {
       } = parsed.data;
 
       const rules = await loadRevenueRules();
+      const effectiveRates =
+        rates && Object.keys(rates).length > 0 ? rates : await getRates().catch(() => null);
 
       const input: RevenueEngineInput & { _preloaded: typeof rules } = {
         visitType,
         sessions,
         paymentMethod,
         countryCode: countryCode ?? null,
+        subServiceId: subServiceId ?? null,
         providerType: providerType ?? null,
         serviceCategory: serviceCategory ?? null,
         travelDistanceKm: travelDistanceKm ?? null,
@@ -1062,7 +1101,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
         surgeMultiplier: surgeMultiplier ?? 1,
         bookingCurrency: bookingCurrency ?? "USD",
         providerCurrency: bookingCurrency ?? "USD",
-        rates: rates ?? null,
+        rates: effectiveRates ?? null,
         membershipReducedCommissionPercent: membershipReducedCommissionPct,
         service: {
           price: String(basePrice),
@@ -1077,7 +1116,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
           ? { type: promoDiscountType as any, value: promoDiscountValue, code: promoCode ?? undefined }
           : null,
         membershipDiscount:
-          membershipServiceDiscountPct > 0
+          membershipServiceDiscountPct > 0 || membershipPlatformFeeDiscountPct > 0
             ? {
                 serviceDiscountPercent: membershipServiceDiscountPct,
                 platformFeeDiscount: membershipPlatformFeeDiscountPct,
@@ -1085,7 +1124,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
                 userPackageId: "sim",
               }
             : null,
-        _taxRules: await loadTaxRules(null, countryCode ?? null),
+        _taxRules: await loadTaxRules(subServiceId ?? null, countryCode ?? null),
         _preloaded: rules,
       };
 
@@ -1111,7 +1150,7 @@ export function registerRevenueBillingRoutes(app: Express): void {
       ]);
 
       const [revenue, bookings] = await Promise.all([
-        pool.query(`SELECT COALESCE(SUM(amount), 0)::numeric AS total_revenue, COUNT(*) AS total_payments FROM payments WHERE status = 'completed'`),
+        pool.query(`SELECT COALESCE(SUM(amount), 0)::numeric AS total_revenue, COUNT(*) AS total_payments FROM payments WHERE status = 'paid'`),
         pool.query(`SELECT COUNT(*) AS total FROM appointments`),
       ]);
 

@@ -1218,8 +1218,9 @@ export function registerAppointmentRoutes(app: Express): void {
       let appliedUserPackageId: string | null = null;
       // RX-02: reduced_commission benefit — passed to RE to lower commission rate
       let membershipReducedCommission = 0;
-      // RX-02: wallet_bonus benefit — credited to patient wallet after booking
+      // RX-02: wallet_bonus benefit — credited to patient wallet after booking (converted from package currency to USD)
       let pendingWalletBonus = 0;
+      let pendingWalletBonusCurrency = countryCurrency(providerCountry as CountryCode);
 
       try {
         const activePackage = await storage.getActiveUserPackage(userId, providerCountry as string);
@@ -1242,7 +1243,10 @@ export function registerAppointmentRoutes(app: Express): void {
           }
           // RX-02: store extra benefit values for post-RE use
           if (reducedCommBenefit) membershipReducedCommission = Math.max(0, Number(reducedCommBenefit.benefitValue));
-          if (walletBonusBenefit) pendingWalletBonus = Math.max(0, Number(walletBonusBenefit.benefitValue));
+          if (walletBonusBenefit) {
+            pendingWalletBonus = Math.max(0, Number(walletBonusBenefit.benefitValue));
+            pendingWalletBonusCurrency = String((activePackage as any).currency || countryCurrency(providerCountry as CountryCode)).toUpperCase();
+          }
         }
       } catch (pkgErr) {
         console.error("[booking] package discount lookup failed:", pkgErr);
@@ -1265,6 +1269,20 @@ export function registerAppointmentRoutes(app: Express): void {
             const okWindow = new Date(promo.validFrom) <= now && new Date(promo.validUntil) >= now;
             const okUses = promo.maxUses == null || (promo.usedCount ?? 0) < promo.maxUses;
             const okProvider = !promo.applicableProviders || promo.applicableProviders.length === 0 || promo.applicableProviders.includes(providerId);
+            const promoCountry = String((promo as any).countryCode ?? "").trim().toUpperCase();
+            const okCountry = !promoCountry || promoCountry === String(providerCountry ?? "").trim().toUpperCase();
+            let okSingleUse = true;
+            if ((promo as any).singleUsePerUser) {
+              const prevUse = await pool.query(
+                `SELECT 1 FROM appointments
+                  WHERE patient_id = $1
+                    AND UPPER(promo_code) = $2
+                    AND status NOT IN ('cancelled', 'rejected')
+                  LIMIT 1`,
+                [userId, promo.code.toUpperCase()],
+              );
+              okSingleUse = prevUse.rows.length === 0;
+            }
             const promoBaseCurrency = String((promo as any).baseCurrency ?? "USD").toUpperCase();
             const bookingCurrency = countryCurrency(providerCountry as CountryCode);
             const promoRates = await getRates();
@@ -1279,7 +1297,14 @@ export function registerAppointmentRoutes(app: Express): void {
                   );
             const prePromoSubtotal = await calculatePrePromoSubtotal({
               service: effectiveSvc,
-              subService: subRecord,
+              subService: subRecord ? {
+                basePrice: subRecord.basePrice,
+                platformFee: subRecord.platformFee,
+                pricingType: subRecord.pricingType,
+                durationMinutes: subRecord.durationMinutes,
+                currency: (subRecord as any).currency,
+              } as any : null,
+              subServiceId: subRecord?.id ?? null,
               visitType: (visitType || "clinic") as "online" | "home" | "clinic",
               sessions: Math.max(1, 1 + additionalSlots.length),
               membershipDiscount: membershipDiscountInput,
@@ -1290,12 +1315,15 @@ export function registerAppointmentRoutes(app: Express): void {
               providerId,
               providerType: _providerType,
               serviceCategory: (subRecord as any)?.category ?? _providerType ?? null,
+              travelDistanceKm: (req as any)._travelDistanceKm ?? null,
+              isEmergency: Boolean((req.body as any)?.isEmergency),
+              surgeMultiplier: Number((req.body as any)?.surgeMultiplier ?? 1) || 1,
               bookingCurrency,
               providerCurrency: bookingCurrency,
               rates: promoRates,
             });
 
-            if (okWindow && okUses && okProvider && prePromoSubtotal >= minimumAmount) {
+            if (okWindow && okUses && okProvider && okCountry && okSingleUse && prePromoSubtotal >= minimumAmount) {
               let promoValue = Number(promo.discountValue);
               const promoType: "percent" | "fixed" = promo.discountType === "percentage" ? "percent" : "fixed";
               // Fixed discounts are normalized to bookingCurrency before the
@@ -1344,7 +1372,13 @@ export function registerAppointmentRoutes(app: Express): void {
       // _reRate = how many local units = 1 USD (e.g., 365 for HUF).
       const _reRates = await getRates();
       const _bookingCurrency = countryCurrency(providerCountry as CountryCode);
-      const _reRate = _reRates[_bookingCurrency] ?? 1;
+      const _reRateRaw = Number(_reRates[_bookingCurrency]);
+      if (_bookingCurrency !== "USD" && (!Number.isFinite(_reRateRaw) || _reRateRaw <= 0)) {
+        return res.status(503).json({
+          message: `Exchange rate unavailable for ${_bookingCurrency}. Please try again shortly.`,
+        });
+      }
+      const _reRate = _bookingCurrency === "USD" ? 1 : _reRateRaw;
       let _feeUSD = 0; // patientPayable expressed in USD — computed from engine.finalTotalUsd
 
       if (effectiveSvc || subRecord) {
@@ -1354,7 +1388,8 @@ export function registerAppointmentRoutes(app: Express): void {
             platformFee: subRecord.platformFee,
             pricingType: subRecord.pricingType,
             durationMinutes: subRecord.durationMinutes,
-          } : null,
+            currency: (subRecord as any).currency,
+          } as any : null,
           service: effectiveSvc ? {
             price: effectiveSvc.price,
             duration: effectiveSvc.duration,
@@ -1413,6 +1448,7 @@ export function registerAppointmentRoutes(app: Express): void {
         _feeUSD = reResult.finalTotalUsd;
         platformFee = reResult.platformFee;
         promoDiscount = reResult.discount;
+        taxAmountNum = reResult.tax;
         pricingBreakdownSnapshot = reResult;
         revenueEngineResult = reResult;
       }
@@ -1463,8 +1499,8 @@ export function registerAppointmentRoutes(app: Express): void {
           totalAmount: formatBookingMoneyForStorage(fee, _bookingCurrency),
           platformFeeAmount: formatBookingMoneyForStorage(platformFee, _bookingCurrency),
           // Lock the base service price at booking time — never changes after creation.
-          servicePriceSnapshot: svcRecord
-            ? formatBookingMoneyForStorage(svcRecord.price, _bookingCurrency)
+          servicePriceSnapshot: effectiveSvc
+            ? formatBookingMoneyForStorage(effectiveSvc.price, _bookingCurrency)
             : null,
           promoCode: appliedPromoCode,
           promoDiscount: formatBookingMoneyForStorage(promoDiscount, _bookingCurrency),
@@ -1623,14 +1659,22 @@ export function registerAppointmentRoutes(app: Express): void {
           ).catch((e: any) => console.warn("[booking] revenue share persist failed (non-fatal):", e?.message));
         }
 
-        // RX-02: wallet_bonus membership benefit — credit patient wallet after booking (fire-and-forget)
+        // RX-02: wallet_bonus membership benefit — convert from package currency to USD before crediting patient wallet
+        let creditedWalletBonusUsd = 0;
         if (pendingWalletBonus > 0) {
-          storage.topUpWallet(userId, pendingWalletBonus, {
-            description: "Membership wallet bonus",
-            referenceType: "appointment",
-            referenceId: appointment.id,
-            idempotencyKey: `appt:${appointment.id}:wallet_bonus`,
-          }).catch((e: any) => console.warn("[booking] wallet_bonus credit failed (non-fatal):", e?.message));
+          creditedWalletBonusUsd = pendingWalletBonusCurrency === "USD"
+            ? round2(pendingWalletBonus)
+            : round2(toUSDSync(pendingWalletBonus, pendingWalletBonusCurrency, _reRates));
+          if (creditedWalletBonusUsd > 0) {
+            storage.topUpWallet(userId, creditedWalletBonusUsd, {
+              description: pendingWalletBonusCurrency === "USD"
+                ? "Membership wallet bonus"
+                : `Membership wallet bonus (${pendingWalletBonus} ${pendingWalletBonusCurrency})`,
+              referenceType: "appointment",
+              referenceId: appointment.id,
+              idempotencyKey: `appt:${appointment.id}:wallet_bonus`,
+            }).catch((e: any) => console.warn("[booking] wallet_bonus credit failed (non-fatal):", e?.message));
+          }
         }
 
         // W1/W2: Log membership benefit usage for audit trail (fire-and-forget)
@@ -1645,8 +1689,14 @@ export function registerAppointmentRoutes(app: Express): void {
           if (membershipReducedCommission > 0) {
             benefitsToLog.push({ key: "reduced_commission", value: String(membershipReducedCommission), description: `Commission reduced by ${membershipReducedCommission}%` });
           }
-          if (pendingWalletBonus > 0) {
-            benefitsToLog.push({ key: "wallet_bonus", value: String(pendingWalletBonus), description: `${pendingWalletBonus} USD wallet bonus credited` });
+          if (pendingWalletBonus > 0 && creditedWalletBonusUsd > 0) {
+            benefitsToLog.push({
+              key: "wallet_bonus",
+              value: creditedWalletBonusUsd.toFixed(2),
+              description: pendingWalletBonusCurrency === "USD"
+                ? `${creditedWalletBonusUsd.toFixed(2)} USD wallet bonus credited`
+                : `${pendingWalletBonus} ${pendingWalletBonusCurrency} (${creditedWalletBonusUsd.toFixed(2)} USD) wallet bonus credited`,
+            });
           }
           for (const b of benefitsToLog) {
             storage.recordBenefitUsage({
@@ -1822,7 +1872,8 @@ export function registerAppointmentRoutes(app: Express): void {
       // P-FINAL Rule 2: fee is in bookingCurrency (e.g., HUF); _feeUSD is its USD
       // equivalent computed by the engine for payment processing (Stripe, wallet).
       const _bookingFeeUSD = _feeUSD;
-      const _bookingExchangeRate = parseFloat((1 / _bookingRateVal).toFixed(12));
+      // Canonical exchange_rate_used convention: local units per 1 USD (e.g. 365 for HUF, 42000 for IRR).
+      const _bookingExchangeRate = parseFloat(_bookingRateVal.toFixed(12));
       const isOfflinePaymentMethod = ["cash", "bank_transfer"].includes(selectedPaymentMethod);
 
       // Create the one canonical payment aggregate. Funding sources are
@@ -1842,12 +1893,15 @@ export function registerAppointmentRoutes(app: Express): void {
 
       console.log("Payment record created:", payment.id);
 
-      // ── W5/W9: Gift card partial payment ──────────────────────────────
-      // If giftCardCode is provided, redeem up to the booking amount from the
-      // gift card into the patient wallet so the normal wallet path handles it.
-      if (giftCardCode && typeof giftCardCode === "string") {
+      // ── W5/W9: Gift card partial payment (atomic, wallet-path only) ──────────
+      // Only redeem a gift card when paymentMethod === "wallet" so card/cash
+      // payers never have their gift card drained while still being charged full price.
+      let gcAppliedUSD = 0;
+      if (giftCardCode && typeof giftCardCode === "string" && selectedPaymentMethod === "wallet") {
+        const gcClient = await pool.connect();
         try {
-          const gcRes = await pool.query(
+          await gcClient.query("BEGIN");
+          const gcRes = await gcClient.query(
             `SELECT * FROM gift_cards WHERE code = $1 FOR UPDATE`,
             [giftCardCode.toUpperCase().trim()],
           );
@@ -1857,27 +1911,59 @@ export function registerAppointmentRoutes(app: Express): void {
             const gcBalanceUsd = gcCurrency === "USD"
               ? Number(gc.balance)
               : toUSDSync(Number(gc.balance), gcCurrency, _bookingRates);
-            const gcAmountUSD = Math.min(gcBalanceUsd, Number(_feeUSD || 0));
+            const gcAmountUSD = round2(Math.min(gcBalanceUsd, Number(_feeUSD || 0)));
             if (gcAmountUSD > 0) {
-              // Top up wallet with GC credit, then debit in the normal wallet block
-              await storage.topUpWallet(userId, gcAmountUSD, {
-                description: `Gift card applied — ${gc.code}`,
-                referenceType: "gift_card",
-                referenceId: gc.id,
-                idempotencyKey: `gc:${gc.id}:appt:${appointment.id}`,
-              });
-              const deductInGcCurrency = gcCurrency === "USD"
-                ? gcAmountUSD
-                : fromUSDSync(gcAmountUSD, gcCurrency, _bookingRates);
-              const newBalance = Math.max(0, Number(gc.balance) - deductInGcCurrency);
-              await pool.query(
-                `UPDATE gift_cards SET balance = $1, is_active = $2, redeemed_by_user_id = COALESCE(redeemed_by_user_id, $3), redeemed_at = COALESCE(redeemed_at, NOW()) WHERE id = $4`,
-                [newBalance.toFixed(2), newBalance > 0.009, userId, gc.id],
+              const idempKey = `gc:${gc.id}:appt:${appointment.id}`;
+              const dupTx = await gcClient.query(
+                `SELECT 1 FROM wallet_transactions WHERE idempotency_key = $1 LIMIT 1`,
+                [idempKey],
               );
+              if (dupTx.rows.length === 0) {
+                await gcClient.query(
+                  `INSERT INTO wallets (user_id, balance, currency) VALUES ($1, '0.00', 'USD') ON CONFLICT (user_id) DO NOTHING`,
+                  [userId],
+                );
+                const wRes = await gcClient.query(
+                  `SELECT id, balance FROM wallets WHERE user_id = $1 FOR UPDATE`,
+                  [userId],
+                );
+                const wRow = wRes.rows[0];
+                const nextBal = round2(Number(wRow.balance) + gcAmountUSD).toFixed(2);
+                await gcClient.query(
+                  `UPDATE wallets SET balance = $1, updated_at = NOW() WHERE id = $2`,
+                  [nextBal, wRow.id],
+                );
+                await gcClient.query(
+                  `INSERT INTO wallet_transactions
+                     (wallet_id, user_id, type, status, amount, balance_after, currency,
+                      description, reference_type, reference_id, idempotency_key)
+                   VALUES ($1, $2, 'credit', 'completed', $3, $4, 'USD', $5, 'gift_card', $6, $7)`,
+                  [
+                    wRow.id, userId, gcAmountUSD.toFixed(2), nextBal,
+                    `Gift card applied — ${gc.code}`, gc.id, idempKey,
+                  ],
+                );
+                const deductInGcCurrency = gcCurrency === "USD"
+                  ? gcAmountUSD
+                  : fromUSDSync(gcAmountUSD, gcCurrency, _bookingRates);
+                const frac = currencyFractionDigits(gcCurrency);
+                const rawNewBalance = Math.max(0, Number(gc.balance) - deductInGcCurrency);
+                const roundedNewBalance = roundBookingAmount(rawNewBalance, gcCurrency);
+                const isStillActive = roundedNewBalance > (frac === 0 ? 0 : 0.009);
+                await gcClient.query(
+                  `UPDATE gift_cards SET balance = $1, is_active = $2, redeemed_by_user_id = COALESCE(redeemed_by_user_id, $3), redeemed_at = COALESCE(redeemed_at, NOW()) WHERE id = $4`,
+                  [roundedNewBalance.toFixed(frac), isStillActive, userId, gc.id],
+                );
+                gcAppliedUSD = gcAmountUSD;
+              }
             }
           }
+          await gcClient.query("COMMIT");
         } catch (gcErr: any) {
+          await gcClient.query("ROLLBACK").catch(() => {});
           console.warn("[booking] gift card apply failed (non-fatal):", gcErr?.message);
+        } finally {
+          gcClient.release();
         }
       }
 
@@ -1898,12 +1984,12 @@ export function registerAppointmentRoutes(app: Express): void {
       let walletAppliedUSD = 0;
       // P-FINAL: wallet balance is held in USD; convert booking-currency amounts before debiting.
       if (selectedPaymentMethod === "wallet" && Number.isFinite(requestedWalletLocal) && requestedWalletLocal > 0) {
-        // Frontend sends walletAmountUsed in LOCAL currency; convert to USD, cap at fee.
+        // Frontend sends walletAmountUsed in LOCAL currency; convert to USD, add any GC credit, cap at fee.
         const requestedWalletAmount = roundBookingAmount(requestedWalletLocal, _bookingCurrency);
         const requestedWalletUSD = _bookingCurrency === "USD"
           ? requestedWalletAmount
           : round2(requestedWalletAmount / _bookingRateVal);
-        walletAppliedUSD = Math.min(round2(requestedWalletUSD), round2(_bookingFeeUSD));
+        walletAppliedUSD = Math.min(round2(requestedWalletUSD + gcAppliedUSD), round2(_bookingFeeUSD));
       } else if (selectedPaymentMethod === "wallet") {
         walletAppliedUSD = _bookingFeeUSD; // full fee in USD
       }
