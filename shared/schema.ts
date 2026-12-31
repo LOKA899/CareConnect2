@@ -547,6 +547,7 @@ export const appointments = pgTable("appointments", {
   familyMemberId: varchar("family_member_id"),
   providerId: varchar("provider_id").notNull().references(() => providers.id, { onDelete: "cascade" }),
   serviceId: varchar("service_id").references(() => services.id, { onDelete: "set null" }),
+  servicePackageId: varchar("service_package_id").references(() => servicePackages.id, { onDelete: "set null" }),
   practitionerId: varchar("practitioner_id").references(() => practitioners.id),
   timeSlotId: varchar("time_slot_id").references(() => timeSlots.id),
   date: text("date").notNull(),
@@ -1111,7 +1112,7 @@ export const serviceRequests = pgTable("service_requests", {
   providerId: varchar("provider_id").notNull().references(() => providers.id, { onDelete: "cascade" }),
   category: text("category").notNull(),
   serviceName: text("service_name").notNull(),
-  subServiceName: text("sub_service_name").notNull(),
+  subServiceName: text("sub_service_name"),
   suggestedPrice: decimal("suggested_price", { precision: 10, scale: 2 }),
   currency: text("currency").default("USD"),
   description: text("description"),
@@ -2314,6 +2315,7 @@ export type AppointmentWithDetails = Appointment & {
   patient: User; 
   provider: Provider & { user: User }; 
   service?: Service; 
+  servicePackage?: ServicePackage;
   practitioner?: Practitioner;
   timeSlot?: TimeSlot;
   payment?: Payment;

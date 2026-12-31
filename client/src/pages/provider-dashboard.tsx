@@ -1,4 +1,5 @@
 import { formatDate, formatWeekLabel, getTodayYmdInTz, localYmd } from "@/lib/datetime";
+import { gregorianToIranian, getIranianWeekStart, isIranianLocale, toPersianDigits } from "@/lib/iranian-calendar";
 import React, { useState, useEffect, useMemo, useCallback, Suspense, lazy } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -362,7 +363,7 @@ function ProviderInsightsTab({ data, fmtMoney }: { data: InsightsData; fmtMoney:
                     <span className="font-medium text-sm">{p.name}</span>
                     <span className="text-xs text-muted-foreground ml-2">· {t("provider_dashboard.insights_visits", "{{count}} visits", { count: p.visitCount })}</span>
                   </div>
-                  <div className="text-right text-xs text-muted-foreground">{t("provider_dashboard.insights_last_visit", "Last: {{date}}", { date: p.lastVisit })}</div>
+                  <div className="text-right text-xs text-muted-foreground">{t("provider_dashboard.insights_last_visit", "Last: {{date}}", { date: formatDate(p.lastVisit) || p.lastVisit })}</div>
                 </div>
               ))}
             </div>
@@ -720,7 +721,7 @@ export default function ProviderDashboard() {
     : 0;
   const pendingCashCount = allAppointments.filter((a) => {
     const p = (a as any).payment;
-    return p?.status === "pending" && ["cash", "bank_transfer"].includes(p?.paymentMethod) && !["cancelled", "cancelled_by_patient", "cancelled_by_provider", "rejected", "no_show", "expired"].includes(a.status);
+    return p?.status === "pending" && p?.paymentMethod === "cash" && !["cancelled", "cancelled_by_patient", "cancelled_by_provider", "rejected", "no_show", "expired"].includes(a.status);
   }).length;
 
   const sparkData = (() => {
@@ -1288,10 +1289,7 @@ export default function ProviderDashboard() {
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" asChild>
-                  <Link href={`/provider/${providerData?.id}`}><FileText className="h-4 w-4" />{t("provider_dashboard.profile_button", "Public Profile")}</Link>
-                </Button>
-                <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => setActiveTab("profile")} data-testid="button-dashboard-edit-profile">
+                <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => { setProfileSection("overview"); setActiveTab("profile"); }} data-testid="button-dashboard-edit-profile">
                   <UserRound className="h-4 w-4" />{t("provider_dashboard.my_profile", "My Profile")}
                 </Button>
                 <Button variant="secondary" size="sm" className="min-h-[40px] gap-2 bg-white/20 hover:bg-white/30 text-white border-white/30 border" onClick={() => { setProfileSection("settings"); setActiveTab("profile"); }} data-testid="button-dashboard-preferences">
@@ -1650,10 +1648,10 @@ export default function ProviderDashboard() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-sm truncate">
-                      {t("provider_sweep.next", "Next")}: {nextAppt.service?.name ?? t("provider_sweep.appointment", "Appointment")} {t("provider_sweep.with", "with")} {patientName}
+                      {t("provider_sweep.next", "Next")}: {(nextAppt as any).servicePackage?.name ?? (nextAppt as any).pricingBreakdown?.servicePackageName ?? nextAppt.service?.name ?? t("provider_sweep.appointment", "Appointment")} {t("provider_sweep.with", "with")} {patientName}
                     </p>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground mt-0.5">
-                       <span>{nextAppt.date} {t("provider_dashboard.at", "at")} {nextAppt.startTime}</span>
+                       <span>{formatDate(nextAppt.date) || nextAppt.date} {t("provider_dashboard.at", "at")} {nextAppt.startTime}</span>
                       <AppointmentTimeContext
                         date={nextAppt.date}
                         startTime={nextAppt.startTime}
@@ -1855,7 +1853,8 @@ export default function ProviderDashboard() {
                 {[...todayAppointments].sort((a, b) => a.startTime.localeCompare(b.startTime)).map((a) => {
                    const rawPatientName = `${(a as any).patient?.firstName ?? ""} ${(a as any).patient?.lastName ?? ""}`.trim();
                    const patientName = rawPatientName ? localizePersonName(rawPatientName, i18n.language) : t("provider_dashboard.patient_label", "Member");
-                  const svcName = (a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t, i18n.language) : "";
+                  const rawPkgName = (a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? null;
+                  const svcName = rawPkgName || ((a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t, i18n.language) : "");
                   const statusColors: Record<string, string> = {
                     pending: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
                     approved: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300",
@@ -1909,16 +1908,27 @@ export default function ProviderDashboard() {
             <CardContent className="pt-0">
               {(() => {
                 const now2 = new Date();
-                const dow = now2.getDay();
-                const monday = new Date(now2);
-                monday.setDate(now2.getDate() - (dow === 0 ? 6 : dow - 1));
+                const useIranian = isIranianLocale(i18n.language);
+                const weekStart = (() => {
+                  if (useIranian) return getIranianWeekStart(now2);
+                  const dow = now2.getDay();
+                  const monday = new Date(now2);
+                  monday.setDate(now2.getDate() - (dow === 0 ? 6 : dow - 1));
+                  return monday;
+                })();
+                const dayKeys = useIranian
+                  ? ["day_sat_short", "day_sun_short", "day_mon_short", "day_tue_short", "day_wed_short", "day_thu_short", "day_fri_short"]
+                  : ["day_mon_short", "day_tue_short", "day_wed_short", "day_thu_short", "day_fri_short", "day_sat_short", "day_sun_short"];
+                const dayFallbacks = useIranian
+                  ? ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]
+                  : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
                 const weekDays = Array.from({ length: 7 }, (_, i) => {
-                  const d = new Date(monday);
-                  d.setDate(monday.getDate() + i);
+                  const d = new Date(weekStart);
+                  d.setDate(weekStart.getDate() + i);
                   const key = localYmd(d);
                   const count = allAppointments.filter(a => a.date === key && !terminalStatuses.includes(a.status)).length;
-                  const dayKeys = ["day_mon_short", "day_tue_short", "day_wed_short", "day_thu_short", "day_fri_short", "day_sat_short", "day_sun_short"];
-                  return { key, label: t(`provider_dashboard.${dayKeys[i]}`, ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][i]), date: d.getDate(), count, isToday: key === todayStr };
+                  const dateLabel = useIranian ? toPersianDigits(gregorianToIranian(d).jd) : d.getDate();
+                  return { key, label: t(`provider_dashboard.${dayKeys[i]}`, dayFallbacks[i]), date: dateLabel, count, isToday: key === todayStr };
                 });
                 const maxCount = Math.max(...weekDays.map(d => d.count), 1);
                 return (
@@ -1930,7 +1940,7 @@ export default function ProviderDashboard() {
                         onClick={() => setActiveTab(day.key === todayStr ? "active" : day.key < todayStr ? "history" : "upcoming")}
                         data-testid={`week-day-col-${day.key}`}
                       >
-                        <span className={`text-xs font-bold leading-none ${day.count > 0 ? "text-primary" : "text-transparent"}`}>{day.count}</span>
+                        <span className={`text-xs font-bold leading-none ${day.count > 0 ? "text-primary" : "text-transparent"}`}>{useIranian ? toPersianDigits(day.count) : day.count}</span>
                         <div className="w-full flex items-end" style={{ height: "52px" }}>
                           <div
                             className={`w-full rounded-t transition-all group-hover:opacity-80 ${
@@ -2075,7 +2085,7 @@ export default function ProviderDashboard() {
                                  <AvatarSM src={c.avatarUrl ?? undefined} name={c.name || "?"} />
                                  <div className="min-w-0">
                                    <span className="font-medium block truncate">{c.name || t("provider_dashboard.unknown_member", "Unknown")}</span>
-                                   <span className="block md:hidden text-xs text-muted-foreground">{c.lastVisit}</span>
+                                   <span className="block md:hidden text-xs text-muted-foreground">{formatDate(c.lastVisit) || c.lastVisit}</span>
                                  </div>
                               </div>
                             </td>
@@ -2083,7 +2093,7 @@ export default function ProviderDashboard() {
                               <Badge variant="secondary">{c.visitCount}</Badge>
                             </td>
                             <td className="px-4 py-3 text-end text-muted-foreground hidden md:table-cell">
-                              {c.lastVisit}
+                              {formatDate(c.lastVisit) || c.lastVisit}
                             </td>
                             <td className="px-3 sm:px-4 py-3 text-end">
                               <Button
@@ -2404,7 +2414,7 @@ export default function ProviderDashboard() {
                   <div className="space-y-2 pb-2">
                     {timelineAppts.map(a => {
                       const statusColor = STATUS_COLORS[a.status] ?? "bg-muted text-muted-foreground";
-                      const svcName = (a as any).service?.name ?? (a as any).serviceName ?? null;
+                      const svcName = (a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? (a as any).service?.name ?? (a as any).serviceName ?? null;
                       return (
                         <div key={a.id} className="flex items-start gap-3 p-3 rounded-xl border border-border bg-card hover:bg-muted/30 transition-colors" data-testid={`timeline-appt-${a.id}`}>
                           <div className="shrink-0 w-1.5 h-full mt-1.5">
@@ -2412,7 +2422,7 @@ export default function ProviderDashboard() {
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-2">
-                              <p className="text-xs font-medium text-muted-foreground">{a.date} · {a.startTime ?? ""}</p>
+                              <p className="text-xs font-medium text-muted-foreground">{formatDate(a.date) || a.date} · {a.startTime ?? ""}</p>
                               <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${statusColor}`}>
                                  {reportStatusLabel(t, a.status)}
                               </span>

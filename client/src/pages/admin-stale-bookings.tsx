@@ -1,4 +1,4 @@
-import { formatDateTime } from "@/lib/datetime";
+import { formatDate, formatDateTime } from "@/lib/datetime";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
@@ -232,7 +232,7 @@ export default function AdminStaleBookings() {
                           {item.appointmentNumber || item.id.slice(0, 8)}
                         </td>
                         <td className="py-2 pr-3 whitespace-nowrap">
-                          {item.date} · {item.startTime}
+                          {formatDate(item.date) || item.date} · {item.startTime}
                         </td>
                         <td className="py-2 pr-3" data-testid={`text-patient-${item.id}`}>
                           <div>{localizePersonName(item.patientName, i18n.language)}</div>

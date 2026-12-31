@@ -1,5 +1,6 @@
 import React, { useState, useEffect, Component } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useTranslation } from "react-i18next";
 import i18n from "@/lib/i18n";
@@ -673,9 +674,18 @@ function OverviewPanel({
                 )}
               </div>
             </div>
-            <Button size="sm" variant="outline" className="shrink-0 self-start gap-1.5 text-xs min-h-[36px]" onClick={() => onNavigate("personal")} data-testid="button-overview-edit-profile">
-               <Edit className="h-3.5 w-3.5" />{t("provider_dashboard.edit", "Edit")}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+              {provider?.id && (
+                <Button size="sm" variant="outline" className="gap-1.5 text-xs min-h-[36px]" asChild data-testid="button-overview-view-public-profile">
+                  <Link href={`/provider/${provider.id}`}>
+                    <ExternalLink className="h-3.5 w-3.5" />{t("provider_dashboard.view_public_profile", "Public Profile")}
+                  </Link>
+                </Button>
+              )}
+              <Button size="sm" variant="outline" className="gap-1.5 text-xs min-h-[36px]" onClick={() => onNavigate("personal")} data-testid="button-overview-edit-profile">
+                <Edit className="h-3.5 w-3.5" />{t("provider_dashboard.edit", "Edit")}
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -1234,7 +1244,7 @@ export function ProviderProfileTab({
   const PAYMENT_METHOD_OPTIONS = [
     { value: "card", labelKey: "provider_sweep.payment.card", fallback: "Credit / Debit Card" },
     { value: "cash", labelKey: "provider_sweep.payment.cash", fallback: "Cash" },
-    { value: "bank_transfer", labelKey: "provider_sweep.payment.bank_transfer", fallback: "Bank Transfer" },
+    { value: "bank_transfer", labelKey: "provider_sweep.payment.bank_transfer", fallback: "Net Banking" },
     { value: "insurance", labelKey: "provider_sweep.payment.insurance", fallback: "Insurance" },
   ];
 

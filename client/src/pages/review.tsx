@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/auth";
 import { buildLoginRedirectUrl } from "@/lib/navigation";
 import { useTranslation } from "react-i18next";
 import type { AppointmentWithDetails } from "@shared/schema";
+import { formatDate } from "@/lib/datetime";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 
 export default function ReviewPage() {
@@ -192,7 +193,7 @@ export default function ReviewPage() {
                   </p>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  {appointment.date} · {appointment.startTime}
+                  {formatDate(appointment.date) || appointment.date} · {appointment.startTime}
                 </p>
               </div>
             </div>

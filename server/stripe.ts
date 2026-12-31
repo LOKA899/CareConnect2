@@ -45,6 +45,7 @@ interface CheckoutParams {
   successUrl: string;
   cancelUrl: string;
   metadata?: Record<string, string>;
+  paymentFlow?: "card" | "bank_transfer";
 }
 
 export async function createCheckoutSession(
@@ -55,9 +56,8 @@ export async function createCheckoutSession(
     throw new Error("Stripe is not configured");
   }
   const currency = (params.currency || "usd").toLowerCase();
-  const session = await stripe.checkout.sessions.create({
+  const sessionConfig: Stripe.Checkout.SessionCreateParams = {
     mode: "payment",
-    payment_method_types: ["card"],
     customer_email: params.customerEmail,
     line_items: [
       {
@@ -77,7 +77,14 @@ export async function createCheckoutSession(
       appointmentId: params.appointmentId,
       ...(params.metadata || {}),
     },
-  });
+  };
+  // Card flow explicitly restricts to card. Net Banking (bank_transfer) omits
+  // payment_method_types so Stripe presents enabled online bank / net-banking
+  // rails directly into the platform account.
+  if (params.paymentFlow !== "bank_transfer") {
+    sessionConfig.payment_method_types = ["card"];
+  }
+  const session = await stripe.checkout.sessions.create(sessionConfig);
   if (!session.url) {
     throw new Error("Stripe did not return a checkout URL");
   }

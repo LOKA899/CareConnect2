@@ -8,6 +8,7 @@ import { Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useCurrency } from "@/lib/currency";
 import { formatDate, formatTime } from "@/lib/datetime";
+import { getIranianWeekStart, isIranianLocale } from "@/lib/iranian-calendar";
 import {
   getFlaggedProviderDocs,
   getDaysUntilDate,
@@ -95,6 +96,9 @@ function isToday(dateStr: string) {
 function isThisWeek(dateStr: string) {
   const d = new Date(dateStr);
   const now = new Date();
+  if (isIranianLocale()) {
+    return d >= getIranianWeekStart(now);
+  }
   const weekStart = new Date(now);
   weekStart.setDate(now.getDate() - now.getDay());
   weekStart.setHours(0, 0, 0, 0);

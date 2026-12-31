@@ -310,8 +310,8 @@ function Row({ label, value, highlight = false }: { label: string; value: React.
 }
 
 /**
- * BookingAwarenessPanel — inline panel shown in book-wizard step 2 after slot selection.
- * Shows the slot time, a live countdown, arrival confidence, and a "Begin Checkout" CTA.
+ * BookingAwarenessPanel — inline panel shown in book-wizard after slot selection.
+ * Shows the slot time, a live countdown, arrival confidence, and an optional "Begin Checkout" CTA.
  */
 interface BookingAwarenessPanelProps {
   slot: { date: string; startTime: string; endTime: string };
@@ -341,7 +341,7 @@ export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false
 
   return (
     <div
-      className={cn("rounded-xl border-2 p-4 space-y-3", urgencyBg)}
+      className={cn("rounded-xl border-2 p-4 space-y-3 mt-5", urgencyBg)}
       data-testid="booking-awareness-panel"
     >
       {/* Slot headline */}
@@ -356,7 +356,7 @@ export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false
             <p className="text-xs text-muted-foreground mt-1">{fmtDur(dur, translate)}</p>
           )}
         </div>
-        <div className="text-right">
+        <div className="text-right shrink-0">
           <p className="text-xs text-muted-foreground mb-0.5">{t("member_time.current_time", "Current time")}</p>
           <p className="font-mono font-semibold tabular-nums">{localTimeStr()}</p>
         </div>
@@ -391,14 +391,14 @@ export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false
         </div>
       )}
 
-      {/* Optional CTA (omitted when footer handles navigation) */}
+      {/* Optional CTA */}
       {onBeginCheckout && (
         <button
           type="button"
           onClick={onBeginCheckout}
           disabled={isLoading}
           data-testid="button-begin-checkout"
-          className="w-full rounded-lg bg-primary text-primary-foreground text-sm font-semibold py-2.5 hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+          className="w-full min-h-[44px] rounded-lg bg-primary text-primary-foreground text-sm font-semibold py-2.5 hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
           {isLoading ? (
             <>

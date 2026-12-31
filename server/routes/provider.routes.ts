@@ -33,6 +33,7 @@ import {
   users,
   providerDocuments,
 } from "@shared/schema";
+import { isServicePackageBookable } from "@shared/service-package-utils";
 import {
   authenticateToken,
   optionalAuth,
@@ -95,6 +96,7 @@ import multer from "multer";
 import { notify } from "../services/notification-dispatcher";
 import { assertNativeCurrency, nativeCurrencyForCountry, ServiceCurrencyError } from "../lib/service-currency-guard";
 import { normalizeScheduleModality } from "../lib/visitType";
+import { getProviderTimezone, todayInTz } from "../lib/tzUtils";
 import {
   PROVIDER_BANK_FIELDS,
   bankAccountInputSchema,
@@ -269,30 +271,95 @@ async function syncTemplatesToOfficeHours(providerId: string, userId: string): P
   await storage.upsertProviderOfficeHours(userId, { weeklySchedule: JSON.stringify(weekly) });
 }
 
+type ScheduleWindowInput = {
+  startTime: string;
+  endTime: string;
+  slotDurationMins: number;
+  bufferBeforeMins: number;
+  bufferAfterMins: number;
+  modality?: string | null;
+};
+
+function validateAndSortScheduleWindows<T extends { startTime: string; endTime: string }>(
+  windows: T[],
+): { ok: true; sorted: T[] } | { ok: false; message: string } {
+  const sorted = [...windows].sort((a, b) => _toMins(a.startTime) - _toMins(b.startTime));
+  for (let i = 0; i < sorted.length; i++) {
+    const cur = sorted[i];
+    if (_toMins(cur.endTime) <= _toMins(cur.startTime)) {
+      return { ok: false, message: `Invalid window ${cur.startTime}–${cur.endTime}: end time must be after start time.` };
+    }
+    if (i > 0) {
+      const prev = sorted[i - 1];
+      if (_toMins(cur.startTime) < _toMins(prev.endTime)) {
+        return {
+          ok: false,
+          message: `Overlapping windows detected (${prev.startTime}–${prev.endTime} and ${cur.startTime}–${cur.endTime}). Breaks must leave a gap between windows.`,
+        };
+      }
+    }
+  }
+  return { ok: true, sorted };
+}
+
 async function regenerateSlotsForDayOfWeek(
   providerId: string,
   dayOfWeek: number,
-  tmpl: {
-    startTime: string;
-    endTime: string;
-    slotDurationMins: number;
-    bufferBeforeMins: number;
-    bufferAfterMins: number;
-    modality?: string | null;
-  },
-  additionalTemplates: Array<{
-    startTime: string;
-    endTime: string;
-    slotDurationMins: number;
-    bufferBeforeMins: number;
-    bufferAfterMins: number;
-    modality?: string | null;
-  }> = [],
+  tmpl: ScheduleWindowInput,
+  additionalTemplates: ScheduleWindowInput[] = [],
+  providerUserId?: string,
 ): Promise<void> {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
   const templates = [tmpl, ...additionalTemplates];
   const modality = normalizeScheduleModality(templates[0]?.modality);
+
+  const tz = await getProviderTimezone(providerId, providerUserId ?? null).catch(() => "UTC");
+  const today = tz && tz !== "UTC" ? todayInTz(tz) : (() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  })();
+  const todayStr = `${today.getFullYear()}-${_pad(today.getMonth() + 1)}-${_pad(today.getDate())}`;
+
+  // Build desired slots from all active windows once
+  const desiredMap = new Map<string, { startTime: string; endTime: string }>();
+  for (const windowTemplate of templates) {
+    const dur = Math.max(5, Number(windowTemplate.slotDurationMins || 30));
+    const bufBefore = Math.max(0, Number(windowTemplate.bufferBeforeMins || 0));
+    const bufAfter = Math.max(0, Number(windowTemplate.bufferAfterMins || 0));
+    const step = dur + bufAfter;
+    const startMins = _toMins(windowTemplate.startTime);
+    const endMins = _toMins(windowTemplate.endTime);
+    if (endMins <= startMins) continue;
+    for (let t = startMins + bufBefore; t + dur + bufAfter <= endMins; t += step) {
+      const startTime = _fmt(t);
+      const endTime = _fmt(t + dur);
+      desiredMap.set(`${startTime}|${endTime}`, { startTime, endTime });
+    }
+  }
+  const desiredSlots = Array.from(desiredMap.values());
+
+  // Respect provider_time_off and availability_exceptions
+  const [leaveRes, exRes] = await Promise.all([
+    pool.query<{ start_date: string; end_date: string }>(
+      `SELECT start_date, end_date FROM provider_time_off
+        WHERE provider_id = $1 AND end_date >= $2`,
+      [providerId, todayStr],
+    ).catch(() => ({ rows: [] as { start_date: string; end_date: string }[] })),
+    pool.query<{ date: string }>(
+      `SELECT date FROM availability_exceptions
+        WHERE provider_id = $1 AND date::date >= $2::date`,
+      [providerId, todayStr],
+    ).catch(() => ({ rows: [] as { date: string }[] })),
+  ]);
+  const leaveRanges = leaveRes.rows.map(r => ({
+    start: r.start_date.slice(0, 10),
+    end: r.end_date.slice(0, 10),
+  }));
+  const exceptionDates = new Set(exRes.rows.map(r => String(r.date).slice(0, 10)));
+
+  const modalityClause = modality
+    ? "AND modality = $3"
+    : "AND modality IS NULL";
 
   for (let i = 0; i < 30; i++) {
     const d = new Date(today);
@@ -300,40 +367,74 @@ async function regenerateSlotsForDayOfWeek(
     if (d.getDay() !== dayOfWeek) continue;
     const ds = `${d.getFullYear()}-${_pad(d.getMonth() + 1)}-${_pad(d.getDate())}`;
 
-    // Purge only the modality being regenerated. A modality-specific save must
-    // never delete another modality's availability.
-    const modalityClause = modality
-      ? "AND modality = $3"
-      : "AND modality IS NULL";
-    await pool.query(
-      `DELETE FROM time_slots
-        WHERE provider_id = $1 AND date = $2 ${modalityClause} AND is_booked = FALSE
-          AND id NOT IN (
-            SELECT DISTINCT ts.id FROM time_slots ts
-            INNER JOIN appointment_slot_holds ash
-              ON  ash.provider_id = ts.provider_id
-              AND ash.date        = ts.date
-              AND ash.start_time  = ts.start_time
-              AND ash.end_time    = ts.end_time
-              AND ash.expires_at  > NOW()
-          )`,
-      modality ? [providerId, ds, modality] : [providerId, ds],
+    // Skip vacation/exception dates without creating invalid slots
+    if (exceptionDates.has(ds) || leaveRanges.some(r => ds >= r.start && ds <= r.end)) {
+      continue;
+    }
+
+    // Fetch existing slots for this date+modality so valid unbooked slots are preserved
+    const baseParams = modality ? [providerId, ds, modality] : [providerId, ds];
+    const { rows: existingRows } = await pool.query<{
+      id: string;
+      start_time: string;
+      end_time: string;
+      is_booked: boolean;
+      is_held: boolean;
+    }>(
+      `SELECT ts.id,
+              ts.start_time,
+              ts.end_time,
+              ts.is_booked,
+              EXISTS (
+                SELECT 1 FROM appointment_slot_holds ash
+                WHERE ash.provider_id = ts.provider_id
+                  AND ash.date        = ts.date
+                  AND ash.start_time  = ts.start_time
+                  AND ash.end_time    = ts.end_time
+                  AND ash.expires_at  > NOW()
+              ) AS is_held
+         FROM time_slots ts
+        WHERE ts.provider_id = $1
+          AND ts.date = $2
+          ${modalityClause}`,
+      baseParams,
     );
 
-    // Insert every window in one regeneration pass. Calling the old helper
-    // once per window would make the last window delete the earlier windows.
-    for (const windowTemplate of templates) {
-      const step = windowTemplate.slotDurationMins + windowTemplate.bufferAfterMins;
-      const startMins = _toMins(windowTemplate.startTime);
-      const endMins = _toMins(windowTemplate.endTime);
-      for (let t = startMins; t + windowTemplate.slotDurationMins <= endMins; t += step) {
-        await pool.query(
-          `INSERT INTO time_slots (id, provider_id, date, start_time, end_time, modality, is_booked, is_blocked)
-           VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, FALSE, FALSE)
-           ON CONFLICT DO NOTHING`,
-          [providerId, ds, _fmt(t), _fmt(t + windowTemplate.slotDurationMins), modality],
-        );
+    const existingKeys = new Set<string>();
+    const obsoleteIds: string[] = [];
+    for (const row of existingRows) {
+      const key = `${row.start_time}|${row.end_time}`;
+      existingKeys.add(key);
+      // Only remove unbooked, unheld slots that no longer belong to any active window (e.g. inside a break)
+      if (!row.is_booked && !row.is_held && !desiredMap.has(key)) {
+        obsoleteIds.push(row.id);
       }
+    }
+
+    if (obsoleteIds.length > 0) {
+      await pool.query(
+        `DELETE FROM time_slots
+          WHERE id = ANY($1::varchar[])
+            AND is_booked = FALSE`,
+        [obsoleteIds],
+      );
+    }
+
+    const toInsert = desiredSlots.filter(s => !existingKeys.has(`${s.startTime}|${s.endTime}`));
+    if (toInsert.length > 0) {
+      await pool.query(
+        `INSERT INTO time_slots (id, provider_id, date, start_time, end_time, modality, is_booked, is_blocked)
+         SELECT gen_random_uuid(), $1, $2, s.start_time, s.end_time, $3, FALSE, FALSE
+           FROM unnest($4::text[], $5::text[]) AS s(start_time, end_time)
+         ON CONFLICT DO NOTHING`,
+        [
+          providerId,
+          ds,
+          modality,
+          toInsert.map(s => s.startTime),
+          toInsert.map(s => s.endTime),
+        ],
+      );
     }
   }
 }
@@ -353,6 +454,7 @@ async function clearUnbookedSlotsForDayOfWeek(
     `DELETE FROM time_slots
       WHERE provider_id = $1
         AND date::date IS NOT NULL
+        AND date::date >= CURRENT_DATE - 1
         AND EXTRACT(DOW FROM date::date) = $2
         ${modalityClause}
         AND is_booked = FALSE
@@ -3409,7 +3511,11 @@ export function registerProviderRoutes(app: Express): void {
       const provider = await storage.getProviderByUserId(req.user.id);
       if (!provider) return res.status(404).json({ message: "Provider profile not found" });
       const { category, serviceName, subServiceName, description, suggestedPrice, currency, durationMinutes, locationMode } = req.body || {};
-      if (!category || !serviceName) return res.status(400).json({ message: "category and serviceName are required" });
+      const trimmedCategory = typeof category === "string" ? category.trim() : "";
+      const trimmedServiceName = typeof serviceName === "string" ? serviceName.trim() : "";
+      if (!trimmedCategory || !trimmedServiceName) {
+        return res.status(400).json({ message: "category and serviceName are required" });
+      }
       const provCountry = (provider as any).countryCode ?? "HU";
       const rawCurrency = String(currency ?? "").trim().toUpperCase();
       if (rawCurrency && !(rawCurrency in CURRENCY_CONFIGS)) {
@@ -3422,10 +3528,24 @@ export function registerProviderRoutes(app: Express): void {
       if (parsedSuggestedPrice !== null && (!Number.isFinite(parsedSuggestedPrice) || parsedSuggestedPrice < 0)) {
         return res.status(400).json({ message: "Invalid suggested price" });
       }
+      const parsedDuration = durationMinutes !== undefined && durationMinutes !== null && String(durationMinutes).trim() !== ""
+        ? Math.round(Number(durationMinutes))
+        : 30;
+      if (!Number.isFinite(parsedDuration) || parsedDuration < 5 || parsedDuration > 480) {
+        return res.status(400).json({ message: "Invalid durationMinutes (expected 5–480)" });
+      }
+      const allowedLocationModes = new Set(["both", "clinic_only", "home_only", "online_only", "clinic_online", "home_online", "all"]);
+      const safeLocationMode = allowedLocationModes.has(String(locationMode ?? "").trim())
+        ? String(locationMode).trim()
+        : "both";
+      const resolvedSubServiceName =
+        typeof subServiceName === "string" && subServiceName.trim()
+          ? subServiceName.trim().slice(0, 200)
+          : trimmedServiceName.slice(0, 200);
       // Prevent duplicate pending requests for the same service from the same provider
       const dupReq = await pool.query(
         `SELECT id FROM service_requests WHERE provider_id = $1 AND LOWER(service_name) = LOWER($2) AND status = 'pending_review' LIMIT 1`,
-        [provider.id, String(serviceName).slice(0, 200)]
+        [provider.id, trimmedServiceName.slice(0, 200)]
       );
       if (dupReq.rows[0]) {
         return res.status(409).json({ message: "You already have a pending request for this service. Please wait for admin review or choose a different name." });
@@ -3433,18 +3553,20 @@ export function registerProviderRoutes(app: Express): void {
       const r = await pool.query(
         `INSERT INTO service_requests
            (provider_id, category, service_name, sub_service_name, description, suggested_price,
-            currency, location_mode, status, country_code, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending_review',$9,NOW(),NOW())
+            currency, duration_minutes, location_mode, status, requested_by, country_code, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending_review',$10,$11,NOW(),NOW())
          RETURNING *`,
         [
           provider.id,
-          String(category).slice(0, 100),
-          String(serviceName).slice(0, 200),
-          subServiceName ? String(subServiceName).slice(0, 200) : null,
+          trimmedCategory.slice(0, 100),
+          trimmedServiceName.slice(0, 200),
+          resolvedSubServiceName,
           description ? String(description).slice(0, 2000) : null,
           parsedSuggestedPrice,
           reqCurrency,
-          locationMode ?? "both",
+          parsedDuration,
+          safeLocationMode,
+          req.user.id,
           provCountry,
         ]
       );
@@ -3551,7 +3673,7 @@ export function registerProviderRoutes(app: Express): void {
   app.get("/api/providers/:providerId/packages", async (req: Request, res: Response) => {
     try {
       const packages = await storage.getPackagesByProvider(req.params.providerId, { activeOnly: true });
-      res.json(packages);
+      res.json(packages.filter((pkg) => isServicePackageBookable(pkg)));
     } catch (error) {
       console.error("Error fetching provider packages:", error);
       res.status(500).json({ message: "Failed to fetch packages" });
@@ -3885,8 +4007,14 @@ export function registerProviderRoutes(app: Express): void {
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message });
-      const { dayOfWeek, windows } = parsed.data;
+      const { dayOfWeek } = parsed.data;
       const modality = normalizeScheduleModality(parsed.data.modality);
+
+      const winCheck = validateAndSortScheduleWindows(parsed.data.windows);
+      if (!winCheck.ok) {
+        return res.status(400).json({ message: winCheck.message });
+      }
+      const windows = winCheck.sorted;
 
       const client = await pool.connect();
       try {
@@ -3916,37 +4044,39 @@ export function registerProviderRoutes(app: Express): void {
           inserted.push(rows[0]);
         }
         await client.query("COMMIT");
-        // Fire-and-forget one regeneration pass for this day. Keeping all
-        // windows in one pass prevents a later window from purging earlier
-        // windows in the same modality.
+
         if (windows.length > 0) {
           const [firstWindow, ...remainingWindows] = windows;
-          regenerateSlotsForDayOfWeek(provider.id, dayOfWeek, {
-            startTime: firstWindow.startTime,
-            endTime: firstWindow.endTime,
-            slotDurationMins: firstWindow.slotDurationMins,
-            bufferBeforeMins: firstWindow.bufferBeforeMins,
-            bufferAfterMins: firstWindow.bufferAfterMins,
-            modality,
-          }, remainingWindows.map(w => ({
-            startTime: w.startTime,
-            endTime: w.endTime,
-            slotDurationMins: w.slotDurationMins,
-            bufferBeforeMins: w.bufferBeforeMins,
-            bufferAfterMins: w.bufferAfterMins,
-            modality,
-          }))).catch((e: Error) =>
+          await regenerateSlotsForDayOfWeek(
+            provider.id,
+            dayOfWeek,
+            {
+              startTime: firstWindow.startTime,
+              endTime: firstWindow.endTime,
+              slotDurationMins: firstWindow.slotDurationMins,
+              bufferBeforeMins: firstWindow.bufferBeforeMins,
+              bufferAfterMins: firstWindow.bufferAfterMins,
+              modality,
+            },
+            remainingWindows.map(w => ({
+              startTime: w.startTime,
+              endTime: w.endTime,
+              slotDurationMins: w.slotDurationMins,
+              bufferBeforeMins: w.bufferBeforeMins,
+              bufferAfterMins: w.bufferAfterMins,
+              modality,
+            })),
+            provider.userId,
+          ).catch((e: Error) =>
             console.warn(`[regenerateSlotsForDayOfWeek] batch provider=${provider.id} dow=${dayOfWeek}: ${e.message}`),
           );
         } else {
-          clearUnbookedSlotsForDayOfWeek(provider.id, dayOfWeek, modality).catch((e: Error) =>
+          await clearUnbookedSlotsForDayOfWeek(provider.id, dayOfWeek, modality).catch((e: Error) =>
             console.warn(`[clearUnbookedSlotsForDayOfWeek] batch provider=${provider.id} dow=${dayOfWeek}: ${e.message}`),
           );
         }
-        // Fire-and-forget: sync null-modality templates → provider_office_hours.weeklySchedule
-        // so the fallback slot synthesizer works for dates beyond the 90-day rolling cron window.
         if (!modality) {
-          syncTemplatesToOfficeHours(provider.id, req.user!.id).catch((e: Error) =>
+          await syncTemplatesToOfficeHours(provider.id, req.user!.id).catch((e: Error) =>
             console.warn(`[syncTemplatesToOfficeHours] provider=${provider.id}: ${e.message}`),
           );
         }
@@ -3985,6 +4115,9 @@ export function registerProviderRoutes(app: Express): void {
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message });
       const d = parsed.data;
+      if (_toMins(d.endTime) <= _toMins(d.startTime)) {
+        return res.status(400).json({ message: `Invalid window ${d.startTime}–${d.endTime}: end time must be after start time.` });
+      }
       const modality = normalizeScheduleModality(d.modality);
 
       // Delete existing templates for this provider+day, then insert fresh
@@ -4003,20 +4136,27 @@ export function registerProviderRoutes(app: Express): void {
         [provider.id, d.dayOfWeek, d.startTime, d.endTime, d.slotDurationMins, d.bufferBeforeMins, d.bufferAfterMins, modality],
       );
 
-      // ── Part 1: Instant forward-sync ───────────────────────────────────────
-      // Fire-and-forget: immediately regenerate the next 30 days for this
-      // provider+dayOfWeek so the booking wizard shows the updated slots at
-      // once, without waiting for the nightly rolling-schedule cron.
-      regenerateSlotsForDayOfWeek(provider.id, d.dayOfWeek, {
-        startTime: d.startTime,
-        endTime: d.endTime,
-        slotDurationMins: d.slotDurationMins,
-        bufferBeforeMins: d.bufferBeforeMins,
-        bufferAfterMins: d.bufferAfterMins,
-        modality,
-      }).catch((e: Error) =>
+      await regenerateSlotsForDayOfWeek(
+        provider.id,
+        d.dayOfWeek,
+        {
+          startTime: d.startTime,
+          endTime: d.endTime,
+          slotDurationMins: d.slotDurationMins,
+          bufferBeforeMins: d.bufferBeforeMins,
+          bufferAfterMins: d.bufferAfterMins,
+          modality,
+        },
+        [],
+        provider.userId,
+      ).catch((e: Error) =>
         console.warn(`[regenerateSlotsForDayOfWeek] provider=${provider.id} dow=${d.dayOfWeek}: ${e.message}`),
       );
+      if (!modality) {
+        await syncTemplatesToOfficeHours(provider.id, req.user!.id).catch((e: Error) =>
+          console.warn(`[syncTemplatesToOfficeHours] provider=${provider.id}: ${e.message}`),
+        );
+      }
 
       return res.status(201).json(rows[0]);
     } catch (err: any) {

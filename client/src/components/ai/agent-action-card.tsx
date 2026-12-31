@@ -18,6 +18,7 @@ import {
   MapPin,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { formatDate } from "@/lib/datetime";
 
 export type AgentActionCard =
   | {
@@ -296,7 +297,7 @@ export function AgentActionCardView({
             <>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                {[card.date, card.time].filter(Boolean).join(" ")}
+                {[card.date ? (formatDate(card.date) || card.date) : null, card.time].filter(Boolean).join(" ")}
               </span>
             </>
           )}
@@ -426,7 +427,7 @@ export function AgentActionCardView({
         {card.kind === "cancel" && (
           <>
             <span>{t("ai_chat.agent_label_when", "When")}:</span>
-            <span className="font-medium text-foreground">{card.date} · {card.startTime}</span>
+            <span className="font-medium text-foreground">{formatDate(card.date) || card.date} · {card.startTime}</span>
             {card.reason && (
               <>
                 <span>{t("ai_chat.agent_label_reason", "Reason")}:</span>
@@ -439,9 +440,9 @@ export function AgentActionCardView({
           <>
             <span>{t("ai_chat.agent_label_when", "When")}:</span>
             <span className="font-medium text-foreground">
-              <span className="line-through opacity-60">{card.oldDate} {card.oldStartTime}</span>
+              <span className="line-through opacity-60">{formatDate(card.oldDate) || card.oldDate} {card.oldStartTime}</span>
               <span className="mx-1.5">→</span>
-              <span className="text-emerald-700 dark:text-emerald-400">{card.newDate} {card.newStartTime}</span>
+              <span className="text-emerald-700 dark:text-emerald-400">{formatDate(card.newDate) || card.newDate} {card.newStartTime}</span>
             </span>
           </>
         )}
@@ -466,7 +467,7 @@ export function AgentActionCardView({
             {(card.preferredDate || card.preferredStartTime) && (
               <>
                 <span>{t("ai_chat.agent_label_when", "When")}:</span>
-                <span className="font-medium text-foreground">{[card.preferredDate, card.preferredStartTime].filter(Boolean).join(" · ")}</span>
+                <span className="font-medium text-foreground">{[card.preferredDate ? (formatDate(card.preferredDate) || card.preferredDate) : null, card.preferredStartTime].filter(Boolean).join(" · ")}</span>
               </>
             )}
           </>

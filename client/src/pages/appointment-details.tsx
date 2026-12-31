@@ -231,7 +231,11 @@ export default function AppointmentDetails() {
     return raw ? localizePersonName(raw, activeLng) : (u.email || t("appt_details.practitioner", "Practitioner"));
   }, [appt, t, activeLng]);
 
-  const serviceName = localize(appt?.service?.name) || t("appt_details.consultation", "Consultation");
+  const serviceName =
+    (appt as any)?.servicePackage?.name ||
+    (appt as any)?.pricingBreakdown?.servicePackageName ||
+    localize(appt?.service?.name) ||
+    t("appt_details.consultation", "Consultation");
 
   const visitTypeLabel = (() => {
     switch (appt?.visitType) {
@@ -1514,7 +1518,7 @@ function RescheduleHistory({
                     {step.label}
                   </div>
                   <div className="text-sm font-semibold mt-0.5" data-testid={`reschedule-date-${idx}`}>
-                    {step.date}
+                    {formatDate(step.date) || step.date}
                     {step.start && (
                       <span className="font-normal text-muted-foreground ms-2">
                         {step.start}{step.end ? ` – ${step.end}` : ""}
@@ -1603,7 +1607,7 @@ function parseRescheduleMeta(metadata: string | null): string | null {
   try {
     const m = JSON.parse(metadata);
     if (m?.from?.date && m?.to?.date) {
-      return `${m.from.date} ${m.from.startTime ?? ""} → ${m.to.date} ${m.to.startTime ?? ""}`;
+      return `${formatDate(m.from.date) || m.from.date} ${m.from.startTime ?? ""} → ${formatDate(m.to.date) || m.to.date} ${m.to.startTime ?? ""}`;
     }
   } catch {}
   return null;

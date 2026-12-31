@@ -38,12 +38,11 @@ interface Props {
 
 function fmtDate(iso: string): string {
   try {
-    const [y, m, d] = iso.split("-").map(Number);
-    return formatDate(new Date(y, m - 1, d), {
+    return formatDate(iso, {
       weekday: "short",
       day: "numeric",
       month: "short",
-    });
+    }) || iso;
   } catch {
     return iso;
   }

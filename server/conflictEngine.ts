@@ -12,6 +12,8 @@
  */
 
 import { pool } from "./db";
+import { getProviderTimezone, localToUTC } from "./lib/tzUtils";
+import { normalizeVisitType } from "./lib/visitType";
 
 // Appointment statuses that count as "occupying" time.
 export const BLOCKING_STATUSES = [
@@ -102,13 +104,73 @@ function timeToMinutes(hhmm: string): number {
 }
 
 function minutesToTime(minutes: number): string {
-  const h = Math.floor(minutes / 60) % 24;
-  const m = minutes % 60;
+  const clamped = Math.max(0, Math.min(24 * 60 - 1, minutes));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-function normalizeVisitType(value: unknown): "clinic" | "home" | "online" {
-  return value === "home" || value === "online" ? value : "clinic";
+export function violatesMinGap(
+  reqStart: number,
+  reqEnd: number,
+  existStart: number,
+  existEnd: number,
+  minGapMinutes: number,
+): boolean {
+  if (!Number.isFinite(minGapMinutes) || minGapMinutes <= 0) return false;
+  if (reqStart >= existEnd && reqStart - existEnd < minGapMinutes) return true;
+  if (existStart >= reqEnd && existStart - reqEnd < minGapMinutes) return true;
+  return false;
+}
+
+export async function getTemplateBuffersForSlot(
+  providerId: string,
+  date: string,
+  visitType: "clinic" | "home" | "online",
+  startTime: string,
+  endTime: string,
+): Promise<{ bufferBefore: number; bufferAfter: number }> {
+  try {
+    const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+    const { rows } = await pool.query<{
+      start_time: string;
+      end_time: string;
+      buffer_before_mins: number | null;
+      buffer_after_mins: number | null;
+      modality: string | null;
+    }>(
+      `SELECT start_time, end_time, buffer_before_mins, buffer_after_mins, modality
+         FROM provider_schedule_templates
+        WHERE provider_id = $1
+          AND day_of_week = $2
+          AND is_active = TRUE
+          AND (modality IS NULL OR modality = $3)
+        ORDER BY start_time`,
+      [providerId, dow, visitType],
+    );
+    if (rows.length === 0) return { bufferBefore: 0, bufferAfter: 0 };
+
+    const hasModalitySpecific = rows.some(r => r.modality === visitType);
+    const scoped = hasModalitySpecific
+      ? rows.filter(r => r.modality === visitType)
+      : rows.filter(r => r.modality == null);
+
+    const reqStart = timeToMinutes(startTime);
+    const reqEnd = timeToMinutes(endTime);
+    const matching = scoped.filter(
+      r => reqStart >= timeToMinutes(r.start_time) && reqEnd <= timeToMinutes(r.end_time),
+    );
+    const poolToUse = matching.length > 0 ? matching : scoped;
+    let bufferBefore = 0;
+    let bufferAfter = 0;
+    for (const r of poolToUse) {
+      bufferBefore = Math.max(bufferBefore, Number(r.buffer_before_mins ?? 0));
+      bufferAfter = Math.max(bufferAfter, Number(r.buffer_after_mins ?? 0));
+    }
+    return { bufferBefore, bufferAfter };
+  } catch {
+    return { bufferBefore: 0, bufferAfter: 0 };
+  }
 }
 
 /**
@@ -295,6 +357,8 @@ export function effectiveWindow(
   buffers: BufferSettings,
   serviceBufferBefore = 0,
   serviceBufferAfter = 0,
+  templateBufferBefore = 0,
+  templateBufferAfter = 0,
 ): { effectiveStart: number; effectiveEnd: number } {
   const startMins = timeToMinutes(startTime);
   const endMins = timeToMinutes(endTime);
@@ -312,8 +376,8 @@ export function effectiveWindow(
         ? buffers.onlineBufferAfter
         : buffers.clinicBufferAfter;
 
-  const bufferBefore = Math.max(providerBefore, serviceBufferBefore);
-  const bufferAfter = Math.max(providerAfter, serviceBufferAfter);
+  const bufferBefore = Math.max(providerBefore, templateBufferBefore, serviceBufferBefore);
+  const bufferAfter = Math.max(providerAfter, templateBufferAfter, serviceBufferAfter);
 
   return {
     effectiveStart: startMins - bufferBefore,
@@ -343,14 +407,37 @@ export async function checkConflict(
   } = params;
 
   const buffers = await getBufferSettings(providerId, practitionerId);
+  const reqTemplateBufs = await getTemplateBuffersForSlot(
+    providerId,
+    date,
+    visitType,
+    startTime,
+    endTime,
+  );
 
   const { effectiveStart, effectiveEnd } = effectiveWindow(
-    date, startTime, endTime, visitType as any, buffers,
-    serviceBufferBefore, serviceBufferAfter,
+    date,
+    startTime,
+    endTime,
+    visitType as any,
+    buffers,
+    serviceBufferBefore,
+    serviceBufferAfter,
+    reqTemplateBufs.bufferBefore,
+    reqTemplateBufs.bufferAfter,
   );
 
   const effectiveStartTime = minutesToTime(Math.max(effectiveStart, 0));
   const effectiveEndTime = minutesToTime(effectiveEnd);
+
+  let minGapMinutes = 0;
+  try {
+    const gapRes = await pool.query<{ min_gap_minutes: number | null }>(
+      `SELECT min_gap_minutes FROM providers WHERE id = $1 LIMIT 1`,
+      [providerId],
+    );
+    minGapMinutes = Number(gapRes.rows[0]?.min_gap_minutes ?? 0);
+  } catch { /* non-fatal */ }
 
   // ── 1. Check existing appointments ─────────────────────────────────────────
   {
@@ -361,18 +448,41 @@ export async function checkConflict(
       excludeAppointmentId,
     );
 
+    const reqStartMins = timeToMinutes(startTime);
+    const reqEndMins = timeToMinutes(endTime);
+
     for (const row of bookedAppointments) {
       const existingVT = row.visitType;
-      // Include the existing appointment's own service buffers so buffer-zone
+      const existingTmplBufs = await getTemplateBuffersForSlot(
+        providerId,
+        date,
+        existingVT,
+        row.startTime,
+        row.endTime,
+      );
+      // Include the existing appointment's own service & template buffers so buffer-zone
       // collisions on both sides are caught (not just the new appointment's buffers).
       const existing = effectiveWindow(
-        date, row.startTime, row.endTime, existingVT, buffers,
-        row.serviceBufferBefore, row.serviceBufferAfter,
+        date,
+        row.startTime,
+        row.endTime,
+        existingVT,
+        buffers,
+        row.serviceBufferBefore,
+        row.serviceBufferAfter,
+        existingTmplBufs.bufferBefore,
+        existingTmplBufs.bufferAfter,
       );
 
       const overlaps =
-        effectiveStart < existing.effectiveEnd &&
-        effectiveEnd > existing.effectiveStart;
+        (effectiveStart < existing.effectiveEnd && effectiveEnd > existing.effectiveStart) ||
+        violatesMinGap(
+          reqStartMins,
+          reqEndMins,
+          timeToMinutes(row.startTime),
+          timeToMinutes(row.endTime),
+          minGapMinutes,
+        );
 
       if (overlaps) {
         return {
@@ -424,13 +534,19 @@ export async function checkConflict(
 
   // ── 2. Check manual provider blocks ────────────────────────────────────────
   {
-    // Compare the whole effective appointment window, not only the raw
-    // appointment time. This prevents a home/online/service buffer from
-    // landing inside a manual provider block.
-    const requestStartStr = `${date}T${effectiveStartTime}:00`;
-    const requestEndStr = `${date}T${effectiveEndTime}:00`;
+    // Compare the whole effective appointment window in the provider's canonical timezone,
+    // matching GET /api/providers/:id/available-slots so blocks apply accurately across timezones.
+    const providerTz = await getProviderTimezone(providerId, null);
+    const utcStart = localToUTC(date, effectiveStartTime, providerTz);
+    const utcEnd = localToUTC(date, effectiveEndTime, providerTz);
+    const requestStartParam = Number.isFinite(utcStart.getTime())
+      ? utcStart
+      : `${date}T${effectiveStartTime}:00`;
+    const requestEndParam = Number.isFinite(utcEnd.getTime())
+      ? utcEnd
+      : `${date}T${effectiveEndTime}:00`;
 
-    const placeholders: any[] = [providerId, requestStartStr, requestEndStr];
+    const placeholders: any[] = [providerId, requestStartParam, requestEndParam];
     let practitionerClause = "";
     if (practitionerId) {
       practitionerClause = `AND (practitioner_id = $${placeholders.length + 1} OR practitioner_id IS NULL)`;

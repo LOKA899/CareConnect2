@@ -161,7 +161,8 @@ export function registerProviderMediaRoutes(app: Express): void {
     try {
       const provider = await storage.getProviderByUserId(req.user!.id);
       if (!provider) return res.status(404).json({ message: "Provider not found" });
-      const { caption } = req.body;
+      const rawCaption = req.body?.caption;
+      const caption = typeof rawCaption === "string" ? rawCaption.trim().slice(0, 200) || null : null;
       const updated = await storage.updateGalleryImage(req.params.imageId, provider.id, { caption });
       if (!updated) return res.status(404).json({ message: "Image not found" });
       res.json(updated);

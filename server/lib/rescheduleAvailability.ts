@@ -50,15 +50,30 @@ function dayOfWeek(date: string): number {
   return new Date(`${date}T00:00:00Z`).getUTCDay();
 }
 
+interface RescheduleWindow {
+  start: string;
+  end: string;
+  slotDurationMins: number;
+  bufferBeforeMins: number;
+  bufferAfterMins: number;
+}
+
 async function getScheduleWindows(
   provider: any,
   providerId: string,
   date: string,
   visitType: VisitType,
-): Promise<{ start: string; end: string }[]> {
+): Promise<{ windows: RescheduleWindow[]; hasModalityTemplates: boolean }> {
   try {
-    const result = await pool.query<{ start_time: string; end_time: string }>(
-      `SELECT start_time, end_time
+    const result = await pool.query<{
+      start_time: string;
+      end_time: string;
+      slot_duration_mins: number | null;
+      buffer_before_mins: number | null;
+      buffer_after_mins: number | null;
+      modality: string | null;
+    }>(
+      `SELECT start_time, end_time, slot_duration_mins, buffer_before_mins, buffer_after_mins, modality
          FROM provider_schedule_templates
         WHERE provider_id = $1
           AND day_of_week = $2
@@ -68,10 +83,20 @@ async function getScheduleWindows(
       [providerId, dayOfWeek(date), visitType],
     );
     if (result.rows.length > 0) {
-      return result.rows.map(row => ({
-        start: normalizeTime(row.start_time),
-        end: normalizeTime(row.end_time),
-      }));
+      const hasModalitySpecific = result.rows.some(r => r.modality === visitType);
+      const scoped = hasModalitySpecific
+        ? result.rows.filter(r => r.modality === visitType)
+        : result.rows.filter(r => r.modality == null);
+      return {
+        hasModalityTemplates: hasModalitySpecific,
+        windows: scoped.map(row => ({
+          start: normalizeTime(row.start_time),
+          end: normalizeTime(row.end_time),
+          slotDurationMins: Number(row.slot_duration_mins ?? 30),
+          bufferBeforeMins: Number(row.buffer_before_mins ?? 0),
+          bufferAfterMins: Number(row.buffer_after_mins ?? 0),
+        })),
+      };
     }
   } catch (error: any) {
     const pgCode = error?.code ?? error?.cause?.code;
@@ -79,7 +104,7 @@ async function getScheduleWindows(
   }
 
   const officeHours = await storage.getProviderOfficeHours(provider.userId);
-  if (!officeHours?.weeklySchedule) return [];
+  if (!officeHours?.weeklySchedule) return { windows: [], hasModalityTemplates: false };
 
   let weekly: Record<string, any>;
   try {
@@ -87,25 +112,35 @@ async function getScheduleWindows(
       ? JSON.parse(officeHours.weeklySchedule)
       : officeHours.weeklySchedule;
   } catch {
-    return [];
+    return { windows: [], hasModalityTemplates: false };
   }
 
   const key = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][dayOfWeek(date)];
   const day = weekly?.[key];
-  if (!day?.enabled || !day.start || !day.end) return [];
-  return Array.isArray(day.windows) && day.windows.length > 0
+  if (!day?.enabled || !day.start || !day.end) return { windows: [], hasModalityTemplates: false };
+  const baseWindows = Array.isArray(day.windows) && day.windows.length > 0
     ? day.windows.map((window: any) => ({
         start: normalizeTime(window.start),
         end: normalizeTime(window.end),
+        slotDurationMins: 30,
+        bufferBeforeMins: 0,
+        bufferAfterMins: 0,
       }))
-    : [{ start: normalizeTime(day.start), end: normalizeTime(day.end) }];
+    : [{
+        start: normalizeTime(day.start),
+        end: normalizeTime(day.end),
+        slotDurationMins: 30,
+        bufferBeforeMins: 0,
+        bufferAfterMins: 0,
+      }];
+  return { windows: baseWindows, hasModalityTemplates: false };
 }
 
 async function intersectPractitionerWindows(
-  windows: { start: string; end: string }[],
+  windows: RescheduleWindow[],
   practitionerId: string | null | undefined,
   date: string,
-): Promise<{ start: string; end: string }[]> {
+): Promise<RescheduleWindow[]> {
   if (!practitionerId) return windows;
   const schedule = await storage.getPractitionerSchedule(practitionerId);
   if (!schedule?.weeklySchedule) return windows;
@@ -120,7 +155,7 @@ async function intersectPractitionerWindows(
     ? day.windows
     : [{ start: day.start, end: day.end }];
 
-  const result: { start: string; end: string }[] = [];
+  const result: RescheduleWindow[] = [];
   for (const practitionerWindow of practitionerWindows) {
     for (const providerWindow of windows) {
       const start = Math.max(
@@ -132,7 +167,13 @@ async function intersectPractitionerWindows(
         timeToMinutes(providerWindow.end),
       );
       if (start < end) {
-        result.push({ start: minutesToTime(start), end: minutesToTime(end) });
+        result.push({
+          start: minutesToTime(start),
+          end: minutesToTime(end),
+          slotDurationMins: providerWindow.slotDurationMins,
+          bufferBeforeMins: providerWindow.bufferBeforeMins,
+          bufferAfterMins: providerWindow.bufferAfterMins,
+        });
       }
     }
   }
@@ -259,24 +300,48 @@ export async function validateRescheduleSlot(
   const providerAfter = visitType === "home"
     ? buffers.homeBufferAfter
     : visitType === "online" ? buffers.onlineBufferAfter : buffers.clinicBufferAfter;
-  const effectiveBefore = Math.max(providerBefore, serviceBufferBefore);
-  const effectiveAfter = Math.max(providerAfter, serviceBufferAfter);
 
-  const scheduleWindows = await getScheduleWindows(provider, providerId, date, visitType);
+  const { windows: scheduleWindows, hasModalityTemplates } = await getScheduleWindows(provider, providerId, date, visitType);
   const intersectedWindows = await intersectPractitionerWindows(
     scheduleWindows,
     practitionerId,
     date,
   );
   const timeSlots = await storage.getTimeSlotsByProvider(providerId, date);
-  const relevantSlots = timeSlots.filter(slot => {
+  const modalityOnlySlots = timeSlots.filter(slot => {
     const modality = (slot as any).modality;
-    return modality == null || normalizeVisitType(modality) === visitType;
+    return modality != null && normalizeVisitType(modality) === visitType;
   });
+  const relevantSlots = hasModalityTemplates && modalityOnlySlots.length > 0
+    ? modalityOnlySlots
+    : timeSlots.filter(slot => {
+        const modality = (slot as any).modality;
+        return modality == null || normalizeVisitType(modality) === visitType;
+      });
+
+  const requestedServiceDur = (service as any)?.timeSlotLength
+    ? Number((service as any).timeSlotLength)
+    : (service as any)?.duration
+      ? Number((service as any).duration)
+      : null;
+  const publishedMatchesServiceDur =
+    requestedServiceDur == null ||
+    relevantSlots.some(s => (timeToMinutes(normalizeTime((s as any).endTime)) - timeToMinutes(normalizeTime((s as any).startTime))) === requestedServiceDur);
+
+  const usePublishedSlots =
+    timeSlots.length > 0 &&
+    !(hasModalityTemplates && modalityOnlySlots.length === 0 && intersectedWindows.length > 0) &&
+    relevantSlots.length > 0 &&
+    (publishedMatchesServiceDur || intersectedWindows.length === 0);
+
   let matchesAvailableSlot = false;
 
-  if (timeSlots.length > 0) {
+  if (usePublishedSlots) {
     const serviceFits = (candidateStart: number, candidateEnd: number) => {
+      const covering = intersectedWindows.filter(
+        w => candidateStart >= timeToMinutes(w.start) && candidateEnd <= timeToMinutes(w.end),
+      );
+      const tmpl = covering[0];
       const window = effectiveWindow(
         date,
         minutesToTime(candidateStart),
@@ -285,6 +350,8 @@ export async function validateRescheduleSlot(
         buffers,
         serviceBufferBefore,
         serviceBufferAfter,
+        tmpl?.bufferBeforeMins ?? 0,
+        tmpl?.bufferAfterMins ?? 0,
       );
       return (
         (serviceStart === null || window.effectiveStart >= serviceStart) &&
@@ -312,9 +379,17 @@ export async function validateRescheduleSlot(
     if (intersectedWindows.length === 0) {
       return { ok: false, status: 409, message: "The provider has no working hours on the selected date." };
     }
-    const slotMinutes = Number((service as any)?.timeSlotLength || (service as any)?.duration || 30);
-    const stepMinutes = slotMinutes + effectiveAfter;
+    const blockedRanges = relevantSlots
+      .filter(s => (s as any).isBlocked)
+      .map(s => ({
+        start: timeToMinutes(normalizeTime((s as any).startTime)),
+        end: timeToMinutes(normalizeTime((s as any).endTime)),
+      }));
     for (const providerWindow of intersectedWindows) {
+      const slotMinutes = requestedServiceDur || Number(providerWindow.slotDurationMins || 30);
+      const effectiveBefore = Math.max(providerBefore, providerWindow.bufferBeforeMins, serviceBufferBefore);
+      const effectiveAfter = Math.max(providerAfter, providerWindow.bufferAfterMins, serviceBufferAfter);
+      const stepMinutes = slotMinutes + effectiveAfter;
       const providerStart = timeToMinutes(providerWindow.start);
       const providerEnd = timeToMinutes(providerWindow.end);
       const candidateStart = serviceStart === null
@@ -323,11 +398,15 @@ export async function validateRescheduleSlot(
       const candidateEnd = serviceEnd === null
         ? providerEnd
         : Math.min(providerEnd, serviceEnd);
-      for (let cursor = candidateStart; cursor + slotMinutes <= candidateEnd; cursor += stepMinutes) {
+      const loopStart = Math.max(candidateStart, providerStart + effectiveBefore);
+      for (let cursor = loopStart; cursor + slotMinutes <= candidateEnd; cursor += stepMinutes) {
         if (
           cursor - effectiveBefore < providerStart ||
           cursor + slotMinutes + effectiveAfter > providerEnd
         ) {
+          continue;
+        }
+        if (blockedRanges.some(b => cursor < b.end && cursor + slotMinutes > b.start)) {
           continue;
         }
         if (cursor === startMinutes && cursor + slotMinutes === endMinutes) {

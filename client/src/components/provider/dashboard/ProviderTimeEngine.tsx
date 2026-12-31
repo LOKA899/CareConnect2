@@ -11,6 +11,8 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { formatDate } from "@/lib/datetime";
+import { isIranianLocale } from "@/lib/iranian-calendar";
 import { formatInCurrency, useCurrency, getCurrencyConfigForCountry } from "@/lib/currency";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -229,22 +231,25 @@ function WeeklyTemplateTab() {
 
   const saveMut = useMutation({
     mutationFn: async (daySlots: { dow: number; slots: DaySlot[] }) => {
-      for (const slot of daySlots.slots) {
-        await apiRequest("POST", "/api/provider/schedule-templates", {
-          dayOfWeek: slot.dayOfWeek,
+      if (daySlots.slots.length === 0) {
+        await apiRequest("DELETE", `/api/provider/schedule-templates/day/${daySlots.dow}?modality=none`);
+        return;
+      }
+      await apiRequest("POST", "/api/provider/schedule-templates/batch", {
+        dayOfWeek: daySlots.dow,
+        modality: null,
+        windows: daySlots.slots.map((slot) => ({
           startTime: slot.startTime,
           endTime: slot.endTime,
           slotDurationMins: slot.slotDurationMins,
           bufferBeforeMins: slot.bufferBeforeMins,
           bufferAfterMins: slot.bufferAfterMins,
-        });
-      }
-      if (daySlots.slots.length === 0) {
-        await apiRequest("DELETE", `/api/provider/schedule-templates/day/${daySlots.dow}`);
-      }
+        })),
+      });
     },
     onSuccess: () => {
-      toast({ title: t("provider_dashboard.time_schedule_saved", "Schedule saved"), description: t("provider_dashboard.time_schedule_saved_desc", "Rolling cron will generate slots automatically.") });
+      setLocalSlots(null);
+      toast({ title: t("provider_dashboard.time_schedule_saved", "Schedule saved"), description: t("provider_dashboard.time_schedule_saved_desc", "Available slots updated without losing breaks.") });
       queryClient.invalidateQueries({ queryKey: ["/api/provider/schedule-templates"] });
     },
     onError: (e: any) => toast({ title: t("provider_dashboard.save_failed", "Save failed"), description: e?.message, variant: "destructive" }),
@@ -336,7 +341,7 @@ function WeeklyTemplateTab() {
         </Alert>
       )}
 
-      {[1, 2, 3, 4, 5, 6, 0].map((dow) => {
+      {(isIranianLocale() ? [6, 0, 1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 0]).map((dow) => {
         const daySlots = slotsForDay(slots, dow);
         const overlaps = allOverlapsPerDay.get(dow) ?? new Set<number>();
         const hasOverlap = overlaps.size > 0;
@@ -524,7 +529,11 @@ function LeavesTab() {
                     <CalendarOff className="h-4 w-4 text-muted-foreground flex-shrink-0" />
                     <div>
                       <p className="text-sm font-medium">
-                        {leave.start_date ?? leave.startDate} → {leave.end_date ?? leave.endDate}
+                        {(() => {
+                          const s = leave.start_date ?? leave.startDate;
+                          const e = leave.end_date ?? leave.endDate;
+                          return `${formatDate(s) || s} → ${formatDate(e) || e}`;
+                        })()}
                       </p>
                       {(leave.reason) && (
                         <p className="text-xs text-muted-foreground">{leave.reason}</p>

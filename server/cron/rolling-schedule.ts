@@ -227,11 +227,13 @@ async function runRollingScheduleInternal(): Promise<{ generated: number; skippe
         for (const tmpl of dayTemplates) {
           const startMins = toMins(tmpl.start_time);
           const endMins = toMins(tmpl.end_time);
-          const dur = tmpl.slot_duration_mins;
-          const bufAfter = tmpl.buffer_after_mins;
+          const dur = Math.max(5, Number(tmpl.slot_duration_mins || 30));
+          const bufBefore = Math.max(0, Number(tmpl.buffer_before_mins || 0));
+          const bufAfter = Math.max(0, Number(tmpl.buffer_after_mins || 0));
+          if (endMins <= startMins) continue;
           const step = dur + bufAfter;
 
-          for (let t = startMins; t + dur <= endMins; t += step) {
+          for (let t = startMins + bufBefore; t + dur + bufAfter <= endMins; t += step) {
             const startTime = fmt(t);
             const endTime = fmt(t + dur);
             const modality = normalizeScheduleModality(tmpl.modality);

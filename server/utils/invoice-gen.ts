@@ -117,7 +117,7 @@ function formatPaymentMethod(raw: string | null | undefined, lang: Lang): string
     stripe: { en: "Card", hu: "Kártya", fa: "کارت بانکی" },
     wallet: { en: "Wallet", hu: "Pénztárca", fa: "کیف پول" },
     cash: { en: "Cash", hu: "Készpénz", fa: "نقدی" },
-    bank_transfer: { en: "Bank transfer", hu: "Banki átutalás", fa: "انتقال بانکی" },
+    bank_transfer: { en: "Net Banking", hu: "Netbank", fa: "بانکداری اینترنتی" },
     package: { en: "Package", hu: "Csomag", fa: "پکیج" },
   };
   return map[s]?.[lang] || s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());

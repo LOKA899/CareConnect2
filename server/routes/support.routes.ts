@@ -22,6 +22,9 @@
  */
 
 import type { Express, Request, Response } from "express";
+import fs from "fs/promises";
+import path from "path";
+import crypto from "crypto";
 import multer from "multer";
 import { z } from "zod";
 import { storage } from "../storage";
@@ -35,13 +38,77 @@ import { requireAdmin, requireGlobalAdmin, authenticateToken, optionalAuth, type
 import { fireAdminNotification } from "./shared/helpers";
 import { publicApiLimiter } from "../middleware/rateLimiter";
 
+const BUG_UPLOAD_ROOT = path.resolve(process.cwd(), "uploads", "bug-reports");
+const BUG_MIME_TO_EXT: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/jpg": ".jpg",
+  "image/webp": ".webp",
+  "application/pdf": ".pdf",
+};
+const BUG_CATEGORIES = [
+  "bug",
+  "feature_request",
+  "payment_issue",
+  "booking_issue",
+  "account_issue",
+  "service_issue",
+  "ui_issue",
+  "performance_issue",
+  "other",
+] as const;
+
+// Helper to read canonical fields regardless of snake_case/camelCase shape
+function getReportOwnerId(report: any): string | null {
+  return report?.reported_by_user_id ?? report?.reportedByUserId ?? null;
+}
+function getReportCountry(report: any): any {
+  return report?.country_code ?? report?.countryCode ?? null;
+}
+function getReportAssigneeId(report: any): string | null {
+  return report?.assigned_to ?? report?.assignedTo ?? null;
+}
+
+async function saveBugScreenshotLocal(buffer: Buffer, mimetype: string): Promise<{ url: string; publicId: string }> {
+  const normalizedMime = String(mimetype || "").split(";")[0].trim().toLowerCase();
+  const ext = BUG_MIME_TO_EXT[normalizedMime];
+  if (!ext) throw new Error("Unsupported screenshot file type");
+  await fs.mkdir(BUG_UPLOAD_ROOT, { recursive: true });
+  const filename = `${Date.now()}-${crypto.randomBytes(12).toString("hex")}${ext}`;
+  const fullPath = path.resolve(BUG_UPLOAD_ROOT, filename);
+  if (!fullPath.startsWith(BUG_UPLOAD_ROOT + path.sep)) {
+    throw new Error("Invalid screenshot path");
+  }
+  await fs.writeFile(fullPath, buffer);
+  return { url: `local:${filename}`, publicId: `local:${filename}` };
+}
+
+async function findBugAdmins(countryCode: string | null | undefined, excludeUserId?: string): Promise<Array<{ id: string }>> {
+  const params: any[] = [countryCode ?? "HU"];
+  let sql = `
+    SELECT id FROM users
+    WHERE is_suspended = false
+      AND (role = 'global_admin' OR (role IN ('admin', 'country_admin') AND country_code::text = $1))
+  `;
+  if (excludeUserId) {
+    params.push(excludeUserId);
+    sql += ` AND id <> $2`;
+  }
+  sql += ` LIMIT 25`;
+  const { rows } = await pool.query<{ id: string }>(sql, params);
+  return rows;
+}
+
 // Screenshot multer — memory-only, 5 MB cap, image + PDF
 const bugScreenshotUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const allowed = ["image/png", "image/jpeg", "image/jpg", "image/webp", "application/pdf"];
-    cb(null, allowed.includes(file.mimetype));
+    const allowed = Object.keys(BUG_MIME_TO_EXT);
+    if (!allowed.includes(file.mimetype)) {
+      return cb(new Error("Only PNG, JPEG, WebP images or PDF files are allowed"));
+    }
+    cb(null, true);
   },
 });
 
@@ -274,7 +341,14 @@ export function registerSupportRoutes(app: Express): void {
   app.post(
     "/api/bug-reports",
     authenticateToken,
-    bugScreenshotUpload.single("screenshot"),
+    (req: AuthRequest, res: Response, next) => {
+      bugScreenshotUpload.single("screenshot")(req, res, (err: any) => {
+        if (err) {
+          return res.status(400).json({ message: err.message || "Invalid screenshot upload" });
+        }
+        next();
+      });
+    },
     async (req: AuthRequest, res: Response) => {
       try {
         const user = req.user!;
@@ -287,10 +361,10 @@ export function registerSupportRoutes(app: Express): void {
           }
         }
         const bugParsed = z.object({
-          title: z.string().trim().min(1).max(200),
-          description: z.string().trim().min(1).max(5000),
+          title: z.string().trim().min(5, "Title must be at least 5 characters").max(200),
+          description: z.string().trim().min(10, "Description must be at least 10 characters").max(5000),
           stepsToReproduce: z.string().trim().max(5000).optional().nullable(),
-          category: z.string().trim().min(1).max(64).optional(),
+          category: z.enum(BUG_CATEGORIES).optional(),
           severity: z.enum(["low", "medium", "high", "critical"]).optional(),
           priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
           pageUrl: z.string().trim().max(500).optional().nullable(),
@@ -300,19 +374,29 @@ export function registerSupportRoutes(app: Express): void {
           includeDiagnostics: z.union([z.boolean(), z.enum(["true", "false"])]).optional(),
         }).strip().safeParse(rawBody);
         if (!bugParsed.success) {
-          return res.status(400).json({ message: "title and description are required" });
+          return res.status(400).json({
+            message: bugParsed.error.issues[0]?.message || "Invalid bug report details",
+            issues: bugParsed.error.issues,
+          });
         }
         const body = bugParsed.data;
+        const includeDiagnostics = body.includeDiagnostics === true || body.includeDiagnostics === "true";
 
         let screenshotUrl: string | null = null;
         let screenshotPublicId: string | null = null;
-        if (req.file && isCloudinaryConfigured()) {
-          const uploaded = await uploadDocumentFile(req.file.buffer, req.file.mimetype);
-          screenshotUrl = uploaded.secureUrl;
-          screenshotPublicId = uploaded.publicId;
+        if (req.file) {
+          if (isCloudinaryConfigured()) {
+            const uploaded = await uploadDocumentFile(req.file.buffer, req.file.mimetype);
+            screenshotUrl = uploaded.secureUrl;
+            screenshotPublicId = uploaded.publicId;
+          } else {
+            const saved = await saveBugScreenshotLocal(req.file.buffer, req.file.mimetype);
+            screenshotUrl = saved.url;
+            screenshotPublicId = saved.publicId;
+          }
         }
 
-        let priority = body.priority ?? "medium";
+        let priority = body.priority ?? (body.severity === "high" ? "high" : "medium");
         if (body.severity === "critical") priority = "urgent";
 
         const report = await storage.createBugReport({
@@ -325,14 +409,18 @@ export function registerSupportRoutes(app: Express): void {
           category: body.category ?? "bug",
           severity: body.severity ?? "medium",
           priority,
-          pageUrl: body.pageUrl ?? null,
-          browserInfo: body.browserInfo ?? null,
-          deviceInfo: body.deviceInfo ?? null,
-          correlationId: body.correlationId ?? (req as any).correlationId ?? null,
+          pageUrl: includeDiagnostics ? (body.pageUrl ?? null) : null,
+          browserInfo: includeDiagnostics ? (body.browserInfo ?? null) : null,
+          deviceInfo: includeDiagnostics ? (body.deviceInfo ?? null) : null,
+          correlationId: includeDiagnostics ? (body.correlationId ?? (req as any).correlationId ?? null) : null,
           screenshotUrl,
           screenshotPublicId,
-          includeDiagnostics: body.includeDiagnostics === true || body.includeDiagnostics === "true",
+          includeDiagnostics,
         } as any);
+
+        const reporterName = `${(user as any).firstName ?? ""} ${(user as any).lastName ?? ""}`.trim() || user.email || "A user";
+        const shortId = report.id.slice(0, 8).toUpperCase();
+        const adminUrl = `/admin/bug-reports/${report.id}`;
 
         await storage.createAuditLog({
           userId: user.id,
@@ -344,32 +432,35 @@ export function registerSupportRoutes(app: Express): void {
           countryCode: user.countryCode ?? null,
         } as any);
 
+        const severityLabel = String(report.severity || "medium").toUpperCase();
+        const categoryLabel = String(report.category || "bug").replace(/_/g, " ");
+
         fireAdminNotification(
           "bug_report",
-          `New bug report: ${report.title}`,
-          `${(user as any).firstName ?? ""} ${(user as any).lastName ?? ""} (${user.role}) reported: ${report.title}`.trim(),
+          `[${severityLabel}] Bug report #${shortId}: ${report.title}`,
+          `${reporterName} (${user.role}, ${user.countryCode ?? "HU"}) submitted a ${categoryLabel} report: "${report.title}".`,
           {
             countryCode: user.countryCode ?? "HU",
             severity: report.severity === "critical" ? "critical" : report.severity === "high" ? "warning" : "info",
             actionType: "bug_report",
-            metadata: { bugReportId: report.id, severity: report.severity, category: report.category },
+            metadata: { bugReportId: report.id, actionUrl: adminUrl, severity: report.severity, category: report.category },
           },
         );
-        pool.query(
-          `SELECT id FROM users WHERE role IN ('admin','global_admin','country_admin') AND country_code::text = $1 AND is_email_verified = true AND is_suspended = false LIMIT 20`,
-          [user.countryCode ?? "HU"],
-        ).then(({ rows }) => {
-          for (const admin of rows) {
-            dispatchNotification({
-              userId: admin.id,
-              eventKey: "bug.created",
-              title: "New Bug Report",
-              body: `${(user as any).firstName} ${(user as any).lastName} filed: ${report.title}`,
-              data: { bugReportId: report.id },
-              push: { url: `/admin/bug-reports` },
-            }).catch(() => {});
-          }
-        }).catch(() => {});
+
+        findBugAdmins(user.countryCode ?? "HU", user.id)
+          .then((admins) => {
+            for (const admin of admins) {
+              dispatchNotification({
+                userId: admin.id,
+                eventKey: "bug.created",
+                title: `[${severityLabel}] New bug report #${shortId}`,
+                body: `${reporterName} (${user.role}) reported "${report.title}" — ${categoryLabel}.`,
+                data: { bugReportId: report.id, actionUrl: adminUrl, severity: report.severity, category: report.category },
+                push: { url: adminUrl },
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {});
 
         return res.status(201).json({ report });
       } catch (err: any) {
@@ -393,20 +484,56 @@ export function registerSupportRoutes(app: Express): void {
     }
   });
 
+  // ── GET /api/bug-reports/:id/screenshot ─────────────────────────────────
+  // Authenticated screenshot viewer for owner or scoped admin (handles local fallback).
+  app.get("/api/bug-reports/:id/screenshot", authenticateToken, async (req: AuthRequest, res: Response) => {
+    try {
+      const report = await storage.getBugReport(req.params.id);
+      if (!report) return res.status(404).json({ message: "Report not found" });
+      const user = req.user!;
+      const isAdmin = isAdminRole(user.role);
+      const isOwner = getReportOwnerId(report) === user.id;
+      if (!isOwner && !isAdmin) return res.status(403).json({ message: "Access denied" });
+      if (isAdmin && !isOwner && !canAccessCountry(user, getReportCountry(report))) {
+        return res.status(403).json({ message: "Cross-country access denied" });
+      }
+      const rawUrl = String((report as any).screenshot_url ?? (report as any).screenshotUrl ?? "");
+      if (!rawUrl) return res.status(404).json({ message: "No screenshot attached" });
+      if (rawUrl.startsWith("local:")) {
+        const filename = path.basename(rawUrl.slice("local:".length));
+        const fullPath = path.resolve(BUG_UPLOAD_ROOT, filename);
+        if (!fullPath.startsWith(BUG_UPLOAD_ROOT + path.sep)) {
+          return res.status(400).json({ message: "Invalid screenshot path" });
+        }
+        return res.sendFile(fullPath, (err) => {
+          if (err && !res.headersSent) res.status(404).json({ message: "Screenshot file not found" });
+        });
+      }
+      if (rawUrl.startsWith("https://")) {
+        return res.redirect(302, rawUrl);
+      }
+      return res.status(404).json({ message: "Screenshot unavailable" });
+    } catch {
+      return res.status(500).json({ message: "Failed to load screenshot" });
+    }
+  });
+
   // ── GET /api/bug-reports/:id ────────────────────────────────────────────
   app.get("/api/bug-reports/:id", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
       const user = req.user!;
-      const isAdmin = ["admin", "global_admin", "country_admin"].includes(user.role);
-      const isOwner = report.reportedByUserId === user.id;
+      const isAdmin = isAdminRole(user.role);
+      const isOwner = getReportOwnerId(report) === user.id;
       if (!isOwner && !isAdmin) return res.status(403).json({ message: "Access denied" });
-      if (isAdmin && !canAccessCountry(user, report.countryCode)) {
+      if (isAdmin && !isOwner && !canAccessCountry(user, getReportCountry(report))) {
         return res.status(403).json({ message: "Cross-country access denied" });
       }
       const comments = await storage.getBugReportComments(req.params.id);
-      return res.json({ report, comments });
+      // Never leak internal admin_notes to non-admin reporters
+      const safeReport = isAdmin ? report : { ...(report as any), admin_notes: undefined, adminNotes: undefined };
+      return res.json({ report: safeReport, comments });
     } catch {
       return res.status(500).json({ message: "Failed to fetch report" });
     }
@@ -424,10 +551,10 @@ export function registerSupportRoutes(app: Express): void {
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
       const user = req.user!;
-      const isAdmin = ["admin", "global_admin", "country_admin"].includes(user.role);
-      const isOwner = report.reportedByUserId === user.id;
+      const isAdmin = isAdminRole(user.role);
+      const isOwner = getReportOwnerId(report) === user.id;
       if (!isOwner && !isAdmin) return res.status(403).json({ message: "Access denied" });
-      if (isAdmin && !canAccessCountry(user, report.countryCode)) {
+      if (isAdmin && !isOwner && !canAccessCountry(user, getReportCountry(report))) {
         return res.status(403).json({ message: "Cross-country access denied" });
       }
       let safeAttachmentUrl: string | null = null;
@@ -447,6 +574,14 @@ export function registerSupportRoutes(app: Express): void {
         attachmentUrl: safeAttachmentUrl,
       } as any);
 
+      // When an admin replies to a brand-new report, move it to in_progress automatically.
+      // When a reporter replies on waiting_for_user, move it back to in_progress so admins see action is needed.
+      if (isAdmin && report.status === "new") {
+        await storage.updateBugReport(report.id, { status: "in_progress" } as any);
+      } else if (!isAdmin && report.status === "waiting_for_user") {
+        await storage.updateBugReport(report.id, { status: "in_progress" } as any);
+      }
+
       await storage.createAuditLog({
         userId: user.id,
         action: "create",
@@ -457,16 +592,52 @@ export function registerSupportRoutes(app: Express): void {
         countryCode: user.countryCode ?? null,
       } as any);
 
-      const notifyUserId = isAdmin ? report.reportedByUserId : (report.assignedTo ?? null);
-      if (notifyUserId && notifyUserId !== user.id) {
-        dispatchNotification({
-          userId: notifyUserId,
-          eventKey: "bug.comment_added",
-          title: "New comment on your report",
-          body: `${(user as any).firstName} ${(user as any).lastName} commented on: ${report.title}`,
-          data: { bugReportId: report.id },
-          push: { url: `/my-reports/${report.id}` },
-        }).catch(() => {});
+      const authorName = `${(user as any).firstName ?? ""} ${(user as any).lastName ?? ""}`.trim() || user.email || "Someone";
+      const shortId = report.id.slice(0, 8).toUpperCase();
+      const preview = message.length > 140 ? `${message.slice(0, 140)}…` : message;
+      const reportOwnerId = getReportOwnerId(report);
+      const reportCountry = getReportCountry(report);
+      const reportAssigneeId = getReportAssigneeId(report);
+
+      if (isAdmin) {
+        if (reportOwnerId && reportOwnerId !== user.id) {
+          const userUrl = `/my-reports/${report.id}`;
+          dispatchNotification({
+            userId: reportOwnerId,
+            eventKey: "bug.comment_added",
+            title: `Reply on bug report #${shortId}`,
+            body: `${authorName} (Support) replied on "${report.title}": ${preview}`,
+            data: { bugReportId: report.id, actionUrl: userUrl },
+            push: { url: userUrl },
+          }).catch(() => {});
+        }
+      } else {
+        const adminUrl = `/admin/bug-reports/${report.id}`;
+        fireAdminNotification(
+          "bug_report",
+          `New reply on bug report #${shortId}: ${report.title}`,
+          `${authorName} replied: ${preview}`,
+          {
+            countryCode: reportCountry ?? "HU",
+            severity: "info",
+            actionType: "bug_report",
+            metadata: { bugReportId: report.id, actionUrl: adminUrl },
+          },
+        );
+        const notifyAdminIds = reportAssigneeId
+          ? [reportAssigneeId]
+          : (await findBugAdmins(reportCountry, user.id)).map((a) => a.id);
+        for (const adminId of notifyAdminIds) {
+          if (adminId === user.id) continue;
+          dispatchNotification({
+            userId: adminId,
+            eventKey: "bug.comment_added",
+            title: `Reporter replied on #${shortId}`,
+            body: `${authorName} replied on "${report.title}": ${preview}`,
+            data: { bugReportId: report.id, actionUrl: adminUrl },
+            push: { url: adminUrl },
+          }).catch(() => {});
+        }
       }
 
       return res.status(201).json({ comment });
@@ -479,8 +650,7 @@ export function registerSupportRoutes(app: Express): void {
   app.patch("/api/bug-reports/:id/status", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const user = req.user!;
-      const isAdmin = ["admin", "global_admin", "country_admin"].includes(user.role);
-      if (!isAdmin) return res.status(403).json({ message: "Admin only" });
+      if (!isAdminRole(user.role)) return res.status(403).json({ message: "Admin only" });
       const validStatuses = ["new", "triaged", "in_progress", "waiting_for_user", "resolved", "closed", "duplicate", "rejected"] as const;
       const parsed = z.object({
         status: z.enum(validStatuses),
@@ -492,13 +662,20 @@ export function registerSupportRoutes(app: Express): void {
 
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
-      if (!canAccessCountry(user, report.countryCode)) return res.status(403).json({ message: "Cross-country access denied" });
+      if (!canAccessCountry(user, getReportCountry(report))) return res.status(403).json({ message: "Cross-country access denied" });
 
       const updateData: any = { status };
       if (resolutionNotes !== undefined) updateData.resolutionNotes = resolutionNotes;
       if (adminNotes !== undefined) updateData.adminNotes = adminNotes;
-      if (status === "resolved") updateData.resolvedAt = new Date();
-      if (status === "closed") updateData.closedAt = new Date();
+      if (status === "resolved") {
+        updateData.resolvedAt = new Date();
+      } else if (status === "closed") {
+        updateData.closedAt = new Date();
+      } else if (["new", "triaged", "in_progress", "waiting_for_user"].includes(status)) {
+        // Reopening clears terminal timestamps
+        updateData.resolvedAt = null;
+        updateData.closedAt = null;
+      }
 
       const updated = await storage.updateBugReport(req.params.id, updateData);
 
@@ -508,15 +685,27 @@ export function registerSupportRoutes(app: Express): void {
         ipAddress: req.ip ?? null, countryCode: user.countryCode ?? null,
       } as any);
 
-      const eventKey: any = status === "resolved" ? "bug.resolved" : status === "closed" ? "bug.closed" : "bug.status_changed";
-      dispatchNotification({
-        userId: report.reportedByUserId,
-        eventKey,
-        title: status === "resolved" ? "Your report has been resolved" : `Report status updated: ${status.replace(/_/g, " ")}`,
-        body: resolutionNotes ?? `Your bug report "${report.title}" status changed to ${status.replace(/_/g, " ")}.`,
-        data: { bugReportId: report.id },
-        push: { url: `/my-reports/${report.id}` },
-      }).catch(() => {});
+      const reportOwnerId = getReportOwnerId(report);
+      if (reportOwnerId) {
+        const shortId = report.id.slice(0, 8).toUpperCase();
+        const userUrl = `/my-reports/${report.id}`;
+        const statusLabel = status.replace(/_/g, " ");
+        const eventKey: any = status === "resolved" ? "bug.resolved" : status === "closed" ? "bug.closed" : "bug.status_changed";
+        dispatchNotification({
+          userId: reportOwnerId,
+          eventKey,
+          title: status === "resolved"
+            ? `Bug report #${shortId} resolved`
+            : status === "closed"
+              ? `Bug report #${shortId} closed`
+              : `Bug report #${shortId} updated: ${statusLabel}`,
+          body: resolutionNotes?.trim()
+            ? `${report.title} — ${resolutionNotes.trim()}`
+            : `Your bug report "${report.title}" status changed to ${statusLabel}.`,
+          data: { bugReportId: report.id, actionUrl: userUrl, status },
+          push: { url: userUrl },
+        }).catch(() => {});
+      }
 
       return res.json({ report: updated });
     } catch {
@@ -524,20 +713,62 @@ export function registerSupportRoutes(app: Express): void {
     }
   });
 
+  // ── PATCH /api/bug-reports/:id/notes ───────────────────────────────────
+  app.patch("/api/bug-reports/:id/notes", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const user = req.user!;
+      if (!isAdminRole(user.role)) return res.status(403).json({ message: "Admin only" });
+      const parsed = z.object({
+        resolutionNotes: z.string().trim().max(4000).optional().nullable(),
+        adminNotes: z.string().trim().max(4000).optional().nullable(),
+      }).safeParse(req.body ?? {});
+      if (!parsed.success) return res.status(400).json({ message: "Invalid notes payload" });
+
+      const report = await storage.getBugReport(req.params.id);
+      if (!report) return res.status(404).json({ message: "Report not found" });
+      if (!canAccessCountry(user, getReportCountry(report))) return res.status(403).json({ message: "Cross-country access denied" });
+
+      const updateData: any = {};
+      if (parsed.data.resolutionNotes !== undefined) updateData.resolutionNotes = parsed.data.resolutionNotes;
+      if (parsed.data.adminNotes !== undefined) updateData.adminNotes = parsed.data.adminNotes;
+      const updated = await storage.updateBugReport(req.params.id, updateData);
+
+      await storage.createAuditLog({
+        userId: user.id, action: "update", entityType: "bug_report", entityId: report.id,
+        details: JSON.stringify({ updatedNotes: Object.keys(updateData) }),
+        ipAddress: req.ip ?? null, countryCode: user.countryCode ?? null,
+      } as any);
+
+      return res.json({ report: updated });
+    } catch {
+      return res.status(500).json({ message: "Failed to save notes" });
+    }
+  });
+
   // ── PATCH /api/bug-reports/:id/assign ──────────────────────────────────
   app.patch("/api/bug-reports/:id/assign", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const user = req.user!;
-      if (!["admin", "global_admin", "country_admin"].includes(user.role)) return res.status(403).json({ message: "Admin only" });
+      if (!isAdminRole(user.role)) return res.status(403).json({ message: "Admin only" });
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
-      if (!canAccessCountry(user, report.countryCode)) return res.status(403).json({ message: "Cross-country access denied" });
+      if (!canAccessCountry(user, getReportCountry(report))) return res.status(403).json({ message: "Cross-country access denied" });
 
       const assignParsed = z.object({
         assignedTo: z.string().trim().min(1).max(128).nullable().optional(),
       }).safeParse(req.body ?? {});
       if (!assignParsed.success) return res.status(400).json({ message: "Invalid assignedTo" });
       const assignedTo = assignParsed.data.assignedTo === undefined ? user.id : assignParsed.data.assignedTo;
+      if (assignedTo !== null) {
+        const assigneeRes = await pool.query<{ id: string; role: string; country_code: string | null }>(
+          `SELECT id, role, country_code::text AS country_code FROM users WHERE id = $1 AND is_suspended = false LIMIT 1`,
+          [assignedTo],
+        );
+        const assignee = assigneeRes.rows[0];
+        if (!assignee || !isAdminRole(assignee.role)) {
+          return res.status(400).json({ message: "Assignee must be an active admin user" });
+        }
+      }
       const updated = await storage.updateBugReport(req.params.id, { assignedTo } as any);
 
       await storage.createAuditLog({
@@ -546,14 +777,30 @@ export function registerSupportRoutes(app: Express): void {
         ipAddress: req.ip ?? null, countryCode: user.countryCode ?? null,
       } as any);
 
-      dispatchNotification({
-        userId: report.reportedByUserId,
-        eventKey: "bug.assigned",
-        title: "Your report has been assigned",
-        body: `Your bug report "${report.title}" has been assigned to a team member.`,
-        data: { bugReportId: report.id },
-        push: { url: `/my-reports/${report.id}` },
-      }).catch(() => {});
+      const reportOwnerId = getReportOwnerId(report);
+      const shortId = report.id.slice(0, 8).toUpperCase();
+      if (assignedTo && reportOwnerId) {
+        const userUrl = `/my-reports/${report.id}`;
+        dispatchNotification({
+          userId: reportOwnerId,
+          eventKey: "bug.assigned",
+          title: `Bug report #${shortId} assigned`,
+          body: `Your bug report "${report.title}" has been assigned to a team member.`,
+          data: { bugReportId: report.id, actionUrl: userUrl },
+          push: { url: userUrl },
+        }).catch(() => {});
+      }
+      if (assignedTo && assignedTo !== user.id) {
+        const adminUrl = `/admin/bug-reports/${report.id}`;
+        dispatchNotification({
+          userId: assignedTo,
+          eventKey: "bug.assigned",
+          title: `Assigned bug report #${shortId}`,
+          body: `You were assigned "${report.title}".`,
+          data: { bugReportId: report.id, actionUrl: adminUrl },
+          push: { url: adminUrl },
+        }).catch(() => {});
+      }
 
       return res.json({ report: updated });
     } catch {
@@ -565,19 +812,24 @@ export function registerSupportRoutes(app: Express): void {
   app.patch("/api/bug-reports/:id/priority", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const user = req.user!;
-      if (!["admin", "global_admin", "country_admin"].includes(user.role)) return res.status(403).json({ message: "Admin only" });
+      if (!isAdminRole(user.role)) return res.status(403).json({ message: "Admin only" });
       const prioParsed = z.object({
-        priority: z.enum(["low", "medium", "high", "urgent"]),
+        priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+        severity: z.enum(["low", "medium", "high", "critical"]).optional(),
+      }).refine((d) => d.priority !== undefined || d.severity !== undefined, {
+        message: "Provide priority or severity",
       }).safeParse(req.body);
-      if (!prioParsed.success) return res.status(400).json({ message: "Invalid priority" });
-      const { priority } = prioParsed.data;
+      if (!prioParsed.success) return res.status(400).json({ message: "Invalid priority or severity" });
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
-      if (!canAccessCountry(user, report.countryCode)) return res.status(403).json({ message: "Cross-country access denied" });
-      const updated = await storage.updateBugReport(req.params.id, { priority } as any);
+      if (!canAccessCountry(user, getReportCountry(report))) return res.status(403).json({ message: "Cross-country access denied" });
+      const patch: any = {};
+      if (prioParsed.data.priority !== undefined) patch.priority = prioParsed.data.priority;
+      if (prioParsed.data.severity !== undefined) patch.severity = prioParsed.data.severity;
+      const updated = await storage.updateBugReport(req.params.id, patch);
       await storage.createAuditLog({
         userId: user.id, action: "update", entityType: "bug_report", entityId: report.id,
-        details: JSON.stringify({ priority }),
+        details: JSON.stringify(patch),
         ipAddress: req.ip ?? null, countryCode: user.countryCode ?? null,
       } as any);
       return res.json({ report: updated });
@@ -586,11 +838,38 @@ export function registerSupportRoutes(app: Express): void {
     }
   });
 
+  // ── GET /api/admin/bug-reports/assignees ────────────────────────────────
+  app.get("/api/admin/bug-reports/assignees", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const user = req.user!;
+      if (!isAdminRole(user.role)) return res.status(403).json({ message: "Admin only" });
+      const params: any[] = [];
+      let sql = `
+        SELECT id,
+               TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS name,
+               role,
+               country_code::text AS "countryCode"
+        FROM users
+        WHERE is_suspended = false
+          AND role IN ('admin', 'global_admin', 'country_admin')
+      `;
+      if (!isGlobalAdmin(user.role) && user.countryCode) {
+        params.push(user.countryCode);
+        sql += ` AND (role = 'global_admin' OR country_code::text = $1)`;
+      }
+      sql += ` ORDER BY name ASC LIMIT 100`;
+      const { rows } = await pool.query(sql, params);
+      return res.json({ assignees: rows });
+    } catch {
+      return res.status(500).json({ message: "Failed to load assignees" });
+    }
+  });
+
   // ── GET /api/admin/bug-reports ──────────────────────────────────────────
   app.get("/api/admin/bug-reports", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const user = req.user!;
-      if (!["admin", "global_admin", "country_admin"].includes(user.role)) return res.status(403).json({ message: "Admin only" });
+      if (!isAdminRole(user.role)) return res.status(403).json({ message: "Admin only" });
       const countryFilter = listingCountryFilter(user, req.query);
       const rawLimit = parseInt(String(req.query.limit ?? "20"), 10);
       const rawOffset = parseInt(String(req.query.offset ?? "0"), 10);
@@ -606,6 +885,7 @@ export function registerSupportRoutes(app: Express): void {
         search: req.query.search as string,
         dateFrom: req.query.dateFrom as string,
         dateTo: req.query.dateTo as string,
+        sortBy: req.query.sortBy as string,
         limit,
         offset,
       });
@@ -619,10 +899,10 @@ export function registerSupportRoutes(app: Express): void {
   app.get("/api/admin/bug-reports/:id", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const user = req.user!;
-      if (!["admin", "global_admin", "country_admin"].includes(user.role)) return res.status(403).json({ message: "Admin only" });
+      if (!isAdminRole(user.role)) return res.status(403).json({ message: "Admin only" });
       const report = await storage.getBugReport(req.params.id);
       if (!report) return res.status(404).json({ message: "Report not found" });
-      if (!canAccessCountry(user, report.countryCode)) return res.status(403).json({ message: "Cross-country access denied" });
+      if (!canAccessCountry(user, getReportCountry(report))) return res.status(403).json({ message: "Cross-country access denied" });
       const comments = await storage.getBugReportComments(req.params.id);
       return res.json({ report, comments });
     } catch {

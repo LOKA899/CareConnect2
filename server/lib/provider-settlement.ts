@@ -2,7 +2,7 @@ import { round2, roundBookingAmount } from "./math";
 import { allocateRoundedCurrencyAmounts } from "@shared/currency";
 import type { PoolClient } from "pg";
 
-export const OFFLINE_PAYMENT_METHODS = new Set(["cash", "bank_transfer"]);
+export const OFFLINE_PAYMENT_METHODS = new Set(["cash"]);
 
 export interface ProviderSettlementInput {
   /** Canonical provider net earnings from the immutable booking snapshot. */
@@ -175,7 +175,7 @@ export async function reverseOfflineSettlement(
     JOIN appointments a ON a.id = pe.appointment_id
     JOIN providers p ON p.id = pe.provider_id
     WHERE pe.appointment_id = $1
-      AND COALESCE(NULLIF(pe.payment_method, ''), a.payment_method, '') IN ('cash', 'bank_transfer')
+      AND COALESCE(NULLIF(pe.payment_method, ''), a.payment_method, '') = 'cash'
     LIMIT 1
     FOR UPDATE OF pe
   `, [input.appointmentId]);

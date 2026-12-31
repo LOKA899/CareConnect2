@@ -344,6 +344,9 @@ function Router() {
           <Route path="/my-reports">
             <ProtectedRoute><MyBugReports /></ProtectedRoute>
           </Route>
+          <Route path="/my-reports/:id">
+            <ProtectedRoute><MyBugReports /></ProtectedRoute>
+          </Route>
           <Route path="/health-records">
             <ProtectedRoute allowedRoles={["patient"]}><HealthRecordsPage /></ProtectedRoute>
           </Route>
@@ -351,6 +354,9 @@ function Router() {
             <ProtectedRoute allowedRoles={["patient"]}><MyReviewsPage /></ProtectedRoute>
           </Route>
           <Route path="/admin/bug-reports">
+            <ProtectedRoute allowedRoles={ALL_ADMIN_ROLES}><AdminBugReports /></ProtectedRoute>
+          </Route>
+          <Route path="/admin/bug-reports/:id">
             <ProtectedRoute allowedRoles={ALL_ADMIN_ROLES}><AdminBugReports /></ProtectedRoute>
           </Route>
           <Route path="/admin/compliance-queue">

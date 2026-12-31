@@ -757,20 +757,20 @@ export function registerAdminFinancialRoutes(app: Express): void {
                           LEFT JOIN appointments ea ON ea.id = pe.appointment_id
                           WHERE pe.provider_id = p.id
                             AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                                  NOT IN ('cash', 'bank_transfer')), 0) AS gross_provider_payout_usd
+                                  <> 'cash'), 0) AS gross_provider_payout_usd
                ,COALESCE((SELECT SUM(COALESCE(pe.tax_pass_through_amount_usd, 0))
                           FROM provider_earnings pe
                           LEFT JOIN appointments ea ON ea.id = pe.appointment_id
                           WHERE pe.provider_id = p.id
                             AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                                  NOT IN ('cash', 'bank_transfer')), 0) AS tax_pass_through_usd
+                                  <> 'cash'), 0) AS tax_pass_through_usd
                ,0 AS cash_platform_fee_deductions_usd
                ,COALESCE((SELECT SUM(COALESCE(pe.settlement_amount_usd, 0))
                           FROM provider_earnings pe
                           LEFT JOIN appointments ea ON ea.id = pe.appointment_id
                           WHERE pe.provider_id = p.id
                             AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                                  NOT IN ('cash', 'bank_transfer')), 0) AS settlement_amount_usd
+                                  <> 'cash'), 0) AS settlement_amount_usd
         FROM provider_earnings pe
         JOIN providers p ON p.id = pe.provider_id
         JOIN users u ON u.id = p.user_id
@@ -868,13 +868,13 @@ export function registerAdminFinancialRoutes(app: Express): void {
     try {
       const countryFilter = listingCountryFilter(req.user!, req.query as any);
       const params: any[] = [];
-      const conditions = [`pe.payment_method IN ('cash', 'bank_transfer')`];
+      const conditions = [`pe.payment_method = 'cash'`];
       let i = 1;
       if (countryFilter) { conditions.push(`p.country_code::text = $${i++}`); params.push(countryFilter); }
       if (req.query.dateFrom) { conditions.push(`COALESCE(a.date::text, pe.created_at::date::text) >= $${i++}`); params.push(String(req.query.dateFrom)); }
       if (req.query.dateTo) { conditions.push(`COALESCE(a.date::text, pe.created_at::date::text) <= $${i++}`); params.push(String(req.query.dateTo)); }
-      if (req.query.paymentMethod && ["cash", "bank_transfer"].includes(String(req.query.paymentMethod))) {
-        conditions.push(`pe.payment_method = $${i++}`); params.push(String(req.query.paymentMethod));
+      if (req.query.paymentMethod && String(req.query.paymentMethod) === "cash") {
+        conditions.push(`pe.payment_method = $${i++}`); params.push("cash");
       }
        if (req.query.status === "pending") conditions.push(`COALESCE(pe.cash_wallet_debit_applied_usd, 0) < COALESCE(pe.cash_platform_fee_deduction_usd, 0) + COALESCE(pe.cash_platform_tax_deduction_usd, 0) + COALESCE(pe.cash_commission_deduction_usd, 0)`);
        if (req.query.status === "applied") conditions.push(`COALESCE(pe.cash_wallet_debit_applied_usd, 0) >= COALESCE(pe.cash_platform_fee_deduction_usd, 0) + COALESCE(pe.cash_platform_tax_deduction_usd, 0) + COALESCE(pe.cash_commission_deduction_usd, 0)`);
@@ -921,13 +921,13 @@ export function registerAdminFinancialRoutes(app: Express): void {
     try {
       const countryFilter = listingCountryFilter(req.user!, req.query as any);
       const params: any[] = [];
-      const conditions = [`pe.payment_method IN ('cash', 'bank_transfer')`];
+      const conditions = [`pe.payment_method = 'cash'`];
       let i = 1;
       if (countryFilter) { conditions.push(`p.country_code::text = $${i++}`); params.push(countryFilter); }
       if (req.query.dateFrom) { conditions.push(`COALESCE(a.date::text, pe.created_at::date::text) >= $${i++}`); params.push(String(req.query.dateFrom)); }
       if (req.query.dateTo) { conditions.push(`COALESCE(a.date::text, pe.created_at::date::text) <= $${i++}`); params.push(String(req.query.dateTo)); }
-      if (req.query.paymentMethod && ["cash", "bank_transfer"].includes(String(req.query.paymentMethod))) {
-        conditions.push(`pe.payment_method = $${i++}`); params.push(String(req.query.paymentMethod));
+      if (req.query.paymentMethod && String(req.query.paymentMethod) === "cash") {
+        conditions.push(`pe.payment_method = $${i++}`); params.push("cash");
       }
        if (req.query.status === "pending") conditions.push(`COALESCE(pe.cash_wallet_debit_applied_usd, 0) < COALESCE(pe.cash_platform_fee_deduction_usd, 0) + COALESCE(pe.cash_platform_tax_deduction_usd, 0) + COALESCE(pe.cash_commission_deduction_usd, 0)`);
        if (req.query.status === "applied") conditions.push(`COALESCE(pe.cash_wallet_debit_applied_usd, 0) >= COALESCE(pe.cash_platform_fee_deduction_usd, 0) + COALESCE(pe.cash_platform_tax_deduction_usd, 0) + COALESCE(pe.cash_commission_deduction_usd, 0)`);
@@ -1773,8 +1773,8 @@ export function registerAdminFinancialRoutes(app: Express): void {
           ? refundBreakdown.destination
           : (refundAmt > 0 ? resolvePaymentRefundDestination(payment.payment_method) : "none");
       const destNote =
-        refundAmt > 0 && (refundMethod === "cash" || refundMethod === "bank_transfer")
-          ? `[Refund method: ${refundMethod === "cash" ? "cash (returned by provider, no wallet credit)" : "bank transfer (no wallet credit)"}]`
+        refundAmt > 0 && refundMethod === "cash"
+          ? `[Refund method: cash (returned by provider, no wallet credit)]`
           : "";
       const combinedNote = [note?.trim(), destNote].filter(Boolean).join(" ") || null;
 
@@ -1789,9 +1789,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
           ? `Your refund request for appointment ${apptLabel} was reviewed and declined.`
           : refundMethod === "cash"
             ? `A cash refund of ${refundAmountLocal} ${bookingCurrency} has been recorded for appointment ${apptLabel} (to be returned directly by the provider — not credited to your wallet).`
-            : refundMethod === "bank_transfer"
-              ? `A bank transfer refund of ${refundAmountLocal} ${bookingCurrency} has been recorded for appointment ${apptLabel} (not credited to your wallet).`
-              : `A refund of ${refundAmountLocal} ${bookingCurrency} has been issued to your ${formatRefundDestinationLabel(refundMethod)} for appointment ${apptLabel}.`;
+            : `A refund of ${refundAmountLocal} ${bookingCurrency} has been issued to your ${formatRefundDestinationLabel(refundMethod)} for appointment ${apptLabel}.`;
         storage.createNotification({ userId: appt.patient_id, title: action === "reject" ? "Refund declined" : "Refund processed", message: notifMsg, type: "refund" } as any).catch(() => {});
       }
 
@@ -2307,8 +2305,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
                * ${SAFE_PE_USD_PER_LOCAL_SQL}, 2
              ),
              settlement_amount_usd = CASE
-               WHEN COALESCE(pe.payment_method, a.payment_method, 'card')
-                    IN ('cash', 'bank_transfer') THEN 0
+               WHEN COALESCE(pe.payment_method, a.payment_method, 'card') = 'cash' THEN 0
                ELSE ROUND(
                  a.provider_net_earnings_snapshot::numeric
                  * ${SAFE_PE_USD_PER_LOCAL_SQL}, 2
@@ -2331,8 +2328,7 @@ export function registerAdminFinancialRoutes(app: Express): void {
               updated_at = NOW()
           FROM appointments a
           WHERE a.id = pe.appointment_id
-            AND COALESCE(pe.payment_method, a.payment_method, 'card')
-                  IN ('cash', 'bank_transfer')
+            AND COALESCE(pe.payment_method, a.payment_method, 'card') = 'cash'
              AND COALESCE(pe.settlement_amount_usd::numeric, 0) <> 0
           RETURNING pe.id
         `);
@@ -3295,16 +3291,14 @@ export function registerAdminFinancialRoutes(app: Express): void {
              COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') THEN ${providerCommissionUsdExpr} ELSE 0 END), 0) AS provider_commission,
             COALESCE(SUM(CASE
               WHEN pay.status IN ('paid','partially_refunded','refunded','disputed')
-               AND COALESCE(pay.payment_method, pe.payment_method, 'card')
-                     NOT IN ('cash', 'bank_transfer')
+               AND COALESCE(pay.payment_method, pe.payment_method, 'card') <> 'cash'
               THEN pe.provider_net_earnings_amount_usd::numeric ELSE 0 END), 0)       AS provider_earnings,
             COALESCE(SUM(CASE WHEN pay.refunded_amount > 0 THEN pay.refunded_amount::numeric ELSE 0 END), 0) AS total_refunds,
             COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.tax_amount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0) AS taxes_collected,
             COALESCE(SUM(CASE WHEN pay.status IN ('paid','partially_refunded','refunded','disputed') AND a.total_amount::numeric > 0 THEN ROUND(COALESCE(a.promo_discount::numeric,0) / a.total_amount::numeric * ${safeTotalUsdSql("a")}, 4) ELSE 0 END), 0) AS promo_discounts,
             COALESCE(SUM(CASE
               WHEN pe.status = 'pending'
-               AND COALESCE(pay.payment_method, pe.payment_method, a.payment_method, 'card')
-                     NOT IN ('cash', 'bank_transfer')
+               AND COALESCE(pay.payment_method, pe.payment_method, a.payment_method, 'card') <> 'cash'
               THEN pe.provider_net_earnings_amount_usd::numeric ELSE 0 END), 0)       AS pending_payouts
           ${MASTER_JOIN}
           WHERE ${where}

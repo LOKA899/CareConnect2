@@ -792,7 +792,7 @@ export default function Profile() {
                       <Label htmlFor="dateOfBirth">{t("profile_page.dob", "Date of Birth")}</Label>
                       <div className="relative">
                         <Calendar className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                        <Input id="dateOfBirth" type="date" className={`pl-10 ${errClass("dateOfBirth")}`}
+                        <Input id="dateOfBirth" type="date" className={`ps-10 ${errClass("dateOfBirth")}`}
                           value={formData.dateOfBirth}
                           onChange={(e) => set("dateOfBirth", e.target.value)}
                           onBlur={() => touch("dateOfBirth")}

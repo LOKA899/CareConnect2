@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Image as ImageIcon, Trash2, ChevronUp, ChevronDown, Pencil, Check, X, Loader2, Upload, Plus } from "lucide-react";
 
@@ -40,49 +40,51 @@ export function ProviderGalleryManager() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, caption }: { id: string; caption: string }) => {
-      const res = await fetch(`/api/provider/gallery/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token")}` },
-        body: JSON.stringify({ caption }),
-      });
-      if (!res.ok) throw new Error("Failed to update caption");
+      const res = await apiRequest("PATCH", `/api/provider/gallery/${id}`, { caption });
       return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/provider/gallery"] });
       setEditingId(null);
+      toast({ title: t("provider_gallery.caption_updated", "Caption saved") });
     },
-    onError: () => toast({ title: t("provider_gallery.caption_update_failed", "Failed to update caption"), variant: "destructive" }),
+    onError: (err: any) =>
+      toast({
+        title: t("provider_gallery.caption_update_failed", "Failed to update caption"),
+        description: err?.message || undefined,
+        variant: "destructive",
+      }),
   });
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await fetch(`/api/provider/gallery/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-      });
-      if (!res.ok) throw new Error("Failed to delete");
+      const res = await apiRequest("DELETE", `/api/provider/gallery/${id}`);
       return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/provider/gallery"] });
       toast({ title: t("provider_gallery.photo_removed", "Photo removed") });
     },
-    onError: () => toast({ title: t("provider_gallery.photo_delete_failed", "Failed to delete photo"), variant: "destructive" }),
+    onError: (err: any) =>
+      toast({
+        title: t("provider_gallery.photo_delete_failed", "Failed to delete photo"),
+        description: err?.message || undefined,
+        variant: "destructive",
+      }),
   });
 
   const reorderMutation = useMutation({
     mutationFn: async (orderedIds: string[]) => {
-      const res = await fetch("/api/provider/gallery/reorder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token")}` },
-        body: JSON.stringify({ orderedIds }),
-      });
-      if (!res.ok) throw new Error("Failed to reorder");
+      const res = await apiRequest("POST", "/api/provider/gallery/reorder", { orderedIds });
       return res.json();
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/provider/gallery"] }),
-    onError: () => toast({ title: t("provider_gallery.reorder_failed", "Failed to reorder"), variant: "destructive" }),
+    onError: (err: any) =>
+      toast({
+        title: t("provider_gallery.reorder_failed", "Failed to reorder"),
+        description: err?.message || undefined,
+        variant: "destructive",
+      }),
   });
 
   async function uploadFile(file: File) {
@@ -104,14 +106,13 @@ export function ProviderGalleryManager() {
       const form = new FormData();
       form.append("image", file);
 
-      const token = localStorage.getItem("token");
       const res = await fetch("/api/provider/gallery/upload", {
         method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: "include",
         body: form,
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message ?? "Upload failed");
 
       queryClient.invalidateQueries({ queryKey: ["/api/provider/gallery"] });
@@ -250,8 +251,8 @@ export function ProviderGalleryManager() {
                     alt={img.caption ?? t("gallery.photo_alt", { index: idx + 1, defaultValue: "Gallery photo {{index}}" })}
                     caption={null}
                   />
-                  {/* Hover overlay */}
-                  <div className="absolute inset-0 rounded-xl bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1">
+                  {/* Action overlay (always visible on touch/mobile, hover/focus on desktop) */}
+                  <div className="absolute inset-x-0 bottom-0 sm:inset-0 rounded-b-xl sm:rounded-xl bg-black/50 sm:bg-black/40 p-1.5 sm:p-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity flex items-center justify-center gap-1">
                     <Button
                       size="icon"
                       variant="secondary"
@@ -289,11 +290,15 @@ export function ProviderGalleryManager() {
                       variant="destructive"
                       className="h-7 w-7"
                       onClick={() => deleteMutation.mutate(img.id)}
-                      disabled={deleteMutation.isPending}
+                      disabled={deleteMutation.isPending && deleteMutation.variables === img.id}
                       title={t("provider_gallery.delete_photo", "Delete photo")}
                       data-testid={`button-delete-gallery-${img.id}`}
                     >
-                      <Trash2 className="h-3 w-3" />
+                      {deleteMutation.isPending && deleteMutation.variables === img.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3 w-3" />
+                      )}
                     </Button>
                   </div>
 

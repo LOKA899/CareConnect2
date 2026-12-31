@@ -608,7 +608,7 @@ export default function ProviderEarnings() {
                           >
                             <TableCell className="pl-4" data-testid={`text-earning-date-${e.id}`}>
                               <div className="text-sm">
-                                {e.appointmentDate ?? formatDate(e.createdAt)}
+                                {formatDate(e.appointmentDate ?? e.createdAt)}
                               </div>
                               {e.startTime && (
                                 <div className="text-xs text-muted-foreground">{e.startTime}</div>

@@ -240,7 +240,7 @@ import {
   type ProviderLedger,
   type InsertProviderLedger,
 } from "@shared/schema";
-import { db, pool } from "../db";
+import { db, pool, runServicePackagesAndRequestsMigration } from "../db";
 import { normalizeScheduleModality } from "../lib/visitType";
 import { countryCurrency, type CountryCode } from "../middleware/country";
 import { nativeCurrencyForCountry } from "../lib/service-currency-guard";
@@ -987,6 +987,7 @@ export interface IStorage {
     search?: string;
     dateFrom?: string;
     dateTo?: string;
+    sortBy?: string;
     limit?: number;
     offset?: number;
   }): Promise<{ reports: BugReport[]; total: number }>;
@@ -1958,6 +1959,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
 
   // Service Packages
   async getServicePackage(id: string): Promise<ServicePackageWithServices | undefined> {
+    await runServicePackagesAndRequestsMigration().catch(() => {});
     const [pkg] = await db.select().from(servicePackages).where(eq(servicePackages.id, id));
     if (!pkg) return undefined;
     const links = await db.select().from(packageServices).where(eq(packageServices.packageId, id));
@@ -1970,6 +1972,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
   }
 
   async getPackagesByProvider(providerId: string, opts?: { activeOnly?: boolean }): Promise<ServicePackageWithServices[]> {
+    await runServicePackagesAndRequestsMigration().catch(() => {});
     const conds = [eq(servicePackages.providerId, providerId)];
     if (opts?.activeOnly) conds.push(eq(servicePackages.isActive, true));
     const pkgs = await db.select().from(servicePackages).where(and(...conds)).orderBy(servicePackages.sortOrder, servicePackages.createdAt);
@@ -2186,11 +2189,13 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
 
   // Appointments
   async getAppointment(id: string): Promise<Appointment | undefined> {
+    await runServicePackagesAndRequestsMigration().catch(() => {});
     const [appointment] = await db.select().from(appointments).where(eq(appointments.id, id));
     return appointment || undefined;
   }
 
   async getAppointmentWithDetails(id: string): Promise<AppointmentWithDetails | undefined> {
+    await runServicePackagesAndRequestsMigration().catch(() => {});
     const patientUsers = aliasedTable(users, "patientUsers");
     const providerUsers = aliasedTable(users, "providerUsers");
     const result = await db
@@ -2200,6 +2205,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         providers: providers,
         providerUser: providerUsers,
         services: services,
+        servicePackages: servicePackages,
         practitioners: practitioners,
         payments: payments,
       })
@@ -2208,6 +2214,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       .innerJoin(providers, eq(appointments.providerId, providers.id))
       .innerJoin(providerUsers, eq(providers.userId, providerUsers.id))
       .leftJoin(services, eq(appointments.serviceId, services.id))
+      .leftJoin(servicePackages, eq(appointments.servicePackageId, servicePackages.id))
       .leftJoin(practitioners, eq(appointments.practitionerId, practitioners.id))
       .leftJoin(payments, eq(payments.appointmentId, appointments.id))
       .where(eq(appointments.id, id));
@@ -2225,6 +2232,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         user: r.providerUser,
       },
       service: r.services || undefined,
+      servicePackage: r.servicePackages || undefined,
       practitioner: (r.practitioners as any) || undefined,
       payment: r.payments
         ? {
@@ -2237,6 +2245,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
   }
 
   async getAppointmentsByPatient(patientId: string): Promise<AppointmentWithDetails[]> {
+    await runServicePackagesAndRequestsMigration().catch(() => {});
     const patientUsers = aliasedTable(users, "patientUsers");
     const providerUsers = aliasedTable(users, "providerUsers");
     const result = await db
@@ -2246,6 +2255,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         providers: providers,
         users_2: providerUsers,
         services: services,
+        servicePackages: servicePackages,
         practitioners: practitioners,
         payments: payments,
       })
@@ -2254,6 +2264,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       .innerJoin(providers, eq(appointments.providerId, providers.id))
       .innerJoin(providerUsers, eq(providers.userId, providerUsers.id))
       .leftJoin(services, eq(appointments.serviceId, services.id))
+      .leftJoin(servicePackages, eq(appointments.servicePackageId, servicePackages.id))
       .leftJoin(practitioners, eq(appointments.practitionerId, practitioners.id))
       .leftJoin(payments, eq(payments.appointmentId, appointments.id))
       .where(eq(appointments.patientId, patientId))
@@ -2268,6 +2279,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         user: r.users_2,
       },
       service: r.services || undefined,
+      servicePackage: r.servicePackages || undefined,
       practitioner: (r.practitioners as any) || undefined,
        payment: r.payments
          ? ({
@@ -2279,6 +2291,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
   }
 
   async getAppointmentsByProvider(providerId: string): Promise<AppointmentWithDetails[]> {
+    await runServicePackagesAndRequestsMigration().catch(() => {});
     const patientUsers = aliasedTable(users, "patientUsers");
     const providerUsers = aliasedTable(users, "providerUsers");
     const result = await db
@@ -2288,6 +2301,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         providers: providers,
         users_2: providerUsers,
         services: services,
+        servicePackages: servicePackages,
         practitioners: practitioners,
         payments: payments,
       })
@@ -2296,6 +2310,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       .innerJoin(providers, eq(appointments.providerId, providers.id))
       .innerJoin(providerUsers, eq(providers.userId, providerUsers.id))
       .leftJoin(services, eq(appointments.serviceId, services.id))
+      .leftJoin(servicePackages, eq(appointments.servicePackageId, servicePackages.id))
       .leftJoin(practitioners, eq(appointments.practitionerId, practitioners.id))
       .leftJoin(payments, eq(payments.appointmentId, appointments.id))
       .where(eq(appointments.providerId, providerId))
@@ -2313,6 +2328,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
           user: r.users_2,
         },
         service: r.services || undefined,
+        servicePackage: r.servicePackages || undefined,
         practitioner: (r.practitioners as any) || undefined,
         payment: r.payments
           ? {
@@ -3747,8 +3763,8 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     count: number;
   }> {
     const where = providerId
-      ? "WHERE pe.provider_id = $1 AND COALESCE(pe.payment_method, a.payment_method, 'card') NOT IN ('cash', 'bank_transfer')"
-      : "WHERE COALESCE(pe.payment_method, a.payment_method, 'card') NOT IN ('cash', 'bank_transfer')";
+      ? "WHERE pe.provider_id = $1 AND COALESCE(pe.payment_method, a.payment_method, 'card') <> 'cash'"
+      : "WHERE COALESCE(pe.payment_method, a.payment_method, 'card') <> 'cash'";
     const params = providerId ? [providerId] : [];
     const result = await pool.query(`
       SELECT
@@ -4929,7 +4945,19 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
   }
 
   async getBugReport(id: string): Promise<BugReport | undefined> {
-    const result = await pool.query(`SELECT * FROM bug_reports WHERE id = $1 AND soft_deleted = false`, [id]);
+    const result = await pool.query(
+      `SELECT br.*,
+         TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) AS reporter_name,
+         u.email AS reporter_email,
+         TRIM(COALESCE(a.first_name, '') || ' ' || COALESCE(a.last_name, '')) AS assignee_name,
+         a.email AS assignee_email,
+         (SELECT COUNT(*)::int FROM bug_report_comments c WHERE c.bug_report_id = br.id) AS comment_count
+       FROM bug_reports br
+       LEFT JOIN users u ON u.id = br.reported_by_user_id
+       LEFT JOIN users a ON a.id = br.assigned_to
+       WHERE br.id = $1 AND br.soft_deleted = false`,
+      [id],
+    );
     return result.rows[0];
   }
 
@@ -4937,7 +4965,15 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     const limit = Math.min(opts?.limit ?? 20, 100);
     const offset = opts?.offset ?? 0;
     const [rows, countRes] = await Promise.all([
-      pool.query(`SELECT * FROM bug_reports WHERE reported_by_user_id = $1 AND soft_deleted = false ORDER BY created_at DESC LIMIT $2 OFFSET $3`, [userId, limit, offset]),
+      pool.query(
+        `SELECT br.*,
+           (SELECT COUNT(*)::int FROM bug_report_comments c WHERE c.bug_report_id = br.id) AS comment_count
+         FROM bug_reports br
+         WHERE br.reported_by_user_id = $1 AND br.soft_deleted = false
+         ORDER BY br.last_activity_at DESC, br.created_at DESC
+         LIMIT $2 OFFSET $3`,
+        [userId, limit, offset],
+      ),
       pool.query(`SELECT COUNT(*) FROM bug_reports WHERE reported_by_user_id = $1 AND soft_deleted = false`, [userId]),
     ]);
     return { reports: rows.rows, total: parseInt(countRes.rows[0].count) };
@@ -4953,6 +4989,7 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     search?: string;
     dateFrom?: string;
     dateTo?: string;
+    sortBy?: string;
     limit?: number;
     offset?: number;
   }): Promise<{ reports: BugReport[]; total: number }> {
@@ -4967,27 +5004,47 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     if (opts.severity)    { conditions.push(`br.severity = $${pi++}`); params.push(opts.severity); }
     if (opts.priority)    { conditions.push(`br.priority = $${pi++}`); params.push(opts.priority); }
     if (opts.category)    { conditions.push(`br.category = $${pi++}`); params.push(opts.category); }
-    if (opts.assignedTo)  { conditions.push(`br.assigned_to = $${pi++}`); params.push(opts.assignedTo); }
+    if (opts.assignedTo === "unassigned") {
+      conditions.push(`br.assigned_to IS NULL`);
+    } else if (opts.assignedTo) {
+      conditions.push(`br.assigned_to = $${pi++}`); params.push(opts.assignedTo);
+    }
     if (opts.dateFrom)    { conditions.push(`br.created_at >= $${pi++}`); params.push(opts.dateFrom); }
     if (opts.dateTo)      { conditions.push(`br.created_at <= $${pi++}`); params.push(opts.dateTo); }
     if (opts.search)      {
-      conditions.push(`(br.title ILIKE $${pi} OR br.description ILIKE $${pi})`);
+      conditions.push(`(br.title ILIKE $${pi} OR br.description ILIKE $${pi} OR br.id::text ILIKE $${pi})`);
       params.push(`%${opts.search}%`); pi++;
     }
+
+    const orderBy = (() => {
+      switch (opts.sortBy) {
+        case "newest":
+          return "br.created_at DESC";
+        case "oldest":
+          return "br.created_at ASC";
+        case "severity":
+          return "CASE br.severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END ASC, br.last_activity_at DESC";
+        case "priority":
+          return "CASE br.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END ASC, br.last_activity_at DESC";
+        default:
+          return "br.last_activity_at DESC";
+      }
+    })();
 
     const where = conditions.join(" AND ");
     const baseQuery = `
       SELECT br.*,
-        u.first_name || ' ' || u.last_name AS reporter_name,
+        TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) AS reporter_name,
         u.email AS reporter_email,
-        a.first_name || ' ' || a.last_name AS assignee_name
+        TRIM(COALESCE(a.first_name, '') || ' ' || COALESCE(a.last_name, '')) AS assignee_name,
+        (SELECT COUNT(*)::int FROM bug_report_comments c WHERE c.bug_report_id = br.id) AS comment_count
       FROM bug_reports br
       LEFT JOIN users u ON u.id = br.reported_by_user_id
       LEFT JOIN users a ON a.id = br.assigned_to
       WHERE ${where}`;
 
     const [rows, countRes] = await Promise.all([
-      pool.query(`${baseQuery} ORDER BY br.last_activity_at DESC LIMIT $${pi} OFFSET $${pi+1}`, [...params, limit, offset]),
+      pool.query(`${baseQuery} ORDER BY ${orderBy} LIMIT $${pi} OFFSET $${pi+1}`, [...params, limit, offset]),
       pool.query(`SELECT COUNT(*) FROM bug_reports br WHERE ${where}`, params),
     ]);
     return { reports: rows.rows, total: parseInt(countRes.rows[0].count) };
@@ -5009,8 +5066,8 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       }
     }
     params.push(id);
-    const result = await pool.query(`UPDATE bug_reports SET ${sets.join(", ")} WHERE id = $${pi} RETURNING *`, params);
-    return result.rows[0];
+    await pool.query(`UPDATE bug_reports SET ${sets.join(", ")} WHERE id = $${pi}`, params);
+    return this.getBugReport(id);
   }
 
   async createBugReportComment(data: InsertBugReportComment): Promise<BugReportComment> {

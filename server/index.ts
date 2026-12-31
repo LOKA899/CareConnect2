@@ -24,6 +24,7 @@ import { setupVideoWS } from "./video/ws";
 import { handleStripeWebhook } from "./stripeWebhook";
 import {
   runStartupMigrations,
+  runServicePackagesAndRequestsMigration,
   runProviderSettlementMigration,
   runPaymentArchitectureMigration,
   runBookingPricingSnapshotMigration,
@@ -101,7 +102,7 @@ app.use(
 // Manual supplementary headers not covered by helmet defaults.
 app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", "geolocation=(), camera=(self), microphone=(self), display-capture=(self)");
+  res.setHeader("Permissions-Policy", "geolocation=*, camera=(self), microphone=(self), display-capture=(self)");
   if (process.env.NODE_ENV === "production") {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
@@ -308,6 +309,17 @@ app.use((req, res, next) => {
     10,
   );
 
+  // Apply critical fast schema migrations (appointments.service_package_id, service_requests)
+  // before opening port 3000 so immediate requests after restart never hit missing-column errors.
+  if (isDatabaseConfigured && !isOfflineFallbackActive()) {
+    await Promise.race([
+      runServicePackagesAndRequestsMigration().catch((err: any) => {
+        console.warn("[db] pre-listen service_packages/requests migration warning:", err?.message);
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+    ]);
+  }
+
   // Start listening immediately so health checks pass within the startup window.
   // Readiness and schedulers remain gated on successful current schema setup.
   httpServer.listen(port, "0.0.0.0", () => {
@@ -377,6 +389,7 @@ app.use((req, res, next) => {
       }
 
       const migrationSteps: Array<[string, () => Promise<void>]> = [
+        ["service_packages_and_requests", runServicePackagesAndRequestsMigration],
         ["booking_pricing_snapshot", runBookingPricingSnapshotMigration],
         ["provider_settlement", runProviderSettlementMigration],
         ["payment_architecture", runPaymentArchitectureMigration],

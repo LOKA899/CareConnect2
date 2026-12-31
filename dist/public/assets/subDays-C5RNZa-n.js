@@ -1,0 +1,1 @@
+import{t as e,c as o}from"./constructFrom-rJN6zrQ_.js";function c(a,t){const r=e(a);return isNaN(t)?o(a,NaN):(t&&r.setDate(r.getDate()+t),r)}function s(a){const t=e(a);return t.setHours(0,0,0,0),t}function i(a,t){const r=s(a),n=s(t);return+r==+n}function u(a,t){return c(a,-t)}export{s as a,c as b,i,u as s};

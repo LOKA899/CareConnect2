@@ -1,5 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { localYmd } from "@/lib/datetime";
+import { isIranianLocale } from "@/lib/iranian-calendar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -22,6 +24,7 @@ import {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 const DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+const IRANIAN_DAY_KEYS = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"] as const;
 type DayKey = (typeof DAY_KEYS)[number];
 
 const DAY_LABELS: Record<DayKey, string> = {
@@ -97,16 +100,15 @@ function gridFromSchedule(rawSchedule: any): GridState {
 
 function scheduleFromGrid(grid: GridState): WeeklySchedule {
   return DAY_KEYS.reduce((acc, d) => {
-    const blocks = grid[d];
-    const firstOn = blocks.indexOf(true);
-    const lastOn = blocks.lastIndexOf(true);
-    if (firstOn === -1) {
+    const ranges = getRanges(grid[d]);
+    if (ranges.length === 0) {
       acc[d] = { start: "09:00", end: "17:00", enabled: false };
     } else {
       acc[d] = {
-        start: blockToTime(firstOn),
-        end: blockToTime(lastOn + 1),
+        start: ranges[0].start,
+        end: ranges[ranges.length - 1].end,
         enabled: true,
+        windows: ranges,
       };
     }
     return acc;
@@ -160,7 +162,9 @@ export function WeeklyScheduleGrid({
   isPendingPublish,
   readOnly = false,
 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const useIranian = isIranianLocale(i18n.language);
+  const orderedDayKeys: readonly DayKey[] = useIranian ? IRANIAN_DAY_KEYS : DAY_KEYS;
   const [grid, setGrid] = useState<GridState>(() =>
     schedule ? gridFromSchedule(schedule) : emptyGrid()
   );
@@ -239,7 +243,7 @@ export function WeeklyScheduleGrid({
 
   const fillAllDays = (startTime: string, endTime: string, excludeWeekend = false) => {
     const days: DayKey[] = excludeWeekend
-      ? ["mon", "tue", "wed", "thu", "fri"]
+      ? (useIranian ? ["sat", "sun", "mon", "tue", "wed"] : ["mon", "tue", "wed", "thu", "fri"])
       : DAY_KEYS.slice();
     days.forEach((d) => fillDay(d, startTime, endTime));
   };
@@ -255,31 +259,28 @@ export function WeeklyScheduleGrid({
     return count ? `${(count * 0.5).toFixed(1)}h` : null;
   };
 
-  // Publish: generate dates for the next 7 days starting from the coming Monday
+  // Publish: generate dates for the next 7 days starting from the coming Saturday (fa) or Monday
   const handlePublish = async () => {
     const today = new Date();
-    const dayOfWeek = today.getDay(); // 0=Sun, 1=Mon...
-    const daysUntilMonday = dayOfWeek === 0 ? 1 : (8 - dayOfWeek) % 7 || 7;
-    const monday = new Date(today);
-    monday.setDate(today.getDate() + (dayOfWeek === 1 ? 0 : daysUntilMonday));
+    const dayOfWeek = today.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+    const weekStart = new Date(today);
+    if (useIranian) {
+      const daysUntilSat = (6 - dayOfWeek + 7) % 7;
+      weekStart.setDate(today.getDate() + daysUntilSat);
+    } else {
+      const daysUntilMonday = dayOfWeek === 0 ? 1 : (8 - dayOfWeek) % 7 || 7;
+      weekStart.setDate(today.getDate() + (dayOfWeek === 1 ? 0 : daysUntilMonday));
+    }
 
     const dates: string[] = [];
     const slots: { startTime: string; endTime: string }[] = [];
 
-    // Use local-date formatting to avoid UTC midnight shift in UTC+ timezones
-    // (toISOString converts to UTC and can roll back one calendar day in e.g. UTC+2)
-    const toLocalDateStr = (d: Date): string => {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const day = String(d.getDate()).padStart(2, "0");
-      return `${y}-${m}-${day}`;
-    };
-    DAY_KEYS.forEach((d, idx) => {
+    orderedDayKeys.forEach((d, idx) => {
       const ranges = getRanges(grid[d]);
       if (!ranges.length) return;
-      const date = new Date(monday);
-      date.setDate(monday.getDate() + idx);
-      const dateStr = toLocalDateStr(date);
+      const date = new Date(weekStart);
+      date.setDate(weekStart.getDate() + idx);
+      const dateStr = localYmd(date);
       dates.push(dateStr);
       ranges.forEach((r) => slots.push({ startTime: r.start, endTime: r.end }));
     });
@@ -376,7 +377,7 @@ export function WeeklyScheduleGrid({
             <tr>
               {/* Time column header */}
               <th className="w-14 border-b border-border bg-muted/40 py-2" />
-              {DAY_KEYS.map((d) => {
+              {orderedDayKeys.map((d) => {
                 const h = activeHours(d);
                 return (
                   <th
@@ -410,7 +411,7 @@ export function WeeklyScheduleGrid({
                   <td className="w-14 text-right pr-2 text-[10px] text-muted-foreground font-mono leading-none py-0 bg-muted/20">
                     {label ?? ""}
                   </td>
-                  {DAY_KEYS.map((d) => {
+                  {orderedDayKeys.map((d) => {
                     const on = grid[d][blockIdx];
                     return (
                       <td
@@ -439,7 +440,7 @@ export function WeeklyScheduleGrid({
       {/* Per-day quick actions — hidden in readOnly mode */}
       {!readOnly && (
         <div className="grid grid-cols-7 gap-1">
-          {DAY_KEYS.map((d) => (
+          {orderedDayKeys.map((d) => (
             <div key={d} className="flex flex-col gap-1">
               <p className="text-[10px] font-medium text-center text-muted-foreground">
                 {t(`schedule_grid.day_${d}`, DAY_LABELS[d])}

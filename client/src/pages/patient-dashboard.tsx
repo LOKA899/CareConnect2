@@ -554,8 +554,7 @@ export default function PatientDashboard() {
                 const p = (appointment as any).payment;
                 const isCashPending =
                   p?.status === "pending" &&
-                  p?.paymentMethod !== "card" &&
-                  p?.paymentMethod !== "wallet" &&
+                  p?.paymentMethod === "cash" &&
                   !["cancelled", "cancelled_by_patient", "cancelled_by_provider", "rejected", "no_show", "expired"].includes(appointment.status);
                 if (!isCashPending) return null;
                 return (
@@ -564,7 +563,7 @@ export default function PatientDashboard() {
                     data-testid={`badge-payment-due-${appointment.id}`}
                   >
                     <Banknote className="h-3 w-3" />
-                    {p?.paymentMethod === "bank_transfer" ? t("dashboard.transfer_due", "Transfer due") : t("dashboard.cash_due", "Cash due")}
+                    {t("dashboard.cash_due", "Cash due")}
                   </Badge>
                 );
               })()}
@@ -1873,7 +1872,7 @@ export default function PatientDashboard() {
                   {payment.createdAt ? formatDateTz(payment.createdAt) : 'N/A'} • {
                     (payment as any).paymentMethod === 'crypto' ? t("dashboard.cryptocurrency") : 
                     (payment as any).paymentMethod === 'card' ? t("dashboard.credit_card") :
-                    (payment as any).paymentMethod === 'bank_transfer' ? t("dashboard.bank_transfer") :
+                    (payment as any).paymentMethod === 'bank_transfer' ? t("payment.net_banking", "Net Banking") :
                     t("dashboard.cash")
                   }
                 </p>

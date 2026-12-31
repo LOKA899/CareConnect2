@@ -1,10 +1,9 @@
 import { formatDate, getTodayYmdInTz, localYmd, parseAppointmentDateTime } from "@/lib/datetime";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
-import { enUS, hu } from "date-fns/locale";
-import { faIR } from "date-fns/locale/fa-IR";
+import { enUS, faIR, hu } from "date-fns/locale";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { QK } from "@/lib/query-keys";
@@ -16,8 +15,8 @@ import { AvatarSM } from "@/components/ui/provider-image";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { reportPaymentMethodLabel, reportStatusLabel, reportVisitTypeLabel } from "@/lib/report-localization";
 import { AppointmentTimeContext } from "@/components/appointment/AppointmentTimeContext";
-import { AppointmentTimeline } from "@/components/appointment/AppointmentTimeline";
 import { SmartEmptyState } from "@/components/appointment/SmartEmptyState";
+import { PanelErrorBoundary } from "@/components/global-error-boundary";
 import { TabsContent } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -28,16 +27,28 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Calendar } from "@/components/ui/calendar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import {
   Clock, Home, Video, Building2, CreditCard, Banknote, Bitcoin, FileText, CheckCircle, CheckCircle2,
   Download, Navigation, MapPin, Loader2, X, Star, CalendarDays, CalendarClock, MessageSquare,
   CalendarIcon, ChevronLeft, ChevronRight, Stethoscope, AlertCircle,
 } from "lucide-react";
-import { ClinicalWorkspacePanel } from "@/components/provider/ClinicalWorkspacePanel";
 import { localizePersonName, localizePlace } from "@shared/display-localization";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
+import {
+  IRANIAN_WEEKDAYS_SHORT,
+  addIranianMonths,
+  formatIranianMonthYear,
+  getIranianMonthGrid,
+  getIranianWeekStart,
+  gregorianToIranian,
+  isIranianLocale,
+  toPersianDigits,
+} from "@/lib/iranian-calendar";
+
+const AppointmentTimeline = lazy(() => import("@/components/appointment/AppointmentTimeline").then((m) => ({ default: m.AppointmentTimeline })));
+const Calendar = lazy(() => import("@/components/ui/calendar").then((m) => ({ default: m.Calendar })));
+const ClinicalWorkspacePanel = lazy(() => import("@/components/provider/ClinicalWorkspacePanel").then((m) => ({ default: m.ClinicalWorkspacePanel })));
 
 function AppointmentsListSkeleton() {
   return (
@@ -312,7 +323,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
       const q = searchQuery.toLowerCase();
       result = result.filter(a => {
         const name = `${a.patient?.firstName ?? ""} ${a.patient?.lastName ?? ""}`.toLowerCase();
-        const svc = ((a as any).service?.name ?? "").toLowerCase();
+        const svc = ((a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? (a as any).service?.name ?? "").toLowerCase();
         const num = ((a as any).appointmentNumber ?? "").toLowerCase();
         return name.includes(q) || svc.includes(q) || num.includes(q);
       });
@@ -345,7 +356,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
       return [
         a.id, a.date, a.startTime, a.endTime || "",
         rawPatient ? localizePersonName(rawPatient, i18n.language) : "",
-        a.service?.name ? localizeMedicalTerm(a.service.name, t, i18n.language) : "",
+        (a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? (a.service?.name ? localizeMedicalTerm(a.service.name, t, i18n.language) : ""),
         a.visitType ? reportVisitTypeLabel(t, a.visitType) : "",
         a.status ? reportStatusLabel(t, a.status) : "",
         f.providerGrossPayoutLocal ?? "", f.providerCommissionLocal ?? "",
@@ -416,7 +427,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             })();
     const canMarkPaid =
       paymentStatus === "pending" &&
-      (paymentMethod === "cash" || paymentMethod === "bank_transfer") &&
+      paymentMethod === "cash" &&
       !["cancelled", "cancelled_by_patient", "cancelled_by_provider", "rejected", "no_show", "expired"].includes(appointment.status);
     const isUpdating = updateStatusMutation.isPending && updateStatusMutation.variables?.id === appointment.id;
     const isMarkingPaid = markPaymentMutation.isPending && markPaymentMutation.variables?.id === appointment.id;
@@ -728,7 +739,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                     {pendingList.map((a) => {
                       const rawPatientName = `${a.patient?.firstName ?? ""} ${a.patient?.lastName ?? ""}`.trim();
                       const patientName = rawPatientName ? localizePersonName(rawPatientName, activeLng) : t("clinical.patient", "Member");
-                      const svcName = (a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t) : (a.serviceId || "");
+                      const svcName = (a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? ((a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t) : (a.serviceId || ""));
                       const isUpdatingThis = updateStatusMutation.isPending && (updateStatusMutation.variables as any)?.id === a.id;
                       return (
                         <div key={a.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 px-3 py-2" data-testid={`inbox-row-${a.id}`}>
@@ -741,7 +752,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-muted-foreground">{a.date} · {a.startTime}{svcName ? ` · ${svcName}` : ""}</p>
+                            <p className="text-xs text-muted-foreground">{formatDate(a.date) || a.date} · {a.startTime}{svcName ? ` · ${svcName}` : ""}</p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white h-8 px-3 text-xs" disabled={isUpdatingThis}
@@ -874,7 +885,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                   <div className="space-y-2">
                     {pendingTodayList.map(a => {
                       const patientName = `${a.patient?.firstName ?? ""} ${a.patient?.lastName ?? ""}`.trim() || "Member";
-                      const svcName = (a as any).service?.name || a.serviceId || "";
+                      const svcName = (a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? (a as any).service?.name ?? a.serviceId ?? "";
                       const isUpdatingThis = updateStatusMutation.isPending && (updateStatusMutation.variables as any)?.id === a.id;
                       return (
                         <div key={a.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 px-3 py-2" data-testid={`inbox-today-row-${a.id}`}>
@@ -885,7 +896,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                                 <span className="text-xs font-mono bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-300 px-1.5 py-0.5 rounded">{(a as any).appointmentNumber}</span>
                               )}
                             </div>
-                            <p className="text-xs text-muted-foreground">{a.date} · {a.startTime}{svcName ? ` · ${svcName}` : ""}</p>
+                            <p className="text-xs text-muted-foreground">{formatDate(a.date) || a.date} · {a.startTime}{svcName ? ` · ${svcName}` : ""}</p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white h-8 px-3 text-xs" disabled={isUpdatingThis}
@@ -967,8 +978,11 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
           const parseD = (s: string) => parseAppointmentDateTime(s) ?? new Date();
           const selectedDate = parseD(selectedCalendarDate);
 
-          // Week helpers
+          const useIranian = isIranianLocale(activeLng);
+
+          // Week helpers (Saturday start for Iranian calendar, Monday otherwise)
           const getWeekStart = (d: Date) => {
+            if (useIranian) return getIranianWeekStart(d);
             const r = new Date(d); const day = r.getDay();
             r.setDate(r.getDate() - (day === 0 ? 6 : day - 1)); r.setHours(0, 0, 0, 0); return r;
           };
@@ -978,23 +992,34 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
           });
 
           // Month helpers
+          const iranianSel = useIranian ? gregorianToIranian(selectedDate) : null;
           const monthYear = selectedDate.getFullYear();
           const monthIdx = selectedDate.getMonth();
           const monthStart = new Date(monthYear, monthIdx, 1);
           const monthEnd = new Date(monthYear, monthIdx + 1, 0);
           const firstDow = monthStart.getDay() === 0 ? 6 : monthStart.getDay() - 1;
           const totalCells = Math.ceil((firstDow + monthEnd.getDate()) / 7) * 7;
-          const monthCells = Array.from({ length: totalCells }, (_, i) => {
-            const dayNum = i - firstDow + 1;
-            return dayNum >= 1 && dayNum <= monthEnd.getDate()
-              ? new Date(monthYear, monthIdx, dayNum) : null;
-          });
+          const monthCells: Array<Date | null> = useIranian && iranianSel
+            ? getIranianMonthGrid(iranianSel.jy, iranianSel.jm).map((c) => (c.inMonth ? c.date : null))
+            : Array.from({ length: totalCells }, (_, i) => {
+                const dayNum = i - firstDow + 1;
+                return dayNum >= 1 && dayNum <= monthEnd.getDate()
+                  ? new Date(monthYear, monthIdx, dayNum) : null;
+              });
+
+          const formatDayNum = (d: Date) =>
+            useIranian ? toPersianDigits(gregorianToIranian(d).jd) : String(d.getDate());
 
           const navigate = (dir: number) => {
             const d = parseD(selectedCalendarDate);
             if (calendarView === "week") d.setDate(d.getDate() + dir * 7);
-            else if (calendarView === "month") d.setMonth(d.getMonth() + dir);
-            else d.setDate(d.getDate() + dir);
+            else if (calendarView === "month") {
+              if (useIranian) {
+                setSelectedCalendarDate(toLocalIso(addIranianMonths(d, dir)));
+                return;
+              }
+              d.setMonth(d.getMonth() + dir);
+            } else d.setDate(d.getDate() + dir);
             setSelectedCalendarDate(toLocalIso(d));
           };
 
@@ -1002,6 +1027,8 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
             ? formatDate(selectedDate, { weekday: "long", month: "long", day: "numeric", year: "numeric" })
             : calendarView === "week"
             ? `${formatDate(weekStart, { month: "short", day: "numeric" })} – ${formatDate(weekDays[6], { month: "short", day: "numeric", year: "numeric" })}`
+            : useIranian && iranianSel
+            ? formatIranianMonthYear(iranianSel.jy, iranianSel.jm)
             : formatDate(selectedDate, { month: "long", year: "numeric" });
 
           const dayAppointments = sortByDateAsc(allAppts.filter((a) => a.date === selectedCalendarDate));
@@ -1038,15 +1065,19 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 <div className="grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-6">
                   <Card>
                     <CardContent className="p-3">
-                      <Calendar
-                        mode="single"
-                        locale={calendarLocale}
-                        selected={selectedDate}
-                        onSelect={(d) => d && setSelectedCalendarDate(toLocalIso(d))}
-                        modifiers={{ hasAppt: (d: Date) => !!counts[toLocalIso(d)] }}
-                        modifiersClassNames={{ hasAppt: "bg-primary/15 font-bold rounded-md" }}
-                        data-testid="calendar-view"
-                      />
+                      <PanelErrorBoundary>
+                        <Suspense fallback={<Skeleton className="h-[300px] w-[280px] rounded-md" />}>
+                          <Calendar
+                            mode="single"
+                            locale={calendarLocale}
+                            selected={selectedDate}
+                            onSelect={(d) => d && setSelectedCalendarDate(toLocalIso(d))}
+                            modifiers={{ hasAppt: (d: Date) => !!counts[toLocalIso(d)] }}
+                            modifiersClassNames={{ hasAppt: "bg-primary/15 font-bold rounded-md" }}
+                            data-testid="calendar-view"
+                          />
+                        </Suspense>
+                      </PanelErrorBoundary>
                       <p className="text-xs text-muted-foreground mt-2 text-center">
                         {t("provider_dashboard.highlighted_dates", "Highlighted dates have appointments")}
                       </p>
@@ -1082,7 +1113,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                             data-testid={`week-day-${i}`}>
                             <div className="text-xs text-muted-foreground">{formatDate(d, { weekday: "short" })}</div>
                             <div className={`text-sm font-semibold mx-auto w-7 h-7 flex items-center justify-center rounded-full ${isToday ? "bg-primary text-primary-foreground" : isSelected ? "bg-primary/20 text-primary" : ""}`}>
-                              {d.getDate()}
+                              {formatDayNum(d)}
                             </div>
                           </button>
                           <div className="flex-1 p-1 space-y-1 min-h-[160px] overflow-y-auto bg-background">
@@ -1093,7 +1124,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                                 className="w-full text-left text-xs p-1.5 rounded bg-primary/10 hover:bg-primary/20 border border-primary/20 transition-colors"
                                 data-testid={`week-appt-${a.id}`}>
                                 <div className="font-medium truncate">{a.startTime}</div>
-                                <div className="truncate text-muted-foreground">{(a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t) : t("provider_dashboard.appointment", "Appointment")}</div>
+                                <div className="truncate text-muted-foreground">{(a as any).servicePackage?.name ?? (a as any).pricingBreakdown?.servicePackageName ?? ((a as any).service?.name ? localizeMedicalTerm((a as any).service.name, t) : t("provider_dashboard.appointment", "Appointment"))}</div>
                               </button>
                             ))}
                           </div>
@@ -1108,14 +1139,20 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               {calendarView === "month" && (
                 <div data-testid="calendar-month-view">
                   <div className="grid grid-cols-7 mb-1">
-                    {[
-                      ["mon_short", "Mon"], ["tue_short", "Tue"], ["wed_short", "Wed"],
-                      ["thu_short", "Thu"], ["fri_short", "Fri"], ["sat_short", "Sat"], ["sun_short", "Sun"],
-                    ].map(([key, fallback]) => (
-                      <div key={key} className="text-xs text-center font-medium text-muted-foreground py-2">
-                        {t(`provider_sweep.days.${key}`, fallback)}
-                      </div>
-                    ))}
+                    {useIranian
+                      ? IRANIAN_WEEKDAYS_SHORT.map((wd) => (
+                          <div key={wd} className="text-xs text-center font-medium text-muted-foreground py-2">
+                            {wd}
+                          </div>
+                        ))
+                      : [
+                          ["mon_short", "Mon"], ["tue_short", "Tue"], ["wed_short", "Wed"],
+                          ["thu_short", "Thu"], ["fri_short", "Fri"], ["sat_short", "Sat"], ["sun_short", "Sun"],
+                        ].map(([key, fallback]) => (
+                          <div key={key} className="text-xs text-center font-medium text-muted-foreground py-2">
+                            {t(`provider_sweep.days.${key}`, fallback)}
+                          </div>
+                        ))}
                   </div>
                   <div className="grid grid-cols-7 gap-0.5 sm:gap-1">
                     {monthCells.map((d, i) => {
@@ -1131,10 +1168,12 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                           className={`aspect-square min-h-[44px] flex flex-col items-center justify-center rounded-lg border transition-colors hover:bg-muted/60 p-0.5 sm:p-1 ${isSelected ? "border-primary bg-primary/10" : "border-transparent"}`}
                           data-testid={`month-day-${iso}`}>
                           <span className={`text-sm w-7 h-7 flex items-center justify-center rounded-full ${isToday ? "bg-primary text-primary-foreground" : ""} ${count > 0 ? "font-semibold" : ""}`}>
-                            {d.getDate()}
+                            {formatDayNum(d)}
                           </span>
                           {count > 0 && (
-                            <span className="mt-0.5 text-[10px] text-primary font-medium">{count}</span>
+                            <span className="mt-0.5 text-[10px] text-primary font-medium">
+                              {useIranian ? toPersianDigits(count) : count}
+                            </span>
                           )}
                         </button>
                       );
@@ -1176,7 +1215,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 <div>
                   <p className="text-muted-foreground">{t("provider_dashboard.date_time_label", "Date & time")}</p>
                   <p className="font-medium">
-                    {selectedAppt.date} · {selectedAppt.startTime}
+                    {formatDate(selectedAppt.date) || selectedAppt.date} · {selectedAppt.startTime}
                     {(selectedAppt as any).endTime && ` - ${(selectedAppt as any).endTime}`}
                   </p>
                 </div>
@@ -1186,7 +1225,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                 </div>
                 <div>
                   <p className="text-muted-foreground">{t("provider_dashboard.service_label", "Service")}</p>
-                  <p className="font-medium">{(selectedAppt as any).service?.name ? localizeMedicalTerm((selectedAppt as any).service.name, t) : "—"}</p>
+                  <p className="font-medium">{(selectedAppt as any).servicePackage?.name ?? (selectedAppt as any).pricingBreakdown?.servicePackageName ?? ((selectedAppt as any).service?.name ? localizeMedicalTerm((selectedAppt as any).service.name, t) : "—")}</p>
                 </div>
                 {(selectedAppt as any).providerFinancials && (
                   <div>
@@ -1260,7 +1299,7 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                           <li key={idx} className={`flex items-center gap-2 text-xs rounded px-2 py-1.5 ${step.current ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground"}`} data-testid={`reschedule-step-modal-${idx}`}>
                             {step.current ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <CalendarIcon className="h-3.5 w-3.5 shrink-0" />}
                             <span className="font-medium w-14 shrink-0">{step.label}</span>
-                            <span>{step.date}{step.start ? ` · ${step.start}${step.end ? `–${step.end}` : ""}` : ""}</span>
+                            <span>{formatDate(step.date) || step.date}{step.start ? ` · ${step.start}${step.end ? `–${step.end}` : ""}` : ""}</span>
                           </li>
                         ))}
                       </ol>
@@ -1292,7 +1331,11 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     {t("provider_dashboard.timeline_label", "Activity timeline")}
                   </p>
-                  <AppointmentTimeline events={selectedApptEvents} />
+                  <PanelErrorBoundary>
+                    <Suspense fallback={<Skeleton className="h-24 w-full rounded-md" />}>
+                      <AppointmentTimeline events={selectedApptEvents} />
+                    </Suspense>
+                  </PanelErrorBoundary>
                 </div>
               )}
             </div>
@@ -1320,28 +1363,32 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
 
       {/* Clinical Workspace Panel */}
       {clinicalWorkspaceAppt && (
-        <ClinicalWorkspacePanel
-          open={!!clinicalWorkspaceAppt}
-          onClose={() => setClinicalWorkspaceAppt(null)}
-          appointment={{
-            id: clinicalWorkspaceAppt.id,
-            status: clinicalWorkspaceAppt.status,
-            patientId: clinicalWorkspaceAppt.patientId,
-            date: clinicalWorkspaceAppt.date,
-            startTime: clinicalWorkspaceAppt.startTime,
-            notes: clinicalWorkspaceAppt.notes,
-            privateNote: (clinicalWorkspaceAppt as any).privateNote,
-            serviceId: (clinicalWorkspaceAppt as any).serviceId ?? null,
-            outcomeNote: (clinicalWorkspaceAppt as any).outcomeNote,
-            followUpRecommended: (clinicalWorkspaceAppt as any).followUpRecommended,
-            referralNeeded: (clinicalWorkspaceAppt as any).referralNeeded,
-            followUpRecommendedAt: (clinicalWorkspaceAppt as any).followUpRecommendedAt,
-            intakeResponses: (clinicalWorkspaceAppt as any).intakeResponses,
-            appointmentNumber: (clinicalWorkspaceAppt as any).appointmentNumber,
-            service: (clinicalWorkspaceAppt as any).service,
-            patient: clinicalWorkspaceAppt.patient,
-          }}
-        />
+        <PanelErrorBoundary>
+          <Suspense fallback={null}>
+            <ClinicalWorkspacePanel
+              open={!!clinicalWorkspaceAppt}
+              onClose={() => setClinicalWorkspaceAppt(null)}
+              appointment={{
+                id: clinicalWorkspaceAppt.id,
+                status: clinicalWorkspaceAppt.status,
+                patientId: clinicalWorkspaceAppt.patientId,
+                date: clinicalWorkspaceAppt.date,
+                startTime: clinicalWorkspaceAppt.startTime,
+                notes: clinicalWorkspaceAppt.notes,
+                privateNote: (clinicalWorkspaceAppt as any).privateNote,
+                serviceId: (clinicalWorkspaceAppt as any).serviceId ?? null,
+                outcomeNote: (clinicalWorkspaceAppt as any).outcomeNote,
+                followUpRecommended: (clinicalWorkspaceAppt as any).followUpRecommended,
+                referralNeeded: (clinicalWorkspaceAppt as any).referralNeeded,
+                followUpRecommendedAt: (clinicalWorkspaceAppt as any).followUpRecommendedAt,
+                intakeResponses: (clinicalWorkspaceAppt as any).intakeResponses,
+                appointmentNumber: (clinicalWorkspaceAppt as any).appointmentNumber,
+                service: (clinicalWorkspaceAppt as any).service,
+                patient: clinicalWorkspaceAppt.patient,
+              }}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
 
       <AppointmentActionDialog

@@ -238,17 +238,22 @@ export function registerAdminPaymentProviderRoutes(app: Express): void {
       const t0 = Date.now();
 
       switch (key) {
-        case "stripe": {
+        case "stripe":
+        case "bank_transfer": {
           const secretKey = provider.credentials?.secretKey || process.env.STRIPE_SECRET_KEY;
           if (!secretKey) {
-            testResult = { success: false, message: "No Stripe secret key configured" };
+            testResult = { success: false, message: "No Stripe secret key configured (required for online Net Banking)" };
           } else {
             try {
               const resp = await fetch("https://api.stripe.com/v1/balance", {
                 headers: { Authorization: `Bearer ${secretKey}` },
               });
               if (resp.ok) {
-                testResult = { success: true, message: "Stripe connection verified", latencyMs: Date.now() - t0 };
+                testResult = {
+                  success: true,
+                  message: key === "bank_transfer" ? "Online Net Banking gateway (Stripe) verified" : "Stripe connection verified",
+                  latencyMs: Date.now() - t0,
+                };
               } else {
                 const errBody = await resp.json().catch(() => ({})) as any;
                 testResult = { success: false, message: `Stripe error: ${errBody?.error?.message ?? resp.statusText}` };
@@ -309,7 +314,6 @@ export function registerAdminPaymentProviderRoutes(app: Express): void {
         }
         case "wallet":
         case "cash":
-        case "bank_transfer":
           testResult = { success: true, message: "Local provider — no external connection required", latencyMs: 0 };
           break;
         default:

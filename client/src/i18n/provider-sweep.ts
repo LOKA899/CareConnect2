@@ -112,7 +112,7 @@ export const providerSweepTranslations = {
         irr: "IRR (﷼) — Iranian Rial", gbp: "GBP (£) — British Pound", eur: "EUR (€) — Euro",
       },
       payment: {
-        card: "Credit / Debit Card", cash: "Cash", bank_transfer: "Bank Transfer", insurance: "Insurance",
+        card: "Credit / Debit Card", cash: "Cash", bank_transfer: "Net Banking", insurance: "Insurance",
       },
       reports: {
         overview: "Overview", revenue: "Revenue", patients: "Members", bookings: "Bookings",
@@ -264,7 +264,7 @@ export const providerSweepTranslations = {
         irr: "IRR (﷼) — iráni rial", gbp: "GBP (£) — brit font", eur: "EUR (€) — euró",
       },
       payment: {
-        card: "Bankkártya", cash: "Készpénz", bank_transfer: "Banki átutalás", insurance: "Biztosítás",
+        card: "Bankkártya", cash: "Készpénz", bank_transfer: "Netbank", insurance: "Biztosítás",
       },
       reports: {
         overview: "Áttekintés", revenue: "Bevétel", patients: "Tagok", bookings: "Foglalások",
@@ -395,7 +395,7 @@ export const providerSweepTranslations = {
         irr: "ریال ایران — IRR (﷼)", gbp: "پوند بریتانیا — GBP (£)", eur: "یورو — EUR (€)",
       },
       payment: {
-        card: "کارت اعتباری / نقدی", cash: "نقدی", bank_transfer: "انتقال بانکی", insurance: "بیمه",
+        card: "کارت اعتباری / نقدی", cash: "نقدی", bank_transfer: "بانکداری اینترنتی", insurance: "بیمه",
       },
       reports: {
         overview: "نمای کلی", revenue: "درآمد", patients: "اعضا", bookings: "رزروها",

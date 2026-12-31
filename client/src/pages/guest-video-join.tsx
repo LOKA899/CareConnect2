@@ -1,6 +1,7 @@
 import { useEffect, useState, FormEvent } from "react";
 import { useParams } from "wouter";
 import { useTranslation } from "react-i18next";
+import { formatDate } from "@/lib/datetime";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -201,7 +202,7 @@ export default function GuestVideoJoinPage() {
                     {preview.date && (
                       <span className="inline-flex items-center gap-1">
                         <Calendar className="h-3.5 w-3.5" />
-                        {preview.date}
+                        {formatDate(preview.date) || preview.date}
                       </span>
                     )}
                     {preview.startTime && (

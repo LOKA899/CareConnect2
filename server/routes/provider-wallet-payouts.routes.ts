@@ -406,8 +406,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
              FROM provider_earnings pe
              LEFT JOIN appointments ea ON ea.id = pe.appointment_id
             WHERE pe.provider_id = $1 AND pe.status = 'paid'
-              AND COALESCE(pe.payment_method, ea.payment_method, 'card')
-                    NOT IN ('cash', 'bank_transfer')
+              AND COALESCE(pe.payment_method, ea.payment_method, 'card') <> 'cash'
           ), 0) AS total_paid_earnings
            ,COALESCE((
              SELECT SUM(GREATEST(0,
@@ -421,12 +420,11 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
              FROM provider_earnings pe
              LEFT JOIN appointments ea ON ea.id = pe.appointment_id
              WHERE pe.provider_id = $1 AND pe.status = 'pending'
-                AND COALESCE(NULLIF(pe.payment_method, ''), ea.payment_method, 'card')
-                      IN ('cash', 'bank_transfer')
+                AND COALESCE(NULLIF(pe.payment_method, ''), ea.payment_method, 'card') = 'cash'
             ), 0) AS pending_settlement_deduction
           ,COALESCE((SELECT COUNT(*) FROM provider_earnings pe
                      WHERE pe.provider_id = $1
-                       AND pe.payment_method IN ('cash', 'bank_transfer')), 0) AS cash_booking_count
+                       AND pe.payment_method = 'cash'), 0) AS cash_booking_count
         FROM provider_wallets pw
         WHERE pw.provider_id = $1
       `, [provider.id]);
@@ -1059,7 +1057,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
               AND NOT EXISTS (
                 SELECT 1 FROM appointments a
                 WHERE a.id = pl.reference_id
-                  AND COALESCE(a.payment_method, 'card') IN ('cash', 'bank_transfer')
+                  AND COALESCE(a.payment_method, 'card') = 'cash'
               )
           ) AS booking_count
         FROM provider_ledger pl
@@ -1088,7 +1086,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
                     AND NOT EXISTS (
                       SELECT 1 FROM appointments a
                       WHERE a.id = pl.reference_id
-                        AND COALESCE(a.payment_method, 'card') IN ('cash', 'bank_transfer')
+                        AND COALESCE(a.payment_method, 'card') = 'cash'
                     )
                    THEN pl.amount ELSE 0 END) AS net_income,
           ABS(SUM(CASE WHEN pl.entry_type = 'cash_platform_fee_deduction' THEN pl.amount ELSE 0 END)) AS cash_settlement_deductions,
@@ -1098,7 +1096,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
               AND NOT EXISTS (
                 SELECT 1 FROM appointments a
                 WHERE a.id = pl.reference_id
-                  AND COALESCE(a.payment_method, 'card') IN ('cash', 'bank_transfer')
+                  AND COALESCE(a.payment_method, 'card') = 'cash'
               )
           ) AS total_bookings
         FROM provider_ledger pl

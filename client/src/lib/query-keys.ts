@@ -144,6 +144,7 @@ export const QK = {
     visitType?: string,
     latitude?: number,
     longitude?: number,
+    servicePackageId?: string,
   ) =>
     [
       "/api/providers",
@@ -155,6 +156,7 @@ export const QK = {
       visitType ?? "clinic",
       latitude ?? null,
       longitude ?? null,
+      servicePackageId ?? null,
     ],
   provider: (id: string) => ["/api/providers", id] as const,
   providerReviews: (id: string) => ["/api/providers", id, "reviews"] as const,
@@ -174,8 +176,9 @@ export const QK = {
     paymentMethod?: string,
     latitude?: number,
     longitude?: number,
+    servicePackageId?: string,
   ) =>
-    ["/api/pricing/quote", serviceId, visitType, sessions, promo, practId, paymentMethod, latitude, longitude] as const,
+    ["/api/pricing/quote", serviceId, visitType, sessions, promo, practId, paymentMethod, latitude, longitude, servicePackageId ?? null] as const,
   consents: () => ["/api/consents"] as const,
   giftCards: () => ["/api/gift-cards/mine"] as const,
   waitlist: () => ["/api/waitlist/me"] as const,

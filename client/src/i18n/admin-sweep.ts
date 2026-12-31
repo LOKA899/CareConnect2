@@ -30,7 +30,7 @@ export const adminSweepTranslations = {
         payment_providers: {
           wallet: { label: "Wallet", description: "Use the member wallet balance at checkout." },
           cash: { label: "Cash", description: "Pay the provider in cash at the appointment." },
-          bank_transfer: { label: "Bank Transfer", description: "Pay by bank transfer and confirm receipt." },
+          bank_transfer: { label: "Net Banking", description: "Online net banking payment collected by the platform." },
           stripe: { label: "Stripe", description: "Card payments through Stripe." },
           razorpay: { label: "Razorpay", description: "Indian card and UPI payments through Razorpay." },
           paypal: { label: "PayPal", description: "PayPal checkout for supported countries." },
@@ -254,7 +254,7 @@ export const adminSweepTranslations = {
       platform_revenue_report: {
         unpaid: "Unpaid", paid: "Paid", pending: "Pending", refunded: "Refunded",
         partially_refunded: "Partially refunded", disputed: "Disputed", cash: "Cash",
-        card: "Card", wallet: "Wallet", bank_transfer: "Bank transfer",
+        card: "Card", wallet: "Wallet", bank_transfer: "Net Banking",
         status_completed: "Completed", status_confirmed: "Confirmed", status_cancelled: "Cancelled",
         status_pending: "Pending", status_approved: "Approved", status_rejected: "Rejected",
       },
@@ -785,7 +785,7 @@ export const adminSweepTranslations = {
         payment_providers: {
           wallet: { label: "Pénztárca", description: "A tag pénztárcaegyenlegének használata a pénztárnál." },
           cash: { label: "Készpénz", description: "Fizetés készpénzben az időpont során." },
-          bank_transfer: { label: "Banki átutalás", description: "Banki átutalás és a beérkezés megerősítése." },
+          bank_transfer: { label: "Netbank", description: "A platform által beszedett online netbankos fizetés." },
           stripe: { label: "Stripe", description: "Bankkártyás fizetés a Stripe-on keresztül." },
           razorpay: { label: "Razorpay", description: "Indiai kártyás és UPI-fizetés a Razorpayen keresztül." },
           paypal: { label: "PayPal", description: "PayPal-pénztár a támogatott országokban." },
@@ -991,7 +991,7 @@ export const adminSweepTranslations = {
       platform_revenue_report: {
         unpaid: "Nincs kifizetve", paid: "Fizetve", pending: "Függőben", refunded: "Visszatérítve",
         partially_refunded: "Részben visszatérítve", disputed: "Vitatott", cash: "Készpénz",
-        card: "Kártya", wallet: "Pénztárca", bank_transfer: "Banki átutalás",
+        card: "Kártya", wallet: "Pénztárca", bank_transfer: "Netbank",
         status_completed: "Teljesítve", status_confirmed: "Megerősítve", status_cancelled: "Törölve",
         status_pending: "Függőben", status_approved: "Jóváhagyva", status_rejected: "Elutasítva",
       },
@@ -1519,7 +1519,7 @@ export const adminSweepTranslations = {
         payment_providers: {
           wallet: { label: "کیف پول", description: "استفاده از موجودی کیف پول عضو هنگام پرداخت." },
           cash: { label: "نقدی", description: "پرداخت نقدی به ارائه‌دهنده در زمان نوبت." },
-          bank_transfer: { label: "انتقال بانکی", description: "پرداخت از طریق انتقال بانکی و تأیید دریافت." },
+          bank_transfer: { label: "بانکداری اینترنتی", description: "پرداخت آنلاین از طریق بانکداری اینترنتی و جمع‌آوری توسط پلتفرم." },
           stripe: { label: "Stripe", description: "پرداخت کارتی از طریق Stripe." },
           razorpay: { label: "Razorpay", description: "پرداخت کارت و UPI هند از طریق Razorpay." },
           paypal: { label: "PayPal", description: "پرداخت PayPal در کشورهای پشتیبانی‌شده." },
@@ -1720,7 +1720,7 @@ export const adminSweepTranslations = {
       platform_revenue_report: {
         unpaid: "پرداخت‌نشده", paid: "پرداخت‌شده", pending: "در انتظار", refunded: "بازپرداخت‌شده",
         partially_refunded: "بازپرداخت جزئی", disputed: "مورد اختلاف", cash: "نقدی",
-        card: "کارت", wallet: "کیف پول", bank_transfer: "انتقال بانکی",
+        card: "کارت", wallet: "کیف پول", bank_transfer: "بانکداری اینترنتی",
         status_completed: "تکمیل‌شده", status_confirmed: "تأییدشده", status_cancelled: "لغوشده",
         status_pending: "در انتظار", status_approved: "تأییدشده", status_rejected: "ردشده",
       },

@@ -1138,7 +1138,7 @@ export function ClinicalWorkspacePanel({ open, onClose, appointment }: ClinicalW
             <span className="text-muted-foreground font-normal text-sm">— {patientName}</span>
           </DialogTitle>
           <div className="flex items-center gap-3 text-xs text-muted-foreground pt-1">
-            <span className="flex items-center gap-1"><CalendarDays className="h-3 w-3" />{appointment.date}</span>
+            <span className="flex items-center gap-1"><CalendarDays className="h-3 w-3" />{formatDate(appointment.date) || appointment.date}</span>
             <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{appointment.startTime}</span>
             {appointment.service?.name && <span>{localizeMedicalTerm(appointment.service.name, t)}</span>}
             {appointment.appointmentNumber && (
