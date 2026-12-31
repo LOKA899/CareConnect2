@@ -495,7 +495,7 @@ export function PaymentProvidersPanel() {
            <p>{t("admin.checkout_country_desc")}</p>
           <div className="grid sm:grid-cols-3 gap-2 mt-2">
             {[
-              { country: "Hungary (HU)", methods: "Stripe, Bank Transfer, Wallet, Cash" },
+              { country: "Hungary (HU)", methods: "Stripe, Net Banking, Wallet, Cash" },
               { country: "India (IN)", methods: "Razorpay, Wallet, Cash" },
               { country: "US / International", methods: "Stripe, PayPal, Wallet, Cash" },
             ].map(ex => (

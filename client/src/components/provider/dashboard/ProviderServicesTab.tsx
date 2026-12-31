@@ -6,6 +6,7 @@ import { reportStatusLabel } from "@/lib/report-localization";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient, invalidateProviderProfile } from "@/lib/queryClient";
+import { QK } from "@/lib/query-keys";
 import { useCurrency, getCurrencySymbol, convertBetweenCurrencies, formatInCurrency, type SupportedCurrency } from "@/lib/currency";
 import { roundCurrencyAmount } from "@shared/currency";
 import { ServiceFormDialog } from "@/components/service-form-dialog";
@@ -826,7 +827,10 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
       return await apiRequest("POST", "/api/provider/packages", payload);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/provider/packages"] });
+      queryClient.invalidateQueries({ queryKey: QK.providerPackages() });
+      if (providerData?.id) {
+        queryClient.invalidateQueries({ queryKey: QK.providerPackagesById(providerData.id) });
+      }
       setPackageDialogOpen(false);
       toast({ title: editingPackage ? t("provider_dashboard.package_updated", "Package updated") : t("provider_dashboard.package_created", "Package created") });
     },
@@ -838,13 +842,21 @@ export function ProviderServicesTab({ providerData, providerWithServices, setAct
   const togglePackageMutation = useMutation({
     mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) =>
       await apiRequest("PATCH", `/api/provider/packages/${id}`, { isActive }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/provider/packages"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QK.providerPackages() });
+      if (providerData?.id) {
+        queryClient.invalidateQueries({ queryKey: QK.providerPackagesById(providerData.id) });
+      }
+    },
   });
 
   const deletePackageMutation = useMutation({
     mutationFn: async (id: string) => await apiRequest("DELETE", `/api/provider/packages/${id}`),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/provider/packages"] });
+      queryClient.invalidateQueries({ queryKey: QK.providerPackages() });
+      if (providerData?.id) {
+        queryClient.invalidateQueries({ queryKey: QK.providerPackagesById(providerData.id) });
+      }
       toast({ title: t("provider_dashboard.package_deleted", "Package deleted") });
     },
   });

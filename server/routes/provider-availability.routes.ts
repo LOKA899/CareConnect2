@@ -47,6 +47,8 @@ import { dispatchNotification } from "../services/notification-dispatcher";
 import { trackEvent } from "../services/analyticsTracker";
 import { getRates, fromUSDSync, toUSDSync, formatSync } from "../services/currency";
 import { localToUTC, getProviderTimezone } from "../lib/tzUtils";
+import { intersectPackageAvailabilityWindow } from "@shared/service-package-utils";
+import { validateServicePackageForBooking } from "../lib/service-package-pricing";
 import {
   uploadAvatarImage,
   uploadGalleryImage,
@@ -80,6 +82,7 @@ import {
   findTravelDistanceConflict,
   getBufferSettings,
   getProviderBookedAppointments,
+  violatesMinGap,
 } from "../conflictEngine";
 import { normalizeVisitType, supportsVisitType } from "../lib/visitType";
 import multer from "multer";
@@ -117,9 +120,9 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
   // with the provider's schedule so only mutually-available slots are shown.
   app.get("/api/providers/:id/available-slots", async (req: Request, res: Response) => {
     try {
-      const { date, serviceId, visitType: qVisitType, practitionerId: qPractitionerId,
+      const { date, serviceId, servicePackageId, visitType: qVisitType, practitionerId: qPractitionerId,
         patientLatitude: qPatientLatitude, patientLongitude: qPatientLongitude } = req.query as {
-        date?: string; serviceId?: string; visitType?: string; practitionerId?: string;
+        date?: string; serviceId?: string; servicePackageId?: string; visitType?: string; practitionerId?: string;
         patientLatitude?: string; patientLongitude?: string;
       };
       if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -187,9 +190,25 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
       }
 
       // Build a set of blocked start times (used for explicit-slot isBooked flag).
-      // Resolve optional service for slot-length and availability-hours override.
+      // Resolve optional service or bundled service package for slot-length, buffers, and hours override.
+      const visitTypeKey = normalizeVisitType(qVisitType);
       let service: any | null = null;
-      if (serviceId) {
+      let resolvedPackage: ReturnType<typeof validateServicePackageForBooking> | null = null;
+      if (servicePackageId) {
+        try {
+          const pkgRecord = await storage.getServicePackage(servicePackageId);
+          resolvedPackage = validateServicePackageForBooking(pkgRecord, {
+            providerId: req.params.id,
+            visitType: visitTypeKey as "clinic" | "home" | "online",
+          });
+          if (!resolvedPackage.ok) {
+            return res.json([]);
+          }
+          service = resolvedPackage.resolved.anchorService;
+        } catch {
+          return res.json([]);
+        }
+      } else if (serviceId) {
         try {
           service = await storage.getService(serviceId);
         } catch { /* ignore — fall back to defaults */ }
@@ -233,19 +252,89 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
 
       // Per-service availability hours: { clinic?, home?, online? } each { start, end }
       // Fetched once and shared by both the published-slots and synthetic paths.
-      const visitTypeKey = normalizeVisitType(qVisitType);
-      if (service && !supportsVisitType((service as any).locationMode, visitTypeKey)) {
+      if (!resolvedPackage && service && !supportsVisitType((service as any).locationMode, visitTypeKey)) {
         return res.json([]);
       }
-      const svcWindow = (service?.availabilityHours as any)?.[visitTypeKey] as
+      const svcWindow = (resolvedPackage?.ok
+        ? intersectPackageAvailabilityWindow(
+            resolvedPackage.resolved.pkg.services as any,
+            visitTypeKey as "clinic" | "home" | "online",
+          )
+        : (service?.availabilityHours as any)?.[visitTypeKey]) as
         | { start?: string; end?: string }
         | null
         | undefined;
 
-      // ── Buffer helpers (shared by both the explicit-slot and synthetic paths) ──
-      // Service-level buffers from the requested service.
-      const svcBufBefore = Number(service?.bufferBefore ?? 0);
-      const svcBufAfter  = Number(service?.bufferAfter  ?? 0);
+      // ── Buffer & Schedule-Template helpers (shared across all paths) ──────────
+      const templateDow = new Date(`${date}T00:00:00Z`).getUTCDay();
+      type ScheduleTemplateWindow = {
+        start: string;
+        end: string;
+        slotDurationMins: number;
+        bufferBeforeMins: number;
+        bufferAfterMins: number;
+      };
+      let scheduleWindows: ScheduleTemplateWindow[] = [];
+      let hasModalityTemplates = false;
+      try {
+        const scheduleRows = await pool.query<{
+          start_time: string;
+          end_time: string;
+          slot_duration_mins: number | null;
+          buffer_before_mins: number | null;
+          buffer_after_mins: number | null;
+          modality: string | null;
+        }>(
+          `SELECT start_time, end_time, slot_duration_mins, buffer_before_mins, buffer_after_mins, modality
+             FROM provider_schedule_templates
+            WHERE provider_id = $1
+              AND day_of_week = $2
+              AND is_active = TRUE
+              AND (modality IS NULL OR modality = $3)
+            ORDER BY start_time`,
+          [req.params.id, templateDow, visitTypeKey],
+        );
+        hasModalityTemplates = scheduleRows.rows.some(row => row.modality === visitTypeKey);
+        const scopedRows = hasModalityTemplates
+          ? scheduleRows.rows.filter(row => row.modality === visitTypeKey)
+          : scheduleRows.rows.filter(row => row.modality == null);
+        scheduleWindows = scopedRows.map(row => ({
+          start: row.start_time,
+          end: row.end_time,
+          slotDurationMins: Number(row.slot_duration_mins ?? 30),
+          bufferBeforeMins: Number(row.buffer_before_mins ?? 0),
+          bufferAfterMins: Number(row.buffer_after_mins ?? 0),
+        }));
+      } catch (scheduleErr: any) {
+        const pgCode = scheduleErr?.code ?? scheduleErr?.cause?.code;
+        if (pgCode !== "42703") throw scheduleErr;
+      }
+
+      const templateBuffersFor = (startMins: number, endMins: number, win?: ScheduleTemplateWindow) => {
+        if (win) {
+          return { before: win.bufferBeforeMins, after: win.bufferAfterMins };
+        }
+        const covering = scheduleWindows.filter(
+          w => startMins >= toMins(w.start) && endMins <= toMins(w.end),
+        );
+        const candidates = covering.length > 0 ? covering : scheduleWindows;
+        let before = 0;
+        let after = 0;
+        for (const c of candidates) {
+          before = Math.max(before, c.bufferBeforeMins);
+          after = Math.max(after, c.bufferAfterMins);
+        }
+        return { before, after };
+      };
+
+      // Service-level buffers from the requested service or bundled package.
+      const svcBufBefore = resolvedPackage?.ok
+        ? resolvedPackage.resolved.bufferBefore
+        : Number(service?.bufferBefore ?? 0);
+      const svcBufAfter = resolvedPackage?.ok
+        ? resolvedPackage.resolved.bufferAfter
+        : Number(service?.bufferAfter ?? 0);
+      const minGapMinutes = Number((provider as any).minGapMinutes ?? 0);
 
       // Provider-level buffer settings — fetched once.
       const bufSettings = await getBufferSettings(req.params.id, qPractitionerId ?? undefined);
@@ -257,14 +346,11 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
         visitTypeKey === "home"   ? bufSettings.homeBufferAfter
           : visitTypeKey === "online" ? bufSettings.onlineBufferAfter
           : bufSettings.clinicBufferAfter;
-      // Effective buffer = max(provider-level, service-level) — mirrors conflict engine.
-      const effBufBefore = Math.max(provBufBefore, svcBufBefore);
-      const effBufAfter  = Math.max(provBufAfter,  svcBufAfter);
 
-      // Compute the requested slot's effective window once. Existing
-      // appointments use their own visit type and service buffers below.
-      const requestedWindow = (slotStartMins: number, slotEndMins: number) =>
-        effectiveWindow(
+      // Compute the requested slot's effective window using max(modality, template, service) buffers.
+      const requestedWindow = (slotStartMins: number, slotEndMins: number, win?: ScheduleTemplateWindow) => {
+        const tmpl = templateBuffersFor(slotStartMins, slotEndMins, win);
+        return effectiveWindow(
           date,
           fmt(slotStartMins),
           fmt(slotEndMins),
@@ -272,7 +358,10 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
           bufSettings,
           svcBufBefore,
           svcBufAfter,
+          tmpl.before,
+          tmpl.after,
         );
+      };
 
       const patientLatitude = qPatientLatitude == null ? null : Number(qPatientLatitude);
       const patientLongitude = qPatientLongitude == null ? null : Number(qPatientLongitude);
@@ -293,11 +382,13 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
       };
 
       // Returns true if [slotStartMins, slotEndMins] overlaps any booking's
-      // effective window. This is intentionally the same calculation used by
-      // POST /api/appointments.
-      const isBookedByAppt = (slotStartMins: number, slotEndMins: number): boolean => {
-        const requested = requestedWindow(slotStartMins, slotEndMins);
+      // effective window OR violates minGapMinutes.
+      const isBookedByAppt = (slotStartMins: number, slotEndMins: number, win?: ScheduleTemplateWindow): boolean => {
+        const requested = requestedWindow(slotStartMins, slotEndMins, win);
         for (const booked of bookedAppointments) {
+          const bStart = toMins(booked.startTime);
+          const bEnd = toMins(booked.endTime);
+          const bookedTmpl = templateBuffersFor(bStart, bEnd);
           const existing = effectiveWindow(
             date,
             booked.startTime,
@@ -306,10 +397,12 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
             bufSettings,
             booked.serviceBufferBefore,
             booked.serviceBufferAfter,
+            bookedTmpl.before,
+            bookedTmpl.after,
           );
           if (
-            requested.effectiveStart < existing.effectiveEnd &&
-            requested.effectiveEnd > existing.effectiveStart
+            (requested.effectiveStart < existing.effectiveEnd && requested.effectiveEnd > existing.effectiveStart) ||
+            violatesMinGap(slotStartMins, slotEndMins, bStart, bEnd, minGapMinutes)
           ) {
             return true;
           }
@@ -320,9 +413,12 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
       // A hold reserves the same effective window as the appointment it
       // represents. In particular, a home hold must also protect its travel
       // buffer from an adjacent clinic/online booking.
-      const isHeldByHold = (slotStartMins: number, slotEndMins: number): boolean => {
-        const requested = requestedWindow(slotStartMins, slotEndMins);
+      const isHeldByHold = (slotStartMins: number, slotEndMins: number, win?: ScheduleTemplateWindow): boolean => {
+        const requested = requestedWindow(slotStartMins, slotEndMins, win);
         for (const hold of (holdsRes as any).rows) {
+          const hStart = toMins(hold.start_time);
+          const hEnd = toMins(hold.end_time);
+          const holdTmpl = templateBuffersFor(hStart, hEnd);
           const held = effectiveWindow(
             date,
             hold.start_time,
@@ -333,10 +429,12 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
             bufSettings,
             Number(hold.svc_buf_before ?? 0),
             Number(hold.svc_buf_after ?? 0),
+            holdTmpl.before,
+            holdTmpl.after,
           );
           if (
-            requested.effectiveStart < held.effectiveEnd &&
-            requested.effectiveEnd > held.effectiveStart
+            (requested.effectiveStart < held.effectiveEnd && requested.effectiveEnd > held.effectiveStart) ||
+            violatesMinGap(slotStartMins, slotEndMins, hStart, hEnd, minGapMinutes)
           ) {
             return true;
           }
@@ -347,10 +445,10 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
       // Returns true if [slotStartMins, slotEndMins] overlaps any manual provider block.
       // Uses localToUTC to convert slot wall-clock times to UTC for correct block comparison —
       // blocks are stored as TIMESTAMPTZ (UTC), so we must compare apples to apples.
-      const isBlockedByBlock = (slotStartMins: number, slotEndMins: number): boolean => {
-         const requested = requestedWindow(slotStartMins, slotEndMins);
-         const slotStartMs = localToUTC(date, fmt(Math.max(0, requested.effectiveStart)), providerTz).getTime();
-         const slotEndMs   = localToUTC(date, fmt(Math.min(24 * 60 - 1, requested.effectiveEnd)), providerTz).getTime();
+      const isBlockedByBlock = (slotStartMins: number, slotEndMins: number, win?: ScheduleTemplateWindow): boolean => {
+        const requested = requestedWindow(slotStartMins, slotEndMins, win);
+        const slotStartMs = localToUTC(date, fmt(Math.max(0, requested.effectiveStart)), providerTz).getTime();
+        const slotEndMs   = localToUTC(date, fmt(Math.min(24 * 60 - 1, requested.effectiveEnd)), providerTz).getTime();
         if (!Number.isFinite(slotStartMs) || !Number.isFinite(slotEndMs)) return false;
         for (const block of (provBlocksRes as any).rows) {
           const bStart = new Date(block.start_datetime).getTime();
@@ -360,37 +458,43 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
         return false;
       };
 
-      // Published slots must remain inside the full effective weekly
-      // template window, not just inside the service's hours.
-      let scheduleWindows: { start: string; end: string }[] = [];
-      try {
-        const scheduleRows = await pool.query<{ start_time: string; end_time: string }>(
-          `SELECT start_time, end_time
-             FROM provider_schedule_templates
-            WHERE provider_id = $1
-              AND day_of_week = $2
-              AND is_active = TRUE
-              AND (modality IS NULL OR modality = $3)
-            ORDER BY start_time`,
-          [req.params.id, new Date(`${date}T00:00:00Z`).getUTCDay(), visitTypeKey],
-        );
-        scheduleWindows = scheduleRows.rows.map(row => ({ start: row.start_time, end: row.end_time }));
-      } catch (scheduleErr: any) {
-        const pgCode = scheduleErr?.code ?? scheduleErr?.cause?.code;
-        if (pgCode !== "42703") throw scheduleErr;
-      }
-
-      // If the provider has explicitly published slots for this date, use them.
-      // All checks — booking overlap, provider blocks, and service window — now apply.
-      const relevantSlots = slots.filter(s => {
+      // Preferred published slots for this modality: if modality-specific templates exist,
+      // prefer modality-specific slots over general (null) slots so modality overrides apply cleanly.
+      const allMatchingModalitySlots = slots.filter(s => {
         const modality = (s as any).modality;
-        return modality == null || normalizeVisitType(modality) === visitTypeKey;
+        return modality != null && normalizeVisitType(modality) === visitTypeKey;
       });
-      if (slots.length > 0) {
+      const relevantSlots = hasModalityTemplates && allMatchingModalitySlots.length > 0
+        ? allMatchingModalitySlots
+        : slots.filter(s => {
+            const modality = (s as any).modality;
+            return modality == null || normalizeVisitType(modality) === visitTypeKey;
+          });
+
+      const requestedServiceDur = resolvedPackage?.ok
+        ? resolvedPackage.resolved.durationMinutes
+        : service?.timeSlotLength
+          ? Number(service.timeSlotLength)
+          : service?.duration
+            ? Number(service.duration)
+            : null;
+      const publishedMatchesServiceDur =
+        requestedServiceDur == null ||
+        relevantSlots.some(s => (toMins(s.endTime) - toMins(s.startTime)) === requestedServiceDur);
+
+      const usePublishedSlots =
+        slots.length > 0 &&
+        !(hasModalityTemplates && allMatchingModalitySlots.length === 0 && scheduleWindows.length > 0) &&
+        (relevantSlots.length > 0 && (publishedMatchesServiceDur || scheduleWindows.length === 0));
+
+      if (usePublishedSlots) {
         const noticeMs = minNotice * 60 * 1000;
         const svcStartMins = svcWindow?.start ? toMins(svcWindow.start) : null;
         const svcEndMins   = svcWindow?.end   ? toMins(svcWindow.end)   : null;
-        const result = relevantSlots
+        const slotsToEvaluate = requestedServiceDur && relevantSlots.some(s => (toMins(s.endTime) - toMins(s.startTime)) === requestedServiceDur)
+          ? relevantSlots.filter(s => (toMins(s.endTime) - toMins(s.startTime)) === requestedServiceDur)
+          : relevantSlots;
+        const result = slotsToEvaluate
           .filter(s => {
             // Convert provider wall-clock slot time → UTC for accurate past-slot check
             const slotUtcMs = localToUTC(s.date, s.startTime, providerTz).getTime();
@@ -414,7 +518,8 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
             const startMinsVal = toMins(s.startTime);
             const endMinsVal   = toMins(s.endTime);
             const optimal = (startMinsVal >= 540 && startMinsVal < 660) || (startMinsVal >= 840 && startMinsVal < 960);
-            const bufferMinutes = effBufAfter;
+            const tmpl = templateBuffersFor(startMinsVal, endMinsVal);
+            const bufferMinutes = Math.max(provBufAfter, tmpl.after, svcBufAfter);
             // Trust appointment status as the authoritative "booked" signal.
             // is_booked flag on time_slots can be stale if a cancel's slot-release
             // failed silently — using only isBookedByAppt() auto-heals those cases
@@ -448,11 +553,10 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
         return res.json(result.filter(s => s.status === "AVAILABLE" && !s.isBlocked));
       }
 
-      // ── Fallback: synthesize slots from the selected modality's templates ──
-      // Modality-specific templates must remain usable beyond the rolling-slot
-      // horizon. Shared/null-modality templates are still valid for every mode.
-      const templateDow = new Date(`${date}T00:00:00Z`).getUTCDay();
-      let windowsToProcess: { start: string; end: string }[] = [];
+      // ── Fallback / Service-Duration Synthesis from schedule windows ─────────
+      // Runs when no time_slots exist yet, when a modality override has no
+      // rows yet, or when a service requires a different slot length than the base grid.
+      let windowsToProcess: ScheduleTemplateWindow[] = [];
       if (scheduleWindows.length > 0) {
         windowsToProcess = scheduleWindows;
       } else {
@@ -469,25 +573,25 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
         if (!day?.enabled || !day.start || !day.end) return res.json([]);
 
         const dayWindows = day.windows;
-        windowsToProcess =
+        const baseWindows =
           Array.isArray(dayWindows) && dayWindows.length > 0
             ? dayWindows
             : [{ start: day.start, end: day.end }];
+        windowsToProcess = baseWindows.map(w => ({
+          start: w.start,
+          end: w.end,
+          slotDurationMins: 30,
+          bufferBeforeMins: 0,
+          bufferAfterMins: 0,
+        }));
       }
 
-      // Slot interval: service.timeSlotLength > service.duration > 30 min default.
-      const SLOT_MIN = service?.timeSlotLength
-        ? Number(service.timeSlotLength)
-        : service?.duration
-          ? Number(service.duration)
-          : 30;
-
-      // Buffer-aware step: duration plus the effective after-buffer. The
-      // before-buffer is enforced by isBookedByAppt() against the preceding
-      // appointment; including it again in the cadence would skip valid
-      // home-visit starts (e.g. 09:45 after a 09:00–09:30 visit + 15 min travel).
-      // svcBufBefore/svcBufAfter are hoisted above so both paths share them.
-      const SLOT_STEP = SLOT_MIN + effBufAfter;
+      // Any manually blocked time_slots rows must still block synthesized service-duration slots.
+      const blockedSlotRanges = relevantSlots
+        .filter(s => (s as any).isBlocked)
+        .map(s => ({ start: toMins(s.startTime), end: toMins(s.endTime) }));
+      const overlapsBlockedTimeSlot = (slotStartMins: number, slotEndMins: number) =>
+        blockedSlotRanges.some(b => slotStartMins < b.end && slotEndMins > b.start);
 
       // ── Practitioner schedule intersection ──────────────────────────────────
       // When a practitionerId is provided and they have an active schedule,
@@ -508,13 +612,21 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
               Array.isArray(practDay.windows) && practDay.windows.length > 0
                 ? practDay.windows
                 : [{ start: practDay.start, end: practDay.end }];
-            // Compute all intersecting sub-windows.
-            const intersected: { start: string; end: string }[] = [];
+            // Compute all intersecting sub-windows while preserving window template buffers.
+            const intersected: ScheduleTemplateWindow[] = [];
             for (const pWin of practWindows) {
               for (const provWin of windowsToProcess) {
                 const s = Math.max(toMins(pWin.start), toMins(provWin.start));
                 const e = Math.min(toMins(pWin.end), toMins(provWin.end));
-                if (s < e) intersected.push({ start: fmt(s), end: fmt(e) });
+                if (s < e) {
+                  intersected.push({
+                    start: fmt(s),
+                    end: fmt(e),
+                    slotDurationMins: provWin.slotDurationMins,
+                    bufferBeforeMins: provWin.bufferBeforeMins,
+                    bufferAfterMins: provWin.bufferAfterMins,
+                  });
+                }
               }
             }
             if (intersected.length === 0) return res.json([]);
@@ -527,13 +639,15 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
       }
 
       const noticeMs = minNotice * 60 * 1000;
-      const bufferMinutes = effBufAfter;
 
       // Part 3 — Build sorted booked-window list for buffer squeezer.
       // The squeezer uses this to snap the walking pointer past booked blocks
       // instead of leaving un-bookable gaps between appointments.
       const sortedBooked = bookedAppointments
         .map(booked => {
+          const bStart = toMins(booked.startTime);
+          const bEnd = toMins(booked.endTime);
+          const bTmpl = templateBuffersFor(bStart, bEnd);
           const window = effectiveWindow(
             date,
             booked.startTime,
@@ -542,8 +656,12 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
             bufSettings,
             booked.serviceBufferBefore,
             booked.serviceBufferAfter,
+            bTmpl.before,
+            bTmpl.after,
           );
           return {
+            rawStartMins: bStart,
+            rawEndMins: bEnd,
             startMins: window.effectiveStart,
             endMins: window.effectiveEnd,
           };
@@ -558,6 +676,24 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
       }> = [];
 
       for (const win of windowsToProcess) {
+        // Slot interval: bundled package duration > service.timeSlotLength > service.duration > window.slotDurationMins > 30
+        const SLOT_MIN = resolvedPackage?.ok
+          ? resolvedPackage.resolved.durationMinutes
+          : service?.timeSlotLength
+            ? Number(service.timeSlotLength)
+            : service?.duration
+              ? Number(service.duration)
+              : Number(win.slotDurationMins || 30);
+
+        const winBufBefore = Math.max(provBufBefore, win.bufferBeforeMins, svcBufBefore);
+        const winBufAfter  = Math.max(provBufAfter,  win.bufferAfterMins,  svcBufAfter);
+        // Buffer-aware step: duration plus the effective after-buffer. The
+        // before-buffer is enforced by isBookedByAppt() against the preceding
+        // appointment; including it again in the cadence would skip valid
+        // home-visit starts (e.g. 09:45 after a 09:00–09:30 visit + 15 min travel).
+        const SLOT_STEP = SLOT_MIN + winBufAfter;
+        const bufferMinutes = winBufAfter;
+
         // True intersection of each provider window with the service window.
         const provStartMins = toMins(win.start);
         const provEndMins = toMins(win.end);
@@ -569,10 +705,11 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
           : provEndMins;
         if (startMins >= endMins) continue; // no overlap in this window — skip
 
-        let t = startMins;
+        // Start cleanly at the earliest minute where the before-buffer fits inside the provider window.
+        let t = Math.max(startMins, provStartMins + winBufBefore);
         while (t + SLOT_MIN <= endMins) {
           // The whole effective window must fit inside the provider window.
-          if (t - effBufBefore < provStartMins || t + SLOT_MIN + effBufAfter > provEndMins) {
+          if (t - winBufBefore < provStartMins || t + SLOT_MIN + winBufAfter > provEndMins) {
             t += SLOT_STEP;
             continue;
           }
@@ -582,59 +719,65 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
 
           // Part 3 — Buffer Squeezer: if the slot's own range is conflict-free,
           // check whether SLOT_STEP would land inside a booked window. If so,
-          // skip the walking pointer past the booked block (bookedEnd + effBufBefore)
+          // skip the walking pointer past the booked block (bookedEnd + winBufBefore)
           // instead of silently leaving an un-bookable gap.
           const nextT = t + SLOT_STEP;
           if (nextT < endMins) {
             const bookedBlock = sortedBooked.find(
-              b => b.startMins < nextT + SLOT_MIN && b.endMins > nextT,
+              b =>
+                b.startMins < nextT + SLOT_MIN + winBufAfter &&
+                Math.max(b.endMins + winBufBefore, b.rawEndMins + minGapMinutes) > nextT,
             );
             if (bookedBlock) {
               // Snap past the booked block so the next iteration starts cleanly.
-              const snapTo = bookedBlock.endMins + effBufBefore;
-              if (Number.isFinite(slotUtcMs) && slotUtcMs > Date.now() + noticeMs && !isBookedByAppt(t, t + SLOT_MIN)) {
-                // Emit this slot before snapping
+              const snapTo = Math.max(
+                bookedBlock.endMins + winBufBefore,
+                bookedBlock.rawEndMins + minGapMinutes,
+              );
+              if (
+                Number.isFinite(slotUtcMs) &&
+                slotUtcMs > Date.now() + noticeMs &&
+                !isBookedByAppt(t, t + SLOT_MIN, win) &&
+                !overlapsBlockedTimeSlot(t, t + SLOT_MIN)
+              ) {
                 const optimal = (t >= 540 && t < 660) || (t >= 840 && t < 960);
                 const holdKey = `${startTime}|${fmt(t + SLOT_MIN)}`;
-           const isBooked = isBookedByAppt(t, t + SLOT_MIN);
-           if (isBlockedByTravel(t)) {
-             t += SLOT_STEP;
-             continue;
-           }
+                if (isBlockedByTravel(t)) {
+                  t += SLOT_STEP;
+                  continue;
+                }
                 const status: "AVAILABLE" | "HELD" | "BOOKED" =
-                  isBooked ? "BOOKED"
-                    : (holdMap.has(holdKey) || isHeldByHold(t, t + SLOT_MIN)) ? "HELD"
-                    : "AVAILABLE";
+                  (holdMap.has(holdKey) || isHeldByHold(t, t + SLOT_MIN, win)) ? "HELD" : "AVAILABLE";
                 synthetic.push({
                   id: `virtual-${date}-${startTime}`,
                   date,
                   startTime,
                   endTime: fmt(t + SLOT_MIN),
                   startAtUtc: new Date(slotUtcMs).toISOString(),
-                  isBooked,
-                  isBlocked: isBlockedByBlock(t, t + SLOT_MIN),
+                  isBooked: false,
+                  isBlocked: isBlockedByBlock(t, t + SLOT_MIN, win),
                   isOptimal: optimal,
                   bufferMinutes,
                   status,
                 });
               }
-              t = snapTo;
+              t = snapTo > t ? snapTo : t + SLOT_STEP;
               continue;
             }
           }
 
           if (!Number.isFinite(slotUtcMs) || slotUtcMs <= Date.now() + noticeMs) { t += SLOT_STEP; continue; }
-          // 09:00-11:00 and 14:00-16:00 are the optimal booking windows
+          if (overlapsBlockedTimeSlot(t, t + SLOT_MIN)) { t += SLOT_STEP; continue; }
           const optimal = (t >= 540 && t < 660) || (t >= 840 && t < 960);
           const holdKey = `${startTime}|${fmt(t + SLOT_MIN)}`;
-           const isBooked = isBookedByAppt(t, t + SLOT_MIN);
-           if (isBlockedByTravel(t)) {
-             t += SLOT_STEP;
-             continue;
-           }
+          const isBooked = isBookedByAppt(t, t + SLOT_MIN, win);
+          if (isBlockedByTravel(t)) {
+            t += SLOT_STEP;
+            continue;
+          }
           const status: "AVAILABLE" | "HELD" | "BOOKED" =
              isBooked ? "BOOKED"
-               : (holdMap.has(holdKey) || isHeldByHold(t, t + SLOT_MIN)) ? "HELD"
+               : (holdMap.has(holdKey) || isHeldByHold(t, t + SLOT_MIN, win)) ? "HELD"
                : "AVAILABLE";
           synthetic.push({
             id: `virtual-${date}-${startTime}`,
@@ -643,7 +786,7 @@ export function registerProviderAvailabilityRoutes(app: Express): void {
             endTime: fmt(t + SLOT_MIN),
             startAtUtc: new Date(slotUtcMs).toISOString(),
             isBooked,
-            isBlocked: isBlockedByBlock(t, t + SLOT_MIN),
+            isBlocked: isBlockedByBlock(t, t + SLOT_MIN, win),
             isOptimal: optimal,
             bufferMinutes,
             status,

@@ -62,7 +62,7 @@ interface RefundRow {
 function formatPaymentMethodLabel(method: string | null | undefined): string {
   const m = String(method || "card").toLowerCase();
   if (m === "cash") return "Cash";
-  if (m === "bank_transfer") return "Bank transfer";
+  if (m === "bank_transfer") return "Net Banking";
   if (m === "wallet") return "Wallet";
   return "Card";
 }
@@ -128,7 +128,7 @@ function ProcessRefundDialog({
           : m === "cash"
             ? t("admin_refunds.recorded_cash", "Cash refund of {{amount}} recorded (no wallet credit).", { amount: amtStr })
             : m === "bank_transfer"
-              ? t("admin_refunds.recorded_bank", "Bank transfer refund of {{amount}} recorded (no wallet credit).", { amount: amtStr })
+              ? t("admin_refunds.issued_to_net_banking", "{{amount}} refunded to original Net Banking account.", { amount: amtStr })
               : m === "card"
                 ? t("admin_refunds.issued_to_card", "{{amount}} refunded to original card.", { amount: amtStr })
                 : m === "mixed"
@@ -177,13 +177,11 @@ function ProcessRefundDialog({
             <span className="font-medium text-right capitalize">{refund.cancelled_by ?? "—"}</span>
           </div>
 
-          {["cash", "bank_transfer"].includes(String(refund.payment_method || "").toLowerCase()) && action !== "reject" && (
+          {String(refund.payment_method || "").toLowerCase() === "cash" && action !== "reject" && (
             <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-xs border border-amber-200 dark:border-amber-800">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>
-                {String(refund.payment_method).toLowerCase() === "cash"
-                  ? t("admin_refunds.cash_no_wallet_notice", "Cash booking: confirming will record the refund and reverse offline fees without crediting the member's wallet. The provider should return cash directly.")
-                  : t("admin_refunds.bank_no_wallet_notice", "Bank transfer booking: confirming will record the refund and reverse offline fees without crediting the member's wallet.")}
+                {t("admin_refunds.cash_no_wallet_notice", "Cash booking: confirming will record the refund and reverse offline fees without crediting the member's wallet. The provider should return cash directly.")}
               </span>
             </div>
           )}

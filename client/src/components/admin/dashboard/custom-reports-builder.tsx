@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { Download, Play, Plus, Save, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { formatDate, formatDateTime } from "@/lib/datetime";
 
 type FieldType = "text" | "number" | "boolean" | "date" | "datetime";
 type Operator = string;
@@ -48,9 +49,13 @@ function displayValue(value: unknown, type: FieldType, t: (key: string, fallback
   if (value === null || value === undefined) return "—";
   if (type === "boolean") return value ? t("common.yes", "Yes") : t("common.no", "No");
   if (type === "number" && typeof value === "number") return value.toLocaleString();
+  if (type === "date") {
+    const formatted = formatDate(String(value));
+    if (formatted) return formatted;
+  }
   if (type === "datetime") {
-    const parsed = new Date(String(value));
-    if (!Number.isNaN(parsed.valueOf())) return parsed.toLocaleString();
+    const formatted = formatDateTime(String(value));
+    if (formatted) return formatted;
   }
   return String(value);
 }
@@ -305,8 +310,8 @@ export function CustomReportsBuilder() {
                     <select value={filter.operator} onChange={event => setDefinition(current => ({ ...current, filters: current.filters.map((item, itemIndex) => itemIndex === index ? { ...item, operator: event.target.value } : item) }))} className="h-9 rounded-md border bg-background px-2 text-sm">
                        {operators.map(operator => <option key={operator} value={operator}>{translate(`admin_tools.custom.operator_${OPERATOR_LABELS[operator] ?? operator}`, operator.replace(/_/g, " "))}</option>)}
                     </select>
-                     {showValue ? <Input value={Array.isArray(filter.value) ? filter.value.join(", ") : String(filter.value ?? "")} onChange={event => setDefinition(current => ({ ...current, filters: current.filters.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item) }))} placeholder={filterField?.type === "number" ? t("admin_tools.custom.number", "Number") : t("admin_tools.custom.value", "Value")} /> : <div />}
-                     {filter.operator === "between" ? <Input value={String(filter.valueTo ?? "")} onChange={event => setDefinition(current => ({ ...current, filters: current.filters.map((item, itemIndex) => itemIndex === index ? { ...item, valueTo: event.target.value } : item) }))} placeholder={t("admin_tools.custom.and", "And…")} /> : <div />}
+                     {showValue ? <Input type={filterField?.type === "date" && filter.operator !== "in" ? "date" : "text"} value={Array.isArray(filter.value) ? filter.value.join(", ") : String(filter.value ?? "")} onChange={event => setDefinition(current => ({ ...current, filters: current.filters.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item) }))} placeholder={filterField?.type === "number" ? t("admin_tools.custom.number", "Number") : t("admin_tools.custom.value", "Value")} /> : <div />}
+                     {filter.operator === "between" ? <Input type={filterField?.type === "date" ? "date" : "text"} value={String(filter.valueTo ?? "")} onChange={event => setDefinition(current => ({ ...current, filters: current.filters.map((item, itemIndex) => itemIndex === index ? { ...item, valueTo: event.target.value } : item) }))} placeholder={t("admin_tools.custom.and", "And…")} /> : <div />}
                      <Button size="icon" variant="ghost" aria-label={t("admin_tools.custom.remove_filter", "Remove filter")} onClick={() => setDefinition(current => ({ ...current, filters: current.filters.filter((_, itemIndex) => itemIndex !== index) }))}><Trash2 className="h-4 w-4" /></Button>
                   </div>
                 );

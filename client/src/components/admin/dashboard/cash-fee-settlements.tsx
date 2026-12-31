@@ -74,7 +74,7 @@ export function CashFeeSettlementsPanel() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-3">
           <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} aria-label={t("admin.date_from")} />
           <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} aria-label={t("admin.date_to")} />
-          <Select value={paymentMethod} onValueChange={setPaymentMethod}><SelectTrigger><SelectValue placeholder={t("admin.payment_method")} /></SelectTrigger><SelectContent><SelectItem value="all">{t("admin.all_methods")}</SelectItem><SelectItem value="cash">{t("admin.cash")}</SelectItem><SelectItem value="bank_transfer">{t("admin.bank_transfer")}</SelectItem></SelectContent></Select>
+          <Select value={paymentMethod} onValueChange={setPaymentMethod}><SelectTrigger><SelectValue placeholder={t("admin.payment_method")} /></SelectTrigger><SelectContent><SelectItem value="all">{t("admin.all_methods")}</SelectItem><SelectItem value="cash">{t("admin.cash")}</SelectItem></SelectContent></Select>
           <Select value={status} onValueChange={setStatus}><SelectTrigger><SelectValue placeholder={t("admin.deduction_status")} /></SelectTrigger><SelectContent><SelectItem value="all">{t("admin.all_statuses")}</SelectItem><SelectItem value="pending">{t("status.pending")}</SelectItem><SelectItem value="applied">{t("admin.applied")}</SelectItem></SelectContent></Select>
         </div>
       </CardHeader>
@@ -111,7 +111,7 @@ export function CashFeeSettlementsPanel() {
                   <tr key={row.id} className="border-b last:border-0">
                     <td className="p-2"><div className="font-medium">{row.provider_name}</div><div className="text-xs text-muted-foreground">{row.country_code} ({ccy})</div></td>
                      <td className="p-2">{row.appointment_number || row.id.slice(0, 8)}<div className="text-xs text-muted-foreground">{row.appointment_date || "—"}</div></td>
-                     <td className="p-2 capitalize">{row.payment_method === "bank_transfer" ? t("admin.bank_transfer") : t("admin.cash")}</td>
+                     <td className="p-2 capitalize">{t("admin.cash")}</td>
                     <td className="p-2 text-right tabular-nums">
                       <div>{format(Number(row.service_earnings_usd || 0))}</div>
                       {svcDual.native && <div className="text-[10px] text-muted-foreground">≈ {svcDual.native}</div>}

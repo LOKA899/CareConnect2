@@ -3,6 +3,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useAdminCurrency, resolveBookingCurrency, formatNativeWithUsd } from "@/lib/currency";
 import { formatDate, formatTime, formatDateTime } from "@/lib/datetime";
+import {
+  IRANIAN_WEEKDAYS_SHORT,
+  formatIranianMonthYear,
+  getIranianMonthGrid,
+  getIranianWeekStart,
+  gregorianToIranian,
+  iranianToGregorian,
+  isIranianLocale,
+  shiftIranianYearMonth,
+  toPersianDigits,
+} from "@/lib/iranian-calendar";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizePersonName, localizeDisplayName } from "@shared/display-localization";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -118,7 +129,8 @@ function BookingDetailDialog({ booking, open, onClose }: { booking: any; open: b
 }
 
 export function AdminCalendarView() {
-  const { t: translate } = useTranslation();
+  const { t: translate, i18n } = useTranslation();
+  const useIranian = isIranianLocale(i18n.language);
   const t = (key: string, options?: any): string =>
     String(translate(/^admin\.(review_moderation|category_requests|calendar\.|payouts|provider_wallets|provider_financials)/.test(key)
       ? key.replace(/^admin\./, "admin_dashboard.")
@@ -153,6 +165,11 @@ export function AdminCalendarView() {
       return d;
     }
     if (view === "week") {
+      if (useIranian) {
+        const start = getIranianWeekStart(today);
+        start.setDate(start.getDate() + offset * 7);
+        return start;
+      }
       const d = new Date(today);
       const dayOfWeek = d.getDay();
       const diff = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
@@ -160,9 +177,14 @@ export function AdminCalendarView() {
       return d;
     }
     // month
+    if (useIranian) {
+      const { jy, jm } = gregorianToIranian(today);
+      const target = shiftIranianYearMonth(jy, jm, offset);
+      return iranianToGregorian(target.jy, target.jm, 1);
+    }
     const d = new Date(today.getFullYear(), today.getMonth() + offset, 1);
     return d;
-  }, [view, offset]);
+  }, [view, offset, useIranian]);
 
   const days = useMemo(() => {
     if (view === "day") return [anchor];
@@ -173,7 +195,11 @@ export function AdminCalendarView() {
         return d;
       });
     }
-    // month — full weeks (pad to start on Monday)
+    // month — full weeks
+    if (useIranian) {
+      const { jy, jm } = gregorianToIranian(anchor);
+      return getIranianMonthGrid(jy, jm, { fixedWeeks: true }).map((c) => c.date);
+    }
     const firstDay = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
     const dow = firstDay.getDay();
     const startPad = dow === 0 ? 6 : dow - 1;
@@ -185,7 +211,7 @@ export function AdminCalendarView() {
       d.setDate(d.getDate() + i);
       return d;
     });
-  }, [view, anchor]);
+  }, [view, anchor, useIranian]);
 
   const rangeLabel = useMemo(() => {
     if (view === "day") return fmt(anchor, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -193,8 +219,12 @@ export function AdminCalendarView() {
       const end = days[6];
       return `${fmt(days[0], { day: "numeric", month: "short" })} – ${fmt(end, { day: "numeric", month: "short", year: "numeric" })}`;
     }
+    if (useIranian) {
+      const { jy, jm } = gregorianToIranian(anchor);
+      return formatIranianMonthYear(jy, jm);
+    }
     return fmt(anchor, { month: "long", year: "numeric" });
-  }, [view, anchor, days]);
+  }, [view, anchor, days, useIranian]);
 
   const filtered = useMemo(() => {
     return (bookings || []).filter((b: any) => {
@@ -219,7 +249,14 @@ export function AdminCalendarView() {
     return map;
   }, [filtered, days]);
 
-  const isCurrentMonth = (d: Date) => d.getMonth() === anchor.getMonth() && d.getFullYear() === anchor.getFullYear();
+  const isCurrentMonth = (d: Date) => {
+    if (useIranian) {
+      const a = gregorianToIranian(d);
+      const b = gregorianToIranian(anchor);
+      return a.jy === b.jy && a.jm === b.jm;
+    }
+    return d.getMonth() === anchor.getMonth() && d.getFullYear() === anchor.getFullYear();
+  };
   const isToday = (d: Date) => isSameDay(d, new Date());
 
   const dayHeaderClass = (d: Date) =>
@@ -232,13 +269,13 @@ export function AdminCalendarView() {
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-1.5">
               <Button size="sm" variant="outline" onClick={() => setOffset((o) => o - 1)} data-testid="button-cal-prev">
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
               </Button>
               <Button size="sm" variant="outline" onClick={() => setOffset(0)} data-testid="button-cal-today">
                 {t("admin_screenshot.today", "Today")}
               </Button>
               <Button size="sm" variant="outline" onClick={() => setOffset((o) => o + 1)} data-testid="button-cal-next">
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-4 w-4 rtl:rotate-180" />
               </Button>
               <span className="ml-2 font-semibold text-sm" data-testid="text-cal-range">{rangeLabel}</span>
             </div>
@@ -359,7 +396,8 @@ function DayView({ day, events, onEventClick }: { day: Date; events: any[]; onEv
 }
 
 function WeekView({ days, byDay, onEventClick }: { days: Date[]; byDay: Map<string, any[]>; onEventClick: (b: any) => void }) {
-  const { t: translate } = useTranslation();
+  const { t: translate, i18n } = useTranslation();
+  const useIranian = isIranianLocale(i18n.language);
   const t = (key: string, options?: any): string =>
     String(translate(/^admin\.(review_moderation|category_requests|calendar\.|payouts|provider_wallets|provider_financials)/.test(key)
       ? key.replace(/^admin\./, "admin_dashboard.")
@@ -370,6 +408,7 @@ function WeekView({ days, byDay, onEventClick }: { days: Date[]; byDay: Map<stri
       {days.map((d) => {
         const evts = byDay.get(d.toDateString()) ?? [];
         const todayDay = isSameDay(d, today);
+        const dayNum = useIranian ? toPersianDigits(gregorianToIranian(d).jd) : d.getDate();
         return (
           <div
             key={d.toISOString()}
@@ -380,7 +419,7 @@ function WeekView({ days, byDay, onEventClick }: { days: Date[]; byDay: Map<stri
               <span className="text-[10px] uppercase text-muted-foreground font-medium">
                 {formatDate(d, { weekday: "short" })}
               </span>
-              <span className={`text-base font-semibold ${todayDay ? "text-primary" : ""}`}>{d.getDate()}</span>
+              <span className={`text-base font-semibold ${todayDay ? "text-primary" : ""}`}>{dayNum}</span>
             </div>
             <div className="space-y-1">
               {evts.slice(0, 4).map((b: any) => (
@@ -411,15 +450,18 @@ function MonthView({
   isCurrentMonth: (d: Date) => boolean;
   onEventClick: (b: any) => void;
 }) {
-  const { t: translate } = useTranslation();
+  const { t: translate, i18n } = useTranslation();
+  const useIranian = isIranianLocale(i18n.language);
   const t = (key: string, options?: any): string =>
     String(translate(/^admin\.(review_moderation|category_requests|calendar\.|payouts|provider_wallets|provider_financials)/.test(key)
       ? key.replace(/^admin\./, "admin_dashboard.")
       : key, options));
   const today = new Date();
-  const weekDays = Array.from({ length: 7 }, (_, index) =>
-    formatDate(new Date(2024, 0, 1 + index), { weekday: "short" }),
-  );
+  const weekDays = useIranian
+    ? [...IRANIAN_WEEKDAYS_SHORT]
+    : Array.from({ length: 7 }, (_, index) =>
+        formatDate(new Date(2024, 0, 1 + index), { weekday: "short" }),
+      );
   return (
     <div>
       <div className="grid grid-cols-7 mb-1">
@@ -432,6 +474,7 @@ function MonthView({
           const evts = byDay.get(d.toDateString()) ?? [];
           const inMonth = isCurrentMonth(d);
           const todayDay = isSameDay(d, today);
+          const dayNum = useIranian ? toPersianDigits(gregorianToIranian(d).jd) : d.getDate();
           return (
             <div
               key={d.toISOString()}
@@ -443,7 +486,7 @@ function MonthView({
                   todayDay ? "bg-primary text-primary-foreground" : !inMonth ? "text-muted-foreground/50" : "text-foreground"
                 }`}
               >
-                {d.getDate()}
+                {dayNum}
               </span>
               <div className="space-y-0.5">
                 {evts.slice(0, 3).map((b: any) => (
@@ -457,7 +500,7 @@ function MonthView({
                   </button>
                 ))}
                 {evts.length > 3 && (
-                  <p className="text-[10px] text-muted-foreground px-1">+{evts.length - 3}</p>
+                  <p className="text-[10px] text-muted-foreground px-1">+{useIranian ? toPersianDigits(evts.length - 3) : evts.length - 3}</p>
                 )}
               </div>
             </div>

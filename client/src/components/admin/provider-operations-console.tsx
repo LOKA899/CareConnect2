@@ -37,6 +37,7 @@ import {
 import { getDaysUntilDate, MANDATORY_PROVIDER_DOC_TYPES, normalizeProviderDocStatus } from "@/lib/provider-document-status";
 import i18n from "@/lib/i18n";
 import { formatDate, formatDateTime } from "@/lib/datetime";
+import { isIranianLocale } from "@/lib/iranian-calendar";
 import { Switch } from "@/components/ui/switch";
 import { localizePersonName } from "@shared/display-localization";
 import { localizeCatalogCategory } from "@/lib/catalog-localization";
@@ -360,7 +361,7 @@ function ScheduleTab({ providerId }: { providerId: string }) {
           {!officeHours && <span className="text-xs text-slate-400">({t("admin_tools.ops.no_office_hours", "no office hours set")})</span>}
         </div>
         <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-          {[1,2,3,4,5,6,0].map((dayNum) => {
+          {(isIranianLocale() ? [6,0,1,2,3,4,5] : [1,2,3,4,5,6,0]).map((dayNum) => {
             const dayKey = ["sun","mon","tue","wed","thu","fri","sat"][dayNum];
             const ws = weeklySchedule[dayKey] || weeklySchedule[DAY_NAMES[dayNum].toLowerCase()] || null;
             const tmpl = templatesByDay[dayNum] || [];
@@ -446,7 +447,7 @@ function ScheduleTab({ providerId }: { providerId: string }) {
           <div className="rounded-lg border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
             {timeOff.map((t: any) => (
               <div key={t.id} className="flex items-center gap-4 px-4 py-2.5">
-                <span className="text-xs font-mono text-slate-700 dark:text-slate-300 flex-shrink-0">{t.start_date} → {t.end_date}</span>
+                <span className="text-xs font-mono text-slate-700 dark:text-slate-300 flex-shrink-0">{formatAdminDate(t.start_date, "date") || t.start_date} → {formatAdminDate(t.end_date, "date") || t.end_date}</span>
                 {t.reason && <span className="text-xs text-slate-500 truncate">{t.reason}</span>}
               </div>
             ))}
@@ -469,7 +470,7 @@ function ScheduleTab({ providerId }: { providerId: string }) {
           <div className="rounded-lg border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
             {exceptions.map((ex: any) => (
               <div key={ex.id} className="flex items-center gap-4 px-4 py-2.5">
-                <span className="text-xs font-mono text-slate-700 dark:text-slate-300 flex-shrink-0">{ex.date}</span>
+                <span className="text-xs font-mono text-slate-700 dark:text-slate-300 flex-shrink-0">{formatAdminDate(ex.date, "date") || ex.date}</span>
                 {ex.reason && <span className="text-xs text-slate-500 truncate">{ex.reason}</span>}
               </div>
             ))}
@@ -813,7 +814,7 @@ function DocumentRow({
                     {isExpiringSoon && ` · ${t("admin_tools.expiry.days_left", "{{count}}d left", { count: daysLeft })}`}
                   </span>
                   {doc.expiryDate && (
-                    <span className="text-xs text-slate-400">{t("admin_tools.ops.expires", "Expires")}: {doc.expiryDate}</span>
+                    <span className="text-xs text-slate-400">{t("admin_tools.ops.expires", "Expires")}: {formatAdminDate(doc.expiryDate, "date") || doc.expiryDate}</span>
                   )}
                 </div>
                 {status === "approved" && doc.verifiedAt && (

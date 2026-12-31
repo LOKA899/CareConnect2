@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { formatDate as fmtDate } from "@/lib/datetime";
+import { formatDate as fmtDate, formatMonthLabel } from "@/lib/datetime";
 import { useCurrency, formatInCurrency } from "@/lib/currency";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
@@ -83,12 +83,6 @@ function entryTypeBadge(type: string, t: (key: string, fallback: string) => stri
 
 function formatDate(s: string | null | undefined) {
   return fmtDate(s, { day: "2-digit", month: "short", year: "numeric" }) || "—";
-}
-
-function formatMonthLabel(m: string) {
-  const [y, mon] = m.split("-");
-  const d = new Date(Number(y), Number(mon) - 1, 1);
-  return fmtDate(d, { month: "short", year: "2-digit" }) || m;
 }
 
 export function ProviderWalletPanel() {

@@ -64,6 +64,11 @@ import {
   calculatePrePromoSubtotal,
   type RevenueEngineResult,
 } from "../lib/revenue-engine";
+import {
+  validateServicePackageForBooking,
+  computePackagePriceInBookingCurrency,
+  type ResolvedServicePackage,
+} from "../lib/service-package-pricing";
 import { broadcastSlotMutation } from "../lib/slotEvents";
 import {
   getStripe,
@@ -698,7 +703,7 @@ export function registerAppointmentRoutes(app: Express): void {
     }
     const _bookingStart = Date.now(); // cold-start / slow-path timing
     try {
-      const { providerId, serviceId, practitionerId, date, startTime, endTime, visitType, paymentMethod, notes, patientAddress, patientLatitude, patientLongitude, totalAmount, promoCode, giftCardCode, contactMobile, familyMemberId, intakeResponses, consentTerms, consentData } = req.body;
+      const { providerId, serviceId, servicePackageId, practitionerId, date, startTime, endTime, visitType, paymentMethod, notes, patientAddress, patientLatitude, patientLongitude, totalAmount, promoCode, giftCardCode, contactMobile, familyMemberId, intakeResponses, consentTerms, consentData } = req.body;
       // Multi-session bookings carry an array of additional slots; each one
       // becomes a child appointment that shares the parent's payment.
       const additionalSlotsRaw = Array.isArray((req.body as any).additionalSlots)
@@ -868,12 +873,9 @@ export function registerAppointmentRoutes(app: Express): void {
       }
 
       // ── Payment method availability gate ──────────────────────────────────
-      // Async payment methods (bank_transfer, etc.) must be explicitly enabled
-      // in the payment_providers registry before a booking is accepted with them.
-      // Card, wallet, and cash are first-party methods — always allowed.
-      // Offline methods are intentionally first-party: they remain pending
-      // until the provider records receipt and are settled by the same
-      // offline-fee path as cash.
+      // Only cash is an offline payment method (settled by provider receipt).
+      // Card, wallet, and Net Banking (bank_transfer) are collected online
+      // directly by the platform.
       const FIRST_PARTY_METHODS = ["card", "wallet", "cash", "bank_transfer"];
       if (!FIRST_PARTY_METHODS.includes(selectedPaymentMethod)) {
         try {
@@ -925,14 +927,32 @@ export function registerAppointmentRoutes(app: Express): void {
         console.error("Time-off check failed (continuing):", offErr);
       }
 
+      // Validate bundled servicePackageId (if provided) before running conflict & pricing checks
+      let resolvedPackage: ResolvedServicePackage | null = null;
+      if (servicePackageId) {
+        const rawPkg = await storage.getServicePackage(String(servicePackageId));
+        const pkgValidation = validateServicePackageForBooking(rawPkg, {
+          providerId,
+          visitType: (visitType || "clinic") as "clinic" | "home" | "online",
+          patientCountry,
+        });
+        if (!pkgValidation.ok) {
+          return res.status(pkgValidation.status).json({ message: pkgValidation.message });
+        }
+        resolvedPackage = pkgValidation.resolved;
+      }
+      const effectiveServiceId: string | undefined = resolvedPackage
+        ? resolvedPackage.anchorService.id
+        : (serviceId || undefined);
+
       // Full conflict check: buffers + manual blocks + slot holds
       try {
-        // Pull per-service buffers so the conflict window respects them.
-        let svcBufBefore = 0;
-        let svcBufAfter = 0;
-        if (serviceId) {
+        // Pull per-service (or bundled package) buffers so the conflict window respects them.
+        let svcBufBefore = resolvedPackage ? resolvedPackage.bufferBefore : 0;
+        let svcBufAfter = resolvedPackage ? resolvedPackage.bufferAfter : 0;
+        if (!resolvedPackage && effectiveServiceId) {
           try {
-            const svc = await storage.getService(serviceId);
+            const svc = await storage.getService(effectiveServiceId);
             svcBufBefore = svc?.bufferBefore ?? 0;
             svcBufAfter = svc?.bufferAfter ?? 0;
           } catch { /* non-fatal */ }
@@ -1040,7 +1060,10 @@ export function registerAppointmentRoutes(app: Express): void {
           for (const r of gapRows) {
             const s = toMinsLocal(r.start_time);
             const e = toMinsLocal(r.end_time);
-            if (Math.abs(reqStart - e) < minGap || Math.abs(s - reqEnd) < minGap) {
+            const gapViolation =
+              (reqStart >= e && reqStart - e < minGap) ||
+              (s >= reqEnd && s - reqEnd < minGap);
+            if (gapViolation) {
               return res.status(409).json({
                 message: `This provider requires a minimum ${minGap}-minute gap between appointments. Please choose a different time.`,
                 errorCode: "MIN_GAP_VIOLATION",
@@ -1065,8 +1088,8 @@ export function registerAppointmentRoutes(app: Express): void {
       // active AND approved practitioner. If none are assigned the booking
       // continues with no practitioner (legacy services that haven't onboarded
       // staff yet). Only admin-approved practitioners are bookable.
-      if (serviceId) {
-        const sps = await storage.getServicePractitioners(serviceId);
+      if (effectiveServiceId) {
+        const sps = await storage.getServicePractitioners(effectiveServiceId);
         const activeSps = sps.filter(p => p.isActive !== false && isProviderApproved((p.practitioner as any).status));
         if (activeSps.length > 0) {
           if (!practitionerId) {
@@ -1088,8 +1111,13 @@ export function registerAppointmentRoutes(app: Express): void {
       // services — never against another provider's row, an inactive row, or
       // an archived/soft-deleted row.
       try {
-        if (serviceId) {
-          svcRecord = await storage.getService(serviceId);
+        if (resolvedPackage) {
+          svcRecord = resolvedPackage.anchorService;
+          if (svcRecord.subServiceId) {
+            subRecord = await storage.getSubService(svcRecord.subServiceId);
+          }
+        } else if (effectiveServiceId) {
+          svcRecord = await storage.getService(effectiveServiceId);
           if (!svcRecord) {
             return res.status(404).json({ message: "Service not found" });
           }
@@ -1286,6 +1314,9 @@ export function registerAppointmentRoutes(app: Express): void {
             const promoBaseCurrency = String((promo as any).baseCurrency ?? "USD").toUpperCase();
             const bookingCurrency = countryCurrency(providerCountry as CountryCode);
             const promoRates = await getRates();
+            const promoPackagePrice = resolvedPackage
+              ? computePackagePriceInBookingCurrency(resolvedPackage.pkg.price, bookingCurrency, promoRates)
+              : null;
             const minimumAmount = promo.minAmount == null
               ? 0
               : promoBaseCurrency === bookingCurrency
@@ -1307,6 +1338,7 @@ export function registerAppointmentRoutes(app: Express): void {
               subServiceId: subRecord?.id ?? null,
               visitType: (visitType || "clinic") as "online" | "home" | "clinic",
               sessions: Math.max(1, 1 + additionalSlots.length),
+              packagePrice: promoPackagePrice,
               membershipDiscount: membershipDiscountInput,
               discount: null,
               currency: bookingCurrency,
@@ -1379,6 +1411,9 @@ export function registerAppointmentRoutes(app: Express): void {
         });
       }
       const _reRate = _bookingCurrency === "USD" ? 1 : _reRateRaw;
+      const resolvedPackagePrice = resolvedPackage
+        ? computePackagePriceInBookingCurrency(resolvedPackage.pkg.price, _bookingCurrency, _reRates)
+        : null;
       let _feeUSD = 0; // patientPayable expressed in USD — computed from engine.finalTotalUsd
 
       if (effectiveSvc || subRecord) {
@@ -1401,6 +1436,7 @@ export function registerAppointmentRoutes(app: Express): void {
           } : null,
           visitType: (visitType || "clinic") as "online" | "home" | "clinic",
           sessions: Math.max(1, 1 + additionalSlots.length),
+          packagePrice: resolvedPackagePrice,
           discount: promoDiscountInput,
           membershipDiscount: membershipDiscountInput,
            // Tax is resolved exclusively by the canonical tax engine.
@@ -1422,7 +1458,19 @@ export function registerAppointmentRoutes(app: Express): void {
         platformFee = reResult.platformFee;
         promoDiscount = reResult.discount;
         taxAmountNum = reResult.tax;
-        pricingBreakdownSnapshot = reResult;
+        pricingBreakdownSnapshot = resolvedPackage
+          ? {
+              ...reResult,
+              servicePackageId: resolvedPackage.pkg.id,
+              servicePackageName: resolvedPackage.pkg.name,
+              servicePackageDuration: resolvedPackage.durationMinutes,
+              includedServices: resolvedPackage.pkg.services.map((s) => ({
+                id: s.id,
+                name: s.name,
+                duration: s.duration,
+              })),
+            } as any
+          : reResult;
         revenueEngineResult = reResult;
       } else {
         // No service record: provider-level fallback, still run through RE
@@ -1484,7 +1532,8 @@ export function registerAppointmentRoutes(app: Express): void {
           patientId: userId,
           familyMemberId: validatedFamilyMemberId,
           providerId,
-          serviceId: serviceId || null,
+          serviceId: effectiveServiceId || null,
+          servicePackageId: resolvedPackage?.pkg.id ?? null,
           practitionerId: practitionerId || null,
           timeSlotId: reservedSlotId,
           date,
@@ -1498,10 +1547,12 @@ export function registerAppointmentRoutes(app: Express): void {
           patientLongitude: resolvedPatientLng,
           totalAmount: formatBookingMoneyForStorage(fee, _bookingCurrency),
           platformFeeAmount: formatBookingMoneyForStorage(platformFee, _bookingCurrency),
-          // Lock the base service price at booking time — never changes after creation.
-          servicePriceSnapshot: effectiveSvc
-            ? formatBookingMoneyForStorage(effectiveSvc.price, _bookingCurrency)
-            : null,
+          // Lock the base service (or package) price at booking time — never changes after creation.
+          servicePriceSnapshot: resolvedPackagePrice !== null
+            ? formatBookingMoneyForStorage(resolvedPackagePrice, _bookingCurrency)
+            : effectiveSvc
+              ? formatBookingMoneyForStorage(effectiveSvc.price, _bookingCurrency)
+              : null,
           promoCode: appliedPromoCode,
           promoDiscount: formatBookingMoneyForStorage(promoDiscount, _bookingCurrency),
           taxAmount: formatBookingMoneyForStorage(taxAmountNum, _bookingCurrency),
@@ -1527,8 +1578,8 @@ export function registerAppointmentRoutes(app: Express): void {
           // without reconstructing from (potentially stale) live service data.
           pricingBreakdown: pricingBreakdownSnapshot,
           countryCode: providerCountry,
-          packageIdUsed: appliedUserPackageId ?? null,
-          packageDiscountAmount: pricingBreakdownSnapshot?.membershipDiscount
+          packageIdUsed: resolvedPackage ? null : (appliedUserPackageId ?? null),
+          packageDiscountAmount: (!resolvedPackage && pricingBreakdownSnapshot?.membershipDiscount)
             ? formatBookingMoneyForStorage(
                 pricingBreakdownSnapshot.membershipDiscount,
                 _bookingCurrency,
@@ -1545,7 +1596,8 @@ export function registerAppointmentRoutes(app: Express): void {
           reason: null,
           metadata: JSON.stringify({
             visitType: visitType || "online",
-            serviceId: serviceId || null,
+            serviceId: effectiveServiceId || null,
+            servicePackageId: resolvedPackage?.pkg.id ?? null,
             paymentMethod: selectedPaymentMethod,
           }),
         },
@@ -1874,7 +1926,7 @@ export function registerAppointmentRoutes(app: Express): void {
       const _bookingFeeUSD = _feeUSD;
       // Canonical exchange_rate_used convention: local units per 1 USD (e.g. 365 for HUF, 42000 for IRR).
       const _bookingExchangeRate = parseFloat(_bookingRateVal.toFixed(12));
-      const isOfflinePaymentMethod = ["cash", "bank_transfer"].includes(selectedPaymentMethod);
+      const isOfflinePaymentMethod = selectedPaymentMethod === "cash";
 
       // Create the one canonical payment aggregate. Funding sources are
       // recorded later as allocations, so mixed wallet + Stripe payments are
@@ -1974,8 +2026,8 @@ export function registerAppointmentRoutes(app: Express): void {
       //   • walletAmountUsed > 0              → apply that exact amount
       //   • walletAmountUsed >= fee           → effectively full wallet
       //   • walletAmountUsed < fee            → remainder charged via the
-      //     selected method (card → Stripe checkout for the diff; cash /
-      //     bank_transfer → collected later, payment stays pending).
+      //     selected method (card / bank_transfer → Stripe checkout for the
+      //     diff; cash → collected later, payment stays pending).
       // P-FINAL: feeNum = booking-currency amount (HUF/IRR/USD); _bookingFeeUSD = USD equivalent.
       // requestedWallet arrives from the frontend in LOCAL currency (Ft / IRR) and must
       // be converted to USD before being compared against _bookingFeeUSD.
@@ -2067,13 +2119,15 @@ export function registerAppointmentRoutes(app: Express): void {
         }
       }
 
-      // If paying by card AND Stripe is configured, create a Checkout Session
-      // for the remaining amount (= fee - walletApplied).
+      // If paying by card or Net Banking (bank_transfer) AND Stripe is configured,
+      // create a platform-collected Checkout Session for the remaining amount.
       let checkoutUrl: string | null = null;
-      const wantsCard =
+      const isNetBanking = selectedPaymentMethod === "bank_transfer";
+      const wantsOnlineCheckout =
         selectedPaymentMethod === "card" ||
+        isNetBanking ||
         (selectedPaymentMethod === "wallet" && walletApplied > 0 && remainderDue > 0);
-      if (!walletPaid && remainderDue > 0 && wantsCard && !isStripeConfigured()) {
+      if (!walletPaid && remainderDue > 0 && wantsOnlineCheckout && !isStripeConfigured()) {
         if (reservedSlotId) {
           await storage.updateTimeSlot(reservedSlotId, { isBooked: false }).catch(() => {});
         }
@@ -2094,10 +2148,12 @@ export function registerAppointmentRoutes(app: Express): void {
           metadata: { source: "stripe", error: "Stripe is not configured" },
         }).catch(() => {});
         return res.status(503).json({
-          message: "Card payments are temporarily unavailable. Please choose another payment method.",
+          message: isNetBanking
+            ? "Net Banking payments are temporarily unavailable. Please choose another payment method."
+            : "Card payments are temporarily unavailable. Please choose another payment method.",
         });
       }
-      if (!walletPaid && remainderDue > 0 && wantsCard && isStripeConfigured()) {
+      if (!walletPaid && remainderDue > 0 && wantsOnlineCheckout && isStripeConfigured()) {
         try {
           const origin = getAppUrl(req);
           const providerWithUser = await storage.getProviderWithUser(providerId);
@@ -2116,6 +2172,7 @@ export function registerAppointmentRoutes(app: Express): void {
             appointmentId: appointment.id,
             amount: _amountUSD,
             currency: "usd",
+            paymentFlow: isNetBanking ? "bank_transfer" : "card",
             description: walletApplied > 0
               ? `Appointment with ${providerName} on ${date} at ${startTime} (wallet credit ${walletApplied.toFixed(2)} USD applied)`
               : `Appointment with ${providerName} on ${date} at ${startTime}`,
@@ -2128,6 +2185,7 @@ export function registerAppointmentRoutes(app: Express): void {
                paymentAttemptId: paymentAttempt.id,
               patientId: userId,
               providerId,
+              paymentMethod: selectedPaymentMethod,
               walletApplied: walletApplied.toFixed(2),
             },
           });
@@ -2191,10 +2249,10 @@ export function registerAppointmentRoutes(app: Express): void {
         }
       }
 
-      // Cash and bank transfers are collected offline by the provider. Leave the
-      // payment row as pending so the provider can use the "Mark payment received"
-      // flow; the appointment also stays pending until the provider confirms it.
-      // (Wallet/card flows handle completion through their own online hooks above.)
+      // Cash payments are collected offline by the provider. Leave the payment
+      // row as pending so the provider can use "Mark payment received";
+      // wallet, card, and Net Banking (bank_transfer) are collected online by
+      // the platform and confirmed automatically through their online hooks.
 
       // Auto-create a chat conversation between patient and provider so they can message immediately
       try {
@@ -2898,20 +2956,20 @@ export function registerAppointmentRoutes(app: Express): void {
       const payment = await storage.getPaymentByAppointment(req.params.id);
       if (!payment) return res.status(404).json({ message: "Payment record not found" });
 
-       // Stripe/card and wallet payments are completed by their payment flow
-       // (Stripe webhook or wallet debit). Only offline collections may be
-       // manually marked as received by a provider or admin.
+       // Stripe/card, Net Banking, and wallet payments are completed online by
+       // their payment flow (Stripe webhook or wallet debit). Only cash
+       // collections may be manually marked as received by a provider or admin.
         const effectivePaymentMethod = String(payment.paymentMethod || "").toLowerCase();
-       if (!["cash", "bank_transfer"].includes(effectivePaymentMethod)) {
+       if (effectivePaymentMethod !== "cash") {
          return res.status(409).json({
-           message: "Stripe and wallet payments are marked paid automatically; manual updates are only for cash or bank transfer.",
+           message: "Online payments (card, wallet, and net banking) are marked paid automatically; manual updates are only for cash.",
          });
        }
 
         if (status === "paid") {
           await recordOfflineReceipt({
             paymentId: payment.id,
-            source: effectivePaymentMethod as "cash" | "bank_transfer",
+            source: "cash",
             idempotencyKey: `appointment:${appointment.id}:offline-receipt`,
           });
         } else if (status === "failed") {
@@ -3490,13 +3548,11 @@ export function registerAppointmentRoutes(app: Express): void {
             const refundMsg =
               actualDestination === "cash"
                 ? `Your booking paid in cash has been cancelled. Refund amount: ${_formattedRefund} (to be returned directly by the provider — not credited to your wallet).`
-                : actualDestination === "bank_transfer"
-                  ? `Your booking paid by bank transfer has been cancelled. Refund amount: ${_formattedRefund} (to be returned via bank transfer — not credited to your wallet).`
-                  : `Your refund of ${_formattedRefund} has been processed to your ${destinationLabel}.`;
+                : `Your refund of ${_formattedRefund} has been processed to your ${destinationLabel}.`;
             storage.createUserNotification({
               userId: updated.patientId,
               type: "payment",
-              title: actualDestination === "cash" || actualDestination === "bank_transfer" ? "Refund recorded" : "Refund processed",
+              title: actualDestination === "cash" ? "Refund recorded" : "Refund processed",
               message: refundMsg,
               data: JSON.stringify({
                 _eventKey: "payment.refunded",

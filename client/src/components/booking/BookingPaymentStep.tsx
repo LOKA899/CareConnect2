@@ -240,14 +240,16 @@ export function BookingPaymentStep({
             payKey === "cash"
               ? t("booking.wizard.pay_cash", "Cash")
               : payKey === "bank_transfer"
-                ? t("booking.wizard.pay_bank_transfer", "Bank Transfer")
+                ? t("booking.wizard.pay_net_banking", "Net Banking")
                 : t("booking.wizard.pay_card", "Card");
           return {
             key: payKey,
             label,
             desc: isCashDisabled
               ? t("patient_sweep.booking_cash_online_disabled", "Not available for online visits")
-              : reg.description,
+              : payKey === "bank_transfer"
+                ? t("patient_sweep.booking_net_banking_subtitle", "Pay online via Net Banking — collected securely by the platform")
+                : reg.description,
             disabled: isCashDisabled,
           };
         })
@@ -422,7 +424,7 @@ export function BookingPaymentStep({
         </div>
       </div>
 
-      {/* Payment Method (Wallet is a selectable option alongside Card, Cash, Bank Transfer) */}
+      {/* Payment Method (Wallet is a selectable option alongside Card, Cash, Net Banking) */}
       <div className="border-t border-border/70 pt-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-foreground">
@@ -566,12 +568,12 @@ export function BookingPaymentStep({
         {payMethod === "bank_transfer" && (
           <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/30 p-3.5 text-xs text-blue-800 dark:text-blue-300 space-y-1">
             <p className="font-semibold">
-              {t("patient_sweep.booking_bank_instructions", "Bank Transfer Instructions")}
+              {t("patient_sweep.booking_net_banking_title", "Online Net Banking")}
             </p>
             <p>
               {t(
-                "patient_sweep.booking_bank_details",
-                "Transfer {{amount}} to the bank account details provided in your confirmation.",
+                "patient_sweep.booking_net_banking_details",
+                "You'll be redirected to securely complete your {{amount}} payment via Net Banking directly to the platform. Your appointment is confirmed automatically once payment succeeds.",
                 { amount: fmt(totalDue) },
               )}
             </p>

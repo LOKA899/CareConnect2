@@ -1,18 +1,53 @@
 import * as React from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { DayPicker } from "react-day-picker"
+import { useTranslation } from "react-i18next"
 
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
+import { IranianCalendar } from "@/components/ui/iranian-calendar"
+import { isIranianLocale } from "@/lib/iranian-calendar"
 
-export type CalendarProps = React.ComponentProps<typeof DayPicker>
+export type CalendarProps = React.ComponentProps<typeof DayPicker> & {
+  showYearSelect?: boolean
+  minDate?: Date
+  maxDate?: Date
+  "data-testid"?: string
+}
 
 function Calendar({
   className,
   classNames,
   showOutsideDays = true,
+  showYearSelect,
+  minDate,
+  maxDate,
   ...props
 }: CalendarProps) {
+  const { i18n } = useTranslation()
+  if (isIranianLocale(i18n.language)) {
+    const p = props as any
+    return (
+      <IranianCalendar
+        mode={p.mode}
+        selected={p.selected}
+        onSelect={p.onSelect}
+        showOutsideDays={showOutsideDays}
+        showYearSelect={showYearSelect}
+        minDate={minDate}
+        maxDate={maxDate}
+        disabled={p.disabled}
+        modifiers={p.modifiers}
+        modifiersClassNames={p.modifiersClassNames}
+        month={p.month}
+        defaultMonth={p.defaultMonth}
+        onMonthChange={p.onMonthChange}
+        className={className}
+        data-testid={p["data-testid"]}
+      />
+    )
+  }
+
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}

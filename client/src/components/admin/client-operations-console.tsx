@@ -502,7 +502,7 @@ function ClientWorkspace({
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <StatusBadge status={b.status} className="text-[10px] px-1.5 py-0.5" />
-                      <span className="text-xs text-slate-500">{b.date}</span>
+                      <span className="text-xs text-slate-500">{formatAdminDate(b.date, "date") || b.date}</span>
                       {b.startTime && <span className="text-xs text-slate-400">{b.startTime}</span>}
                     </div>
                     {b.notes && (
@@ -611,7 +611,7 @@ function ClientWorkspace({
                     { label: "Blood group", value: (client as any).bloodGroup },
                     { label: "Height", value: (client as any).heightCm ? `${(client as any).heightCm} cm` : null },
                     { label: "Weight", value: (client as any).weightKg ? `${(client as any).weightKg} kg` : null },
-                    { label: "Date of birth", value: (client as any).dateOfBirth },
+                    { label: "Date of birth", value: (client as any).dateOfBirth ? (formatAdminDate((client as any).dateOfBirth, "date") || (client as any).dateOfBirth) : null },
                     { label: "Gender", value: (client as any).gender },
                     { label: "Occupation", value: (client as any).occupation },
                   ].map(({ label, value }) => value ? (

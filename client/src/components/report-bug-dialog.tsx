@@ -1,8 +1,8 @@
-import { useState, useRef, useMemo } from "react";
+import { useState, useRef, useMemo, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bug, Upload, X } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
+import i18n from "@/lib/i18n";
 
 type FormValues = {
   category: string;
@@ -31,6 +32,7 @@ interface Props {
 export function ReportBugDialog({ open, onOpenChange }: Props) {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [screenshot, setScreenshot] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -59,28 +61,63 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
     },
   });
 
+  const resetDialogState = () => {
+    form.reset();
+    setScreenshot(null);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  useEffect(() => {
+    if (!open) {
+      resetDialogState();
+    }
+  }, [open]);
+
   const mutation = useMutation({
     mutationFn: async (values: FormValues) => {
       const fd = new FormData();
-      fd.append("title", values.title);
-      fd.append("description", values.description);
+      fd.append("title", values.title.trim());
+      fd.append("description", values.description.trim());
       fd.append("category", values.category);
       fd.append("severity", values.severity);
-      if (values.stepsToReproduce) fd.append("stepsToReproduce", values.stepsToReproduce);
+      if (values.stepsToReproduce?.trim()) {
+        fd.append("stepsToReproduce", values.stepsToReproduce.trim());
+      }
       fd.append("includeDiagnostics", String(values.includeDiagnostics));
-      fd.append("pageUrl", window.location.href);
-      fd.append("browserInfo", navigator.userAgent);
-      fd.append("deviceInfo", `${window.screen.width}x${window.screen.height} ${navigator.platform}`);
+      if (values.includeDiagnostics) {
+        fd.append("pageUrl", window.location.href);
+        fd.append("browserInfo", navigator.userAgent);
+        fd.append("deviceInfo", `${window.screen.width}x${window.screen.height} ${navigator.platform}`);
+      }
       if (screenshot) fd.append("screenshot", screenshot);
+
+      const lang = String(
+        i18n?.language ||
+          (typeof localStorage !== "undefined" ? localStorage.getItem("i18nextLng") : "") ||
+          "en",
+      )
+        .split("-")[0]
+        .toLowerCase() || "en";
 
       const res = await fetch("/api/bug-reports", {
         method: "POST",
-        headers: { Authorization: `Bearer ${localStorage.getItem("token") ?? ""}` },
+        credentials: "include",
+        headers: {
+          "X-App-Language": lang,
+          "Accept-Language": lang,
+        },
         body: fd,
       });
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message ?? t("bug_report_dialog.submit_failed_msg"));
+        let message = t("bug_report_dialog.submit_failed_msg");
+        try {
+          const err = await res.json();
+          if (err?.message) message = err.message;
+        } catch {
+          const text = await res.text().catch(() => "");
+          if (text) message = text;
+        }
+        throw new Error(message);
       }
       return res.json();
     },
@@ -91,8 +128,9 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
           id: data.report?.id?.slice(0, 8).toUpperCase() || "",
         }),
       });
-      form.reset();
-      setScreenshot(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/bug-reports/my"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/bug-reports"] });
+      resetDialogState();
       onOpenChange(false);
     },
     onError: (err: Error) => {
@@ -130,7 +168,7 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
               <FormField control={form.control} name="category" render={({ field }) => (
                 <FormItem>
                   <FormLabel>{t("bug_report_dialog.category")}</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger data-testid="select-bug-category">
                         <SelectValue />
@@ -142,6 +180,7 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
                       <SelectItem value="booking_issue">{t("bug_report_dialog.cat_booking")}</SelectItem>
                       <SelectItem value="payment_issue">{t("bug_report_dialog.cat_payment")}</SelectItem>
                       <SelectItem value="account_issue">{t("bug_report_dialog.cat_account")}</SelectItem>
+                      <SelectItem value="service_issue">{t("bug_report_dialog.cat_service", "Service Issue")}</SelectItem>
                       <SelectItem value="performance_issue">{t("bug_report_dialog.cat_performance")}</SelectItem>
                       <SelectItem value="feature_request">{t("bug_report_dialog.cat_feature")}</SelectItem>
                       <SelectItem value="other">{t("bug_report_dialog.cat_other")}</SelectItem>
@@ -154,7 +193,7 @@ export function ReportBugDialog({ open, onOpenChange }: Props) {
               <FormField control={form.control} name="severity" render={({ field }) => (
                 <FormItem>
                   <FormLabel>{t("bug_report_dialog.severity")}</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger data-testid="select-bug-severity">
                         <SelectValue />

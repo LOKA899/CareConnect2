@@ -288,7 +288,11 @@ export default function BookingConfirmation() {
     return raw ? localizePersonName(raw, activeLng) : (u.email || t("booking_confirmation.practitioner_fallback", "Practitioner"));
   }, [appt, t, activeLng]);
 
-  const serviceName = localize(appt?.service?.name) || t("booking_confirmation.consultation_fallback", "Consultation");
+  const serviceName =
+    (appt as any)?.servicePackage?.name ||
+    (appt as any)?.pricingBreakdown?.servicePackageName ||
+    localize(appt?.service?.name) ||
+    t("booking_confirmation.consultation_fallback", "Consultation");
 
   const visitTypeLabel = (() => {
     switch (appt?.visitType) {
@@ -708,12 +712,11 @@ export default function BookingConfirmation() {
           </CardContent>
         </Card>
 
-        {/* Cash / bank-transfer payment instructions */}
+        {/* Cash payment instructions */}
         {(() => {
           const pm = displayPaymentMethod;
           const ps = displayPaymentStatus;
-          const isCashLike = pm === "cash" || pm === "bank_transfer";
-          if (!isCashLike || ps === "paid") return null;
+          if (pm !== "cash" || ps === "paid") return null;
           const refNum = appt.appointmentNumber || appt.id.slice(0, 8).toUpperCase();
           return (
             <div
@@ -722,20 +725,14 @@ export default function BookingConfirmation() {
             >
               <div className="flex items-start gap-4">
                 <div className="w-11 h-11 rounded-xl bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center shrink-0">
-                  {pm === "bank_transfer" ? (
-                    <Landmark className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                  ) : (
-                    <Banknote className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                  )}
+                  <Banknote className="h-5 w-5 text-amber-600 dark:text-amber-400" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <h3 className="font-semibold text-amber-800 dark:text-amber-300 text-base">
-                    {pm === "bank_transfer" ? t("booking_confirmation.bank_transfer_title", "Bank transfer payment due") : t("booking_confirmation.cash_title", "Cash payment due at appointment")}
+                    {t("booking_confirmation.cash_title", "Cash payment due at appointment")}
                   </h3>
                   <p className="text-sm text-amber-700 dark:text-amber-400 mt-1 leading-relaxed">
-                    {pm === "bank_transfer"
-                      ? t("booking_confirmation.bank_transfer_desc", "Please complete your bank transfer before the appointment date. Use your reference number below so the provider can match your payment.")
-                      : t("booking_confirmation.cash_desc", "Please bring the exact amount in cash to your appointment. Show your reference number to the provider — they'll mark it as received in the system.")}
+                    {t("booking_confirmation.cash_desc", "Please bring the exact amount in cash to your appointment. Show your reference number to the provider — they'll mark it as received in the system.")}
                   </p>
                   <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="rounded-xl bg-background/90 border border-amber-200 dark:border-amber-700 p-3">

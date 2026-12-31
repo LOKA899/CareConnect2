@@ -525,7 +525,7 @@ export const memberSweepTranslations = {
         processed: "Processed",
         not_required: "Not Required",
         cash: "Cash",
-        bank_transfer: "Bank Transfer",
+        bank_transfer: "Net Banking",
       },
     },
     member_time: {
@@ -758,7 +758,7 @@ export const memberSweepTranslations = {
     },
     member_status: {
       appointment: { pending: "Függőben", approved: "Jóváhagyva", confirmed: "Megerősítve", in_progress: "Folyamatban", completed: "Befejezve", cancelled: "Lemondva", rejected: "Elutasítva", rescheduled: "Átütemezve", reschedule_requested: "Átütemezés kérve", reschedule_proposed: "Új időpont javasolva", expired: "Lejárt", no_show: "Nem jelent meg" },
-      payment: { pending: "Függőben", pending_payment: "Fizetésre vár", processing: "Feldolgozás alatt", paid: "Fizetve", completed: "Fizetve", failed: "Sikertelen", refunded: "Visszatérítve", partially_refunded: "Részleges visszatérítés", processed: "Feldolgozva", not_required: "Nem szükséges", cash: "Készpénz", bank_transfer: "Banki átutalás" },
+      payment: { pending: "Függőben", pending_payment: "Fizetésre vár", processing: "Feldolgozás alatt", paid: "Fizetve", completed: "Fizetve", failed: "Sikertelen", refunded: "Visszatérítve", partially_refunded: "Részleges visszatérítés", processed: "Feldolgozva", not_required: "Nem szükséges", cash: "Készpénz", bank_transfer: "Netbank" },
     },
     member_time: {
       current_time: "Jelenlegi idő", starts_in: "Kezdésig", starting_now: "Most kezdődik", started_at: "Kezdés", elapsed: "Eltelt idő", time_remaining: "Hátralévő idő", appointment: "Időpont", duration: "Időtartam", completed: "Befejezve", closed: "Lezárva", today: "Ma", yesterday: "Tegnap", tomorrow: "Holnap", now: "Most", selected_time: "Kiválasztott időpont", minutes: "{{count}} perc", hours_short: "{{count}}ó", minutes_short: "{{count}}p", seconds_short: "{{count}}mp", days_one: "{{count}} nap", days_other: "{{count}} nap", days_ago: "{{count}} napja", starts_in_short: "{{time}} múlva kezdődik", in_days: "{{count}} nap múlva", started_ago: "{{time}} ideje kezdődött", overdue: "{{time}} késés", in_time: "{{time}} múlva", session_in_progress: "Munkamenet folyamatban", session_completed: "Munkamenet befejezve", appointment_closed: "Időpont lezárva", appointment_timing: "Időpont időzítése", comfortable_arrival: "Kényelmes érkezési időablak", limited_preparation: "Korlátozott felkészülési idő", immediate_attendance: "Azonnali megjelenés szükséges", reserving_slot: "Időpont lefoglalása…", begin_checkout: "Fizetés indítása →",
@@ -865,7 +865,7 @@ export const memberSweepTranslations = {
     },
     member_status: {
       appointment: { pending: "در انتظار", approved: "تأیید شده", confirmed: "تأیید نهایی", in_progress: "در حال انجام", completed: "تکمیل شده", cancelled: "لغو شده", rejected: "رد شده", rescheduled: "تغییر زمان داده شده", reschedule_requested: "درخواست تغییر زمان", reschedule_proposed: "زمان جدید پیشنهاد شد", expired: "منقضی شده", no_show: "عدم حضور" },
-      payment: { pending: "در انتظار", pending_payment: "در انتظار پرداخت", processing: "در حال پردازش", paid: "پرداخت شده", completed: "پرداخت شده", failed: "ناموفق", refunded: "بازپرداخت شده", partially_refunded: "بازپرداخت جزئی", processed: "پردازش شده", not_required: "لازم نیست", cash: "نقدی", bank_transfer: "حواله بانکی" },
+      payment: { pending: "در انتظار", pending_payment: "در انتظار پرداخت", processing: "در حال پردازش", paid: "پرداخت شده", completed: "پرداخت شده", failed: "ناموفق", refunded: "بازپرداخت شده", partially_refunded: "بازپرداخت جزئی", processed: "پردازش شده", not_required: "لازم نیست", cash: "نقدی", bank_transfer: "بانکداری اینترنتی" },
     },
     member_time: {
       current_time: "زمان فعلی", starts_in: "شروع تا", starting_now: "اکنون شروع می‌شود", started_at: "شروع در", elapsed: "زمان سپری‌شده", time_remaining: "زمان باقی‌مانده", appointment: "نوبت", duration: "مدت", completed: "تکمیل شده", closed: "بسته شده", today: "امروز", yesterday: "دیروز", tomorrow: "فردا", now: "اکنون", selected_time: "زمان انتخاب‌شده", minutes: "{{count}} دقیقه", hours_short: "{{count}}س", minutes_short: "{{count}}د", seconds_short: "{{count}}ث", days_one: "{{count}} روز", days_other: "{{count}} روز", days_ago: "{{count}} روز قبل", starts_in_short: "{{time}} دیگر شروع می‌شود", in_days: "{{count}} روز دیگر", started_ago: "{{time}} قبل شروع شد", overdue: "{{time}} گذشته", in_time: "{{time}} دیگر", session_in_progress: "جلسه در حال انجام", session_completed: "جلسه تکمیل شد", appointment_closed: "نوبت بسته شد", appointment_timing: "زمان‌بندی نوبت", comfortable_arrival: "زمان کافی برای حضور", limited_preparation: "زمان آماده‌سازی محدود", immediate_attendance: "حضور فوری لازم است", reserving_slot: "در حال رزرو زمان…", begin_checkout: "شروع پرداخت →",

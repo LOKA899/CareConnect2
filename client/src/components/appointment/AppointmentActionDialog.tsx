@@ -53,7 +53,7 @@ function getRefundPreviewNotice(destination: string | undefined, t: any): string
     case "cash":
       return t("appt_action.refund_notice_cash", "No wallet credit. The provider should return the cash refund directly to the member.");
     case "bank_transfer":
-      return t("appt_action.refund_notice_bank", "No wallet credit. The refund will be returned via bank transfer.");
+      return t("appt_action.refund_notice_net_banking", "Refund will be returned to the original Net Banking account (typically 5–10 business days).");
     case "card":
       return t("appt_action.refund_notice_card", "Refund will be returned to the original card (typically 5–10 business days).");
     case "mixed":
@@ -68,7 +68,7 @@ function getRefundDoneMessage(method: string | undefined, formattedAmount: strin
     case "cash":
       return t("appt_action.refund_done_cash", "Cash refund of {{amount}} recorded (to be returned directly by the provider — not credited to wallet).", { amount: formattedAmount });
     case "bank_transfer":
-      return t("appt_action.refund_done_bank", "Bank transfer refund of {{amount}} recorded (not credited to wallet).", { amount: formattedAmount });
+      return t("appt_action.refund_done_net_banking", "{{amount}} has been refunded to the original Net Banking account.", { amount: formattedAmount });
     case "card":
       return t("appt_action.refund_done_card", "{{amount}} has been refunded to the original card.", { amount: formattedAmount });
     case "mixed":

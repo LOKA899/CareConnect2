@@ -1319,7 +1319,7 @@ const PAYMENT_METHODS = [
   { value: "cash",          label: "Cash"              },
   { value: "card",          label: "Credit/Debit Card" },
   { value: "wallet",        label: "Wallet Credits"    },
-  { value: "bank_transfer", label: "Bank Transfer"     },
+  { value: "bank_transfer", label: "Net Banking"       },
   { value: "stripe",        label: "Stripe"            },
   { value: "paypal",        label: "PayPal"            },
   { value: "apple_pay",     label: "Apple Pay"         },

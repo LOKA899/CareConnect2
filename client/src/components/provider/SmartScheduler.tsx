@@ -11,6 +11,8 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { formatDate, localYmd } from "@/lib/datetime";
+import { getIranianWeekStart, isIranianLocale } from "@/lib/iranian-calendar";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -54,6 +56,8 @@ interface DayConfig {
 type WeekMatrix = Record<number, DayConfig>;
 type Modality = "none" | "clinic" | "home_visit" | "video";
 
+const EMPTY_TEMPLATES: any[] = [];
+
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 const DOW_SHORT  = ["sun_short","mon_short","tue_short","wed_short","thu_short","fri_short","sat_short"] as const;
@@ -69,6 +73,7 @@ const DOW_BY_KEY: Record<string, number> = {
 };
 
 const ORDERED_DAYS = [1,2,3,4,5,6,0]; // Mon–Sun display order
+const IRANIAN_ORDERED_DAYS = [6,0,1,2,3,4,5]; // Sat–Fri display order
 
 const QUICK_TEMPLATES = [
   { id:"mf9to5",  labelKey:"scheduler_template_mf9to5", descKey:"scheduler_template_mf9to5_desc", icon:Briefcase, days:[1,2,3,4,5], start:"09:00", end:"17:00",
@@ -118,25 +123,156 @@ const BUFFER_OPTS = [
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
+function toMinutes(hhmm: string): number {
+  const [h, m] = (hhmm || "00:00").split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function minsToTime(mins: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(mins)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
 function makeDefaultWindow(dur = 30, before = 0, after = 5): TimeWindow {
   return { start:"09:00", end:"17:00", slotDurationMins:dur, bufferBeforeMins:before, bufferAfterMins:after };
 }
 
 function calcSlotCount(start: string, end: string, dur: number, bufBefore: number, bufAfter: number): number {
-  const toM = (t: string) => { const [h, m] = t.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
-  const startM = toM(start);
-  const endM = toM(end);
-  const step = Math.max(1, dur + bufBefore + bufAfter);
-  if (endM <= startM || dur <= 0) return 0;
+  const startM = toMinutes(start);
+  const endM = toMinutes(end);
+  const d = Math.max(1, dur);
+  const bBefore = Math.max(0, bufBefore);
+  const bAfter = Math.max(0, bufAfter);
+  const step = Math.max(1, d + bAfter);
+  if (endM <= startM || d <= 0) return 0;
+  const firstStart = startM + bBefore;
+  const latestEnd = endM - bAfter;
   let count = 0;
-  for (let t = startM; t + dur <= endM; t += step) count++;
+  for (let t = firstStart; t + d <= latestEnd; t += step) count++;
   return count;
+}
+
+function carveBreakFromWindows(
+  windows: TimeWindow[],
+  breakStart: string,
+  breakEnd: string,
+): { windows: TimeWindow[]; changed: boolean; error?: string } {
+  const bS = toMinutes(breakStart);
+  const bE = toMinutes(breakEnd);
+  if (!Number.isFinite(bS) || !Number.isFinite(bE) || bE <= bS) {
+    return { windows, changed: false, error: "Break end time must be after start time." };
+  }
+  const result: TimeWindow[] = [];
+  let affected = false;
+  for (const w of windows) {
+    const wS = toMinutes(w.start);
+    const wE = toMinutes(w.end);
+    if (wE <= wS) {
+      result.push(w);
+      continue;
+    }
+    if (bE <= wS || bS >= wE) {
+      result.push(w);
+    } else if (bS > wS && bE < wE) {
+      affected = true;
+      result.push({ ...w, end: breakStart });
+      result.push({ ...w, start: breakEnd });
+    } else if (bS > wS && bE >= wE) {
+      affected = true;
+      result.push({ ...w, end: breakStart });
+    } else if (bS <= wS && bE < wE) {
+      affected = true;
+      result.push({ ...w, start: breakEnd });
+    } else {
+      affected = true;
+    }
+  }
+  if (result.length === 0) {
+    return {
+      windows,
+      changed: false,
+      error: "Break covers all working hours on this day. Toggle the day off instead.",
+    };
+  }
+  if (!affected) {
+    return {
+      windows,
+      changed: false,
+      error: "Break time is outside this day's working windows.",
+    };
+  }
+  result.sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
+  return { windows: result, changed: true };
+}
+
+function suggestDefaultBreak(windows: TimeWindow[]): { start: string; end: string } {
+  const sorted = [...windows]
+    .filter(w => toMinutes(w.end) > toMinutes(w.start))
+    .sort((a, b) => (toMinutes(b.end) - toMinutes(b.start)) - (toMinutes(a.end) - toMinutes(a.start)));
+  const widest = sorted[0];
+  if (!widest) return { start: "12:00", end: "13:00" };
+  const wS = toMinutes(widest.start);
+  const wE = toMinutes(widest.end);
+  const span = wE - wS;
+  if (wS <= 11 * 60 + 30 && wE >= 13 * 60 + 30) {
+    return { start: "12:00", end: "13:00" };
+  }
+  if (span >= 120) {
+    const mid = Math.round((wS + wE) / 2 / 15) * 15;
+    const bS = Math.max(wS + 30, Math.min(mid - 30, wE - 60));
+    return { start: minsToTime(bS), end: minsToTime(Math.min(wE - 15, bS + 60)) };
+  }
+  if (span >= 45) {
+    const mid = Math.round((wS + wE) / 2 / 15) * 15;
+    const bS = Math.max(wS + 15, Math.min(mid - 15, wE - 30));
+    return { start: minsToTime(bS), end: minsToTime(Math.min(wE - 15, bS + 30)) };
+  }
+  return { start: widest.start, end: widest.end };
+}
+
+function validateDayWindows(windows: TimeWindow[]): {
+  invalidIdx: Set<number>;
+  overlapIdx: Set<number>;
+  hasError: boolean;
+  errorMsg: string | null;
+} {
+  const invalidIdx = new Set<number>();
+  const overlapIdx = new Set<number>();
+  for (let i = 0; i < windows.length; i++) {
+    const s = toMinutes(windows[i].start);
+    const e = toMinutes(windows[i].end);
+    if (e <= s) invalidIdx.add(i);
+    for (let j = i + 1; j < windows.length; j++) {
+      const s2 = toMinutes(windows[j].start);
+      const e2 = toMinutes(windows[j].end);
+      if (e > s && e2 > s2 && s < e2 && s2 < e) {
+        overlapIdx.add(i);
+        overlapIdx.add(j);
+      }
+    }
+  }
+  let errorMsg: string | null = null;
+  if (invalidIdx.size > 0) {
+    errorMsg = "End time must be after start time.";
+  } else if (overlapIdx.size > 0) {
+    errorMsg = "Windows overlap — use '+ Add break' or adjust times so working blocks don't overlap.";
+  }
+  return {
+    invalidIdx,
+    overlapIdx,
+    hasError: invalidIdx.size > 0 || overlapIdx.size > 0,
+    errorMsg,
+  };
 }
 
 function rawToMatrix(rows: any[], dur = 30, before = 0, after = 5): WeekMatrix {
   const m: WeekMatrix = {};
   for (let d = 0; d < 7; d++) {
-    const dayRows = rows.filter(r => (r.day_of_week ?? r.dayOfWeek) === d);
+    const dayRows = rows
+      .filter(r => (r.day_of_week ?? r.dayOfWeek) === d)
+      .sort((a, b) => toMinutes(a.start_time ?? a.startTime) - toMinutes(b.start_time ?? b.startTime));
     m[d] = {
       enabled: dayRows.length > 0,
       windows: dayRows.length > 0
@@ -280,7 +416,9 @@ function TimeOffManagerPanel() {
                   <div className="flex items-center gap-2 min-w-0">
                     <Badge variant="secondary" className="text-[10px] shrink-0">{label}</Badge>
                     <span className="text-xs text-muted-foreground truncate">
-                      {sameDay ? b.startDate : `${b.startDate} → ${b.endDate}`}
+                      {sameDay
+                        ? (formatDate(b.startDate) || b.startDate)
+                        : `${formatDate(b.startDate) || b.startDate} → ${formatDate(b.endDate) || b.endDate}`}
                     </span>
                   </div>
                   <button
@@ -301,73 +439,351 @@ function TimeOffManagerPanel() {
   );
 }
 
-// ── Slot Settings Panel ────────────────────────────────────────────────────────
+// ── Timed Break Blocks Manager (Date-specific breaks without deleting slots) ─
 
-interface SlotSettingsPanelProps {
-  slotDuration: number; setSlotDuration: (v: number) => void;
-  bufferBefore:  number; setBufferBefore:  (v: number) => void;
-  bufferAfter:   number; setBufferAfter:   (v: number) => void;
-}
-
-function SlotSettingsPanel({ slotDuration, setSlotDuration, bufferBefore, setBufferBefore, bufferAfter, setBufferAfter }: SlotSettingsPanelProps) {
+function TimedBreakBlocksPanel({ providerId }: { providerId?: string }) {
   const { t } = useTranslation();
+  const { toast } = useToast();
+  const [date, setDate] = useState(() => localYmd());
+  const [startTime, setStartTime] = useState("12:00");
+  const [endTime, setEndTime] = useState("13:00");
+  const [reason, setReason] = useState("");
+
+  const { data: blocks = [], isLoading } = useQuery<any[]>({
+    queryKey: [`/api/providers/${providerId}/blocks`],
+    enabled: !!providerId,
+  });
+
+  const addMut = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/providers/${providerId}/blocks`, {
+        blockType: "break",
+        startDatetime: `${date}T${startTime}:00`,
+        endDatetime: `${date}T${endTime}:00`,
+        reason: reason.trim() || undefined,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: t("provider_dashboard.scheduler_break_block_added", "Break block added") });
+      setReason("");
+      queryClient.invalidateQueries({ queryKey: [`/api/providers/${providerId}/blocks`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/providers/${providerId}/available-slots`], exact: false });
+    },
+    onError: (e: any) => toast({ title: t("common.error", "Error"), description: e.message, variant: "destructive" }),
+  });
+
+  const delMut = useMutation({
+    mutationFn: async (blockId: string) => {
+      await apiRequest("DELETE", `/api/provider-blocks/${blockId}`);
+    },
+    onSuccess: () => {
+      toast({ title: t("provider_dashboard.scheduler_break_block_removed", "Break block removed") });
+      queryClient.invalidateQueries({ queryKey: [`/api/providers/${providerId}/blocks`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/providers/${providerId}/available-slots`], exact: false });
+    },
+    onError: (e: any) => toast({ title: t("common.error", "Error"), description: e.message, variant: "destructive" }),
+  });
+
+  if (!providerId) return null;
+
+  const breakBlocks = blocks.filter((b: any) => b.blockType === "break" || b.block_type === "break");
+  const validRange = !!date && !!startTime && !!endTime && toMinutes(endTime) > toMinutes(startTime);
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-sm flex items-center gap-2">
-          <Settings className="h-4 w-4 text-primary" /> {t("provider_dashboard.scheduler_slot_settings", "Appointment Slot Settings")}
+          <Coffee className="h-4 w-4 text-primary" /> {t("provider_dashboard.scheduler_timed_breaks", "Specific Date Breaks (Keeps Existing Slots)")}
         </CardTitle>
         <CardDescription className="text-xs">
-          {t("provider_dashboard.scheduler_slot_settings_desc", "These defaults are applied when you save or update your schedule.")}
+          {t("provider_dashboard.scheduler_timed_breaks_desc", "Block a one-off break on a specific date without deleting your published slots.")}
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">{t("provider_dashboard.scheduler_slot_duration", "Slot Duration")}</Label>
-            <Select value={String(slotDuration)} onValueChange={v => setSlotDuration(Number(v))}>
-              <SelectTrigger className="h-8 text-sm" data-testid="select-slot-duration">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {DURATION_OPTS.map(o => (
-                  <SelectItem key={o.value} value={String(o.value)}>{t(`provider_dashboard.${o.labelKey}`, `${o.value} min`)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-[10px] text-muted-foreground">{t("provider_dashboard.scheduler_slot_duration_desc", "Length of each appointment slot")}</p>
+      <CardContent className="space-y-4">
+        <div className="flex flex-wrap gap-3 items-end">
+          <div>
+            <Label className="text-xs">{t("provider_dashboard.date", "Date")}</Label>
+            <Input type="date" value={date} onChange={e => setDate(e.target.value)}
+              className="h-8 text-sm w-36" data-testid="input-break-block-date" />
           </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">{t("provider_dashboard.scheduler_buffer_before", "Buffer Before")}</Label>
-            <Select value={String(bufferBefore)} onValueChange={v => setBufferBefore(Number(v))}>
-              <SelectTrigger className="h-8 text-sm" data-testid="select-buffer-before">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {BUFFER_OPTS.map(o => (
-                  <SelectItem key={o.value} value={String(o.value)}>{t(`provider_dashboard.${o.labelKey}`, o.value === 0 ? "None" : `${o.value} min`)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-[10px] text-muted-foreground">{t("provider_dashboard.scheduler_buffer_before_desc", "Preparation time before each slot")}</p>
+          <div>
+            <Label className="text-xs">{t("provider_dashboard.time_start", "Start")}</Label>
+            <Input type="time" value={startTime} onChange={e => setStartTime(e.target.value)}
+              className="h-8 text-sm w-28" data-testid="input-break-block-start" />
           </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">{t("provider_dashboard.scheduler_buffer_after", "Buffer After")}</Label>
-            <Select value={String(bufferAfter)} onValueChange={v => setBufferAfter(Number(v))}>
-              <SelectTrigger className="h-8 text-sm" data-testid="select-buffer-after">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {BUFFER_OPTS.map(o => (
-                  <SelectItem key={o.value} value={String(o.value)}>{t(`provider_dashboard.${o.labelKey}`, o.value === 0 ? "None" : `${o.value} min`)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-[10px] text-muted-foreground">{t("provider_dashboard.scheduler_buffer_after_desc", "Wrap-up time after each slot")}</p>
+          <div>
+            <Label className="text-xs">{t("provider_dashboard.time_end", "End")}</Label>
+            <Input type="time" value={endTime} onChange={e => setEndTime(e.target.value)}
+              className="h-8 text-sm w-28" data-testid="input-break-block-end" />
           </div>
+          <div className="flex-1 min-w-[140px]">
+            <Label className="text-xs">{t("provider_dashboard.reason_optional", "Note (optional)")}</Label>
+            <Input value={reason} onChange={e => setReason(e.target.value)} placeholder="Lunch, errand..."
+              className="h-8 text-sm" data-testid="input-break-block-reason" />
+          </div>
+          <Button size="sm" onClick={() => addMut.mutate()} disabled={!validRange || addMut.isPending}
+            data-testid="btn-add-break-block">
+            {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Plus className="h-4 w-4 mr-1" />}
+            {t("provider_dashboard.scheduler_add_break", "Add break")}
+          </Button>
         </div>
+
+        {isLoading ? (
+          <Skeleton className="h-10 w-full" />
+        ) : breakBlocks.length > 0 && (
+          <div className="space-y-2">
+            {breakBlocks.map((b: any) => {
+              const sDt = new Date(b.startDatetime ?? b.start_datetime);
+              const eDt = new Date(b.endDatetime ?? b.end_datetime);
+              const fmtTime = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+              return (
+                <div key={b.id} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <Badge variant="secondary" className="text-[10px] shrink-0">Break</Badge>
+                    <span className="text-xs font-medium">
+                      {formatDate(sDt)} · {fmtTime(sDt)} → {fmtTime(eDt)}
+                    </span>
+                    {b.reason && <span className="text-xs text-muted-foreground truncate">({b.reason})</span>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => delMut.mutate(b.id)}
+                    disabled={delMut.isPending}
+                    data-testid={`btn-del-break-block-${b.id}`}
+                    className="shrink-0 text-muted-foreground hover:text-destructive transition-colors"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </CardContent>
     </Card>
+  );
+}
+
+// ── Slot Settings Panel ────────────────────────────────────────────────────────
+
+interface SlotSettingsPanelProps {
+  providerId?: string;
+  slotDuration: number; setSlotDuration: (v: number) => void;
+  bufferBefore:  number; setBufferBefore:  (v: number) => void;
+  bufferAfter:   number; setBufferAfter:   (v: number) => void;
+  onApplyToAllWindows: () => void;
+}
+
+function SlotSettingsPanel({
+  providerId,
+  slotDuration, setSlotDuration,
+  bufferBefore, setBufferBefore,
+  bufferAfter, setBufferAfter,
+  onApplyToAllWindows,
+}: SlotSettingsPanelProps) {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+
+  const { data: bufferSettings } = useQuery<any>({
+    queryKey: [`/api/providers/${providerId}/buffer-settings`],
+    enabled: !!providerId,
+  });
+
+  const [clinicBufBefore, setClinicBufBefore] = useState(0);
+  const [clinicBufAfter, setClinicBufAfter]   = useState(0);
+  const [homeBufBefore, setHomeBufBefore]     = useState(15);
+  const [homeBufAfter, setHomeBufAfter]       = useState(15);
+  const [onlineBufBefore, setOnlineBufBefore] = useState(0);
+  const [onlineBufAfter, setOnlineBufAfter]   = useState(0);
+
+  useEffect(() => {
+    if (!bufferSettings) return;
+    setClinicBufBefore(Number(bufferSettings.clinicBufferBefore ?? 0));
+    setClinicBufAfter(Number(bufferSettings.clinicBufferAfter ?? 0));
+    setHomeBufBefore(Number(bufferSettings.homeBufferBefore ?? 15));
+    setHomeBufAfter(Number(bufferSettings.homeBufferAfter ?? 15));
+    setOnlineBufBefore(Number(bufferSettings.onlineBufferBefore ?? 0));
+    setOnlineBufAfter(Number(bufferSettings.onlineBufferAfter ?? 0));
+  }, [bufferSettings]);
+
+  const saveBuffersMut = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("PUT", `/api/providers/${providerId}/buffer-settings`, {
+        clinicBufferBefore: clinicBufBefore,
+        clinicBufferAfter: clinicBufAfter,
+        homeBufferBefore: homeBufBefore,
+        homeBufferAfter: homeBufAfter,
+        onlineBufferBefore: onlineBufBefore,
+        onlineBufferAfter: onlineBufAfter,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: t("provider_dashboard.scheduler_buffers_saved", "Practice modality buffers saved") });
+      queryClient.invalidateQueries({ queryKey: [`/api/providers/${providerId}/buffer-settings`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/providers/${providerId}/available-slots`], exact: false });
+    },
+    onError: (e: any) => toast({ title: t("common.error", "Error"), description: e.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm flex items-center gap-2">
+            <Settings className="h-4 w-4 text-primary" /> {t("provider_dashboard.scheduler_slot_settings", "Default Slot Cadence & Window Buffers")}
+          </CardTitle>
+          <CardDescription className="text-xs leading-relaxed">
+            {t(
+              "provider_dashboard.scheduler_slot_settings_precedence",
+              "Sets default slot length & window buffers for new/updated schedule rows. If a Service sets its own duration or larger buffer in Service Catalog, the Service duration and the stricter (larger) buffer apply automatically during booking.",
+            )}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">{t("provider_dashboard.scheduler_slot_duration", "Slot Duration")}</Label>
+              <Select value={String(slotDuration)} onValueChange={v => setSlotDuration(Number(v))}>
+                <SelectTrigger className="h-8 text-sm" data-testid="select-slot-duration">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DURATION_OPTS.map(o => (
+                    <SelectItem key={o.value} value={String(o.value)}>{t(`provider_dashboard.${o.labelKey}`, `${o.value} min`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[10px] text-muted-foreground">{t("provider_dashboard.scheduler_slot_duration_desc", "Default grid length when no service duration overrides it")}</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">{t("provider_dashboard.scheduler_buffer_before", "Buffer Before")}</Label>
+              <Select value={String(bufferBefore)} onValueChange={v => setBufferBefore(Number(v))}>
+                <SelectTrigger className="h-8 text-sm" data-testid="select-buffer-before">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {BUFFER_OPTS.map(o => (
+                    <SelectItem key={o.value} value={String(o.value)}>{t(`provider_dashboard.${o.labelKey}`, o.value === 0 ? "None" : `${o.value} min`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[10px] text-muted-foreground">{t("provider_dashboard.scheduler_buffer_before_desc", "Preparation time before each slot")}</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">{t("provider_dashboard.scheduler_buffer_after", "Buffer After")}</Label>
+              <Select value={String(bufferAfter)} onValueChange={v => setBufferAfter(Number(v))}>
+                <SelectTrigger className="h-8 text-sm" data-testid="select-buffer-after">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {BUFFER_OPTS.map(o => (
+                    <SelectItem key={o.value} value={String(o.value)}>{t(`provider_dashboard.${o.labelKey}`, o.value === 0 ? "None" : `${o.value} min`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[10px] text-muted-foreground">{t("provider_dashboard.scheduler_buffer_after_desc", "Wrap-up time after each slot")}</p>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+            <p className="text-[11px] text-muted-foreground">
+              {t("provider_dashboard.scheduler_apply_hint", "Apply these defaults to all enabled days in your current schedule, then click Save Schedule.")}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onApplyToAllWindows}
+              data-testid="btn-apply-slot-defaults"
+            >
+              {t("provider_dashboard.scheduler_apply_defaults", "Apply to enabled schedule windows")}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {providerId && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm flex items-center gap-2">
+              <Clock className="h-4 w-4 text-primary" /> {t("provider_dashboard.scheduler_modality_buffers", "Practice Modality Buffers (Clinic / Home / Online)")}
+            </CardTitle>
+            <CardDescription className="text-xs leading-relaxed">
+              {t(
+                "provider_dashboard.scheduler_modality_buffers_desc",
+                "Minimum buffers per visit type (for example, Home Visit travel time). Combined with per-service buffers and schedule window buffers using the largest value.",
+              )}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="rounded-lg border p-3 space-y-2">
+                <p className="text-xs font-semibold flex items-center gap-1.5"><Stethoscope className="h-3.5 w-3.5 text-primary" /> Clinic</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-[11px]">Before (min)</Label>
+                    <Input type="number" min={0} max={120} className="h-8 text-xs" value={clinicBufBefore}
+                      onChange={e => setClinicBufBefore(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
+                      data-testid="input-clinic-buf-before" />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">After (min)</Label>
+                    <Input type="number" min={0} max={120} className="h-8 text-xs" value={clinicBufAfter}
+                      onChange={e => setClinicBufAfter(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
+                      data-testid="input-clinic-buf-after" />
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-lg border p-3 space-y-2">
+                <p className="text-xs font-semibold flex items-center gap-1.5"><Home className="h-3.5 w-3.5 text-primary" /> Home Visit</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-[11px]">Travel Before (min)</Label>
+                    <Input type="number" min={0} max={120} className="h-8 text-xs" value={homeBufBefore}
+                      onChange={e => setHomeBufBefore(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
+                      data-testid="input-home-buf-before" />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">Travel After (min)</Label>
+                    <Input type="number" min={0} max={120} className="h-8 text-xs" value={homeBufAfter}
+                      onChange={e => setHomeBufAfter(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
+                      data-testid="input-home-buf-after" />
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-lg border p-3 space-y-2">
+                <p className="text-xs font-semibold flex items-center gap-1.5"><Video className="h-3.5 w-3.5 text-primary" /> Video / Online</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-[11px]">Before (min)</Label>
+                    <Input type="number" min={0} max={120} className="h-8 text-xs" value={onlineBufBefore}
+                      onChange={e => setOnlineBufBefore(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
+                      data-testid="input-online-buf-before" />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">After (min)</Label>
+                    <Input type="number" min={0} max={120} className="h-8 text-xs" value={onlineBufAfter}
+                      onChange={e => setOnlineBufAfter(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
+                      data-testid="input-online-buf-after" />
+                  </div>
+                </div>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => saveBuffersMut.mutate()}
+              disabled={saveBuffersMut.isPending}
+              data-testid="btn-save-modality-buffers"
+            >
+              {saveBuffersMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
+              {t("provider_dashboard.scheduler_save_buffers", "Save Modality Buffers")}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+    </div>
   );
 }
 
@@ -381,15 +797,22 @@ interface InsightsPanelProps {
 }
 
 function InsightsPanel({ weekMatrix, weekSummary, totalHours, enabledDays }: InsightsPanelProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const useIranian = isIranianLocale(i18n.language);
+  const orderedDays = useIranian ? IRANIAN_ORDERED_DAYS : ORDERED_DAYS;
   const totalSlots   = weekSummary?.totalSlots   ?? 0;
   const bookedSlots  = weekSummary?.bookedSlots  ?? 0;
   const availSlots   = weekSummary?.availableSlots ?? (totalSlots - bookedSlots);
   const utilPct      = totalSlots > 0 ? Math.round((bookedSlots / totalSlots) * 100) : 0;
   const hasData      = weekSummary != null;
 
-  const dayBreakdown: Array<{ dow?: number; dayKey?: string; total: number; booked: number }> =
+  const rawBreakdown: Array<{ dow?: number; dayKey?: string; total: number; booked: number }> =
     weekSummary?.days ?? [];
+  const dayBreakdown = [...rawBreakdown].sort((a, b) => {
+    const aDow = typeof a.dow === "number" ? a.dow : (DOW_BY_KEY[String(a.dayKey ?? "").toLowerCase()] ?? 0);
+    const bDow = typeof b.dow === "number" ? b.dow : (DOW_BY_KEY[String(b.dayKey ?? "").toLowerCase()] ?? 0);
+    return orderedDays.indexOf(aDow) - orderedDays.indexOf(bDow);
+  });
 
   return (
     <div className="space-y-4">
@@ -462,7 +885,7 @@ function InsightsPanel({ weekMatrix, weekSummary, totalHours, enabledDays }: Ins
             </div>
           ) : (
             <div className="space-y-2">
-              {ORDERED_DAYS.map(dow => {
+              {orderedDays.map(dow => {
                 const day = weekMatrix[dow];
                 const isActive = day?.enabled;
                 const hrs = isActive
@@ -499,7 +922,9 @@ function InsightsPanel({ weekMatrix, weekSummary, totalHours, enabledDays }: Ins
 // ── Main Component ─────────────────────────────────────────────────────────────
 
 export function SmartScheduler({ provider }: { provider?: any }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const useIranian = isIranianLocale(i18n.language);
+  const orderedDays = useIranian ? IRANIAN_ORDERED_DAYS : ORDERED_DAYS;
   const { toast } = useToast();
 
   // ── State ──────────────────────────────────────────────────────────────────
@@ -514,30 +939,47 @@ export function SmartScheduler({ provider }: { provider?: any }) {
   const [bulkStart, setBulkStart]       = useState("09:00");
   const [bulkEnd, setBulkEnd]           = useState("17:00");
   const [bulkOpen, setBulkOpen]         = useState(false);
+  const [breakDraft, setBreakDraft]     = useState<Record<number, { start: string; end: string } | null>>({});
 
   // ── Data ───────────────────────────────────────────────────────────────────
   const modalityParam = modality === "none" ? "none" : modality;
   const templatesQK   = `/api/provider/schedule-templates?modality=${modalityParam}`;
 
-  const { data: rawTemplates = [], isLoading: templatesLoading, refetch: refetchTpl } = useQuery<any[]>({
+  const { data: rawTemplatesData, isLoading: templatesLoading, refetch: refetchTpl } = useQuery<any[]>({
     queryKey: [templatesQK],
   });
+  const rawTemplates = rawTemplatesData ?? EMPTY_TEMPLATES;
 
-  const today      = new Date();
-  const wStart     = new Date(today);
-  wStart.setDate(today.getDate() - today.getDay());
-  const weekStartStr = wStart.toISOString().split("T")[0];
+  const today = new Date();
+  const wStart = useIranian ? getIranianWeekStart(today) : (() => {
+    const d = new Date(today);
+    const dow = d.getDay();
+    d.setDate(d.getDate() - (dow === 0 ? 6 : dow - 1));
+    d.setHours(0, 0, 0, 0);
+    return d;
+  })();
+  const weekStartStr = localYmd(wStart);
 
   const { data: weekSummary } = useQuery<any>({
     queryKey: [`/api/provider/week-slots-summary?weekStart=${weekStartStr}`],
   });
 
-  // Sync matrix when templates or modality change
+  // Sync matrix & default settings when templates or modality change
   useEffect(() => {
-    setMatrix(rawToMatrix(rawTemplates, slotDuration, bufferBefore, bufferAfter));
+    if (templatesLoading || rawTemplatesData === undefined) return;
+    const first = rawTemplates[0];
+    const dDur = first ? Number(first.slot_duration_mins ?? first.slotDurationMins ?? 30) : 30;
+    const dBefore = first ? Number(first.buffer_before_mins ?? first.bufferBeforeMins ?? 0) : 0;
+    const dAfter = first ? Number(first.buffer_after_mins ?? first.bufferAfterMins ?? 5) : 5;
+    if (first) {
+      setSlotDuration(dDur);
+      setBufferBefore(dBefore);
+      setBufferAfter(dAfter);
+    }
+    setMatrix(rawToMatrix(rawTemplates, dDur, dBefore, dAfter));
     setDirtyDays(new Set());
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawTemplates, modality]);
+    setBreakDraft({});
+  }, [rawTemplatesData, rawTemplates, templatesLoading, modality]);
 
   // ── Matrix mutations ───────────────────────────────────────────────────────
   const markDirty = useCallback((dow: number) => {
@@ -561,18 +1003,28 @@ export function SmartScheduler({ provider }: { provider?: any }) {
   const addWindow = useCallback((dow: number) => {
     setMatrix(m => {
       const day = m[dow];
-      const last = day.windows[day.windows.length - 1];
-      const [eh, em] = (last?.end ?? "17:00").split(":").map(Number);
-      const newStart = last?.end ?? "14:00";
-      const newEndH  = Math.min(eh + 2, 22);
-      const newEnd   = `${String(newEndH).padStart(2,"0")}:${String(em).padStart(2,"0")}`;
+      const sorted = [...day.windows].sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
+      const last = sorted[sorted.length - 1];
+      const lastEndMins = toMinutes(last?.end ?? "17:00");
+      if (lastEndMins >= 23 * 60 + 30) {
+        return m;
+      }
+      // Leave at least a 30m break gap before appending an extra working window
+      const newStartMins = Math.min(23 * 60, lastEndMins + 60);
+      const newEndMins = Math.min(23 * 60 + 59, newStartMins + 120);
       return {
         ...m,
         [dow]: {
           ...day,
           windows: [
             ...day.windows,
-            { start: newStart, end: newEnd, slotDurationMins: slotDuration, bufferBeforeMins: bufferBefore, bufferAfterMins: bufferAfter },
+            {
+              start: minsToTime(newStartMins),
+              end: minsToTime(newEndMins),
+              slotDurationMins: last?.slotDurationMins ?? slotDuration,
+              bufferBeforeMins: last?.bufferBeforeMins ?? bufferBefore,
+              bufferAfterMins: last?.bufferAfterMins ?? bufferAfter,
+            },
           ],
         },
       };
@@ -593,6 +1045,84 @@ export function SmartScheduler({ provider }: { provider?: any }) {
     });
     markDirty(dow);
   }, [slotDuration, bufferBefore, bufferAfter, markDirty]);
+
+  const openBreakEditor = useCallback((dow: number) => {
+    const day = matrix[dow];
+    const suggestion = suggestDefaultBreak(day?.windows ?? []);
+    setBreakDraft(prev => ({ ...prev, [dow]: suggestion }));
+  }, [matrix]);
+
+  const applyBreakToDay = useCallback((dow: number) => {
+    const draft = breakDraft[dow];
+    const day = matrix[dow];
+    if (!draft || !day) return;
+    const carved = carveBreakFromWindows(day.windows, draft.start, draft.end);
+    if (!carved.changed) {
+      toast({
+        title: t("provider_dashboard.scheduler_break_invalid", "Break could not be applied"),
+        description: carved.error,
+        variant: "destructive",
+      });
+      return;
+    }
+    setMatrix(m => ({ ...m, [dow]: { ...m[dow], windows: carved.windows } }));
+    setBreakDraft(prev => ({ ...prev, [dow]: null }));
+    markDirty(dow);
+    toast({
+      title: t("provider_dashboard.scheduler_break_applied", "Break added ({{start}}–{{end}})", { start: draft.start, end: draft.end }),
+      description: t("provider_dashboard.scheduler_break_save_hint", "Click Save Schedule to apply."),
+    });
+  }, [breakDraft, matrix, markDirty, toast, t]);
+
+  const removeBreakBetweenWindows = useCallback((dow: number, secondWindowIdx: number) => {
+    setMatrix(m => {
+      const day = m[dow];
+      if (!day || secondWindowIdx <= 0 || secondWindowIdx >= day.windows.length) return m;
+      const sorted = [...day.windows].sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
+      const first = sorted[secondWindowIdx - 1];
+      const second = sorted[secondWindowIdx];
+      const merged: TimeWindow = {
+        ...first,
+        end: second.end,
+      };
+      const nextWindows = [
+        ...sorted.slice(0, secondWindowIdx - 1),
+        merged,
+        ...sorted.slice(secondWindowIdx + 1),
+      ];
+      return { ...m, [dow]: { ...day, windows: nextWindows } };
+    });
+    markDirty(dow);
+  }, [markDirty]);
+
+  const applyDefaultsToEnabledDays = useCallback(() => {
+    const patched: number[] = [];
+    setMatrix(m => {
+      const next: WeekMatrix = { ...m };
+      for (let d = 0; d < 7; d++) {
+        if (next[d]?.enabled) {
+          patched.push(d);
+          next[d] = {
+            ...next[d],
+            windows: next[d].windows.map(w => ({
+              ...w,
+              slotDurationMins: slotDuration,
+              bufferBeforeMins: bufferBefore,
+              bufferAfterMins: bufferAfter,
+            })),
+          };
+        }
+      }
+      return next;
+    });
+    if (patched.length > 0) {
+      setDirtyDays(s => new Set([...s, ...patched]));
+      toast({
+        title: t("provider_dashboard.scheduler_defaults_applied", "Defaults applied to {{count}} enabled day(s)", { count: patched.length }),
+        description: t("provider_dashboard.scheduler_break_save_hint", "Review the Schedule tab and click Save Schedule."),
+      });
+    }
+  }, [slotDuration, bufferBefore, bufferAfter, toast, t]);
 
   // ── Quick template apply ───────────────────────────────────────────────────
   const applyQuickTemplate = useCallback((tpl: typeof QUICK_TEMPLATES[number]) => {
@@ -618,6 +1148,14 @@ export function SmartScheduler({ provider }: { provider?: any }) {
   // ── Bulk apply ─────────────────────────────────────────────────────────────
   const applyBulk = useCallback(() => {
     if (!bulkDays.length) return;
+    if (toMinutes(bulkEnd) <= toMinutes(bulkStart)) {
+      toast({
+        title: t("provider_dashboard.scheduler_invalid_hours", "Invalid hours"),
+        description: "End time must be after start time.",
+        variant: "destructive",
+      });
+      return;
+    }
     const patch: WeekMatrix = { ...matrix };
     for (const d of bulkDays) {
       patch[d] = {
@@ -635,8 +1173,30 @@ export function SmartScheduler({ provider }: { provider?: any }) {
   // ── Save ───────────────────────────────────────────────────────────────────
   const saveSchedule = useCallback(async () => {
     if (isSaving) return;
+    const days = dirtyDays.size > 0
+      ? Array.from(dirtyDays)
+      : (rawTemplates.length === 0 ? orderedDays.filter(dow => matrix[dow]?.enabled) : []);
+    if (days.length === 0) {
+      toast({ title: t("provider_dashboard.scheduler_no_pending_changes", "No pending changes") });
+      return;
+    }
+
+    for (const dow of days) {
+      const day = matrix[dow];
+      if (day?.enabled) {
+        const v = validateDayWindows(day.windows);
+        if (v.hasError) {
+          toast({
+            title: t("provider_sweep.schedule.save_failed", "Save failed"),
+            description: `${DOW_FALLBACK[dow]}: ${v.errorMsg}`,
+            variant: "destructive",
+          });
+          return;
+        }
+      }
+    }
+
     setIsSaving(true);
-    const days = dirtyDays.size > 0 ? Array.from(dirtyDays) : ORDERED_DAYS;
     const modalityVal: string | null = modality === "none" ? null : modality;
     try {
       for (const dow of days) {
@@ -645,7 +1205,8 @@ export function SmartScheduler({ provider }: { provider?: any }) {
           const mParam = modalityVal ?? "none";
           await apiRequest("DELETE", `/api/provider/schedule-templates/day/${dow}?modality=${mParam}`);
         } else {
-          const windows = day.windows.map(w => ({
+          const sortedWindows = [...day.windows].sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
+          const windows = sortedWindows.map(w => ({
             startTime: w.start,
             endTime:   w.end,
             slotDurationMins:  w.slotDurationMins,
@@ -660,13 +1221,17 @@ export function SmartScheduler({ provider }: { provider?: any }) {
       setDirtyDays(new Set());
       refetchTpl();
       queryClient.invalidateQueries({ queryKey: ["/api/provider/schedule-templates"], exact: false });
-      toast({ title: t("provider_sweep.schedule.save_success", "Schedule saved ✓"), description: t("provider_sweep.schedule.save_success_description", "Slots will be regenerated within a minute.") });
+      queryClient.invalidateQueries({ queryKey: ["/api/provider/week-slots-summary"], exact: false });
+      if (provider?.id) {
+        queryClient.invalidateQueries({ queryKey: [`/api/providers/${provider.id}/available-slots`], exact: false });
+      }
+      toast({ title: t("provider_sweep.schedule.save_success", "Schedule saved ✓"), description: t("provider_sweep.schedule.save_success_description", "Available slots have been updated.") });
     } catch (e: any) {
       toast({ title: t("provider_sweep.schedule.save_failed", "Save failed"), description: e.message, variant: "destructive" });
     } finally {
       setIsSaving(false);
     }
-  }, [isSaving, dirtyDays, matrix, modality, toast, refetchTpl]);
+  }, [isSaving, dirtyDays, rawTemplates.length, orderedDays, matrix, modality, provider?.id, toast, t, refetchTpl]);
 
   // ── Derived ────────────────────────────────────────────────────────────────
   const totalHours  = useMemo(() => calcWeeklyHours(matrix), [matrix]);
@@ -834,7 +1399,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
               <CardContent className="pt-0 space-y-3">
                 <p className="text-xs text-muted-foreground">{t("provider_dashboard.scheduler_select_days", "Select days:")}</p>
                 <div className="flex flex-wrap gap-2">
-                  {ORDERED_DAYS.map(dow => (
+                  {orderedDays.map(dow => (
                     <button
                       key={dow}
                       onClick={() => setBulkDays(d => d.includes(dow) ? d.filter(x => x !== dow) : [...d, dow])}
@@ -877,17 +1442,28 @@ export function SmartScheduler({ provider }: { provider?: any }) {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-sm">{t("provider_dashboard.scheduler_weekly_schedule", "Weekly Schedule")}</CardTitle>
-              <CardDescription className="text-xs">
-                {t("provider_dashboard.scheduler_weekly_schedule_desc", "Enable days and set hours. Add multiple windows per day to create breaks.")}
+              <CardDescription className="text-xs leading-relaxed">
+                {t(
+                  "provider_dashboard.scheduler_weekly_schedule_desc",
+                  "Enable days and set working hours. Use '+ Add break' to split your hours cleanly without losing slots. Service durations & larger service buffers in Service Catalog override defaults at booking.",
+                )}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 p-3 sm:p-6">
-              {ORDERED_DAYS.map(dow => {
+              {orderedDays.map(dow => {
                 const day = matrix[dow] ?? { enabled: false, windows: [makeDefaultWindow(slotDuration, bufferBefore, bufferAfter)] };
+                const sortedForView = [...day.windows].sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
+                const validation = day.enabled ? validateDayWindows(day.windows) : { invalidIdx: new Set<number>(), overlapIdx: new Set<number>(), hasError: false, errorMsg: null };
+                const draft = breakDraft[dow] ?? null;
+
                 return (
                   <div
                     key={dow}
-                    className={`rounded-lg border transition-colors ${day.enabled ? "bg-background" : "bg-muted/20 border-dashed"}`}
+                    className={`rounded-lg border transition-colors ${
+                      validation.hasError
+                        ? "border-destructive bg-destructive/5"
+                        : day.enabled ? "bg-background" : "bg-muted/20 border-dashed"
+                    }`}
                   >
                     <div className="flex items-start gap-2 px-3 py-2.5">
                       {/* Day toggle */}
@@ -906,93 +1482,188 @@ export function SmartScheduler({ provider }: { provider?: any }) {
                       {!day.enabled ? (
                         <span className="text-xs text-muted-foreground italic pt-0.5">{t("provider_dashboard.scheduler_day_off", "Day off")}</span>
                       ) : (
-                        <div className="flex-1 min-w-0 space-y-1.5">
-                          {day.windows.map((w, idx) => (
-                            <div key={idx} className="flex items-center gap-1.5 flex-wrap">
+                        <div className="flex-1 min-w-0 space-y-2">
+                          {day.windows.map((w, idx) => {
+                            const isBadRow = validation.invalidIdx.has(idx) || validation.overlapIdx.has(idx);
+                            // Check if this window directly follows a gap in sorted order
+                            const sortedPos = sortedForView.indexOf(w);
+                            const prevWin = sortedPos > 0 ? sortedForView[sortedPos - 1] : null;
+                            const gapMins = prevWin ? toMinutes(w.start) - toMinutes(prevWin.end) : 0;
+
+                            return (
+                              <div key={idx} className="space-y-1.5">
+                                {prevWin && gapMins > 0 && (
+                                  <div
+                                    className="inline-flex items-center gap-1.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-2 py-0.5 text-[11px] text-amber-800 dark:text-amber-200"
+                                    data-testid={`break-badge-${dow}-${sortedPos}`}
+                                  >
+                                    <Coffee className="h-3 w-3 shrink-0" />
+                                    <span>
+                                      {t("provider_dashboard.scheduler_break_label", "Break: {{start}} → {{end}} ({{dur}})", {
+                                        start: prevWin.end,
+                                        end: w.start,
+                                        dur: formatHm(gapMins),
+                                      })}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => removeBreakBetweenWindows(dow, sortedPos)}
+                                      className="ms-1 text-amber-700/70 hover:text-destructive dark:text-amber-300/70"
+                                      title={t("provider_dashboard.scheduler_remove_break", "Remove break (merge windows)")}
+                                      data-testid={`btn-rm-break-${dow}-${sortedPos}`}
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                )}
+                                <div className={`flex items-center gap-1.5 flex-wrap rounded-md ${isBadRow ? "p-1 bg-destructive/10 ring-1 ring-destructive/40" : ""}`}>
+                                  <Input
+                                    type="time"
+                                    value={w.start}
+                                    onChange={e => updateWindow(dow, idx, "start", e.target.value)}
+                                    className={`w-28 h-7 text-sm px-2 ${isBadRow ? "border-destructive" : ""}`}
+                                    data-testid={`input-start-${dow}-${idx}`}
+                                  />
+                                  <span className="text-xs text-muted-foreground shrink-0">→</span>
+                                  <Input
+                                    type="time"
+                                    value={w.end}
+                                    onChange={e => updateWindow(dow, idx, "end", e.target.value)}
+                                    className={`w-28 h-7 text-sm px-2 ${isBadRow ? "border-destructive" : ""}`}
+                                    data-testid={`input-end-${dow}-${idx}`}
+                                  />
+                                  <span className="text-muted-foreground/40 text-xs shrink-0 hidden sm:inline">|</span>
+                                  {/* Slot duration per window */}
+                                  <Select
+                                    value={String(w.slotDurationMins)}
+                                    onValueChange={v => updateWindow(dow, idx, "slotDurationMins", Number(v))}
+                                  >
+                                    <SelectTrigger className="w-[72px] h-7 text-xs" title={t("provider_dashboard.scheduler_slot_duration", "Slot duration")} data-testid={`select-dur-${dow}-${idx}`}>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {[10,15,20,30,45,60,90,120].map(d => (
+                                        <SelectItem key={d} value={String(d)}>{d} {t("provider_dashboard.minutes_short", "min")}</SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                  {/* Buffer before */}
+                                  <Select
+                                    value={String(w.bufferBeforeMins)}
+                                    onValueChange={v => updateWindow(dow, idx, "bufferBeforeMins", Number(v))}
+                                  >
+                                    <SelectTrigger className="w-[58px] h-7 text-xs" title={t("provider_dashboard.scheduler_buffer_before", "Buffer before slot")} data-testid={`select-buf-before-${dow}-${idx}`}>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {[0,5,10,15,20,30].map(b => (
+                                        <SelectItem key={b} value={String(b)}>{b === 0 ? "0↑" : `${b}↑`}</SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                  {/* Buffer after */}
+                                  <Select
+                                    value={String(w.bufferAfterMins)}
+                                    onValueChange={v => updateWindow(dow, idx, "bufferAfterMins", Number(v))}
+                                  >
+                                    <SelectTrigger className="w-[58px] h-7 text-xs" title={t("provider_dashboard.scheduler_buffer_after", "Buffer after slot")} data-testid={`select-buf-after-${dow}-${idx}`}>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {[0,5,10,15,20,30].map(b => (
+                                        <SelectItem key={b} value={String(b)}>{b === 0 ? "0↓" : `${b}↓`}</SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                  {/* Live slot count preview */}
+                                  <Badge
+                                    variant="outline"
+                                    className="text-xs shrink-0 text-emerald-600 border-emerald-200 dark:border-emerald-800 dark:text-emerald-400"
+                                    title={t("provider_dashboard.scheduler_estimated_slots", "Estimated slots generated for this window")}
+                                  >
+                                    {t("provider_dashboard.scheduler_slots_count", "~{{count}} slots", { count: calcSlotCount(w.start, w.end, w.slotDurationMins, w.bufferBeforeMins, w.bufferAfterMins) })}
+                                  </Badge>
+                                  {day.windows.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeWindow(dow, idx)}
+                                      data-testid={`btn-rm-win-${dow}-${idx}`}
+                                      className="p-1 text-muted-foreground hover:text-destructive transition-colors"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {validation.errorMsg && (
+                            <p className="text-[11px] text-destructive font-medium flex items-center gap-1" data-testid={`error-day-${dow}`}>
+                              <AlertCircle className="h-3 w-3 shrink-0" /> {validation.errorMsg}
+                            </p>
+                          )}
+
+                          {draft ? (
+                            <div className="flex items-center gap-2 flex-wrap rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-2" data-testid={`break-editor-${dow}`}>
+                              <span className="text-[11px] font-medium text-amber-900 dark:text-amber-200 flex items-center gap-1">
+                                <Coffee className="h-3 w-3" /> {t("provider_dashboard.scheduler_break_time", "Break:")}
+                              </span>
                               <Input
                                 type="time"
-                                value={w.start}
-                                onChange={e => updateWindow(dow, idx, "start", e.target.value)}
-                                className="w-28 h-7 text-sm px-2"
-                                data-testid={`input-start-${dow}-${idx}`}
+                                value={draft.start}
+                                onChange={e => setBreakDraft(p => ({ ...p, [dow]: { ...draft, start: e.target.value } }))}
+                                className="w-28 h-7 text-xs px-2"
+                                data-testid={`input-break-start-${dow}`}
                               />
-                              <span className="text-xs text-muted-foreground shrink-0">→</span>
+                              <span className="text-xs text-muted-foreground">→</span>
                               <Input
                                 type="time"
-                                value={w.end}
-                                onChange={e => updateWindow(dow, idx, "end", e.target.value)}
-                                className="w-28 h-7 text-sm px-2"
-                                data-testid={`input-end-${dow}-${idx}`}
+                                value={draft.end}
+                                onChange={e => setBreakDraft(p => ({ ...p, [dow]: { ...draft, end: e.target.value } }))}
+                                className="w-28 h-7 text-xs px-2"
+                                data-testid={`input-break-end-${dow}`}
                               />
-                              <span className="text-muted-foreground/40 text-xs shrink-0 hidden sm:inline">|</span>
-                              {/* Slot duration per window */}
-                              <Select
-                                value={String(w.slotDurationMins)}
-                                onValueChange={v => updateWindow(dow, idx, "slotDurationMins", Number(v))}
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-7 text-xs px-2.5"
+                                onClick={() => applyBreakToDay(dow)}
+                                data-testid={`btn-apply-break-${dow}`}
                               >
-                                <SelectTrigger className="w-[72px] h-7 text-xs" title={t("provider_dashboard.scheduler_slot_duration", "Slot duration")} data-testid={`select-dur-${dow}-${idx}`}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {[10,15,20,30,45,60,90,120].map(d => (
-                                    <SelectItem key={d} value={String(d)}>{d} {t("provider_dashboard.minutes_short", "min")}</SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                              {/* Buffer before */}
-                              <Select
-                                value={String(w.bufferBeforeMins)}
-                                onValueChange={v => updateWindow(dow, idx, "bufferBeforeMins", Number(v))}
+                                {t("provider_dashboard.apply_break", "Apply break")}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 text-xs px-2"
+                                onClick={() => setBreakDraft(p => ({ ...p, [dow]: null }))}
+                                data-testid={`btn-cancel-break-${dow}`}
                               >
-                                <SelectTrigger className="w-[58px] h-7 text-xs" title={t("provider_dashboard.scheduler_buffer_before", "Buffer before slot")} data-testid={`select-buf-before-${dow}-${idx}`}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {[0,5,10,15,20,30].map(b => (
-                                    <SelectItem key={b} value={String(b)}>{b === 0 ? "0↑" : `${b}↑`}</SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                              {/* Buffer after */}
-                              <Select
-                                value={String(w.bufferAfterMins)}
-                                onValueChange={v => updateWindow(dow, idx, "bufferAfterMins", Number(v))}
-                              >
-                                <SelectTrigger className="w-[58px] h-7 text-xs" title={t("provider_dashboard.scheduler_buffer_after", "Buffer after slot")} data-testid={`select-buf-after-${dow}-${idx}`}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {[0,5,10,15,20,30].map(b => (
-                                    <SelectItem key={b} value={String(b)}>{b === 0 ? "0↓" : `${b}↓`}</SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                              {/* Live slot count preview */}
-                              <Badge
-                                variant="outline"
-                                className="text-xs shrink-0 text-emerald-600 border-emerald-200 dark:border-emerald-800 dark:text-emerald-400"
-                                title={t("provider_dashboard.scheduler_estimated_slots", "Estimated slots generated for this window")}
-                              >
-                                {t("provider_dashboard.scheduler_slots_count", "~{{count}} slots", { count: calcSlotCount(w.start, w.end, w.slotDurationMins, w.bufferBeforeMins, w.bufferAfterMins) })}
-                              </Badge>
-                              {day.windows.length > 1 && (
-                                <button
-                                  onClick={() => removeWindow(dow, idx)}
-                                  data-testid={`btn-rm-win-${dow}-${idx}`}
-                                  className="p-1 text-muted-foreground hover:text-destructive transition-colors"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
+                                {t("common.cancel", "Cancel")}
+                              </Button>
                             </div>
-                          ))}
-                          <button
-                            onClick={() => addWindow(dow)}
-                            data-testid={`btn-add-break-${dow}`}
-                            className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary transition-colors px-2 py-0.5 rounded border border-dashed border-border hover:border-primary"
-                          >
-                            <Plus className="h-3 w-3" /> {t("provider_dashboard.scheduler_add_break", "Add break")}
-                          </button>
+                          ) : (
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => openBreakEditor(dow)}
+                                data-testid={`btn-add-break-${dow}`}
+                                className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary transition-colors px-2 py-0.5 rounded border border-dashed border-border hover:border-primary"
+                              >
+                                <Coffee className="h-3 w-3" /> {t("provider_dashboard.scheduler_add_break", "Add break")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => addWindow(dow)}
+                                data-testid={`btn-add-window-${dow}`}
+                                className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary transition-colors px-2 py-0.5 rounded border border-dashed border-border hover:border-primary"
+                              >
+                                <Plus className="h-3 w-3" /> {t("provider_dashboard.scheduler_add_window", "Add window")}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1024,6 +1695,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
 
         {/* ── TIME OFF TAB ──────────────────────────────────────────────── */}
         <TabsContent value="timeoff" className="space-y-4">
+          <TimedBreakBlocksPanel providerId={provider?.id} />
           <TimeOffManagerPanel />
           <AvailabilityExceptionsCard />
         </TabsContent>
@@ -1031,9 +1703,11 @@ export function SmartScheduler({ provider }: { provider?: any }) {
         {/* ── SETTINGS TAB ─────────────────────────────────────────────── */}
         <TabsContent value="settings" className="space-y-4">
           <SlotSettingsPanel
+            providerId={provider?.id}
             slotDuration={slotDuration} setSlotDuration={setSlotDuration}
             bufferBefore={bufferBefore}  setBufferBefore={setBufferBefore}
             bufferAfter={bufferAfter}    setBufferAfter={setBufferAfter}
+            onApplyToAllWindows={applyDefaultsToEnabledDays}
           />
           <CancellationPolicyCard />
           <WorkloadControlsCard provider={provider} />

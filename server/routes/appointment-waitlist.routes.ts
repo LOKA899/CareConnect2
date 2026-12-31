@@ -33,6 +33,7 @@ import {
   BLOCKING_STATUSES,
 } from "../conflictEngine";
 import { supportsVisitType } from "../lib/visitType";
+import { validateServicePackageForBooking } from "../lib/service-package-pricing";
 import { checkHomeVisitCoverage, isValidCoordinates } from "../services/location.service";
 import { dispatchNotification, notify } from "../services/notification-dispatcher";
 import { trackEvent } from "../services/analyticsTracker";
@@ -186,6 +187,7 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
         providerId: z.string(),
         practitionerId: z.string().optional().nullable(),
         serviceId: z.string().optional().nullable(),
+        servicePackageId: z.string().optional().nullable(),
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         startTime: z.string().regex(/^\d{2}:\d{2}$/),
         endTime: z.string().regex(/^\d{2}:\d{2}$/),
@@ -211,11 +213,46 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
         ...extraSlots,
       ];
 
-      // Load service-level buffer settings so the hold respects service padding.
+      // Load service-level or bundled-package buffer settings so the hold respects padding.
       let holdSvcBufBefore = 0;
       let holdSvcBufAfter = 0;
+      let effectiveHoldServiceId: string | null = parsed.data.serviceId ?? null;
       const providerRecord = await storage.getProvider(parsed.data.providerId).catch(() => null);
-      if (parsed.data.serviceId) {
+      if (parsed.data.servicePackageId) {
+        const pkgRecord = await storage.getServicePackage(parsed.data.servicePackageId);
+        const pkgCheck = validateServicePackageForBooking(pkgRecord, {
+          providerId: parsed.data.providerId,
+          visitType: parsed.data.visitType,
+        });
+        if (!pkgCheck.ok) {
+          return res.status(pkgCheck.status).json({ message: pkgCheck.message });
+        }
+        holdSvcBufBefore = pkgCheck.resolved.bufferBefore;
+        holdSvcBufAfter = pkgCheck.resolved.bufferAfter;
+        effectiveHoldServiceId = effectiveHoldServiceId ?? pkgCheck.resolved.anchorService.id;
+        if (parsed.data.visitType === "home") {
+          const radiusKm =
+            parseInt(String((providerRecord as any)?.maxTravelDistanceKm ?? "0")) ||
+            parseInt(String((providerRecord as any)?.serviceRadiusKm ?? "0")) ||
+            0;
+          const providerLat = Number((providerRecord as any)?.latitude);
+          const providerLng = Number((providerRecord as any)?.longitude);
+          if (
+            radiusKm > 0 &&
+            isValidCoordinates(providerLat, providerLng) &&
+            isValidCoordinates(parsed.data.patientLatitude ?? NaN, parsed.data.patientLongitude ?? NaN)
+          ) {
+            const coverage = checkHomeVisitCoverage(
+              { latitude: parsed.data.patientLatitude!, longitude: parsed.data.patientLongitude! },
+              { latitude: providerLat, longitude: providerLng },
+              radiusKm,
+            );
+            if (!coverage.isEligible) {
+              return res.status(400).json({ message: "This address is outside the provider's home visit service area." });
+            }
+          }
+        }
+      } else if (parsed.data.serviceId) {
         try {
           const svc = await storage.getService(parsed.data.serviceId);
           if (!svc || svc.providerId !== parsed.data.providerId) {
@@ -370,7 +407,7 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
                 parsed.data.providerId,
                 parsed.data.practitionerId ?? null,
                 userId,
-                parsed.data.serviceId ?? null,
+                effectiveHoldServiceId,
                 s.date,
                 s.startTime,
                 s.endTime,

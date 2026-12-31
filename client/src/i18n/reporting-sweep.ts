@@ -20,7 +20,7 @@ export const reportingSweepTranslations = {
         stripe: "Card",
         wallet: "Wallet",
         cash: "Cash",
-        bank_transfer: "Bank transfer",
+        bank_transfer: "Net Banking",
         insurance: "Insurance",
       },
       status: {
@@ -245,7 +245,7 @@ export const reportingSweepTranslations = {
         stripe: "Bankkártya",
         wallet: "Pénztárca",
         cash: "Készpénz",
-        bank_transfer: "Banki átutalás",
+        bank_transfer: "Netbank",
         insurance: "Biztosítás",
       },
       status: {
@@ -470,7 +470,7 @@ export const reportingSweepTranslations = {
         stripe: "کارت",
         wallet: "کیف پول",
         cash: "نقدی",
-        bank_transfer: "انتقال بانکی",
+        bank_transfer: "بانکداری اینترنتی",
         insurance: "بیمه",
       },
       status: {

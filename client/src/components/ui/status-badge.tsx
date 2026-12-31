@@ -47,7 +47,7 @@ const PAYMENT_STATUS: Record<string, StatusConfig> = {
   processed:           { label: "Processed",            classes: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border-green-200/60" },
   not_required:        { label: "Not Required",         classes: "bg-muted text-muted-foreground dark:bg-muted dark:text-muted-foreground border-border/60" },
   cash:                { label: "Cash",                 classes: "bg-muted text-muted-foreground dark:bg-muted dark:text-muted-foreground border-border/60" },
-  bank_transfer:       { label: "Bank Transfer",        classes: "bg-muted text-muted-foreground dark:bg-muted dark:text-muted-foreground border-border/60" },
+  bank_transfer:       { label: "Net Banking",          classes: "bg-muted text-muted-foreground dark:bg-muted dark:text-muted-foreground border-border/60" },
 };
 
 const PROVIDER_STATUS: Record<string, StatusConfig> = {

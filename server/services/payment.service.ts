@@ -80,7 +80,7 @@ export function formatRefundDestinationLabel(destination: RefundDestination): st
     case "cash":
       return "cash (returned directly by the provider)";
     case "bank_transfer":
-      return "bank transfer";
+      return "original bank account (net banking)";
     case "mixed":
       return "original payment methods";
     default:
@@ -522,6 +522,7 @@ export async function completeStripeAttempt(input: {
                   SELECT 1 FROM payment_allocations
                    WHERE payment_id = $5 AND source = 'wallet' AND status IN ('paid','refunded')
                 ) THEN 'mixed'
+                WHEN payment_method = 'bank_transfer' THEN 'bank_transfer'
                 ELSE 'card'
               END,
               stripe_payment_id = COALESCE($3, stripe_payment_id),
@@ -817,7 +818,7 @@ export async function refundPayment(input: {
       const existingAllocations = await client.query(
         `SELECT source, amount_usd, refunded_amount_usd
            FROM payment_allocations
-          WHERE payment_id = $1 AND source IN ('cash', 'bank_transfer')
+          WHERE payment_id = $1 AND source = 'cash'
             AND status IN ('paid', 'refunded')`,
         [input.paymentId],
       );
@@ -890,7 +891,7 @@ export async function refundPayment(input: {
     if (planRemaining > 0.01) throw new Error("Refund allocation could not be planned");
 
     const offlineAllocations = allocationResult.rows.filter(
-      (allocation: any) => allocation.source === "cash" || allocation.source === "bank_transfer",
+      (allocation: any) => allocation.source === "cash",
     );
     const offlineAllocationAmountUsd = offlineAllocations.reduce(
       (sum: number, allocation: any) => sum + Math.max(0, Number(allocation.amount_usd) || 0),
@@ -927,9 +928,9 @@ export async function refundPayment(input: {
       if (remaining <= 0) break;
 
       // CRITICAL: ONLY wallet-funded allocations may ever be credited back to
-      // the patient's GoldenLife wallet. Cash and bank-transfer bookings were
-      // paid offline directly to the provider and must NEVER mint wallet credit;
-      // Stripe allocations were already refunded back to the original card above.
+      // the patient's GoldenLife wallet. Cash bookings were paid offline
+      // directly to the provider and must NEVER mint wallet credit;
+      // Stripe/Net Banking allocations were already refunded back via Stripe above.
       if (allocation.source === "wallet") {
         const walletResult = await client.query(
           `SELECT * FROM wallets WHERE user_id = $1 FOR UPDATE`,
@@ -1067,7 +1068,7 @@ export async function refundAppointmentPayment(input: {
 
 export async function recordOfflineReceipt(input: {
   paymentId: string;
-  source: "cash" | "bank_transfer";
+  source: "cash";
   idempotencyKey: string;
 }) {
   const client = await pool.connect();

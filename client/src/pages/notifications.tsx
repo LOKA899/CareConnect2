@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { UserNotification } from "@shared/schema";
 import { Bell, Check, CheckCheck, Calendar, DollarSign, Settings, Info, ChevronRight, Trash2, CheckSquare, Square } from "lucide-react";
-import { formatDateTime } from "@/lib/datetime";
+import { formatDate, formatDateTime } from "@/lib/datetime";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
@@ -16,6 +16,7 @@ import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
+import { useAuth } from "@/lib/auth";
 import { QK } from "@/lib/query-keys";
 
 type NotifFilter = "all" | "appointment" | "payment" | "system" | "package" | "membership" | "referral";
@@ -49,14 +50,18 @@ function getIcon(type: string | null | undefined) {
   }
 }
 
-function getDeepLink(notif: UserNotification): string | null {
+function getDeepLink(notif: UserNotification, userRole?: string | null): string | null {
   try {
     if (notif.data) {
       const parsed = JSON.parse(notif.data);
       if (parsed?.appointmentId)       return `/appointments/${parsed.appointmentId}`;
       if (parsed?.actionUrl)           return parsed.actionUrl;
       if (parsed?.supportTicketId)     return `/support/tickets`;
-      if (parsed?.bugId)               return `/my-reports`;
+      const bugReportId = parsed?.bugReportId || parsed?.bugId;
+      if (bugReportId) {
+        const isAdmin = userRole === "admin" || userRole === "global_admin" || userRole === "country_admin";
+        return isAdmin ? `/admin/bug-reports/${bugReportId}` : `/my-reports/${bugReportId}`;
+      }
       if (parsed?.payoutId)            return `/provider/earnings`;
       if (parsed?.chatConversationId)  return `/messages`;
       if (parsed?.conversationId)      return `/messages`;
@@ -219,15 +224,28 @@ export function getLocalizedNotification(
   if (!eventKey) return { title: notif.title, message: notif.message };
 
   data = inferLegacyTemplateData(eventKey, notif.message, data);
+  const fmtNotifDate = (val: unknown): string | undefined => {
+    if (val == null || val === "") return undefined;
+    const formatted = formatDate(String(val));
+    return formatted || String(val);
+  };
+  const localizedDate = fmtNotifDate(data.date);
+  const localizedPreferredDate = fmtNotifDate(data.preferredDate);
+  const localizedExpiresAt = fmtNotifDate(data.expiresAt);
+  const localizedDueDate = fmtNotifDate(data.dueDate);
   const templateData = {
     ...data,
+    ...(localizedDate !== undefined ? { date: localizedDate } : {}),
+    ...(localizedPreferredDate !== undefined ? { preferredDate: localizedPreferredDate } : {}),
+    ...(localizedExpiresAt !== undefined ? { expiresAt: localizedExpiresAt } : {}),
+    ...(localizedDueDate !== undefined ? { dueDate: localizedDueDate } : {}),
     appointmentRefSuffix: data.appointmentRef ? ` (${data.appointmentRef})` : "",
     methodSuffix: data.method ? ` to your ${data.method}` : "",
-    preferredDateSuffix: data.preferredDate ? ` on ${data.preferredDate}` : "",
-    dateSuffix: data.date ? ` on ${data.date}` : "",
+    preferredDateSuffix: localizedPreferredDate ? ` on ${localizedPreferredDate}` : "",
+    dateSuffix: localizedDate ? ` on ${localizedDate}` : "",
     sessionsSuffix: data.sessionsIncluded ? ` ${data.sessionsIncluded} sessions included.` : "",
-    renewalSuffix: data.expiresAt ? ` Renews on ${data.expiresAt}.` : "",
-    validUntilSuffix: data.expiresAt ? ` Valid until ${data.expiresAt}.` : "",
+    renewalSuffix: localizedExpiresAt ? ` Renews on ${localizedExpiresAt}.` : "",
+    validUntilSuffix: localizedExpiresAt ? ` Valid until ${localizedExpiresAt}.` : "",
     reasonSuffix: data.reason ? ` (${data.reason})` : "",
     notesSuffix: data.notes ? `: ${data.notes}` : "",
     noteSuffix: data.note ? `: "${data.note}"` : "",
@@ -243,6 +261,7 @@ export default function Notifications() {
   const { t } = useTranslation();
   usePageTitle(t("notifications.meta_title", "Notifications"));
   const { toast } = useToast();
+  const { user } = useAuth();
   const [, navigate] = useLocation();
   const [activeFilter, setActiveFilter] = useState<NotifFilter>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -481,7 +500,7 @@ export default function Notifications() {
                     </div>
                   ) : (
                     filtered.map((notif) => {
-                      const link = getDeepLink(notif);
+                      const link = getDeepLink(notif, user?.role);
                       const isSelected = selectedIds.has(notif.id);
                       const localized = getLocalizedNotification(notif, t as any);
                       return (

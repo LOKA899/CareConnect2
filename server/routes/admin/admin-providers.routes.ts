@@ -770,8 +770,7 @@ export function registerAdminProvidersRoutes(app: Express): void {
              FROM provider_earnings pe
              LEFT JOIN appointments a ON a.id = pe.appointment_id
             WHERE pe.provider_id = $1
-              AND COALESCE(pe.payment_method, a.payment_method, 'card')
-                    NOT IN ('cash', 'bank_transfer')`,
+              AND COALESCE(pe.payment_method, a.payment_method, 'card') <> 'cash'`,
           [id],
         ),
       ]);

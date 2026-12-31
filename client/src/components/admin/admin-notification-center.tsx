@@ -22,6 +22,7 @@ import { getDateFnsLocale } from "@/lib/datetime";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "wouter";
 
 interface AdminNotification {
   id: string;
@@ -39,6 +40,12 @@ interface AdminNotification {
   last_name: string | null;
   avatar_url: string | null;
   provider_type: string | null;
+  metadata?: {
+    bugReportId?: string;
+    actionUrl?: string;
+    severity?: string;
+    category?: string;
+  } | null;
 }
 
 type CategoryKey = "all" | "unread" | "users" | "documents" | "services" | "finance" | "support";
@@ -70,6 +77,7 @@ const TAB_LABELS: Record<string, { key: string; fallback: string }> = {
   "payouts":            { key: "destination_payouts",            fallback: "Payouts" },
   "refunds":            { key: "destination_refunds",            fallback: "Refunds" },
   "support":            { key: "destination_support",            fallback: "Support" },
+  "bug-reports":        { key: "destination_bug_reports",        fallback: "Bug Queue" },
   "providers":          { key: "destination_providers",          fallback: "Providers" },
 };
 
@@ -166,6 +174,7 @@ export function AdminNotificationCenter({
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState<CategoryKey>("all");
   const { t } = useTranslation();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -234,6 +243,15 @@ export function AdminNotificationCenter({
       key === "provider_signup";
 
     const mapping = NOTIF_TAB_MAP[n.type] ?? NOTIF_TAB_MAP[n.action_type ?? ""];
+    const isBugReport = n.type === "bug_report" || n.action_type === "bug_report";
+    const meta = n.metadata && typeof n.metadata === "object" ? n.metadata : null;
+    if (isBugReport) {
+      const targetUrl =
+        meta?.actionUrl ||
+        (meta?.bugReportId ? `/admin/bug-reports/${meta.bugReportId}` : "/admin/bug-reports");
+      navigate(targetUrl);
+      return;
+    }
     if (mapping && mapping.useProvider && n.provider_id && onSelectProvider) {
       onSelectProvider(n.provider_id, isDocNotif ? "kycdocs" : undefined);
     } else if (mapping && onNavigate) {
@@ -372,10 +390,15 @@ export function AdminNotificationCenter({
                     const name = n.first_name
                       ? `${n.first_name} ${n.last_name ?? ""}`.trim()
                       : (n.provider_name ?? null);
-                    const title = NOTIFICATION_TITLE_KEYS[n.type]
-                      ? t(`admin.notifications.title_${NOTIFICATION_TITLE_KEYS[n.type]}`, n.title)
-                      : n.title;
-                    const dest = NOTIF_TAB_MAP[n.type] ?? NOTIF_TAB_MAP[n.action_type ?? ""];
+                    const isBugReport = n.type === "bug_report" || n.action_type === "bug_report";
+                    const title = isBugReport
+                      ? n.title
+                      : NOTIFICATION_TITLE_KEYS[n.type]
+                        ? t(`admin.notifications.title_${NOTIFICATION_TITLE_KEYS[n.type]}`, n.title)
+                        : n.title;
+                    const dest = isBugReport
+                      ? { tab: "bug-reports" }
+                      : (NOTIF_TAB_MAP[n.type] ?? NOTIF_TAB_MAP[n.action_type ?? ""]);
                     const destMeta = dest ? TAB_LABELS[dest.tab] : null;
                     const destLabel = destMeta
                       ? t(`admin.notifications.${destMeta.key}`, destMeta.fallback)

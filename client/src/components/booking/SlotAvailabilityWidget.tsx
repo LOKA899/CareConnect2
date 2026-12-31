@@ -15,7 +15,7 @@ import { useState, useEffect } from "react";
 import { Loader2, Flame } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
-import { useCurrency, formatInCurrency } from "@/lib/currency";
+import { useCurrency } from "@/lib/currency";
 
 export interface WidgetSlot {
   id: string;
@@ -42,26 +42,25 @@ interface SlotAvailabilityWidgetProps {
   isCreatingHold: boolean;
   price?: number;
   /** ISO-4217 currency code for the price prop (e.g. "HUF", "IRR", "USD").
-   *  When provided, prices are formatted with formatInCurrency (no USD conversion). */
+   *  When provided, prices are formatted with formatConverted (no USD double-conversion). */
   currency?: string;
 }
 
-function formatRemainingCountdown(expiresAt: Date | null): string {
-  if (!expiresAt) return "";
-  const diff = Math.max(0, expiresAt.getTime() - Date.now());
-  const mins = Math.floor(diff / 60_000);
-  const secs = Math.floor((diff % 60_000) / 1_000);
-  return `${mins}:${String(secs).padStart(2, "0")}`;
-}
-
 function useCountdown(expiresAt: Date | null): string {
-  const [, setTick] = useState(0);
+  const [remaining, setRemaining] = useState("");
   useEffect(() => {
-    if (!expiresAt) return;
-    const id = setInterval(() => setTick((n) => n + 1), 1_000);
+    if (!expiresAt) { setRemaining(""); return; }
+    function tick() {
+      const diff = Math.max(0, expiresAt!.getTime() - Date.now());
+      const mins = Math.floor(diff / 60_000);
+      const secs = Math.floor((diff % 60_000) / 1_000);
+      setRemaining(`${mins}:${String(secs).padStart(2, "0")}`);
+    }
+    tick();
+    const id = setInterval(tick, 1_000);
     return () => clearInterval(id);
   }, [expiresAt]);
-  return formatRemainingCountdown(expiresAt);
+  return remaining;
 }
 
 function useNow(intervalMs = 30_000): Date {
@@ -91,7 +90,6 @@ function resolveSlotMs(slot: WidgetSlot): number {
     const ms = new Date(slot.startAtUtc).getTime();
     if (Number.isFinite(ms)) return ms;
   }
-  // Fallback: browser-local parse — correct only when browser TZ = provider TZ
   return new Date(`${slot.date}T${slot.startTime}:00`).getTime();
 }
 
@@ -121,10 +119,10 @@ function minsUntilLabel(slot: WidgetSlot, now: Date, t: SlotTranslate): string |
   } catch { return null; }
 }
 
-function computeSurgePrice(baseUsd: number, tier: string | undefined): number {
-  if (tier === "peak") return baseUsd * 1.2;
-  if (tier === "off_peak") return baseUsd * 0.85;
-  return baseUsd;
+function computeSurgePrice(base: number, tier: string | undefined): number {
+  if (tier === "peak") return base * 1.2;
+  if (tier === "off_peak") return base * 0.85;
+  return base;
 }
 
 export function SlotAvailabilityWidget({
@@ -150,7 +148,7 @@ export function SlotAvailabilityWidget({
   if (visible.length === 0) {
     return (
       <div
-        className="py-12 flex flex-col items-center gap-3 text-muted-foreground border-2 border-dashed rounded-xl"
+        className="py-12 flex flex-col items-center gap-3 text-muted-foreground border-2 border-dashed rounded-xl px-4"
         data-testid="slot-widget-empty"
       >
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" className="h-16 w-16 opacity-30" aria-hidden="true">
@@ -178,7 +176,7 @@ export function SlotAvailabilityWidget({
     <div className="space-y-3">
       {/* Urgency legend */}
       {(hasUrgent || hasSoon) && (
-        <div className="flex flex-wrap gap-4 text-[11px] text-muted-foreground" data-testid="slot-urgency-legend">
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground" data-testid="slot-urgency-legend">
           {hasSoon   && <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />{t("patient_sweep.booking_starting_soon", "Starting soon (≤30 min)")}</span>}
           {hasUrgent && <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />{t("patient_sweep.booking_last_minute", "Last-minute (≤10 min)")}</span>}
         </div>
@@ -197,6 +195,7 @@ export function SlotAvailabilityWidget({
           const surgePrice = price > 0 ? computeSurgePrice(price, slot.pricingTier) : 0;
           const urgency    = getUrgency(slot, now);
           const minsLabel  = urgency ? minsUntilLabel(slot, now, t) : null;
+          const hasTopBadge = (isPeak && !isActive && !urgency) || (urgency === "urgent" && !isActive);
 
           // HELD by another session
           if (isHeld && !isMyHold) {
@@ -205,9 +204,9 @@ export function SlotAvailabilityWidget({
                 key={slot.id}
                 data-testid={`slot-held-${slot.startTime}`}
                 title={t("patient_sweep.booking_reserved_by_other", "Reserved by another member")}
-                className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-700 py-3 px-1 text-xs font-medium text-center text-amber-700 dark:text-amber-400 cursor-not-allowed select-none"
+                className="min-h-[56px] rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-700 py-2.5 px-1.5 text-xs font-medium text-center text-amber-700 dark:text-amber-400 cursor-not-allowed select-none flex flex-col items-center justify-center"
               >
-                <span className="block font-semibold">{slot.startTime}</span>
+                <span className="block font-semibold tabular-nums">{slot.startTime}</span>
                 <span className="block text-[10px] leading-tight opacity-75 mt-0.5">{t("patient_sweep.booking_in_another_cart", "In another cart")}</span>
               </div>
             );
@@ -219,9 +218,9 @@ export function SlotAvailabilityWidget({
               <div
                 key={slot.id}
                 data-testid={`slot-own-hold-${slot.startTime}`}
-                className="rounded-xl border-2 border-primary bg-primary/10 dark:bg-primary/20 py-3 px-1 text-xs font-medium text-center select-none animate-pulse"
+                className="min-h-[56px] rounded-xl border-2 border-primary bg-primary/10 dark:bg-primary/20 py-2.5 px-1.5 text-xs font-medium text-center select-none animate-pulse flex flex-col items-center justify-center"
               >
-                <span className="block font-semibold text-primary">{slot.startTime}</span>
+                <span className="block font-semibold text-primary tabular-nums">{slot.startTime}</span>
                 {holdCountdown && (
                   <span className="block text-[10px] leading-tight text-primary/80 mt-0.5 tabular-nums">⏱ {holdCountdown}</span>
                 )}
@@ -238,7 +237,8 @@ export function SlotAvailabilityWidget({
               onClick={() => onSelectSlot(slot)}
               data-testid={`slot-btn-${slot.startTime}`}
               className={cn(
-                "rounded-xl border py-2.5 px-1 text-sm font-medium text-center transition-all flex flex-col items-center gap-0.5 relative overflow-hidden",
+                "min-h-[56px] rounded-xl border px-1.5 text-sm font-medium text-center transition-all flex flex-col items-center justify-center gap-0.5 relative overflow-hidden active:scale-[0.98]",
+                hasTopBadge ? "pt-4 pb-2" : "py-2.5",
                 isActive
                   ? "bg-primary text-primary-foreground border-primary shadow-sm ring-2 ring-primary/30"
                   : urgency === "urgent"
@@ -255,23 +255,24 @@ export function SlotAvailabilityWidget({
             >
               {/* Peak badge — only when no urgency overrides */}
               {isPeak && !isActive && !urgency && (
-                <span className="absolute top-0.5 right-0.5 text-[9px] leading-none font-bold text-orange-600 dark:text-orange-400 flex items-center gap-0.5">
-                  <Flame className="h-2.5 w-2.5" />{t("patient_sweep.booking_popular", "Popular")}
+                <span className="absolute top-1 inset-x-0 text-[9px] leading-none font-bold text-orange-600 dark:text-orange-400 flex items-center justify-center gap-0.5">
+                  <Flame className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">{t("patient_sweep.booking_popular", "Popular")}</span>
                 </span>
               )}
               {/* Urgency indicator */}
               {urgency === "urgent" && !isActive && (
-                <span className="absolute top-0.5 right-0.5 text-[10px] leading-none" title={t("patient_sweep.booking_last_minute_slot", "Last-minute slot")}>⚡</span>
+                <span className="absolute top-1 right-1 text-[10px] leading-none" title={t("patient_sweep.booking_last_minute_slot", "Last-minute slot")}>⚡</span>
               )}
 
               {isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <>
-                  <span className="font-semibold">{slot.startTime}</span>
+                  <span className="font-semibold tabular-nums leading-tight">{slot.startTime}</span>
                   {minsLabel && !isActive ? (
                     <span className={cn(
-                      "text-[10px] leading-none font-medium",
+                      "text-[10px] leading-none font-medium tabular-nums",
                       urgency === "urgent"
                         ? "text-orange-600 dark:text-orange-400"
                         : "text-amber-600 dark:text-amber-400",
@@ -281,7 +282,7 @@ export function SlotAvailabilityWidget({
                   ) : surgePrice > 0 ? (
                     <span
                       className={cn(
-                        "text-[10px] leading-none",
+                        "text-[10px] leading-none tabular-nums truncate max-w-full",
                         isActive
                           ? "text-primary-foreground/80"
                           : isPeak

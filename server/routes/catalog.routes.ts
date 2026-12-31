@@ -39,6 +39,10 @@ import {
   resolveProviderCoordinates,
 } from "../services/location.service";
 import { roundBookingAmount } from "../lib/math";
+import {
+  validateServicePackageForBooking,
+  computePackagePriceInBookingCurrency,
+} from "../lib/service-package-pricing";
 
 export function registerCatalogRoutes(app: Express): void {
 
@@ -452,6 +456,7 @@ export function registerCatalogRoutes(app: Express): void {
     try {
       const {
         serviceId,
+        servicePackageId,
         subServiceId,
         practitionerId,
         providerId,
@@ -460,13 +465,13 @@ export function registerCatalogRoutes(app: Express): void {
         promoCode,
         isEmergency,
         surgeMultiplier,
-        packagePrice,
         paymentMethod,
         patientAddress,
         patientLatitude,
         patientLongitude,
       } = req.body as {
         serviceId?: string;
+        servicePackageId?: string;
         subServiceId?: string;
         practitionerId?: string;
         providerId?: string;
@@ -475,7 +480,6 @@ export function registerCatalogRoutes(app: Express): void {
         promoCode?: string;
         isEmergency?: boolean;
         surgeMultiplier?: number;
-        packagePrice?: number;
         paymentMethod?: "card" | "wallet" | "cash" | "bank_transfer";
         patientAddress?: string;
         patientLatitude?: number | string | null;
@@ -486,24 +490,40 @@ export function registerCatalogRoutes(app: Express): void {
         return res.status(400).json({ message: "visitType is required (online | home | clinic)" });
       }
 
-      const svcRaw = serviceId ? await storage.getService(serviceId) : null;
+      const pkgRecord = servicePackageId ? await storage.getServicePackage(servicePackageId) : null;
+      if (servicePackageId) {
+        const pkgProviderId = providerId ?? pkgRecord?.providerId ?? "";
+        const pkgCheck = validateServicePackageForBooking(pkgRecord, {
+          providerId: pkgProviderId,
+          visitType,
+        });
+        if (!pkgCheck.ok) {
+          return res.status(pkgCheck.status).json({ message: pkgCheck.message });
+        }
+      }
+
+      const resolvedPkg = servicePackageId && pkgRecord ? pkgRecord : null;
+      const svcRaw = resolvedPkg
+        ? resolvedPkg.services[0]
+        : (serviceId ? await storage.getService(serviceId) : null);
       const subId = subServiceId || (svcRaw?.subServiceId ?? null);
       const sub = subId ? await storage.getSubService(subId) : null;
 
       if (!svcRaw && !sub) {
-        return res.status(400).json({ message: "Provide serviceId or subServiceId" });
+        return res.status(400).json({ message: "Provide serviceId, servicePackageId, or subServiceId" });
       }
 
       let svc = svcRaw;
-      if (svcRaw && serviceId && practitionerId) {
-        const sps = await storage.getServicePractitioners(serviceId);
+      const effectiveServiceIdForPractitioner = svcRaw?.id ?? serviceId;
+      if (svcRaw && effectiveServiceIdForPractitioner && practitionerId) {
+        const sps = await storage.getServicePractitioners(effectiveServiceIdForPractitioner);
         const sp = sps.find((p: any) => p.practitionerId === practitionerId);
         if (sp?.fee) {
           svc = { ...svcRaw, price: Number(sp.fee).toFixed(2) } as any;
         }
       }
 
-      const quoteProviderId = (svcRaw as any)?.providerId ?? providerId ?? null;
+      const quoteProviderId = (svcRaw as any)?.providerId ?? resolvedPkg?.providerId ?? providerId ?? null;
       const quoteProvider = quoteProviderId
         ? await storage.getProvider(quoteProviderId).catch(() => null)
         : null;
@@ -518,6 +538,9 @@ export function registerCatalogRoutes(app: Express): void {
         ? countryCurrency(quoteCountryCode as CountryCode)
         : "USD";
       const quoteRates = await getRates();
+      const packagePrice = resolvedPkg
+        ? computePackagePriceInBookingCurrency(resolvedPkg.price, quoteCurrency, quoteRates)
+        : null;
       let discount: { type: "percent" | "fixed"; value: number; code?: string } | null = null;
 
       let membershipDiscountInput: import("../lib/pricing").MembershipDiscountInput | null = null;
@@ -675,8 +698,21 @@ export function registerCatalogRoutes(app: Express): void {
 
       res.json({
         ...breakdown,
-        membershipApplied: membershipDiscountInput !== null,
+        membershipApplied: !resolvedPkg && membershipDiscountInput !== null,
         travelDistanceKm: quoteTravelDistanceKm,
+        ...(resolvedPkg
+          ? {
+              servicePackage: {
+                id: resolvedPkg.id,
+                name: resolvedPkg.name,
+                services: resolvedPkg.services.map((s) => ({
+                  id: s.id,
+                  name: s.name,
+                  duration: s.duration,
+                })),
+              },
+            }
+          : {}),
       });
     } catch (e: any) {
       console.error("Pricing quote error:", e);

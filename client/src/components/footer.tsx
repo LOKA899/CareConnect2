@@ -3,6 +3,7 @@ import { Mail, Phone, MapPin, CalendarPlus, Stethoscope, UserPlus, Activity, Hea
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/auth";
 import { useSiteBranding } from "@/hooks/use-site-branding";
+import { gregorianToIranian, isIranianLocale, toPersianDigits } from "@/lib/iranian-calendar";
 
 export function Footer() {
   const { t, i18n } = useTranslation();
@@ -317,7 +318,7 @@ export function Footer() {
         )}
 
         <div className={visibleCertificates.length > 0 ? "mt-8 pt-6 border-t text-center text-sm text-muted-foreground" : "mt-12 pt-8 border-t text-center text-sm text-muted-foreground"}>
-          <p>&copy; {new Date().getFullYear()} Golden Life. {t("footer.all_rights_reserved")}</p>
+          <p>&copy; {isIranianLocale(i18n.language) ? toPersianDigits(gregorianToIranian(new Date()).jy) : new Date().getFullYear()} Golden Life. {t("footer.all_rights_reserved")}</p>
         </div>
       </div>
     </footer>

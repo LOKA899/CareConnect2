@@ -25,6 +25,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { formatDate } from "@/lib/datetime";
 import { QuickVitalsDrawer } from "@/components/ai/quick-vitals-drawer";
 import { ClinicalQuickIntake } from "@/components/ai/clinical-quick-intake";
 
@@ -423,7 +424,7 @@ export function ClinicalStationHub({
                     Video visit · {videoVisit.providerName}
                   </div>
                   <div className="font-mono text-[11px] tabular-nums text-teal-800/80 dark:text-teal-300">
-                    {videoVisit.date} {videoVisit.startTime}
+                    {formatDate(videoVisit.date) || videoVisit.date} {videoVisit.startTime}
                   </div>
                 </div>
               </div>
@@ -463,7 +464,7 @@ export function ClinicalStationHub({
                 </div>
                 <div className="text-end shrink-0">
                   <div className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                    {nextAppt.date}
+                    {formatDate(nextAppt.date) || nextAppt.date}
                   </div>
                   <div className="font-mono text-[11px] tabular-nums text-teal-700 dark:text-teal-400">
                     {nextAppt.startTime || "—"}

@@ -19,6 +19,7 @@ import { RealtimeMessage } from "@shared/schema";
 import { clsx } from "clsx";
 import { formatDistanceToNowStrict, isToday, isYesterday, isThisWeek } from "date-fns";
 import { formatDate, formatTime, getDateFnsLocale } from "@/lib/datetime";
+import { isIranianLocale } from "@/lib/iranian-calendar";
 import { useToast } from "@/hooks/use-toast";
 import { showErrorModal } from "@/components/error-modal";
 import { useTranslation } from "react-i18next";
@@ -59,7 +60,7 @@ function formatListTime(iso: string | null | undefined, t: any) {
   const d = new Date(iso);
   if (isToday(d)) return formatTime(d, { hour: "2-digit", minute: "2-digit" });
   if (isYesterday(d)) return t("chat.yesterday", { defaultValue: "Yesterday" });
-  if (isThisWeek(d)) return formatDate(d, { weekday: "short" });
+  if (isThisWeek(d, { weekStartsOn: isIranianLocale() ? 6 : 0 })) return formatDate(d, { weekday: "short" });
   return formatDate(d, { month: "short", day: "numeric" });
 }
 

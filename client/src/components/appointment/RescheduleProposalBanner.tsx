@@ -7,6 +7,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "react-i18next";
 import { formatInCurrency } from "@/lib/currency";
+import { formatDate } from "@/lib/datetime";
 
 interface ProposedTime {
   date: string;
@@ -71,7 +72,7 @@ export function RescheduleProposalBanner({ appointmentId, appointmentNumber, inv
           ? refundMethod === "cash"
             ? t("appt_action.refund_done_cash", "Cash refund of {{amount}} recorded (to be returned directly by the provider — not credited to wallet).", { amount: fmtRefund })
             : refundMethod === "bank_transfer"
-              ? t("appt_action.refund_done_bank", "Bank transfer refund of {{amount}} recorded (not credited to wallet).", { amount: fmtRefund })
+              ? t("appt_action.refund_done_net_banking", "{{amount}} has been refunded to the original Net Banking account.", { amount: fmtRefund })
               : refundMethod === "card"
                 ? t("appt_action.refund_done_card", "{{amount}} has been refunded to the original card.", { amount: fmtRefund })
                 : refundMethod === "mixed"
@@ -81,7 +82,7 @@ export function RescheduleProposalBanner({ appointmentId, appointmentNumber, inv
       toast({
         title: accept ? t("member_reschedule.accepted", "Reschedule accepted") : t("member_reschedule.cancelled", "Appointment cancelled"),
         description: accept
-          ? t("member_reschedule.accepted_desc", "Your appointment has been rescheduled to {{date}} at {{time}}.", { date: proposedTime?.date, time: proposedTime?.startTime })
+          ? t("member_reschedule.accepted_desc", "Your appointment has been rescheduled to {{date}} at {{time}}.", { date: formatDate(proposedTime?.date) || proposedTime?.date, time: proposedTime?.startTime })
           : declinedDesc,
       });
       for (const key of invalidateKeys) {
@@ -123,7 +124,7 @@ export function RescheduleProposalBanner({ appointmentId, appointmentNumber, inv
             <div className="mt-1 flex items-center gap-2 text-sm text-amber-800 dark:text-amber-300">
               <Clock className="h-3.5 w-3.5 shrink-0" />
               <span>
-                <strong>{proposedTime.date}</strong> · {proposedTime.startTime}
+                <strong>{formatDate(proposedTime.date) || proposedTime.date}</strong> · {proposedTime.startTime}
                 {proposedTime.endTime ? ` – ${proposedTime.endTime}` : ""}
               </span>
             </div>

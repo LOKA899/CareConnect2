@@ -550,9 +550,7 @@ export function registerAdminComplianceRoutes(app: Express): void {
       const refundNote = financialRefundProcessed && refundAmount
         ? refundDestination === "cash"
           ? ` A cash refund of ${formatLocal(refundAmount, "USD")} has been recorded (to be returned directly by the provider — not credited to your wallet).`
-          : refundDestination === "bank_transfer"
-            ? ` A bank transfer refund of ${formatLocal(refundAmount, "USD")} has been recorded (not credited to your wallet).`
-            : ` A refund of ${formatLocal(refundAmount, "USD")} has been issued to your ${formatRefundDestinationLabel(refundDestination)}.`
+          : ` A refund of ${formatLocal(refundAmount, "USD")} has been issued to your ${formatRefundDestinationLabel(refundDestination)}.`
         : "";
       await storage.createNotification({
         userId: dispute.patient_id,

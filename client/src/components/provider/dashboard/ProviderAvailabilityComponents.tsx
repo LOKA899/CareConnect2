@@ -1,4 +1,12 @@
-import { formatDate } from "@/lib/datetime";
+import { formatDate, localYmd } from "@/lib/datetime";
+import {
+  IRANIAN_WEEKDAYS_SHORT,
+  getIranianWeekStart,
+  isIranianLocale,
+  parseYmdLocal,
+  toGregorianYmd,
+  toPersianDigits,
+} from "@/lib/iranian-calendar";
 import React, { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -38,6 +46,11 @@ const SE_DAY_SHORT: Record<SEDayKey, string> = {
   mon: "day_mon_short", tue: "day_tue_short", wed: "day_wed_short", thu: "day_thu_short",
   fri: "day_fri_short", sat: "day_sat_short", sun: "day_sun_short",
 };
+const SE_DAY_SHORT_FALLBACK: Record<SEDayKey, string> = {
+  mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu",
+  fri: "Fri", sat: "Sat", sun: "Sun",
+};
+const IRANIAN_DAY_ORDER: readonly SEDayKey[] = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"];
 
 type SEWindow = { start: string; end: string };
 type SEDayState = { enabled: boolean; windows: SEWindow[] };
@@ -106,7 +119,9 @@ export function StructuredScheduleEditor({
   isPendingPublish?: boolean;
 }) {
   const { toast } = useToast();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const useIranian = isIranianLocale(i18n.language);
+  const orderedDayKeys: readonly SEDayKey[] = useIranian ? IRANIAN_DAY_ORDER : SE_DAY_KEYS;
   const [state, setState] = useState<SEState>(() => seInitState(initialSchedule));
   const [isDirty, setIsDirty] = useState(false);
   const [replaceExisting, setReplaceExisting] = useState(false);
@@ -137,15 +152,19 @@ export function StructuredScheduleEditor({
     prevPendingPublish.current = !!isPendingPublish;
   }, [isPendingPublish]);
 
-  // Returns the Monday of the week that starts 'n' full weeks from today's Monday.
-  // n=0 → this week, n=1 → next week, etc.
+  // Returns the week start (Saturday for Iranian locale, Monday otherwise) offset by 'offsetWeeks'.
   const getWeekMonday = (offsetWeeks = 0): string => {
+    if (useIranian) {
+      const start = getIranianWeekStart(new Date());
+      start.setDate(start.getDate() + offsetWeeks * 7);
+      return toGregorianYmd(start);
+    }
     const d = new Date();
     d.setHours(0, 0, 0, 0);
     const dow = d.getDay(); // 0=Sun
     const daysToMon = dow === 0 ? -6 : 1 - dow;
     d.setDate(d.getDate() + daysToMon + offsetWeeks * 7);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return toGregorianYmd(d);
   };
 
   const thisWeekStart = getWeekMonday(0);
@@ -189,16 +208,17 @@ export function StructuredScheduleEditor({
     onError: () => toast({ title: t("provider_dashboard.failed_paste_schedule", "Failed to paste schedule"), variant: "destructive" }),
   });
 
-  // Add 6 days to a YYYY-MM-DD string to get Sunday of that week
-  const getWeekEnd = (monday: string): string => {
-    const d = new Date(monday);
+  // Add 6 days to a YYYY-MM-DD string to get the last day of that week
+  const getWeekEnd = (weekStartYmd: string): string => {
+    const d = parseYmdLocal(weekStartYmd) ?? new Date();
     d.setDate(d.getDate() + 6);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return toGregorianYmd(d);
   };
 
-  const fmtWeekRange = (monday: string): string => {
-    const start = new Date(monday);
-    const end = new Date(monday);
+  const fmtWeekRange = (weekStartYmd: string): string => {
+    const start = parseYmdLocal(weekStartYmd);
+    if (!start) return weekStartYmd;
+    const end = new Date(start);
     end.setDate(end.getDate() + 6);
     const fmtD = (d: Date) =>
       formatDate(d, { day: "numeric", month: "short", year: "numeric" });
@@ -210,7 +230,8 @@ export function StructuredScheduleEditor({
   const isPastWeek = (() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    return new Date(selectedWeekEnd + "T00:00:00") < today;
+    const end = parseYmdLocal(selectedWeekEnd);
+    return end ? end < today : false;
   })();
 
   // Per-day slot counts for the selected week (used by week navigator badges)
@@ -246,11 +267,14 @@ export function StructuredScheduleEditor({
 
   const addWindow = (d: SEDayKey) => {
     setState(s => {
-      const last = s[d].windows[s[d].windows.length - 1];
-      const newStart = last?.end || "09:00";
-      const [h, m] = newStart.split(":").map(Number);
-      const newEnd = `${String(Math.min((h ?? 0) + 1, 23)).padStart(2, "0")}:${String(m ?? 0).padStart(2, "0")}`;
-      return { ...s, [d]: { ...s[d], windows: [...s[d].windows, { start: newStart, end: newEnd }] } };
+      const wins = s[d].windows;
+      const last = wins[wins.length - 1];
+      const [lh, lm] = (last?.end || "12:00").split(":").map(Number);
+      const lastEndMins = (lh ?? 12) * 60 + (lm ?? 0);
+      const startMins = Math.min(lastEndMins + 60, 23 * 60);
+      const endMins = Math.min(startMins + 120, 23 * 60 + 59);
+      const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+      return { ...s, [d]: { ...s[d], windows: [...wins, { start: fmt(startMins), end: fmt(endMins) }] } };
     });
     setIsDirty(true);
   };
@@ -266,29 +290,23 @@ export function StructuredScheduleEditor({
   };
 
   const copyFromPrev = (d: SEDayKey) => {
-    const idx = SE_DAY_KEYS.indexOf(d);
+    const idx = orderedDayKeys.indexOf(d);
     if (idx <= 0) return;
-    const prev = SE_DAY_KEYS[idx - 1];
+    const prev = orderedDayKeys[idx - 1];
     setState(s => ({ ...s, [d]: { ...s[prev], windows: s[prev].windows.map(w => ({ ...w })) } }));
     setIsDirty(true);
   };
 
   const handlePublish = async () => {
-    const weekStart = new Date(selectedWeekStart + "T00:00:00");
+    const weekStart = parseYmdLocal(selectedWeekStart) ?? new Date();
     const dates: string[] = [];
     const dayMap: Record<number, SEDayKey> = { 0: "sun", 1: "mon", 2: "tue", 3: "wed", 4: "thu", 5: "fri", 6: "sat" };
-    const toLocalDateStr = (d: Date): string => {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const day = String(d.getDate()).padStart(2, "0");
-      return `${y}-${m}-${day}`;
-    };
     for (let i = 0; i < 7; i++) {
       const d = new Date(weekStart);
       d.setDate(weekStart.getDate() + i);
       const key = dayMap[d.getDay()];
       if (key && currentSchedule[key]?.enabled) {
-        dates.push(toLocalDateStr(d));
+        dates.push(toGregorianYmd(d));
       }
     }
     const first = Object.values(currentSchedule).find((v: any) => v?.enabled);
@@ -344,7 +362,7 @@ export function StructuredScheduleEditor({
   return (
     <div className="space-y-4">
       <div className="space-y-3">
-        {SE_DAY_KEYS.map((d, idx) => {
+        {orderedDayKeys.map((d, idx) => {
           const day = state[d];
           return (
             <div key={d} className="rounded-xl border border-border p-3" data-testid={`day-row-${d}`}>
@@ -371,9 +389,9 @@ export function StructuredScheduleEditor({
                       <button type="button"
                         className="text-[10px] px-1.5 py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
                         onClick={() => copyFromPrev(d)}
-                         title={t("provider_dashboard.same_as", "Same as {{day}}", { day: t(`provider_dashboard.${SE_DAY_SHORT[SE_DAY_KEYS[idx - 1]]}`, SE_DAY_SHORT[SE_DAY_KEYS[idx - 1]]) })}
+                         title={t("provider_dashboard.same_as", "Same as {{day}}", { day: t(`provider_dashboard.${SE_DAY_SHORT[orderedDayKeys[idx - 1]]}`, SE_DAY_SHORT_FALLBACK[orderedDayKeys[idx - 1]]) })}
                         data-testid={`button-copy-prev-${d}`}>
-                         ↑ {t("provider_dashboard.copy_day", "Copy {{day}}", { day: t(`provider_dashboard.${SE_DAY_SHORT[SE_DAY_KEYS[idx - 1]]}`, SE_DAY_SHORT[SE_DAY_KEYS[idx - 1]]) })}
+                         ↑ {t("provider_dashboard.copy_day", "Copy {{day}}", { day: t(`provider_dashboard.${SE_DAY_SHORT[orderedDayKeys[idx - 1]]}`, SE_DAY_SHORT_FALLBACK[orderedDayKeys[idx - 1]]) })}
                       </button>
                     )}
                   </div>
@@ -517,8 +535,14 @@ export function StructuredScheduleEditor({
                 </div>
                 {/* Per-day mini strip */}
                 <div className="flex gap-1">
-                  {(["mon","tue","wed","thu","fri","sat","sun"] as const).map(dk => {
+                  {orderedDayKeys.map((dk, i) => {
                     const dayData = weekSummary.days.find(d => d.dayKey === dk);
+                    const shortLabel = useIranian
+                      ? IRANIAN_WEEKDAYS_SHORT[i]
+                      : t(`provider_dashboard.${SE_DAY_SHORT[dk]}`, SE_DAY_SHORT_FALLBACK[dk]);
+                    const totalLabel = dayData
+                      ? (useIranian ? toPersianDigits(dayData.total) : dayData.total)
+                      : "—";
                     return (
                       <div
                         key={dk}
@@ -529,14 +553,10 @@ export function StructuredScheduleEditor({
                               : "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300"
                             : "bg-muted/60 text-muted-foreground/50"
                         }`}
-                        title={dayData ? `${dk}: ${dayData.available} free, ${dayData.booked} booked` : `${dk}: no slots`}
+                        title={dayData ? `${shortLabel}: ${dayData.available} free, ${dayData.booked} booked` : `${shortLabel}: no slots`}
                       >
-                        {SE_DAY_SHORT[dk].slice(0,1)}
-                        {dayData ? (
-                          <span className="block text-[8px]">{dayData.total}</span>
-                        ) : (
-                          <span className="block text-[8px]">—</span>
-                        )}
+                        {shortLabel}
+                        <span className="block text-[8px]">{totalLabel}</span>
                       </div>
                     );
                   })}
@@ -688,7 +708,11 @@ export function StructuredScheduleEditor({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 py-2">
-            <Label className="text-xs">{t("provider_dashboard.target_week", "Target week starting (Monday)")}</Label>
+            <Label className="text-xs">
+              {useIranian
+                ? t("provider_dashboard.target_week_iranian", "Target week starting (Saturday)")
+                : t("provider_dashboard.target_week", "Target week starting (Monday)")}
+            </Label>
             <Input
               type="date"
               value={pasteTargetDate}
@@ -863,7 +887,7 @@ export function ProviderOfficeHoursCard({
 export function AvailabilityExceptionsCard() {
   const { toast } = useToast();
   const { t } = useTranslation();
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localYmd();
   const [date, setDate] = useState(todayStr);
   const [reason, setReason] = useState("");
 
@@ -936,7 +960,7 @@ export function AvailabilityExceptionsCard() {
             {(exceptions as any[]).map((ex: any) => (
               <div key={ex.id} className="flex items-center justify-between p-2 rounded-md border" data-testid={`row-exception-${ex.date}`}>
                 <div>
-                  <span className="text-sm font-medium">{ex.date}</span>
+                  <span className="text-sm font-medium">{formatDate(ex.date) || ex.date}</span>
                   {ex.reason && <span className="text-xs text-muted-foreground ml-2">{ex.reason}</span>}
                 </div>
                 <Button
@@ -1121,7 +1145,7 @@ export function WorkloadControlsCard({ provider }: { provider: any }) {
               onChange={e => setMinGap(e.target.value)}
               data-testid="input-min-gap-minutes"
             />
-             <p className="text-xs text-muted-foreground">{t("provider_dashboard.min_gap_hint", "0 = no gap required. Max 120 min.")}</p>
+             <p className="text-xs text-muted-foreground">{t("provider_dashboard.min_gap_hint", "0 = no extra gap. Enforced between back-to-back appointments alongside service and schedule buffers (Max 120 min).")}</p>
           </div>
           <div className="space-y-1">
              <Label className="text-xs">{t("provider_dashboard.min_notice", "Minimum booking notice (minutes)")}</Label>
@@ -1221,7 +1245,7 @@ type TimeOffRow = {
 export function ProviderTimeOffCard() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localYmd();
   const [startDate, setStartDate] = useState(todayStr);
   const [endDate, setEndDate] = useState(todayStr);
   const [reason, setReason] = useState("");
@@ -1264,7 +1288,11 @@ export function ProviderTimeOffCard() {
 
   const upcoming = items.filter((it) => it.endDate >= todayStr);
   const past = items.filter((it) => it.endDate < todayStr);
-  const fmtRange = (s: string, e: string) => (s === e ? s : `${s} → ${e}`);
+  const fmtRange = (s: string, e: string) => {
+    const fs = formatDate(s) || s;
+    const fe = formatDate(e) || e;
+    return s === e ? fs : `${fs} → ${fe}`;
+  };
 
   return (
     <Card data-testid="card-time-off">

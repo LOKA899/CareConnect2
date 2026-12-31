@@ -605,6 +605,7 @@ export async function runStartupMigrations() {
     // ── Package columns on appointments ───────────────────────────────────────
     await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS package_id_used VARCHAR REFERENCES user_packages(id)`);
     await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS package_discount_amount DECIMAL(10,2) DEFAULT 0.00`);
+    await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS service_package_id VARCHAR`);
 
     // ── RBAC: admin_roles, rbac_permissions, role_permissions, admin_assignments ─
     await pool.query(`CREATE TABLE IF NOT EXISTS admin_roles (
@@ -1336,6 +1337,7 @@ export async function runStartupMigrations() {
     await pool.query(`ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'USD'`);
     await pool.query(`ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS duration_minutes INTEGER DEFAULT 30`);
     await pool.query(`ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS requested_by VARCHAR REFERENCES users(id)`);
+    await pool.query(`ALTER TABLE service_requests ALTER COLUMN sub_service_name DROP NOT NULL`);
 
     // sub_services: lifecycle status (draft / pending_approval / active / inactive / deprecated / archived)
     await pool.query(`ALTER TABLE sub_services ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active'`);
@@ -2703,7 +2705,7 @@ async function seedRbacRoles(): Promise<void> {
     const seed = [
       { key: 'wallet',        name: 'Wallet',          descr: 'In-app wallet balance — instant payment',            enabled: true,  prio: 10, countries: null,           env: 'production' },
       { key: 'cash',          name: 'Cash',             descr: 'Pay at appointment — provider confirms receipt',      enabled: true,  prio: 20, countries: null,           env: 'production' },
-      { key: 'bank_transfer', name: 'Bank Transfer',    descr: 'Direct bank transfer — confirmed after verification', enabled: true,  prio: 30, countries: null,           env: 'production' },
+      { key: 'bank_transfer', name: 'Net Banking',      descr: 'Online net banking payment collected by the platform', enabled: true,  prio: 30, countries: null,           env: 'production' },
       { key: 'stripe',        name: 'Stripe',           descr: 'Credit / debit card via Stripe checkout',            enabled: true,  prio: 40, countries: null,           env: 'production' },
       { key: 'razorpay',      name: 'Razorpay',         descr: 'Card, UPI, and netbanking for Indian users',          enabled: false, prio: 50, countries: ['IN'],         env: 'sandbox'    },
       { key: 'paypal',        name: 'PayPal',           descr: 'PayPal checkout (international)',                     enabled: false, prio: 60, countries: null,           env: 'sandbox'    },
@@ -2719,6 +2721,15 @@ async function seedRbacRoles(): Promise<void> {
         ON CONFLICT (provider_key) DO NOTHING
       `, [p.key, p.name, p.descr, p.enabled, p.env, p.prio, p.countries]);
     }
+    // Migrate legacy offline bank-transfer label/description to online Net Banking
+    await pool.query(`
+      UPDATE payment_providers
+         SET display_name = 'Net Banking',
+             description = 'Online net banking payment collected by the platform',
+             updated_at = NOW()
+       WHERE provider_key = 'bank_transfer'
+         AND description LIKE 'Direct bank transfer%'
+    `);
     console.log('[db] payment_providers table ready + seeded');
   } catch (err: any) {
     console.warn('[db] payment_providers:', err.message);
@@ -2979,7 +2990,7 @@ async function seedRbacRoles(): Promise<void> {
   try {
     const defaultPaymentMethods = [
       { method: 'cash',          label: 'Cash',          surchargeType: 'none', surchargeValue: 0, discountType: 'none', discountValue: 0, priority: 10 },
-      { method: 'bank_transfer', label: 'Bank Transfer',  surchargeType: 'none', surchargeValue: 0, discountType: 'none', discountValue: 0, priority: 20 },
+      { method: 'bank_transfer', label: 'Net Banking',    surchargeType: 'none', surchargeValue: 0, discountType: 'none', discountValue: 0, priority: 20 },
       { method: 'wallet',        label: 'Wallet Credits', surchargeType: 'none', surchargeValue: 0, discountType: 'percent', discountValue: 2, priority: 30 },
       { method: 'card',          label: 'Credit/Debit Card', surchargeType: 'percent', surchargeValue: 3, discountType: 'none', discountValue: 0, priority: 40 },
       { method: 'stripe',        label: 'Stripe',         surchargeType: 'percent', surchargeValue: 3, discountType: 'none', discountValue: 0, priority: 50 },
@@ -3631,6 +3642,94 @@ async function seedRbacRoles(): Promise<void> {
     console.log('[db] packages.local_prices ready');
   } catch (err: any) { console.warn('[db] P-FINAL packages.local_prices:', err.message); }
 
+}
+
+let _servicePkgMigrationPromise: Promise<void> | null = null;
+
+/**
+ * Dedicated fast DDL for bundled service packages & provider service requests.
+ * Runs first in migrationSteps (and pre-listen) so column additions are never
+ * skipped by unrelated warnings in runStartupMigrations() or cached fingerprints.
+ */
+export function runServicePackagesAndRequestsMigration(): Promise<void> {
+  if (!isDatabaseConfigured || isOfflineFallbackActive()) {
+    return Promise.resolve();
+  }
+  if (!_servicePkgMigrationPromise) {
+    _servicePkgMigrationPromise = (async () => {
+      console.log("[db] service packages & requests migration starting");
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS service_packages (
+          id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          provider_id VARCHAR NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          description TEXT,
+          price DECIMAL(10,2) NOT NULL,
+          duration INTEGER,
+          image_url TEXT,
+          is_active BOOLEAN DEFAULT true,
+          sort_order INTEGER DEFAULT 0,
+          created_at TIMESTAMP DEFAULT NOW(),
+          updated_at TIMESTAMP DEFAULT NOW()
+        )
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS package_services (
+          id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          package_id VARCHAR NOT NULL REFERENCES service_packages(id) ON DELETE CASCADE,
+          service_id VARCHAR NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+          sort_order INTEGER DEFAULT 0
+        )
+      `);
+      await pool.query(`CREATE INDEX IF NOT EXISTS idx_package_services_pkg ON package_services(package_id)`);
+      await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS service_package_id VARCHAR`);
+      await pool.query(`
+        DO $$ BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint WHERE conname = 'appointments_service_package_id_service_packages_id_fk'
+          ) THEN
+            ALTER TABLE appointments
+              ADD CONSTRAINT appointments_service_package_id_service_packages_id_fk
+              FOREIGN KEY (service_package_id) REFERENCES service_packages(id) ON DELETE SET NULL;
+          END IF;
+        EXCEPTION WHEN others THEN NULL;
+        END $$
+      `);
+      await pool.query(`CREATE INDEX IF NOT EXISTS idx_appointments_service_package_id ON appointments(service_package_id)`);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS service_requests (
+          id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          provider_id VARCHAR NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+          category TEXT NOT NULL,
+          service_name TEXT NOT NULL,
+          sub_service_name TEXT,
+          description TEXT,
+          suggested_price DECIMAL(10,2),
+          currency TEXT DEFAULT 'USD',
+          duration_minutes INTEGER DEFAULT 30,
+          location_mode TEXT DEFAULT 'both',
+          admin_notes TEXT,
+          rejection_reason TEXT,
+          status TEXT NOT NULL DEFAULT 'pending_review',
+          requested_by VARCHAR REFERENCES users(id),
+          reviewed_by VARCHAR REFERENCES users(id),
+          reviewed_at TIMESTAMP,
+          country_code TEXT NOT NULL DEFAULT 'HU',
+          created_at TIMESTAMP DEFAULT NOW(),
+          updated_at TIMESTAMP DEFAULT NOW()
+        )
+      `);
+      await pool.query(`ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS duration_minutes INTEGER DEFAULT 30`);
+      await pool.query(`ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS requested_by VARCHAR`);
+      await pool.query(`ALTER TABLE service_requests ALTER COLUMN sub_service_name DROP NOT NULL`);
+      console.log("[db] service packages & requests migration ready");
+    })().catch((err) => {
+      _servicePkgMigrationPromise = null;
+      throw err;
+    });
+  }
+  return _servicePkgMigrationPromise;
 }
 
 /**

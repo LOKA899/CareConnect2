@@ -156,6 +156,7 @@ export function registerAdminHomeRoutes(app: Express): void {
             COUNT(*) FILTER (WHERE status IN ('new','triaged','in_progress','waiting_for_user') AND severity IN ('critical','high')) AS critical_bugs,
             COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE) AS new_today
           FROM bug_reports
+          WHERE soft_deleted = false ${ccClause}
         `);
 
         // ── Scheduler health (in-memory, no DB) ──────────────────────────────
