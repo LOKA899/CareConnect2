@@ -53,6 +53,7 @@ import { getStripe, isStripeConfigured, createCheckoutSession } from "../stripe"
 import { round2, roundBookingAmount } from "../lib/math";
 import { currencyFractionDigits, nativeCurrencyForCountry } from "@shared/currency";
 import { paymentLimiter } from "../middleware/rateLimiter";
+import { rejectIfPlatformFrozen } from "../lib/circuit-breaker";
 import {
   uploadAvatarImage,
   uploadGalleryImage,
@@ -606,6 +607,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
   // Create a payout request — wrapped in a serialisable transaction with a
   // FOR UPDATE lock on provider_wallets to prevent concurrent double-spend.
   app.post("/api/provider/payout-requests", authenticateToken, async (req: AuthRequest, res: Response) => {
+    if (await rejectIfPlatformFrozen(res)) return;
     if (req.user?.role !== "provider") return res.status(403).json({ message: "Provider account required" });
     const provider = await storage.getProviderByUserId(req.user!.id);
     if (!provider) return res.status(404).json({ message: "Provider not found" });
@@ -887,6 +889,7 @@ export function registerProviderWalletPayoutsRoutes(app: Express): void {
   // provider wallet only after Stripe confirms payment.
   app.post("/api/provider/wallet/topup", authenticateToken, paymentLimiter, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       if (req.user?.role !== "provider") {
         return res.status(403).json({ message: "Provider account required" });
       }

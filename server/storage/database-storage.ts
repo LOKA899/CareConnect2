@@ -250,6 +250,7 @@ import { round2, roundToCents, roundBookingAmount } from "../lib/math";
 import { currencyFractionDigits } from "@shared/currency";
 import { eq, and, desc, or, sql, count, asc, aliasedTable, inArray, gte, lte, lt, ilike, isNull, type SQL } from "drizzle-orm";
 import { canTransition, nextStatusesFor } from "../lib/appointmentStatus";
+import { resolveSessionPaymentStatus } from "../lib/multi-session";
 
 function mapProviderEarningRow(row: any): ProviderEarning {
   return {
@@ -2256,8 +2257,16 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     if (result.length === 0) return undefined;
 
     const r = result[0];
-    const paymentStatus = r.payments?.status ?? "pending";
-    const paymentMethod = r.payments?.paymentMethod ?? null;
+    let rootPayment = r.payments ?? null;
+    const isInheritedFromParent = !rootPayment && Boolean(r.appointments.parentAppointmentId);
+    if (isInheritedFromParent && r.appointments.parentAppointmentId) {
+      rootPayment = (await this.getPaymentByAppointment(r.appointments.parentAppointmentId)) ?? null;
+    }
+    const paymentStatus = resolveSessionPaymentStatus({
+      session: r.appointments,
+      rootPayment,
+    });
+    const paymentMethod = rootPayment?.paymentMethod ?? null;
     return {
       ...r.appointments,
       patient: r.patientUser,
@@ -2268,14 +2277,100 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       service: r.services || undefined,
       servicePackage: r.servicePackages || undefined,
       practitioner: (r.practitioners as any) || undefined,
-      payment: r.payments
+      payment: rootPayment
         ? {
-            ...r.payments,
+            ...rootPayment,
             status: paymentStatus,
+            seriesPaymentStatus: rootPayment.status ?? "pending",
             paymentMethod,
-           } as any
+            isInheritedFromParent,
+          } as any
         : undefined,
     };
+  }
+
+  private async enrichAppointmentsWithSeriesPayment<T extends { appointments: Appointment; payments: Payment | null }>(
+    rows: T[],
+  ): Promise<{
+    parentPaymentMap: Map<string, Payment>;
+    seriesMetaMap: Map<string, { sessionIndex: number; totalSessions: number; rootAppointmentId: string }>;
+  }> {
+    const parentIds = Array.from(
+      new Set(
+        rows
+          .map((r) => r.appointments.parentAppointmentId)
+          .filter((pid): pid is string => Boolean(pid)),
+      ),
+    );
+    const parentPaymentMap = new Map<string, Payment>();
+    const seriesMetaMap = new Map<string, { sessionIndex: number; totalSessions: number; rootAppointmentId: string }>();
+
+    if (parentIds.length === 0) {
+      return { parentPaymentMap, seriesMetaMap };
+    }
+
+    const missingPaymentParentIds = Array.from(
+      new Set(
+        rows
+          .filter((r) => !r.payments && r.appointments.parentAppointmentId)
+          .map((r) => r.appointments.parentAppointmentId!)
+          .filter(Boolean),
+      ),
+    );
+
+    const [parentPayments, seriesRows] = await Promise.all([
+      missingPaymentParentIds.length > 0
+        ? db.select().from(payments).where(inArray(payments.appointmentId, missingPaymentParentIds))
+        : Promise.resolve([] as Payment[]),
+      db
+        .select({
+          id: appointments.id,
+          parentAppointmentId: appointments.parentAppointmentId,
+          date: appointments.date,
+          startTime: appointments.startTime,
+          createdAt: appointments.createdAt,
+        })
+        .from(appointments)
+        .where(
+          or(
+            inArray(appointments.id, parentIds),
+            inArray(appointments.parentAppointmentId, parentIds),
+          ),
+        ),
+    ]);
+
+    for (const p of parentPayments) {
+      if (p.appointmentId) parentPaymentMap.set(p.appointmentId, p);
+    }
+
+    const grouped = new Map<string, typeof seriesRows>();
+    for (const s of seriesRows) {
+      const rootId = s.parentAppointmentId || s.id;
+      const list = grouped.get(rootId) ?? [];
+      list.push(s);
+      grouped.set(rootId, list);
+    }
+    for (const [rootId, group] of Array.from(grouped.entries())) {
+      group.sort((a, b) => {
+        if (!a.parentAppointmentId && b.parentAppointmentId) return -1;
+        if (a.parentAppointmentId && !b.parentAppointmentId) return 1;
+        const cmpDate = String(a.date).localeCompare(String(b.date));
+        if (cmpDate !== 0) return cmpDate;
+        const cmpTime = String(a.startTime).localeCompare(String(b.startTime));
+        if (cmpTime !== 0) return cmpTime;
+        return new Date(a.createdAt as any).getTime() - new Date(b.createdAt as any).getTime();
+      });
+      const totalSessions = group.length;
+      group.forEach((item, idx) => {
+        seriesMetaMap.set(item.id, {
+          sessionIndex: idx + 1,
+          totalSessions,
+          rootAppointmentId: rootId,
+        });
+      });
+    }
+
+    return { parentPaymentMap, seriesMetaMap };
   }
 
   async getAppointmentsByPatient(patientId: string): Promise<AppointmentWithDetails[]> {
@@ -2305,23 +2400,42 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       .orderBy(desc(appointments.createdAt))
       .limit(500);
 
-    return result.map(r => ({
-      ...r.appointments,
-      patient: r.users,
-      provider: {
-        ...r.providers,
-        user: r.users_2,
-      },
-      service: r.services || undefined,
-      servicePackage: r.servicePackages || undefined,
-      practitioner: (r.practitioners as any) || undefined,
-       payment: r.payments
-         ? ({
-             ...r.payments,
-             status: r.payments.status ?? "pending",
-           } as any)
-         : undefined,
-    }));
+    const { parentPaymentMap, seriesMetaMap } = await this.enrichAppointmentsWithSeriesPayment(result);
+
+    return result.map(r => {
+      const rootPayment =
+        r.payments ??
+        (r.appointments.parentAppointmentId
+          ? parentPaymentMap.get(r.appointments.parentAppointmentId)
+          : undefined);
+      const isInheritedFromParent = !r.payments && Boolean(r.appointments.parentAppointmentId && rootPayment);
+      const paymentStatus = resolveSessionPaymentStatus({
+        session: r.appointments,
+        rootPayment,
+      });
+      const seriesMeta = seriesMetaMap.get(r.appointments.id);
+      return {
+        ...r.appointments,
+        ...(seriesMeta ? seriesMeta : {}),
+        patient: r.users,
+        provider: {
+          ...r.providers,
+          user: r.users_2,
+        },
+        service: r.services || undefined,
+        servicePackage: r.servicePackages || undefined,
+        practitioner: (r.practitioners as any) || undefined,
+        payment: rootPayment
+          ? ({
+              ...rootPayment,
+              status: paymentStatus,
+              seriesPaymentStatus: rootPayment.status ?? "pending",
+              paymentMethod: rootPayment.paymentMethod ?? null,
+              isInheritedFromParent,
+            } as any)
+          : undefined,
+      };
+    });
   }
 
   async getAppointmentsByProvider(providerId: string): Promise<AppointmentWithDetails[]> {
@@ -2351,11 +2465,24 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
       .orderBy(desc(appointments.createdAt))
       .limit(500);
 
+    const { parentPaymentMap, seriesMetaMap } = await this.enrichAppointmentsWithSeriesPayment(result);
+
     return result.map(r => {
-      const paymentStatus = r.payments?.status ?? "pending";
-      const paymentMethod = r.payments?.paymentMethod ?? null;
+      const rootPayment =
+        r.payments ??
+        (r.appointments.parentAppointmentId
+          ? parentPaymentMap.get(r.appointments.parentAppointmentId)
+          : undefined);
+      const isInheritedFromParent = !r.payments && Boolean(r.appointments.parentAppointmentId && rootPayment);
+      const paymentStatus = resolveSessionPaymentStatus({
+        session: r.appointments,
+        rootPayment,
+      });
+      const paymentMethod = rootPayment?.paymentMethod ?? null;
+      const seriesMeta = seriesMetaMap.get(r.appointments.id);
       return {
         ...r.appointments,
+        ...(seriesMeta ? seriesMeta : {}),
         patient: r.users,
         provider: {
           ...r.providers,
@@ -2364,11 +2491,13 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
         service: r.services || undefined,
         servicePackage: r.servicePackages || undefined,
         practitioner: (r.practitioners as any) || undefined,
-        payment: r.payments
+        payment: rootPayment
           ? {
-              ...r.payments,
+              ...rootPayment,
               status: paymentStatus,
+              seriesPaymentStatus: rootPayment.status ?? "pending",
               paymentMethod,
+              isInheritedFromParent,
             } as any
           : undefined,
       };

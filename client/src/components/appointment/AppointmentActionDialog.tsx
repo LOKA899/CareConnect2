@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { formatInCurrency } from "@/lib/currency";
+import { formatDate } from "@/lib/datetime";
+import { reportStatusLabel } from "@/lib/report-localization";
 import { Loader2, AlertTriangle, RefreshCw, X, UserX, Wallet, Clock, CheckCircle2, CalendarDays } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { localizeErrorMessage } from "@shared/error-localization";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -30,6 +33,26 @@ import { Badge } from "@/components/ui/badge";
 
 export type AppointmentAction = "cancel" | "reschedule" | "no_show" | "propose";
 
+interface SeriesQuoteSession {
+  id: string;
+  sessionIndex: number;
+  appointmentNumber?: string | null;
+  date: string;
+  startTime: string;
+  endTime?: string | null;
+  status: string;
+  refundStatus?: string | null;
+  refundAmount?: string | null;
+  isParent?: boolean;
+  isCurrent?: boolean;
+  canCancel: boolean;
+  cannotCancelReason?: string;
+  hoursBeforeStart: number | null;
+  shareLocal?: number;
+  quoteRefundLocal?: number;
+  quotePolicy?: string;
+}
+
 interface QuoteResponse {
   canPerform: boolean;
   reason?: string;
@@ -46,6 +69,8 @@ interface QuoteResponse {
   displayCurrency?: string;
   paymentMethod?: string;
   refundDestination?: "wallet" | "card" | "cash" | "bank_transfer" | "mixed" | "none";
+  seriesSessions?: SeriesQuoteSession[];
+  selectedSessionIds?: string[];
 }
 
 function getRefundPreviewNotice(destination: string | undefined, t: any): string {
@@ -100,6 +125,8 @@ interface Props {
   action: AppointmentAction;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Optional pre-selected session IDs when cancelling part of a multi-session booking. */
+  defaultSelectedSessionIds?: string[];
   /** Query keys to invalidate on success. */
   invalidateKeys?: (string | (string | number)[])[];
   /** Called after a successful action with the server response. */
@@ -165,6 +192,7 @@ export function AppointmentActionDialog({
   action,
   open,
   onOpenChange,
+  defaultSelectedSessionIds,
   invalidateKeys = [],
   onSuccess,
 }: Props) {
@@ -179,6 +207,9 @@ export function AppointmentActionDialog({
   const [newDate, setNewDate] = useState("");
   const [newStartTime, setNewStartTime] = useState("");
   const [newEndTime, setNewEndTime] = useState("");
+  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
+
+  const defaultSelectionKey = defaultSelectedSessionIds?.join(",") ?? "";
 
   // Reset form when dialog opens. Times are selected from the provider's
   // availability response; arbitrary typed times are intentionally unsupported.
@@ -193,8 +224,20 @@ export function AppointmentActionDialog({
       setNewDate(`${yyyy}-${mm}-${dd}`);
       setNewStartTime("");
       setNewEndTime("");
+      if (action === "cancel") {
+        const initialIds = defaultSelectionKey ? defaultSelectionKey.split(",").filter(Boolean) : [];
+        if (initialIds.length > 0) {
+          setSelectedSessionIds(Array.from(new Set(initialIds)));
+        } else if (appointmentId) {
+          setSelectedSessionIds([appointmentId]);
+        } else {
+          setSelectedSessionIds([]);
+        }
+      } else {
+        setSelectedSessionIds([]);
+      }
     }
-  }, [open, appointmentId, action]);
+  }, [open, appointmentId, action, defaultSelectionKey]);
 
   const { data: appointment } = useQuery<AppointmentContext>({
     queryKey: ["/api/appointments", appointmentId],
@@ -202,11 +245,18 @@ export function AppointmentActionDialog({
     staleTime: 0,
   });
 
+  const sessionIdsParam =
+    action === "cancel" && selectedSessionIds.length > 0
+      ? selectedSessionIds.join(",")
+      : "";
+
   const { data: quote, isLoading: quoteLoading } = useQuery<QuoteResponse>({
-    queryKey: ["/api/appointments", appointmentId, "action-quote", action],
+    queryKey: ["/api/appointments", appointmentId, "action-quote", action, sessionIdsParam],
     queryFn: async () => {
+      const params = new URLSearchParams({ action });
+      if (sessionIdsParam) params.set("sessionIds", sessionIdsParam);
       const res = await fetch(
-        `/api/appointments/${appointmentId}/action-quote?action=${action}`,
+        `/api/appointments/${appointmentId}/action-quote?${params.toString()}`,
         {
           credentials: "include",
           headers: { "X-App-Language": activeLang, "Accept-Language": activeLang },
@@ -217,7 +267,25 @@ export function AppointmentActionDialog({
     },
     enabled: open && !!appointmentId,
     staleTime: 0,
+    placeholderData: (prev) => prev,
   });
+
+  const seriesSessions = quote?.seriesSessions ?? [];
+  const isMultiSessionCancel = action === "cancel" && seriesSessions.length > 1;
+  const cancellableSessionIds = useMemo(
+    () => seriesSessions.filter((s) => s.canCancel).map((s) => s.id),
+    [seriesSessions],
+  );
+
+  useEffect(() => {
+    if (!open || !isMultiSessionCancel || cancellableSessionIds.length === 0) return;
+    const hasCancellableSelection = selectedSessionIds.some((id) =>
+      cancellableSessionIds.includes(id),
+    );
+    if (!hasCancellableSelection && selectedSessionIds.length > 0) {
+      setSelectedSessionIds([cancellableSessionIds[0]]);
+    }
+  }, [open, isMultiSessionCancel, cancellableSessionIds, selectedSessionIds]);
 
   const reasonCodes = quote?.reasonCodes ?? [];
 
@@ -272,6 +340,9 @@ export function AppointmentActionDialog({
       const body: Record<string, any> = { action };
       if (reason) body.reason = reason;
       if (reasonCode) body.reasonCode = reasonCode;
+      if (action === "cancel" && selectedSessionIds.length > 0) {
+        body.sessionIds = selectedSessionIds;
+      }
       if (action === "reschedule" || action === "propose") {
         body.newDate = newDate;
         body.newStartTime = newStartTime;
@@ -281,8 +352,12 @@ export function AppointmentActionDialog({
       return res.json();
     },
     onSuccess: (data) => {
+      const cancelledCount = Array.isArray(data?.cancelledIds) ? data.cancelledIds.length : 1;
       const titleByAction: Record<AppointmentAction, string> = {
-        cancel: t("appt_action.cancelled_toast", "Appointment cancelled"),
+        cancel:
+          cancelledCount > 1
+            ? t("appt_action.cancelled_multi_toast", "{{count}} sessions cancelled", { count: cancelledCount })
+            : t("appt_action.cancelled_toast", "Appointment cancelled"),
         reschedule: t("appt_action.rescheduled_toast", "Appointment rescheduled"),
         no_show: t("appt_action.no_show_toast", "Marked as no-show"),
         propose: t("appt_action.proposed_toast", "New time proposed — waiting for member response"),
@@ -307,6 +382,7 @@ export function AppointmentActionDialog({
           ? t("appt_action.no_refund_policy_desc", "No refund applies based on the cancellation policy.")
           : undefined,
       });
+      queryClient.invalidateQueries({ queryKey: ["/api/appointments"] });
       for (const key of invalidateKeys) {
         queryClient.invalidateQueries({ queryKey: Array.isArray(key) ? key : [key] });
       }
@@ -327,6 +403,7 @@ export function AppointmentActionDialog({
 
   const canSubmit = (() => {
     if (mutation.isPending) return false;
+    if (isMultiSessionCancel && selectedSessionIds.length === 0) return false;
     if (!quote?.canPerform) return false;
     if (action === "reschedule" || action === "propose") {
       return !!newDate && !!newStartTime && !!newEndTime;
@@ -366,14 +443,123 @@ export function AppointmentActionDialog({
             </Alert>
           )}
 
-          {quote?.canPerform && action === "cancel" && (
+          {isMultiSessionCancel && (
+            <div className="rounded-xl border bg-card p-3.5 space-y-2.5" data-testid="multi-session-cancel-selector">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {t("appt_action.select_sessions_to_cancel", "Select sessions to cancel")}
+                </span>
+                {cancellableSessionIds.length > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    {appointmentId && cancellableSessionIds.includes(appointmentId) && (
+                      <Button
+                        type="button"
+                        variant={selectedSessionIds.length === 1 && selectedSessionIds[0] === appointmentId ? "secondary" : "ghost"}
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => setSelectedSessionIds([appointmentId])}
+                        data-testid="button-select-this-session"
+                      >
+                        {t("appt_action.this_session_only", "This session")}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant={selectedSessionIds.length === cancellableSessionIds.length ? "secondary" : "ghost"}
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => setSelectedSessionIds(cancellableSessionIds)}
+                      data-testid="button-select-all-sessions"
+                    >
+                      {t("appt_action.all_remaining_sessions", "All remaining ({{count}})", { count: cancellableSessionIds.length })}
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              <div className="max-h-52 overflow-y-auto space-y-1.5 pe-1">
+                {seriesSessions.map((sess) => {
+                  const checked = selectedSessionIds.includes(sess.id);
+                  const toggle = () => {
+                    if (!sess.canCancel) return;
+                    setSelectedSessionIds((prev) =>
+                      prev.includes(sess.id)
+                        ? prev.filter((id) => id !== sess.id)
+                        : [...prev, sess.id],
+                    );
+                  };
+                  return (
+                    <label
+                      key={sess.id}
+                      className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-xs transition-colors ${
+                        !sess.canCancel
+                          ? "opacity-55 cursor-not-allowed bg-muted/40"
+                          : checked
+                            ? "border-primary/50 bg-primary/5 cursor-pointer"
+                            : "border-border hover:bg-muted/30 cursor-pointer"
+                      }`}
+                      data-testid={`cancel-session-option-${sess.id}`}
+                    >
+                      <Checkbox
+                        checked={checked}
+                        disabled={!sess.canCancel}
+                        onCheckedChange={() => toggle()}
+                        className="mt-0.5"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-foreground">
+                            {t("appt_action.session_n", "Session {{number}}", { number: sess.sessionIndex })}
+                            {sess.isCurrent && (
+                              <span className="ms-1.5 text-[10px] font-normal text-primary">
+                                ({t("appt_action.current_badge", "Current")})
+                              </span>
+                            )}
+                          </span>
+                          <Badge variant="outline" className="text-[10px] h-5 capitalize">
+                            {reportStatusLabel(t, sess.status, sess.status.replace(/_/g, " "))}
+                          </Badge>
+                        </div>
+                        <div className="text-muted-foreground mt-0.5 flex flex-wrap items-center justify-between gap-1">
+                          <span>
+                            {formatDate(`${sess.date}T12:00:00`, { weekday: "short", month: "short", day: "numeric" }) || sess.date} · {sess.startTime}
+                            {sess.endTime ? ` – ${sess.endTime}` : ""}
+                          </span>
+                          {sess.canCancel && typeof sess.quoteRefundLocal === "number" && (
+                            <span className="font-medium text-foreground tabular-nums">
+                              {sess.quoteRefundLocal > 0
+                                ? formatInCurrency(sess.quoteRefundLocal, quote?.displayCurrency ?? "USD")
+                                : t("provider_sweep.action.no_refund", "No refund")}
+                            </span>
+                          )}
+                        </div>
+                        {!sess.canCancel && sess.cannotCancelReason && (
+                          <div className="text-[11px] text-destructive mt-0.5">
+                            {localizeErrorMessage(sess.cannotCancelReason, activeLang)}
+                          </div>
+                        )}
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {selectedSessionIds.length === 0 && (
+                <p className="text-xs text-destructive">
+                  {t("appt_action.select_at_least_one", "Select at least one session to cancel.")}
+                </p>
+              )}
+            </div>
+          )}
+
+          {quote?.canPerform && action === "cancel" && (!isMultiSessionCancel || selectedSessionIds.length > 0) && (
             <div className="rounded-xl border bg-muted/30 p-4 space-y-3" data-testid="alert-refund-preview">
               <div className="flex items-center gap-2">
                 <Wallet className="h-4 w-4 text-primary shrink-0" />
                 <span className="font-semibold text-sm">{t("appt_action.refund_preview", "Refund preview")}</span>
                   <Badge
                   variant={quote.refund.amount > 0 ? "default" : "secondary"}
-                  className="ml-auto text-[10px] h-5"
+                  className="ms-auto text-[10px] h-5"
                   data-testid="badge-refund-policy"
                 >
                   {quote.refund.policy === "full" || quote.refund.policy === "provider_full"

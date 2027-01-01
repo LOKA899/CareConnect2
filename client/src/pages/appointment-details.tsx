@@ -6,6 +6,7 @@ import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizePersonName, localizePlace } from "@shared/display-localization";
 import {
   reportLifecycleActionLabel,
+  reportPaymentMethodLabel,
   reportRoleLabel,
   reportStatusLabel,
 } from "@/lib/report-localization";
@@ -84,6 +85,7 @@ import { PreparationPanel } from "@/components/appointment/PreparationPanel";
 import { PostAppointmentSummary } from "@/components/appointment/PostAppointmentSummary";
 import { HomeVisitCoverage } from "@/components/appointment/HomeVisitCoverage";
 import { AppointmentTimeContext } from "@/components/appointment/AppointmentTimeContext";
+import { StatusBadge } from "@/components/ui/status-badge";
 
 /* ── ICS / Calendar helpers ────────────────────────────────────────── */
 function buildGoogleCalendarUrl(appt: any): string {
@@ -168,6 +170,11 @@ export default function AppointmentDetails() {
   const { toast } = useToast();
   const { format: fmtMoney, formatConverted } = useCurrency();
   const [actionTarget, setActionTarget] = useState<AppointmentAction | null>(null);
+  const [cancelDefaultSessionIds, setCancelDefaultSessionIds] = useState<string[] | undefined>(undefined);
+  const openCancelDialog = (ids?: string[]) => {
+    setCancelDefaultSessionIds(ids);
+    setActionTarget("cancel");
+  };
   const [copied, setCopied] = useState(false);
   const [disputeOpen, setDisputeOpen] = useState(false);
   const [disputeReason, setDisputeReason] = useState("");
@@ -357,8 +364,22 @@ function disputeReasonLabel(reason: string, t: any): string {
   const hasActiveDispute = !!activeDispute;
   const isDisputePending = activeDispute && ["open", "under_review"].includes(activeDispute.status);
 
-  const canCancel =
-    appt && ["pending", "approved", "confirmed"].includes(appt.status);
+  const CANCELLABLE_STATUSES = [
+    "pending",
+    "approved",
+    "confirmed",
+    "rescheduled",
+    "reschedule_proposed",
+  ];
+  const seriesAppointments: any[] = Array.isArray((appt as any)?.seriesAppointments)
+    ? (appt as any).seriesAppointments
+    : [];
+  const isMultiSession = seriesAppointments.length > 1;
+  const cancellableSeriesSessions = seriesAppointments.filter((s) =>
+    CANCELLABLE_STATUSES.includes(String(s.status)),
+  );
+  const canCancel = appt && CANCELLABLE_STATUSES.includes(appt.status);
+  const canCancelAny = isMultiSession ? cancellableSeriesSessions.length > 0 : Boolean(canCancel);
   const canReschedule =
     appt && ["pending", "approved", "confirmed", "rescheduled"].includes(appt.status);
   const canRebook = appt && ["completed", "cancelled", "cancelled_by_patient", "cancelled_by_provider", "expired"].includes(appt.status);
@@ -897,15 +918,17 @@ function disputeReasonLabel(reason: string, t: any): string {
                 {t("appt_details.reschedule", "Reschedule")}
               </Button>
             )}
-            {canCancel && (
+            {canCancelAny && (
               <Button
                 variant="ghost"
                 className="min-h-[40px] text-destructive hover:text-destructive whitespace-nowrap"
-                onClick={() => setActionTarget("cancel")}
+                onClick={() => openCancelDialog(isMultiSession ? (canCancel ? [appt.id] : cancellableSeriesSessions.map((s) => s.id)) : [appt.id])}
                 data-testid="button-cancel"
               >
                 <X className="h-4 w-4 me-2 shrink-0" />
-                {t("appt_details.cancel", "Cancel")}
+                {isMultiSession
+                  ? t("appt_details.cancel_sessions", "Cancel session(s)")
+                  : t("appt_details.cancel", "Cancel")}
               </Button>
             )}
             {appt.status === "completed" && !appt.hasReview && (
@@ -1084,6 +1107,149 @@ function disputeReasonLabel(reason: string, t: any): string {
           </div>
         </CardContent>
       </Card>
+
+      {/* ── Multi-session series list ── */}
+      {isMultiSession && (
+        <Card className="mt-6 rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-series-sessions">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <CalendarDays className="h-4 w-4 text-primary shrink-0" />
+                  {t("appt_details.booked_sessions_series", "Booked sessions ({{count}})", {
+                    count: seriesAppointments.length,
+                  })}
+                </CardTitle>
+                {!isProvider && (appt as any)?.seriesSummary && Number((appt as any).seriesSummary.alreadyRefundedLocal || 0) > 0 && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                    {t("appt_details.series_refunded_summary", "Total refunded across series: {{amount}}", {
+                      amount: fmtAmt(Number((appt as any).seriesSummary.alreadyRefundedLocal)),
+                    })}
+                  </p>
+                )}
+              </div>
+              {cancellableSeriesSessions.length > 1 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                  onClick={() => openCancelDialog(cancellableSeriesSessions.map((s) => s.id))}
+                  data-testid="button-cancel-multiple-sessions"
+                >
+                  <X className="h-3.5 w-3.5 me-1.5" />
+                  {t("appt_details.cancel_multiple_all", "Cancel multiple / all")}
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-2.5">
+            {seriesAppointments.map((sess: any) => {
+              const sessPrettyDate =
+                formatDate(`${sess.date}T12:00:00`, {
+                  weekday: "short",
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                }) || sess.date;
+              const sessCancellable = CANCELLABLE_STATUSES.includes(String(sess.status));
+              const sessRefundedAmt = Number(sess.refundAmount ?? 0);
+              return (
+                <div
+                  key={sess.id}
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-3 ${
+                    sess.isCurrent
+                      ? "border-primary/40 bg-primary/5"
+                      : "border-border/80 bg-muted/20"
+                  }`}
+                  data-testid={`series-session-item-${sess.sessionIndex}`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-sm">
+                        {t("appt_action.session_n", "Session {{number}}", { number: sess.sessionIndex })}
+                      </span>
+                      {sess.isCurrent && (
+                        <Badge variant="outline" className="text-[10px] h-5 border-primary/40 text-primary">
+                          {t("appt_action.current_badge", "Current")}
+                        </Badge>
+                      )}
+                      {sess.appointmentNumber && (
+                        <span className="text-xs font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                          {sess.appointmentNumber}
+                        </span>
+                      )}
+                      <Badge
+                        variant={STATUS_VARIANT[sess.status] || "secondary"}
+                        className="capitalize text-[11px]"
+                      >
+                        {reportStatusLabel(t, sess.status, formatStatus(String(sess.status)))}
+                      </Badge>
+                      <StatusBadge
+                        status={sess.paymentStatus || (appt as any)?.payment?.status || "pending"}
+                        domain="payment"
+                        className="text-[11px]"
+                        data-testid={`series-session-payment-badge-${sess.sessionIndex}`}
+                      />
+                      {(sess.paymentMethod || (appt as any)?.payment?.paymentMethod) && (
+                        <span className="text-xs text-muted-foreground capitalize">
+                          {reportPaymentMethodLabel(
+                            t,
+                            String(sess.paymentMethod || (appt as any)?.payment?.paymentMethod),
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <CalendarIcon className="h-3.5 w-3.5 shrink-0" />
+                        {sessPrettyDate}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
+                        <Clock className="h-3.5 w-3.5 shrink-0" />
+                        {sess.startTime}{sess.endTime ? ` – ${sess.endTime}` : ""}
+                      </span>
+                      {!isProvider && typeof sess.shareLocal === "number" && sess.shareLocal > 0 && (
+                        <span className="tabular-nums font-medium text-foreground">
+                          {fmtAmt(sess.shareLocal)}
+                        </span>
+                      )}
+                    </div>
+                    {!isProvider && sess.refundStatus === "processed" && sessRefundedAmt > 0 && (
+                      <div className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                        {t("appt_details.session_refunded", "Refunded: {{amount}}", {
+                          amount: fmtAmt(sessRefundedAmt),
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!sess.isCurrent && (
+                      <Button asChild size="sm" variant="outline" className="h-8 px-2.5 text-xs">
+                        <Link href={`/appointments/${sess.id}`}>
+                          {t("appt_details.view_session", "Open")}
+                        </Link>
+                      </Button>
+                    )}
+                    {sessCancellable && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 px-2.5 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+                        onClick={() => openCancelDialog([sess.id])}
+                        data-testid={`button-cancel-series-session-${sess.sessionIndex}`}
+                      >
+                        <X className="h-3.5 w-3.5 me-1" />
+                        {t("appt_details.cancel", "Cancel")}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      )}
 
       {/* ── Post-appointment summary (patient-only, completed) ── */}
       {!isProvider && appt?.status === "completed" && (
@@ -1362,7 +1528,13 @@ function disputeReasonLabel(reason: string, t: any): string {
         appointmentId={appointmentId}
         action={actionTarget ?? "cancel"}
         open={!!actionTarget}
-        onOpenChange={(open) => !open && setActionTarget(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setActionTarget(null);
+            setCancelDefaultSessionIds(undefined);
+          }
+        }}
+        defaultSelectedSessionIds={cancelDefaultSessionIds}
         invalidateKeys={[
           ["/api/appointments", appointmentId],
           ["/api/appointments", appointmentId, "events"],

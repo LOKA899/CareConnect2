@@ -459,6 +459,14 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="font-medium break-words sm:truncate">{localizePersonName(`${appointment.patient?.firstName ?? ""} ${appointment.patient?.lastName ?? ""}`.trim(), activeLng)}</p>
                 {a.appointmentNumber && <CopyApptNumber apptNumber={a.appointmentNumber} apptId={appointment.id} />}
+                {Number(a.totalSessions ?? 0) > 1 && Number(a.sessionIndex ?? 0) > 0 && (
+                  <Badge variant="outline" className="text-[10px] h-5 px-1.5 font-medium" data-testid={`badge-series-${appointment.id}`}>
+                    {t("provider_dashboard.session_progress", "Session {{current}}/{{total}}", {
+                      current: a.sessionIndex,
+                      total: a.totalSessions,
+                    })}
+                  </Badge>
+                )}
               </div>
               <div className="flex items-center gap-x-3 gap-y-1 text-sm text-muted-foreground flex-wrap">
                 <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {appointment.startTime}</span>
@@ -466,19 +474,35 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                   {isHomeVisit ? <Home className="h-3 w-3" /> : <Video className="h-3 w-3" />}
                    {t(`provider_dashboard.type_${appointment.visitType}`, appointment.visitType)}
                 </span>
-                {payment && (
-                  <span className="flex items-center gap-1">
-                    <PaymentIcon className="h-3 w-3" />
-                    <span className="capitalize">
-                      {t(
-                        `provider_dashboard.payment_${paymentMethod || "cash"}`,
-                        paymentMethod ? reportPaymentMethodLabel(t, paymentMethod) : t("provider_dashboard.payment_cash", "Cash"),
+                {(() => {
+                  const resolvedStatus =
+                    paymentStatus ||
+                    (a.paymentStatus === "completed" ? "paid" : a.paymentStatus) ||
+                    undefined;
+                  if (!payment && !resolvedStatus) return null;
+                  return (
+                    <span className="flex items-center gap-1" data-testid={`payment-info-${appointment.id}`}>
+                      <PaymentIcon className="h-3 w-3" />
+                      {paymentMethod && (
+                        <>
+                          <span className="capitalize">
+                            {t(
+                              `provider_dashboard.payment_${paymentMethod}`,
+                              reportPaymentMethodLabel(t, paymentMethod),
+                            )}
+                          </span>
+                          <span>•</span>
+                        </>
                       )}
+                      <StatusBadge
+                        status={resolvedStatus || "pending"}
+                        domain="payment"
+                        className="text-[10px] py-0 h-4"
+                        data-testid={`badge-payment-status-${appointment.id}`}
+                      />
                     </span>
-                    <span>•</span>
-                    <StatusBadge status={paymentStatus} domain="payment" className="text-[10px] py-0 h-4" />
-                  </span>
-                )}
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -1282,6 +1306,30 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                   <p className="text-muted-foreground">{t("provider_dashboard.service_label", "Service")}</p>
                   <p className="font-medium">{(selectedAppt as any).servicePackage?.name ?? (selectedAppt as any).pricingBreakdown?.servicePackageName ?? ((selectedAppt as any).service?.name ? localizeMedicalTerm((selectedAppt as any).service.name, t) : "—")}</p>
                 </div>
+                {(() => {
+                  const selPay = (selectedAppt as any).payment;
+                  const selPayStatus =
+                    selPay?.status ||
+                    ((selectedAppt as any).paymentStatus === "completed" ? "paid" : (selectedAppt as any).paymentStatus) ||
+                    "pending";
+                  const selPayMethod = selPay?.paymentMethod ? String(selPay.paymentMethod).toLowerCase() : "";
+                  return (
+                    <div>
+                      <p className="text-muted-foreground">{t("provider_dashboard.payment_status", "Payment Status")}</p>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        {selPayMethod && (
+                          <span className="font-medium capitalize text-xs">
+                            {t(
+                              `provider_dashboard.payment_${selPayMethod}`,
+                              reportPaymentMethodLabel(t, selPayMethod),
+                            )}
+                          </span>
+                        )}
+                        <StatusBadge status={selPayStatus} domain="payment" data-testid="modal-payment-status-badge" />
+                      </div>
+                    </div>
+                  );
+                })()}
                 {(selectedAppt as any).providerFinancials && (
                   <div>
                     <p className="text-muted-foreground">{t("provider_dashboard.provider_earnings_label", "Provider earnings")}</p>
@@ -1294,6 +1342,70 @@ export function ProviderAppointmentsTabs({ providerData, highlightApptId, active
                   </div>
                 )}
               </div>
+              {(() => {
+                const selectedRootId =
+                  (selectedAppt as any).rootAppointmentId ||
+                  (selectedAppt as any).parentAppointmentId ||
+                  selectedAppt.id;
+                const seriesSiblings = allAppts
+                  .filter((x: any) => (x.rootAppointmentId || x.parentAppointmentId || x.id) === selectedRootId)
+                  .sort((a: any, b: any) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
+                if (seriesSiblings.length <= 1) return null;
+                return (
+                  <div className="rounded-lg border bg-muted/30 p-3 space-y-2" data-testid="modal-series-sessions">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
+                      <CalendarDays className="h-3.5 w-3.5" />
+                      {t("appt_details.booked_sessions_series", "Booked sessions ({{count}})", {
+                        count: seriesSiblings.length,
+                      })}
+                    </p>
+                    <div className="space-y-1.5">
+                      {seriesSiblings.map((sess: any, idx: number) => {
+                        const sPay = sess.payment;
+                        const sPayStatus =
+                          sPay?.status ||
+                          (sess.paymentStatus === "completed" ? "paid" : sess.paymentStatus) ||
+                          "pending";
+                        const sPayMethod = sPay?.paymentMethod ? String(sPay.paymentMethod).toLowerCase() : "";
+                        return (
+                          <div
+                            key={sess.id}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                              sess.id === selectedAppt.id ? "border-primary/40 bg-primary/5" : "bg-background/70"
+                            }`}
+                            data-testid={`modal-series-session-${idx + 1}`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="font-semibold">
+                                {t("appt_action.session_n", "Session {{number}}", {
+                                  number: sess.sessionIndex ?? idx + 1,
+                                })}
+                              </span>
+                              <span className="text-muted-foreground tabular-nums">
+                                {formatDate(sess.date) || sess.date} · {sess.startTime}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <StatusBadge status={sess.status} className="text-[10px] py-0 h-4" />
+                              <StatusBadge
+                                status={sPayStatus}
+                                domain="payment"
+                                className="text-[10px] py-0 h-4"
+                                data-testid={`modal-series-session-payment-${idx + 1}`}
+                              />
+                              {sPayMethod && (
+                                <span className="text-[10px] text-muted-foreground capitalize">
+                                  {reportPaymentMethodLabel(t, sPayMethod)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
               {(selectedAppt as any).providerFinancials && (
                 <div className="rounded-lg border bg-muted/30 p-3 space-y-1 text-sm">
                   <p className="font-semibold">{t("provider_dashboard.provider_settlement", "Provider settlement")}</p>

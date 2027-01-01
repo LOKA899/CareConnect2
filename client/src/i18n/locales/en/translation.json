@@ -2130,6 +2130,8 @@
       "step_sessions": "Sessions",
       "step_payment": "Payment",
       "step_booking": "Booking",
+      "platform_frozen_title": "Bookings temporarily paused",
+      "platform_frozen_desc": "Bookings and financial transactions are temporarily paused while platform maintenance is underway. Please try again shortly.",
       "choose_provider": "Choose your provider",
       "choose_provider_desc": "Pick a clinic or specialist to begin.",
       "search_provider_placeholder": "Search by name, specialty, or city…",
@@ -2999,6 +3001,7 @@
     "payment_completed": "Completed",
     "payment_refunded": "Refunded",
     "payment_failed": "Failed",
+    "session_progress": "Session {{current}}/{{total}}",
     "schedule_save_failed": "Failed to save schedule",
     "schedule_for": "Schedule",
     "upcoming_bookings": "Upcoming bookings",
@@ -3588,6 +3591,7 @@
     "request_withdrawal": "Request Withdrawal",
     "withdrawal_desc": "Withdraw your available earnings. Processed within 2–3 business days.",
     "open_payout_request": "You already have an open payout request being processed.",
+    "withdraw_blocked_frozen": "Withdrawals are temporarily paused while platform maintenance is underway. Please try again shortly.",
     "no_available_balance": "No available balance to withdraw yet.",
     "payout_history": "Payout History",
     "payout_history_desc": "All your withdrawal requests and their status.",
@@ -5905,7 +5909,17 @@
     "go_to_appointments": "Go to my appointments",
     "copy_appointment_id": "Copy appointment ID",
     "copy_reference": "Copy reference",
-    "reference_tip": "Tip: Screenshot this page or note your reference number — you'll need it at the appointment."
+    "reference_tip": "Tip: Screenshot this page or note your reference number — you'll need it at the appointment.",
+    "sessions_count_label": "Booked sessions",
+    "sessions_count_value": "{{count}} sessions ({{active}} active)",
+    "session_1_date": "Session 1 date",
+    "session_1_time": "Session 1 time",
+    "all_booked_sessions": "All booked sessions ({{count}})",
+    "cancel_selected_or_all": "Cancel selected / all",
+    "session_refunded": "Refunded: {{amount}}",
+    "google_calendar_short": "Calendar",
+    "view_session": "Details",
+    "cancel_sessions_btn": "Cancel sessions"
   },
   "provider_dashboard_extra": {
     "wallet_topped_up": "Provider wallet topped up",
@@ -8276,7 +8290,13 @@
     "reschedule_n": "Reschedule {{count}}",
     "reschedule_history": "Reschedule history",
     "reschedule_no_details": "This appointment has been rescheduled but no slot detail was recorded.",
-    "rescheduled_on": "Rescheduled on {{date}}"
+    "rescheduled_on": "Rescheduled on {{date}}",
+    "cancel_sessions": "Cancel session(s)",
+    "booked_sessions_series": "Booked sessions ({{count}})",
+    "series_refunded_summary": "Total refunded across series: {{amount}}",
+    "cancel_multiple_all": "Cancel multiple / all",
+    "session_refunded": "Refunded: {{amount}}",
+    "view_session": "Open"
   },
   "language_english": "English",
   "messages": {
@@ -8384,7 +8404,14 @@
     "failed_toast": "Action failed",
     "refund_credited_desc": "{{amount}} has been credited to the member's wallet.",
     "refund_failed_desc": "The appointment was cancelled, but the automatic refund could not be processed. Please contact support.",
-    "no_refund_policy_desc": "No refund applies based on the cancellation policy."
+    "no_refund_policy_desc": "No refund applies based on the cancellation policy.",
+    "cancelled_multi_toast": "{{count}} sessions cancelled",
+    "select_sessions_to_cancel": "Select sessions to cancel",
+    "this_session_only": "This session",
+    "all_remaining_sessions": "All remaining ({{count}})",
+    "session_n": "Session {{number}}",
+    "current_badge": "Current",
+    "select_at_least_one": "Select at least one session to cancel."
   },
   "provider_sweep": {
     "proposed_at": "Proposed: {{date}} at {{time}}"

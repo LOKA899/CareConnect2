@@ -20,6 +20,7 @@ import { authenticateToken, type AuthRequest } from "../middleware/auth";
 import { round2, roundToCents } from "../lib/math";
 import { applyWalletAllocation } from "../services/payment.service";
 import { getAppUrl, sanitizeInternalRedirect } from "../lib/google-oauth";
+import { rejectIfPlatformFrozen } from "../lib/circuit-breaker";
 
 export function registerWalletRoutes(app: Express): void {
 
@@ -53,6 +54,7 @@ export function registerWalletRoutes(app: Express): void {
   // Starts a Stripe Checkout session. On success the webhook credits the wallet.
   app.post("/api/wallet/topup", authenticateToken, paymentLimiter, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       if (!req.user) return res.status(401).json({ message: "Unauthorized" });
       const amount = Number(req.body?.amount);
       if (!Number.isFinite(amount) || amount <= 0) {
@@ -105,6 +107,7 @@ export function registerWalletRoutes(app: Express): void {
   // and confirms the appointment without writing a second payment authority.
   app.post("/api/wallet/pay-appointment", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       if (!req.user) return res.status(401).json({ message: "Unauthorized" });
       const appointmentId = String(req.body?.appointmentId || "");
       if (!appointmentId) return res.status(400).json({ message: "appointmentId is required" });

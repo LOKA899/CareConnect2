@@ -262,7 +262,10 @@ export function registerProviderMediaRoutes(app: Express): void {
       const { documentType, expiryDate, expiryRequired, documentCriticality, reminderDaysBefore } = req.body;
       if (!documentType) return res.status(400).json({ message: "documentType is required" });
 
-      const isExpiryRequired = expiryRequired === "true" || expiryRequired === true;
+      const isExpiryRequired =
+        documentType === "id_card"
+          ? false
+          : (expiryRequired === "true" || expiryRequired === true);
       let normalizedExpiryDate: string | null = null;
       if (typeof expiryDate === "string" && expiryDate.trim() !== "") {
         const raw = expiryDate.trim();

@@ -13,6 +13,7 @@ import {
   optionalAuth,
   AuthRequest,
 } from "../middleware/auth";
+import { rejectIfPlatformFrozen } from "../lib/circuit-breaker";
 
 export function registerSessionRoutes(app: Express): void {
 
@@ -36,6 +37,7 @@ export function registerSessionRoutes(app: Express): void {
   // ── Patient books a group session (wallet-only in v1) ─────────────────────
   app.post("/api/group-sessions/:id/book", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       const result = await storage.bookGroupSessionWithWallet({
         sessionId: req.params.id,
         userId: req.user!.id,

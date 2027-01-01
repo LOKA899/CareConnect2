@@ -439,7 +439,7 @@ function UnifiedDocumentsSection({
       const form = new FormData();
       form.append("file", file);
       form.append("documentType", slot.type);
-      form.append("expiryRequired", String(slot.expiryRequired !== "no"));
+      form.append("expiryRequired", String(slot.expiryRequired === "yes"));
       form.append("documentCriticality", slot.criticality);
       form.append("reminderDaysBefore", "30");
       if (effectiveExpiry) form.append("expiryDate", effectiveExpiry);

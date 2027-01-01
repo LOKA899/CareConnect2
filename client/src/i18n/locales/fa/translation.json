@@ -2130,6 +2130,8 @@
       "step_sessions": "جلسات",
       "step_payment": "پرداخت",
       "step_booking": "رزرو",
+      "platform_frozen_title": "رزرو نوبت موقتاً متوقف است",
+      "platform_frozen_desc": "رزرو نوبت و تراکنش‌های مالی به دلیل نگهداری پلتفرم به‌طور موقت متوقف شده‌اند. لطفاً کمی بعد دوباره تلاش کنید.",
       "choose_provider": "ارائه‌دهنده خود را انتخاب کنید",
       "choose_provider_desc": "یک کلینیک یا متخصص را انتخاب کنید.",
       "search_provider_placeholder": "جستجو بر اساس نام، تخصص یا شهر…",
@@ -2999,6 +3001,7 @@
     "payment_completed": "تکمیل‌شده",
     "payment_refunded": "بازپرداخت‌شده",
     "payment_failed": "ناموفق",
+    "session_progress": "جلسه {{current}} از {{total}}",
     "schedule_save_failed": "ذخیره برنامه ناموفق بود",
     "schedule_for": "برنامه",
     "upcoming_bookings": "رزروهای پیش‌رو",
@@ -3588,6 +3591,7 @@
     "request_withdrawal": "درخواست برداشت",
     "withdrawal_desc": "درآمد قابل برداشت خود را دریافت کنید. پردازش طی ۲ تا ۳ روز کاری انجام می‌شود.",
     "open_payout_request": "در حال حاضر یک درخواست برداشت باز در حال پردازش دارید.",
+    "withdraw_blocked_frozen": "برداشت وجه به دلیل نگهداری پلتفرم به‌طور موقت متوقف شده است. لطفاً کمی بعد دوباره تلاش کنید.",
     "no_available_balance": "هنوز موجودی قابل برداشتی ندارید.",
     "payout_history": "تاریخچه برداشت",
     "payout_history_desc": "همه درخواست‌های برداشت و وضعیت آن‌ها.",
@@ -5905,7 +5909,17 @@
     "go_to_appointments": "رفتن به نوبت‌هایم",
     "copy_appointment_id": "کپی شناسه نوبت",
     "copy_reference": "کپی شماره پیگیری",
-    "reference_tip": "نکته: از این صفحه اسکرین‌شات بگیرید یا شماره پیگیری خود را یادداشت کنید — در زمان نوبت به آن نیاز خواهید داشت."
+    "reference_tip": "نکته: از این صفحه اسکرین‌شات بگیرید یا شماره پیگیری خود را یادداشت کنید — در زمان نوبت به آن نیاز خواهید داشت.",
+    "sessions_count_label": "جلسات رزروشده",
+    "sessions_count_value": "{{count}} جلسه ({{active}} فعال)",
+    "session_1_date": "تاریخ جلسه ۱",
+    "session_1_time": "ساعت جلسه ۱",
+    "all_booked_sessions": "همه جلسات رزروشده ({{count}})",
+    "cancel_selected_or_all": "لغو موارد انتخابی / همه",
+    "session_refunded": "بازپرداخت‌شده: {{amount}}",
+    "google_calendar_short": "تقویم",
+    "view_session": "جزئیات",
+    "cancel_sessions_btn": "لغو جلسات"
   },
   "provider_dashboard_extra": {
     "wallet_topped_up": "کیف پول ارائه‌دهنده شارژ شد",
@@ -8276,7 +8290,13 @@
     "reschedule_n": "تغییر زمان {{count}}",
     "reschedule_history": "تاریخچه تغییر زمان",
     "reschedule_no_details": "این نوبت تغییر زمان داده شده اما جزئیات بازه جدید ثبت نشده است.",
-    "rescheduled_on": "تغییر زمان داده‌شده در {{date}}"
+    "rescheduled_on": "تغییر زمان داده‌شده در {{date}}",
+    "cancel_sessions": "لغو جلسه(ها)",
+    "booked_sessions_series": "جلسات رزروشده ({{count}})",
+    "series_refunded_summary": "مجموع بازپرداخت‌شده در این مجموعه: {{amount}}",
+    "cancel_multiple_all": "لغو چند جلسه / همه",
+    "session_refunded": "بازپرداخت‌شده: {{amount}}",
+    "view_session": "مشاهده"
   },
   "language_english": "انگلیسی",
   "messages": {
@@ -8384,7 +8404,14 @@
     "failed_toast": "عملیات ناموفق بود",
     "refund_credited_desc": "مبلغ {{amount}} به کیف پول عضو واریز شد.",
     "refund_failed_desc": "نوبت لغو شد، اما بازپرداخت خودکار انجام نشد. لطفاً با پشتیبانی تماس بگیرید.",
-    "no_refund_policy_desc": "بر اساس قوانین لغو نوبت، بازپرداختی شامل حال این نوبت نمی‌شود."
+    "no_refund_policy_desc": "بر اساس قوانین لغو نوبت، بازپرداختی شامل حال این نوبت نمی‌شود.",
+    "cancelled_multi_toast": "{{count}} جلسه لغو شد",
+    "select_sessions_to_cancel": "جلسات مورد نظر برای لغو را انتخاب کنید",
+    "this_session_only": "فقط همین جلسه",
+    "all_remaining_sessions": "همه جلسات باقی‌مانده ({{count}})",
+    "session_n": "جلسه {{number}}",
+    "current_badge": "فعلی",
+    "select_at_least_one": "حداقل یک جلسه را برای لغو انتخاب کنید."
   },
   "provider_sweep": {
     "proposed_at": "زمان پیشنهادی: {{date}} ساعت {{time}}"

@@ -21,6 +21,7 @@ import {
   getPayoutSchedule, setPayoutSchedule, runBatchPayout,
   retryFailedPayout, getPayoutHealthSummary,
 } from "../../services/payout-automation.service";
+import { rejectIfPlatformFrozen } from "../../lib/circuit-breaker";
 
 const scheduleSchema = z.object({
   scheduleType: z.enum(["weekly", "monthly", "manual"]),
@@ -73,6 +74,7 @@ export function registerPayoutAutomationRoutes(app: Express): void {
   // ── POST /api/admin/payouts/automation/batch ─────────────────────────────────
   app.post("/api/admin/payouts/automation/batch", authenticateToken, requireGlobalAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       const { scheduleType, confirm } = req.body as { scheduleType?: string; confirm?: boolean };
       if (!confirm) return res.status(400).json({ error: "confirm: true required" });
       const result = await runBatchPayout(req.user!.id, scheduleType ?? "any");
@@ -118,6 +120,7 @@ export function registerPayoutAutomationRoutes(app: Express): void {
   // ── POST /api/admin/payouts/:id/retry ────────────────────────────────────────
   app.post("/api/admin/payouts/:id/retry", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       const target = await pool.query<{ country_code: string | null }>(
         `SELECT p.country_code
          FROM payout_requests pr

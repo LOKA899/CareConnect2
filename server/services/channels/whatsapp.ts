@@ -9,9 +9,16 @@
  * If credentials are not present this adapter logs a warning and returns
  * "skipped" so the rest of the notification fan-out still works.
  */
-const SID = process.env.TWILIO_ACCOUNT_SID;
-const TOKEN = process.env.TWILIO_AUTH_TOKEN;
-const FROM = process.env.TWILIO_WHATSAPP_FROM;
+const E164_RE = /^\+[1-9]\d{6,14}$/;
+const TWILIO_TIMEOUT_MS = 10_000;
+
+function getTwilioWhatsAppConfig() {
+  const sid = process.env.TWILIO_ACCOUNT_SID?.trim() || "";
+  const token = process.env.TWILIO_AUTH_TOKEN?.trim() || "";
+  const rawFrom = process.env.TWILIO_WHATSAPP_FROM?.trim() || "";
+  const from = rawFrom && !rawFrom.startsWith("whatsapp:") ? `whatsapp:${rawFrom}` : rawFrom;
+  return { sid, token, from };
+}
 
 export interface WhatsAppPayload {
   to: string; // E.164 number; will be prefixed with `whatsapp:`
@@ -25,7 +32,8 @@ export interface WhatsAppResult {
 }
 
 export function isWhatsAppConfigured() {
-  return !!(SID && TOKEN && FROM);
+  const { sid, token, from } = getTwilioWhatsAppConfig();
+  return !!(sid && token && from);
 }
 
 export async function sendWhatsApp(p: WhatsAppPayload): Promise<WhatsAppResult> {
@@ -33,15 +41,22 @@ export async function sendWhatsApp(p: WhatsAppPayload): Promise<WhatsAppResult> 
     console.warn("[whatsapp] Twilio WhatsApp creds not set — skipping WA to", p.to);
     return { status: "skipped", error: "TWILIO_WHATSAPP_FROM (or SID/TOKEN) missing" };
   }
+  const rawTo = String(p.to || "").trim().replace(/^whatsapp:/, "");
+  if (!E164_RE.test(rawTo)) {
+    return { status: "skipped", error: "Invalid E.164 WhatsApp recipient phone number" };
+  }
+
+  const { sid, token, from } = getTwilioWhatsAppConfig();
   try {
-    const to = p.to.startsWith("whatsapp:") ? p.to : `whatsapp:${p.to}`;
-    const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${SID}/Messages.json`, {
+    const to = `whatsapp:${rawTo}`;
+    const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        Authorization: "Basic " + Buffer.from(`${SID}:${TOKEN}`).toString("base64"),
+        Authorization: "Basic " + Buffer.from(`${sid}:${token}`).toString("base64"),
       },
-      body: new URLSearchParams({ To: to, From: FROM!, Body: p.body }).toString(),
+      body: new URLSearchParams({ To: to, From: from, Body: p.body }).toString(),
+      signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS),
     });
     const json: any = await resp.json().catch(() => ({}));
     if (!resp.ok) {

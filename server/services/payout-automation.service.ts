@@ -21,6 +21,7 @@ import { transitionProviderPayout } from "../lib/provider-payout-lifecycle";
 import { getActiveVerifiedBankAccount } from "../lib/provider-bank-account";
 import { getRates, fromUSDSync } from "./currency";
 import { nativeCurrencyForCountry, currencyFractionDigits, roundCurrencyAmount } from "@shared/currency";
+import { isPlatformFrozen, PLATFORM_FROZEN_MESSAGE } from "../lib/circuit-breaker";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -172,6 +173,19 @@ export async function runBatchPayout(
 ): Promise<BatchPayoutResult> {
   const batchId = `batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const processedAt = new Date().toISOString();
+
+  if (await isPlatformFrozen(true)) {
+    return {
+      batchId,
+      processedAt,
+      totalProviders: 0,
+      succeeded: 0,
+      skipped: 0,
+      failed: 0,
+      totalAmountUsd: 0,
+      results: [],
+    };
+  }
 
   const eligible = await getEligibleProviders(scheduleType);
   const results: BatchPayoutResult["results"] = [];
@@ -390,6 +404,9 @@ export async function retryFailedPayout(
   payoutRequestId: string,
   adminUserId: string
 ): Promise<{ success: boolean; transferId?: string; error?: string }> {
+  if (await isPlatformFrozen(true)) {
+    return { success: false, error: PLATFORM_FROZEN_MESSAGE };
+  }
   const { rows } = await pool.query<{
     provider_id: string; amount: string; status: string; country_code: string | null;
   }>(

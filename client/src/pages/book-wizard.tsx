@@ -267,6 +267,13 @@ export default function BookWizard() {
   const activeSelectionServiceId = selectedService?.id ?? (selectedPackage?.services?.[0] as any)?.id ?? undefined;
 
   /* ── Queries ────────────────────────────────────────────────────── */
+  const { data: breakerStatus } = useQuery<{ frozen: boolean; frozenAt: string | null }>({
+    queryKey: ["/api/system/circuit-breaker"],
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+  const platformFrozen = breakerStatus?.frozen === true;
+
   const { data: providers = [], isLoading: loadingProviders } = useQuery<Provider[]>({
     queryKey: QK.providerBySearch(providerSearch.trim()),
     queryFn: () => {
@@ -690,11 +697,17 @@ export default function BookWizard() {
       setCanvasOpen(true);
     },
     onError: (e: any) => {
+      const isFrozenErr = e?.status === 503;
       toast({
-        title: t("patient_sweep.booking_slot_unavailable", "Slot unavailable"),
+        title: isFrozenErr
+          ? t("booking.wizard.platform_frozen_title", "Bookings temporarily paused")
+          : t("patient_sweep.booking_slot_unavailable", "Slot unavailable"),
         description: e?.message || t("patient_sweep.booking_slot_unavailable_desc", "This slot was just taken. Please choose another."),
         variant: "destructive",
       });
+      if (isFrozenErr) {
+        queryClient.invalidateQueries({ queryKey: ["/api/system/circuit-breaker"] });
+      }
       setSelectedSlot(null);
     },
   });
@@ -760,8 +773,13 @@ export default function BookWizard() {
         });
         return;
       }
+      if (e?.status === 503) {
+        queryClient.invalidateQueries({ queryKey: ["/api/system/circuit-breaker"] });
+      }
       toast({
-        title: t("patient_sweep.booking_failed", "Booking failed"),
+        title: e?.status === 503
+          ? t("booking.wizard.platform_frozen_title", "Bookings temporarily paused")
+          : t("patient_sweep.booking_failed", "Booking failed"),
         description: e?.message || t("patient_sweep.booking_try_again", "Please try again."),
         variant: "destructive",
       });
@@ -963,6 +981,23 @@ export default function BookWizard() {
         {/* Single-column content */}
         <div className="max-w-3xl mx-auto px-3 sm:px-4 py-5 sm:py-8">
           <StepBar step={step} t={t} />
+
+          {platformFrozen && (
+            <div
+              className="mb-6 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300 flex items-start gap-3"
+              data-testid="banner-platform-frozen-booking"
+            >
+              <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+              <div>
+                <p className="font-semibold">
+                  {t("booking.wizard.platform_frozen_title", "Bookings temporarily paused")}
+                </p>
+                <p className="text-xs mt-0.5 opacity-90">
+                  {t("booking.wizard.platform_frozen_desc", "Bookings and financial transactions are temporarily paused while platform maintenance is underway. Please try again shortly.")}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* ───────────── Step 0: Choose provider ───────────── */}
           {step === 0 && (
@@ -1652,10 +1687,13 @@ export default function BookWizard() {
           {step === 2 && selectedSlot && !canvasOpen && (
             <BookingAwarenessPanel
               slot={selectedSlot}
-              onBeginCheckout={() => createHoldMut.mutate(selectedSlot)}
+              onBeginCheckout={() => {
+                if (platformFrozen) return;
+                createHoldMut.mutate(selectedSlot);
+              }}
               isLoading={createHoldMut.isPending}
               sessionsCount={sessionsCount}
-              allSessionsSelected={allExtraSlotsSelected}
+              allSessionsSelected={allExtraSlotsSelected && !platformFrozen}
             />
           )}
 
@@ -1726,7 +1764,7 @@ export default function BookWizard() {
             <Button
               type="button"
               className="min-h-[44px] flex-1 max-w-[220px]"
-              disabled={createHoldMut.isPending || !allExtraSlotsSelected}
+              disabled={platformFrozen || createHoldMut.isPending || !allExtraSlotsSelected}
               onClick={() => createHoldMut.mutate(selectedSlot)}
               data-testid="button-begin-checkout-mobile"
             >

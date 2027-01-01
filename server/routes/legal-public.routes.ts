@@ -18,6 +18,7 @@ import {
   normalizeComplianceCountry,
   resolveDocumentPublicPath,
 } from "../../shared/legal-compliance";
+import { getPlatformCircuitBreakerState } from "../lib/circuit-breaker";
 
 const acceptSchema = z.object({
   documentId: z.string().min(1),
@@ -38,6 +39,19 @@ function resolveReqLang(req: Request): LegalLang {
 }
 
 export function registerLegalPublicRoutes(app: Express): void {
+
+  // ── GET /api/system/circuit-breaker ──────────────────────────────────────
+  // Public read-only status check so booking & payout UIs can show a freeze
+  // notice without exposing internal admin freeze reasons or actor details.
+  app.get("/api/system/circuit-breaker", async (_req: Request, res: Response) => {
+    try {
+      const state = await getPlatformCircuitBreakerState();
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ frozen: state.frozen, frozenAt: state.frozenAt });
+    } catch {
+      res.json({ frozen: false, frozenAt: null });
+    }
+  });
 
   // ── GET /api/legal/documents ─────────────────────────────────────────────
   // Returns all published documents applicable to the current user's role

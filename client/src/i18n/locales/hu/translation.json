@@ -2130,6 +2130,8 @@
       "step_sessions": "Alkalmak",
       "step_payment": "Fizetés",
       "step_booking": "Foglalás",
+      "platform_frozen_title": "A foglalások átmenetileg szünetelnek",
+      "platform_frozen_desc": "A foglalások és a pénzügyi tranzakciók átmenetileg szünetelnek platformkarbantartás miatt. Kérjük, próbálja újra később.",
       "choose_provider": "Válasszon szolgáltatót",
       "choose_provider_desc": "Válasszon klinikát vagy szakembert.",
       "search_provider_placeholder": "Keresés név, szakterület vagy város alapján…",
@@ -2999,6 +3001,7 @@
     "payment_completed": "Befejezve",
     "payment_refunded": "Visszatérítve",
     "payment_failed": "Sikertelen",
+    "session_progress": "{{current}}/{{total}}. alkalom",
     "schedule_save_failed": "Az időbeosztás mentése sikertelen",
     "schedule_for": "Időbeosztás",
     "upcoming_bookings": "Közelgő foglalások",
@@ -3588,6 +3591,7 @@
     "request_withdrawal": "Kifizetés kérése",
     "withdrawal_desc": "Vegye fel elérhető bevételeit. Feldolgozás 2–3 munkanapon belül.",
     "open_payout_request": "Már van feldolgozás alatt álló nyitott kifizetési kérelme.",
+    "withdraw_blocked_frozen": "A kifizetések átmenetileg szünetelnek platformkarbantartás miatt. Kérjük, próbálja újra később.",
     "no_available_balance": "Még nincs felvehető egyenleg.",
     "payout_history": "Kifizetési előzmények",
     "payout_history_desc": "Összes felvételi kérelme és azok állapota.",
@@ -5905,7 +5909,17 @@
     "go_to_appointments": "Ugrás az időpontjaimhoz",
     "copy_appointment_id": "Időpont azonosító másolása",
     "copy_reference": "Hivatkozási szám másolása",
-    "reference_tip": "Tipp: Készítsen képernyőképet erről az oldalról, vagy jegyezze fel a hivatkozási számot — szüksége lesz rá az időponton."
+    "reference_tip": "Tipp: Készítsen képernyőképet erről az oldalról, vagy jegyezze fel a hivatkozási számot — szüksége lesz rá az időponton.",
+    "sessions_count_label": "Lefoglalt alkalmak",
+    "sessions_count_value": "{{count}} alkalom ({{active}} aktív)",
+    "session_1_date": "1. alkalom dátuma",
+    "session_1_time": "1. alkalom időpontja",
+    "all_booked_sessions": "Összes lefoglalt alkalom ({{count}})",
+    "cancel_selected_or_all": "Kijelöltek / összes lemondása",
+    "session_refunded": "Visszatérítve: {{amount}}",
+    "google_calendar_short": "Naptár",
+    "view_session": "Részletek",
+    "cancel_sessions_btn": "Alkalmak lemondása"
   },
   "provider_dashboard_extra": {
     "wallet_topped_up": "A szolgáltatói pénztárca feltöltve",
@@ -8276,7 +8290,13 @@
     "reschedule_n": "Átütemezés {{count}}",
     "reschedule_history": "Átütemezési előzmények",
     "reschedule_no_details": "Ezt az időpontot átütemezték, de nem rögzítettek idősáv-részletet.",
-    "rescheduled_on": "Átütemezve: {{date}}"
+    "rescheduled_on": "Átütemezve: {{date}}",
+    "cancel_sessions": "Alkalom(ak) lemondása",
+    "booked_sessions_series": "Lefoglalt alkalmak ({{count}})",
+    "series_refunded_summary": "Összesen visszatérítve a sorozatban: {{amount}}",
+    "cancel_multiple_all": "Több / összes lemondása",
+    "session_refunded": "Visszatérítve: {{amount}}",
+    "view_session": "Megnyitás"
   },
   "language_english": "Angol",
   "messages": {
@@ -8384,7 +8404,14 @@
     "failed_toast": "A művelet sikertelen",
     "refund_credited_desc": "{{amount}} jóváírásra került a tag pénztárcájában.",
     "refund_failed_desc": "Az időpont lemondásra került, de az automatikus visszatérítést nem sikerült feldolgozni. Kérjük, lépjen kapcsolatba az ügyfélszolgálattal.",
-    "no_refund_policy_desc": "A lemondási feltételek alapján nem jár visszatérítés."
+    "no_refund_policy_desc": "A lemondási feltételek alapján nem jár visszatérítés.",
+    "cancelled_multi_toast": "{{count}} alkalom lemondva",
+    "select_sessions_to_cancel": "Válassza ki a lemondandó alkalmakat",
+    "this_session_only": "Csak ez az alkalom",
+    "all_remaining_sessions": "Összes hátralévő ({{count}})",
+    "session_n": "{{number}}. alkalom",
+    "current_badge": "Jelenlegi",
+    "select_at_least_one": "Válasszon ki legalább egy lemondandó alkalmat."
   },
   "provider_sweep": {
     "proposed_at": "Javasolt: {{date}}, {{time}}"

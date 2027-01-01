@@ -39,6 +39,7 @@ import {
   loadTaxRules,
 } from "../lib/tax-engine";
 import { createCheckoutSession, isStripeConfigured } from "../stripe";
+import { rejectIfPlatformFrozen } from "../lib/circuit-breaker";
 import {
   isCloudinaryConfigured,
   deleteCloudinaryFile,
@@ -166,6 +167,7 @@ export function registerPatientRoutes(app: Express): void {
 
   app.post("/api/packages/:id/purchase", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       const pkg = await storage.getPackage(req.params.id);
       if (!pkg) return res.status(404).json({ message: "Package not found" });
       if (!pkg.isActive) return res.status(400).json({ message: "Package is no longer available" });

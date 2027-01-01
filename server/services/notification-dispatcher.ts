@@ -50,6 +50,7 @@ import {
   type Lang,
 } from "./i18n";
 import { localizeDisplayName } from "@shared/display-localization";
+import { normalizePhoneNumber } from "@shared/phone";
 import { localizeMedicalTermServer } from "./i18n-medical-catalog";
 
 export type EventKey =
@@ -595,8 +596,9 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
 
   // 3. SMS
   if (decision.sms) {
-    const phone = user.mobileNumber || user.phone;
-    if (phone) {
+    const rawPhone = user.mobileNumber || user.phone;
+    const normalizedTo = rawPhone ? normalizePhoneNumber(rawPhone, (user as any).countryCode || "HU") : null;
+    if (normalizedTo) {
       const smsBody = resolveMessagingText({
         config: adminRules,
         eventKey,
@@ -605,17 +607,19 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
         vars: templateVars,
         fallbackText: defaultPlainText,
       });
-      const r = await sendSms({ to: normalizePhone(phone), body: smsBody });
+      const r = await sendSms({ to: normalizedTo, body: smsBody });
+      if (r.status === "sent") anySucceeded = true;
       await logDelivery(userId, eventKey, "sms", r.status, r.externalId, r.error);
     } else {
-      await logDelivery(userId, eventKey, "sms", "skipped", undefined, "no phone");
+      await logDelivery(userId, eventKey, "sms", "skipped", undefined, rawPhone ? "invalid phone format" : "no phone");
     }
   }
 
   // 4. WhatsApp
   if (decision.whatsapp) {
-    const phone = user.mobileNumber || user.phone;
-    if (phone) {
+    const rawPhone = user.mobileNumber || user.phone;
+    const normalizedTo = rawPhone ? normalizePhoneNumber(rawPhone, (user as any).countryCode || "HU") : null;
+    if (normalizedTo) {
       const waBody = resolveMessagingText({
         config: adminRules,
         eventKey,
@@ -624,10 +628,11 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
         vars: templateVars,
         fallbackText: defaultPlainText,
       });
-      const r = await sendWhatsApp({ to: normalizePhone(phone), body: waBody });
+      const r = await sendWhatsApp({ to: normalizedTo, body: waBody });
+      if (r.status === "sent") anySucceeded = true;
       await logDelivery(userId, eventKey, "whatsapp", r.status, r.externalId, r.error);
     } else {
-      await logDelivery(userId, eventKey, "whatsapp", "skipped", undefined, "no phone");
+      await logDelivery(userId, eventKey, "whatsapp", "skipped", undefined, rawPhone ? "invalid phone format" : "no phone");
     }
   }
 
@@ -663,15 +668,9 @@ export async function dispatchNotification(opts: DispatchOptions): Promise<void>
   }
 
   // Release claim if every attempted channel failed so future retries can recover.
-  if (!anySucceeded && claimedKey && (decision.inApp || decision.email || decision.push)) {
+  if (!anySucceeded && claimedKey && (decision.inApp || decision.email || decision.sms || decision.whatsapp || decision.push)) {
     await releaseNotificationKey(claimedKey, "notification");
   }
-}
-
-function normalizePhone(p: string): string {
-  let s = p.replace(/[^\d+]/g, "");
-  if (!s.startsWith("+")) s = "+" + s;
-  return s;
 }
 
 /** Convenience wrappers used throughout the app */
