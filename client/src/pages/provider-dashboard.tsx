@@ -248,7 +248,7 @@ function ProfileCompletenessCard({
                     <li key={doc.documentType} className="text-xs text-rose-700 dark:text-rose-300 flex flex-col sm:flex-row sm:items-start justify-between gap-2 rounded-lg bg-background/80 border border-rose-200/70 dark:border-rose-800/70 px-2.5 py-2 sm:py-1.5">
                       <div className="min-w-0 flex-1">
                         <span className="font-medium">{getProviderDocLabel(doc.documentType, t)}</span>
-                        <span className="ml-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
+                        <span className="ms-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300">
                           {getProviderDocActionStatusLabel(doc.verificationStatus, t, doc.expiryDate)}
                         </span>
                         {doc.adminNote && (
@@ -261,7 +261,7 @@ function ProfileCompletenessCard({
                         className="min-h-[36px] sm:h-6 px-3 sm:px-2 text-[11px] shrink-0 self-start sm:self-center border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
                         onClick={() => onProfileClick?.("verification", doc.documentType)}
                       >
-                        {t("provider_dashboard.reupload", "Re-upload")} →
+                        {t("provider_dashboard.reupload", "Re-upload")} <span className="inline-block ms-1 rtl:rotate-180">→</span>
                       </Button>
                     </li>
                   ))}
@@ -278,7 +278,7 @@ function ProfileCompletenessCard({
                   className="w-full sm:w-auto min-h-[40px] sm:h-7 text-xs shrink-0 border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300"
                   onClick={() => onProfileClick?.("verification")}
                 >
-                  {t("provider_dashboard.check_documents", "Check Documents")} →
+                  {t("provider_dashboard.check_documents", "Check Documents")} <span className="inline-block ms-1 rtl:rotate-180">→</span>
                 </Button>
               </div>
             )}
@@ -592,7 +592,8 @@ export default function ProviderDashboard() {
 
   const { data: providerReviews } = useQuery<ReviewWithPatient[]>({
     queryKey: QK.providerReviews(providerData?.id ?? ""),
-    enabled: !!providerData?.id && activeTab === "reviews",
+    enabled: !!providerData?.id,
+    staleTime: 60_000,
   });
 
   const { data: insightsData, isLoading: insightsLoading } = useQuery<InsightsData>({
@@ -607,6 +608,37 @@ export default function ProviderDashboard() {
   });
   const flaggedProviderDocs = useMemo(() => getFlaggedProviderDocs(providerDocs), [providerDocs]);
   const rejectedDocCount = flaggedProviderDocs.length;
+
+  const { data: providerNotifications = [] } = useQuery<any[]>({
+    queryKey: QK.notifications(),
+    enabled: !!providerData,
+    staleTime: 60_000,
+  });
+
+  const providerStatusRaw = (providerData as any)?.status as string | undefined;
+  const isProviderApprovedStatus = providerStatusRaw === "approved" || providerStatusRaw === "active";
+
+  const { data: providerGroupSessions = [] } = useQuery<any[]>({
+    queryKey: QK.providerGroupSessions(),
+    enabled: !!providerData?.id && isProviderApprovedStatus,
+    staleTime: 60_000,
+  });
+
+  const providerNotifCounts = useMemo(() => {
+    const unread = (providerNotifications || []).filter((n: any) => !n.isRead);
+    let finance = 0;
+    let reviews = 0;
+    let schedule = 0;
+    let chat = 0;
+    for (const n of unread) {
+      const tp = String(n.type || "").toLowerCase();
+      if (/payout|payment|wallet|invoice|refund/.test(tp)) finance++;
+      else if (/review/.test(tp)) reviews++;
+      else if (/appointment|reschedule|waitlist|slot/.test(tp)) schedule++;
+      else if (/chat|message/.test(tp)) chat++;
+    }
+    return { total: unread.length, finance, reviews, schedule, chat };
+  }, [providerNotifications]);
 
   // ── Mutations ──────────────────────────────────────────────────────────────
   const replyMutation = useMutation({
@@ -985,44 +1017,70 @@ export default function ProviderDashboard() {
   type ProviderNavItem = DashboardNavItem & { profileSection?: ProfileSubSection };
   type ProviderNavGroup = { group: string; items: ProviderNavItem[] };
 
+  const unrepliedReviewsCount = (providerReviews ?? []).filter((r: any) => !r.providerReply).length;
+  const rescheduleRequestsCount = allAppointments.filter((a) =>
+    a.status === "reschedule_requested" || a.status === "reschedule_proposed"
+  ).length;
+  const uninvoicedCompletedCount = completedAppointments.filter((a) => !(a as any).invoiceGenerated).length;
+  const activeGroupSessionsCount = (providerGroupSessions || []).filter((g: any) =>
+    g.status === "scheduled" || g.status === "active"
+  ).length;
+  const personalMissingCount = [
+    user?.firstName,
+    user?.lastName,
+    (providerData as any)?.phone || (user as any)?.phone,
+  ].filter((v) => !v).length;
+  const professionalMissingCount = PROFILE_SECTIONS[0].checks(providerData).filter((c) => !c.done).length;
+  const verificationMissingCount = rejectedDocCount + PROFILE_SECTIONS[1].checks(providerData).filter((c) => !c.done).length;
+  const workplaceMissingCount = PROFILE_SECTIONS[2].checks(providerData).filter((c) => !c.done).length;
+  const servicesMissingCount = PROFILE_SECTIONS[3].checks(providerData).filter((c) => !c.done).length;
+  const settingsMissingCount = !(user as any)?.timezone ? 1 : 0;
+  const totalProfileMissingCount =
+    personalMissingCount +
+    professionalMissingCount +
+    verificationMissingCount +
+    workplaceMissingCount +
+    servicesMissingCount +
+    settingsMissingCount;
+
   const providerNavGroups: ProviderNavGroup[] = [
     { group: t("provider_dashboard.group_overview", "OVERVIEW"), items: [
-      { id: "overview", label: t("provider_dashboard.nav_practice_overview", "Practice Overview"), value: "overview", icon: <LayoutDashboard className="h-4 w-4" />, badge: 0 },
+      { id: "overview", label: t("provider_dashboard.nav_practice_overview", "Practice Overview"), value: "overview", icon: <LayoutDashboard className="h-4 w-4" />, badge: pendingCount + providerNotifCounts.total },
       { id: "upcoming", label: t("provider_dashboard.tab_upcoming", "Upcoming"), value: "upcoming", icon: <CalendarIcon className="h-4 w-4" />, badge: upcomingAppointments.length },
       { id: "active", label: t("provider_dashboard.tab_active", "Active Today"), value: "active", icon: <Zap className="h-4 w-4" />, badge: activeAppointments.length },
-      { id: "calendar", label: t("provider_dashboard.tab_calendar", "Calendar"), value: "calendar", icon: <CalendarDays className="h-4 w-4" />, badge: 0 },
+      { id: "calendar", label: t("provider_dashboard.tab_calendar", "Calendar"), value: "calendar", icon: <CalendarDays className="h-4 w-4" />, badge: todayAppointments.length },
       { id: "history", label: t("provider_dashboard.tab_history", "History"), value: "history", icon: <Clock className="h-4 w-4" />, badge: historyAppointments.length },
     ]},
     { group: t("provider_dashboard.group_clients", "MEMBERS"), items: [
-      { id: "clients", label: t("provider_dashboard.tab_clients", "Members"), value: "clients", icon: <Users className="h-4 w-4" />, badge: uniquePatientCount },
-      { id: "reviews", label: t("provider_dashboard.tab_reviews", "Reviews"), value: "reviews", icon: <Star className="h-4 w-4" />, badge: providerReviews?.length ?? 0 },
+      { id: "clients", label: t("provider_dashboard.tab_clients", "Members"), value: "clients", icon: <Users className="h-4 w-4" />, badge: uniquePatientCount + providerNotifCounts.chat },
+      { id: "reviews", label: t("provider_dashboard.tab_reviews", "Reviews"), value: "reviews", icon: <Star className="h-4 w-4" />, badge: Math.max(unrepliedReviewsCount, providerNotifCounts.reviews) },
     ]},
     { group: t("provider_dashboard.group_schedule", "SCHEDULE"), items: [
-      { id: "availability", label: t("provider_dashboard.tab_availability", "Availability"), value: "availability", icon: <CalendarDays className="h-4 w-4" />, badge: 0, locked: !isApproved },
-      { id: "time-engine", label: t("provider_dashboard.nav_time_engine", "Time Engine"), value: "time-engine", icon: <Zap className="h-4 w-4" />, badge: 0, locked: !isApproved },
+      { id: "availability", label: t("provider_dashboard.tab_availability", "Availability"), value: "availability", icon: <CalendarDays className="h-4 w-4" />, badge: providerNotifCounts.schedule, locked: !isApproved },
+      { id: "time-engine", label: t("provider_dashboard.nav_time_engine", "Time Engine"), value: "time-engine", icon: <Zap className="h-4 w-4" />, badge: rescheduleRequestsCount, locked: !isApproved },
     ]},
     { group: t("provider_dashboard.group_analytics", "ANALYTICS"), items: [
-      { id: "analytics", label: t("provider_dashboard.tab_analytics", "Analytics"), value: "analytics", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
-      { id: "insights", label: t("provider_dashboard.tab_insights", "Insights"), value: "insights", icon: <BarChart2 className="h-4 w-4" />, badge: 0 },
+      { id: "analytics", label: t("provider_dashboard.tab_analytics", "Analytics"), value: "analytics", icon: <TrendingUp className="h-4 w-4" />, badge: pendingCount },
+      { id: "insights", label: t("provider_dashboard.tab_insights", "Insights"), value: "insights", icon: <BarChart2 className="h-4 w-4" />, badge: insightsData?.growthTipKeys?.length ?? 0 },
     ]},
     { group: t("provider_dashboard.group_finance", "FINANCE"), items: [
-      { id: "payouts", label: t("provider_dashboard.nav_wallet_payouts", "Wallet & Payouts"), value: "payouts", icon: <Wallet className="h-4 w-4" />, badge: 0 },
-      { id: "invoices", label: t("provider_dashboard.nav_my_invoices", "My Invoices"), value: "invoices", icon: <FileText className="h-4 w-4" />, badge: 0 },
-      { id: "nav-earnings", label: t("provider_dashboard.nav_earnings_reports", "Earnings & Reports"), value: "__nav__/provider/earnings", icon: <Banknote className="h-4 w-4" />, badge: 0 },
-      { id: "nav-packages", label: t("provider_dashboard.nav_memberships_packages", "Memberships & Packages"), value: "__nav__/packages", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
+      { id: "payouts", label: t("provider_dashboard.nav_wallet_payouts", "Wallet & Payouts"), value: "payouts", icon: <Wallet className="h-4 w-4" />, badge: pendingCashCount + providerNotifCounts.finance },
+      { id: "invoices", label: t("provider_dashboard.nav_my_invoices", "My Invoices"), value: "invoices", icon: <FileText className="h-4 w-4" />, badge: uninvoicedCompletedCount },
+      { id: "nav-earnings", label: t("provider_dashboard.nav_earnings_reports", "Earnings & Reports"), value: "__nav__/provider/earnings", icon: <Banknote className="h-4 w-4" />, badge: pendingCashCount },
+      { id: "nav-packages", label: t("provider_dashboard.nav_memberships_packages", "Memberships & Packages"), value: "__nav__/packages", icon: <TrendingUp className="h-4 w-4" />, badge: (providerWithServices as any)?.servicePackages?.length ?? 0 },
     ]},
     { group: t("provider_dashboard.group_services", "SERVICES"), items: [
-      { id: "services", label: t("provider_dashboard.tab_services", "Service Catalog"), value: "services", icon: <FileText className="h-4 w-4" />, badge: 0, locked: !isApproved },
-      { id: "group-sessions", label: t("provider_dashboard.tab_group_sessions", "Group Sessions"), value: "group-sessions", icon: <Users className="h-4 w-4" />, badge: 0, locked: !isApproved },
+      { id: "services", label: t("provider_dashboard.tab_services", "Service Catalog"), value: "services", icon: <FileText className="h-4 w-4" />, badge: (providerData?.services?.length ?? 0) === 0 ? 1 : 0, locked: !isApproved },
+      { id: "group-sessions", label: t("provider_dashboard.tab_group_sessions", "Group Sessions"), value: "group-sessions", icon: <Users className="h-4 w-4" />, badge: activeGroupSessionsCount, locked: !isApproved },
     ]},
     { group: t("provider_dashboard.group_profile", "PROFILE"), items: [
-      { id: "profile-overview", label: t("provider_dashboard.nav_overview", "Overview"), value: "profile", profileSection: "overview", icon: <LayoutDashboard className="h-4 w-4" />, badge: 0 },
-      { id: "profile-personal", label: t("provider_dashboard.nav_personal_info", "Personal Info"), value: "profile", profileSection: "personal", icon: <UserRound className="h-4 w-4" />, badge: 0 },
-      { id: "profile-professional", label: t("provider_dashboard.nav_professional", "Professional"), value: "profile", profileSection: "professional", icon: <Briefcase className="h-4 w-4" />, badge: 0 },
-      { id: "profile-workplace", label: t("provider_dashboard.nav_workplace", "Workplace"), value: "profile", profileSection: "workplace", icon: <MapPin className="h-4 w-4" />, badge: 0 },
-      { id: "profile-services", label: t("provider_dashboard.services", "Services"), value: "profile", profileSection: "services", icon: <Stethoscope className="h-4 w-4" />, badge: 0 },
-      { id: "profile-verification", label: t("provider_dashboard.nav_documents", "Documents"), value: "profile", profileSection: "verification", icon: <FileCheck className="h-4 w-4" />, badge: rejectedDocCount, alert: rejectedDocCount > 0 },
-      { id: "profile-settings", label: t("provider_dashboard.nav_settings", "Settings"), value: "profile", profileSection: "settings", icon: <Settings className="h-4 w-4" />, badge: 0 },
+      { id: "profile-overview", label: t("provider_dashboard.nav_overview", "Overview"), value: "profile", profileSection: "overview", icon: <LayoutDashboard className="h-4 w-4" />, badge: totalProfileMissingCount, alert: rejectedDocCount > 0 },
+      { id: "profile-personal", label: t("provider_dashboard.nav_personal_info", "Personal Info"), value: "profile", profileSection: "personal", icon: <UserRound className="h-4 w-4" />, badge: personalMissingCount },
+      { id: "profile-professional", label: t("provider_dashboard.nav_professional", "Professional"), value: "profile", profileSection: "professional", icon: <Briefcase className="h-4 w-4" />, badge: professionalMissingCount },
+      { id: "profile-workplace", label: t("provider_dashboard.nav_workplace", "Workplace"), value: "profile", profileSection: "workplace", icon: <MapPin className="h-4 w-4" />, badge: workplaceMissingCount },
+      { id: "profile-services", label: t("provider_dashboard.services", "Services"), value: "profile", profileSection: "services", icon: <Stethoscope className="h-4 w-4" />, badge: servicesMissingCount },
+      { id: "profile-verification", label: t("provider_dashboard.nav_documents", "Documents"), value: "profile", profileSection: "verification", icon: <FileCheck className="h-4 w-4" />, badge: verificationMissingCount, alert: rejectedDocCount > 0 },
+      { id: "profile-settings", label: t("provider_dashboard.nav_settings", "Settings"), value: "profile", profileSection: "settings", icon: <Settings className="h-4 w-4" />, badge: settingsMissingCount },
     ]},
   ];
 
@@ -1144,9 +1202,11 @@ export default function ProviderDashboard() {
     );
   };
 
+  const isRtl = i18n.language?.startsWith("fa") || (typeof document !== "undefined" && document.dir === "rtl");
+
   // ── Main render ────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-dvh flex flex-col dark:bg-[#0d0f1a]">
+    <div dir={isRtl ? "rtl" : "ltr"} className="min-h-dvh flex flex-col dark:bg-[#0d0f1a]">
       <Header />
       <PageBreadcrumbs items={[{ label: t("provider_dashboard.provider_dashboard", "Provider Dashboard") }]} />
       <div className="flex flex-1 min-w-0">
@@ -1161,7 +1221,7 @@ export default function ProviderDashboard() {
               title={sidebarCollapsed ? t("provider_dashboard.expand_sidebar", "Expand navigation") : t("provider_dashboard.collapse_sidebar", "Collapse navigation")}
               data-testid="button-toggle-provider-sidebar"
             >
-              {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+              {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4 rtl:rotate-180" /> : <PanelLeftClose className="h-4 w-4 rtl:rotate-180" />}
             </button>
           </div>
 
@@ -1191,8 +1251,8 @@ export default function ProviderDashboard() {
                     {locked
                       ? <Lock className={`h-3 w-3 text-white/25 shrink-0 ${sidebarCollapsed ? "absolute -top-1 -end-1" : ""}`} />
                       : badge > 0
-                        ? <span className={`shrink-0 rounded-full text-[10px] px-1.5 py-0.5 min-w-[18px] text-center leading-tight font-semibold ${sidebarCollapsed ? "absolute -top-1 -end-1" : ""} ${itemAlert ? "bg-rose-500 text-white" : "bg-white/20 text-white/90"}`}>{badge}</span>
-                        : itemAlert ? <span className="shrink-0 h-2 w-2 rounded-full bg-rose-500 animate-pulse" /> : null}
+                        ? <span className={`shrink-0 inline-flex items-center justify-center rounded-full h-4 min-w-[1rem] px-1 text-[10px] font-bold leading-none tabular-nums bg-red-500 text-white ${sidebarCollapsed ? "absolute -top-1 -end-1" : ""}`}>{badge > 99 ? "99+" : badge}</span>
+                        : itemAlert ? <span className="shrink-0 h-2 w-2 rounded-full bg-red-500 animate-pulse" /> : null}
                   </button>
                 );
               })}
@@ -1231,6 +1291,7 @@ export default function ProviderDashboard() {
                 id: "overview",
                 label: t("provider_dashboard.dock_overview", "Overview"),
                 icon: <LayoutDashboard className="h-4 w-4" />,
+                badge: pendingCount + providerNotifCounts.total,
                 active: activeTab === "overview",
                 onClick: () => setActiveTab("overview"),
               },
@@ -1246,6 +1307,7 @@ export default function ProviderDashboard() {
                 id: "calendar",
                 label: t("provider_dashboard.tab_calendar", "Calendar"),
                 icon: <CalendarDays className="h-4 w-4" />,
+                badge: todayAppointments.length,
                 active: activeTab === "calendar",
                 onClick: () => setActiveTab("calendar"),
               },
@@ -1253,6 +1315,7 @@ export default function ProviderDashboard() {
                 id: "profile",
                 label: t("provider_dashboard.my_profile_short", "Profile"),
                 icon: <UserRound className="h-4 w-4" />,
+                badge: totalProfileMissingCount,
                 alert: rejectedDocCount > 0,
                 active: activeTab === "profile",
                 onClick: () => setActiveTab("profile"),
@@ -1498,7 +1561,7 @@ export default function ProviderDashboard() {
                             setActiveTab("profile");
                           }}
                         >
-                          {t("provider_dashboard.reupload", "Re-upload")} →
+                          {t("provider_dashboard.reupload", "Re-upload")} <span className="inline-block ms-1 rtl:rotate-180">→</span>
                         </Button>
                       </li>
                     ))}
@@ -1621,7 +1684,7 @@ export default function ProviderDashboard() {
                 </div>
               </div>
               <Button size="sm" variant="outline" className="border-orange-400/60 text-orange-700 dark:text-orange-300 hover:bg-orange-100 shrink-0 self-start sm:self-center min-h-[40px]" data-testid="button-review-pending" onClick={() => setActiveTab("upcoming")}>
-                  {t("provider_dashboard.review_pending", "Review")} →
+                  {t("provider_dashboard.review_pending", "Review")} <span className="inline-block ms-1 rtl:rotate-180">→</span>
                 </Button>
             </div>
           )}
@@ -1842,7 +1905,7 @@ export default function ProviderDashboard() {
                   <CardTitle className="text-sm font-semibold flex items-center gap-2">
                     <CalendarIcon className="h-4 w-4 text-primary shrink-0" />
                     {t("provider_dashboard.todays_schedule", "Today's Schedule")}
-                    <Badge variant="secondary" className="ml-1">{todayAppointments.length}</Badge>
+                    <Badge variant="secondary" className="ms-1">{todayAppointments.length}</Badge>
                   </CardTitle>
                   <Button size="sm" variant="ghost" className="min-h-[36px] sm:h-7 text-xs text-primary hover:text-primary" onClick={() => setActiveTab("active")} data-testid="button-view-today-full">
                     {t("provider_dashboard.view_all", "View all →")}
@@ -1980,55 +2043,55 @@ export default function ProviderDashboard() {
           <ReportBugDialog open={reportBugOpen} onOpenChange={setReportBugOpen} />
 
           {/* ── Tabs ─────────────────────────────────────────── */}
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+          <Tabs dir={isRtl ? "rtl" : "ltr"} value={activeTab} onValueChange={setActiveTab} className="w-full">
             <div className="tabs-scroll-wrapper">
               <TabsList className="hidden">
                 <TabsTrigger value="overview" data-testid="tab-overview">{t("provider_dashboard.nav_practice_overview", "Practice Overview")}</TabsTrigger>
                 <TabsTrigger value="upcoming" data-testid="tab-upcoming">
                   {t("provider_dashboard.tab_upcoming", "Upcoming")}
-                  {upcomingAppointments.length > 0 && <Badge variant="secondary" className="ml-2">{upcomingAppointments.length}</Badge>}
+                  {upcomingAppointments.length > 0 && <Badge variant="secondary" className="ms-2">{upcomingAppointments.length}</Badge>}
                 </TabsTrigger>
                 <TabsTrigger value="active" data-testid="tab-active">
                   {t("provider_dashboard.tab_active", "Active")}
-                  {activeAppointments.length > 0 && <Badge variant="secondary" className="ml-2 bg-primary/20 text-primary">{activeAppointments.length}</Badge>}
+                  {activeAppointments.length > 0 && <Badge variant="secondary" className="ms-2 bg-primary/20 text-primary">{activeAppointments.length}</Badge>}
                 </TabsTrigger>
                 <TabsTrigger value="history" data-testid="tab-history">
                   {t("provider_dashboard.tab_history", "History")}
-                  {historyAppointments.length > 0 && <Badge variant="secondary" className="ml-2">{historyAppointments.length}</Badge>}
+                  {historyAppointments.length > 0 && <Badge variant="secondary" className="ms-2">{historyAppointments.length}</Badge>}
                 </TabsTrigger>
                 <TabsTrigger value="clients" data-testid="tab-clients">
-                   <Users className="h-4 w-4 mr-1" />{t("provider_dashboard.tab_clients", "Members")}
-                  {uniquePatientCount > 0 && <Badge variant="secondary" className="ml-2">{uniquePatientCount}</Badge>}
+                   <Users className="h-4 w-4 me-1" />{t("provider_dashboard.tab_clients", "Members")}
+                  {uniquePatientCount > 0 && <Badge variant="secondary" className="ms-2">{uniquePatientCount}</Badge>}
                 </TabsTrigger>
                 <TabsTrigger value="calendar" data-testid="tab-calendar">
-                  <CalendarDays className="h-4 w-4 mr-1" />{t("provider_dashboard.tab_calendar", "Calendar")}
+                  <CalendarDays className="h-4 w-4 me-1" />{t("provider_dashboard.tab_calendar", "Calendar")}
                 </TabsTrigger>
                 <TabsTrigger value="reviews" data-testid="tab-reviews">
-                  <Star className="h-4 w-4 mr-1" />{t("provider_dashboard.tab_reviews", "Reviews")}
-                  {providerReviews && providerReviews.length > 0 && <Badge variant="secondary" className="ml-2">{providerReviews.length}</Badge>}
+                  <Star className="h-4 w-4 me-1" />{t("provider_dashboard.tab_reviews", "Reviews")}
+                  {providerReviews && providerReviews.length > 0 && <Badge variant="secondary" className="ms-2">{providerReviews.length}</Badge>}
                 </TabsTrigger>
                 <TabsTrigger value="availability" data-testid="tab-availability">{t("provider_dashboard.tab_availability", "Availability")}</TabsTrigger>
                 <TabsTrigger value="time-engine" data-testid="tab-time-engine">
-                  <Zap className="h-4 w-4 mr-1" />{t("provider_dashboard.nav_time_engine", "Time Engine")}
+                  <Zap className="h-4 w-4 me-1" />{t("provider_dashboard.nav_time_engine", "Time Engine")}
                 </TabsTrigger>
                 <TabsTrigger value="analytics" data-testid="tab-analytics">
-                  <TrendingUp className="h-4 w-4 mr-1" />{t("provider_dashboard.tab_analytics", "Analytics")}
+                  <TrendingUp className="h-4 w-4 me-1" />{t("provider_dashboard.tab_analytics", "Analytics")}
                 </TabsTrigger>
                 <TabsTrigger value="insights" data-testid="tab-insights">
-                  <BarChart2 className="h-4 w-4 mr-1" />{t("provider_dashboard.tab_insights", "Insights")}
+                  <BarChart2 className="h-4 w-4 me-1" />{t("provider_dashboard.tab_insights", "Insights")}
                 </TabsTrigger>
                 <TabsTrigger value="payouts" data-testid="tab-payouts-top">
-                  <Wallet className="h-4 w-4 mr-1" />{t("provider_dashboard.wallet_payouts", "Wallet & Payouts")}
+                  <Wallet className="h-4 w-4 me-1" />{t("provider_dashboard.wallet_payouts", "Wallet & Payouts")}
                 </TabsTrigger>
                 <TabsTrigger value="invoices" data-testid="tab-invoices-top">
-                  <FileText className="h-4 w-4 mr-1" />{t("provider_dashboard.nav_my_invoices", "My Invoices")}
+                  <FileText className="h-4 w-4 me-1" />{t("provider_dashboard.nav_my_invoices", "My Invoices")}
                 </TabsTrigger>
                 <TabsTrigger value="services" data-testid="tab-services">{t("provider_dashboard.tab_services", "Service Catalog")}</TabsTrigger>
                 <TabsTrigger value="group-sessions" data-testid="tab-group-sessions">
                   {t("provider_dashboard.tab_group_sessions", "Group Sessions")}
                 </TabsTrigger>
                 <TabsTrigger value="profile" data-testid="tab-profile">
-                  <UserRound className="h-4 w-4 mr-1" />{t("provider_dashboard.my_profile", "My Profile")}
+                  <UserRound className="h-4 w-4 me-1" />{t("provider_dashboard.my_profile", "My Profile")}
                 </TabsTrigger>
               </TabsList>
             </div>
@@ -2185,10 +2248,10 @@ export default function ProviderDashboard() {
                             const pct = Math.round((cnt / Math.max(providerReviews.length, 1)) * 100);
                             return (
                               <div key={star} className="flex items-center gap-2 text-sm" data-testid={`reviews-dist-${star}`}>
-                                <span className="w-4 text-right text-muted-foreground">{star}</span>
+                                <span className="w-4 text-end text-muted-foreground">{star}</span>
                                 <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
                                 <Progress value={pct} className="flex-1 h-2" />
-                                <span className="w-6 text-right text-xs text-muted-foreground">{cnt}</span>
+                                <span className="w-6 text-end text-xs text-muted-foreground">{cnt}</span>
                               </div>
                             );
                           })}

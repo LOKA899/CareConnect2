@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { QK } from "@/lib/query-keys";
 import { localizeMedicalTerm } from "@/lib/medical-localization";
 import { localizeClinicName, localizePersonName, localizePlace } from "@shared/display-localization";
@@ -20,6 +20,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "@/components/ui/dialog";
@@ -215,6 +218,10 @@ export default function BookWizard() {
   const [selectedService, setSelectedService]   = useState<ProviderService | null>(null);
   const [selectedPackage, setSelectedPackage]   = useState<ServicePackageWithServices | null>(null);
   const [visitType, setVisitType]               = useState<"clinic" | "home" | "online">(initialVisitType);
+  const [sessionsCount, setSessionsCount]       = useState<number>(1);
+  const [recurrence, setRecurrence]             = useState<"once" | "weekly" | "biweekly">("once");
+  const [extraDates, setExtraDates]             = useState<string[]>([]);
+  const [extraSlots, setExtraSlots]             = useState<Array<TimeSlot | null>>([]);
   const [quotePaymentMethod, setQuotePaymentMethod] = useState<"card" | "wallet" | "cash" | "bank_transfer">("wallet");
   const [quotePromoCode, setQuotePromoCode]     = useState("");
   const [quoteLocation, setQuoteLocation]       = useState<{ latitude?: number; longitude?: number }>({});
@@ -229,22 +236,24 @@ export default function BookWizard() {
   const [canvasOpen, setCanvasOpen]           = useState(false);
   const [holdExpiresAt, setHoldExpiresAt]     = useState<Date | null>(null);
   const [holdId, setHoldId]                   = useState<string | null>(null);
+  const [holdIds, setHoldIds]                 = useState<string[]>([]);
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
   const [holdExpiredModalOpen, setHoldExpiredModalOpen] = useState(false);
 
-  /* ── Unmount beacon — release any active hold when unmounting ── */
-  const holdIdRef = useRef<string | null>(null);
-  holdIdRef.current = holdId;
+  /* ── Unmount beacon — release any active holds when unmounting ─ */
+  const holdIdsRef = useRef<string[]>([]);
+  holdIdsRef.current = holdIds.length > 0 ? holdIds : (holdId ? [holdId] : []);
   useEffect(() => {
     return () => {
-      const hid = holdIdRef.current;
-      if (!hid) return;
-      try {
-        navigator.sendBeacon(
-          "/api/appointments/release-hold",
-          new Blob([JSON.stringify({ holdId: hid })], { type: "application/json" }),
-        );
-      } catch {}
+      const ids = holdIdsRef.current;
+      for (const hid of ids) {
+        try {
+          navigator.sendBeacon(
+            "/api/appointments/release-hold",
+            new Blob([JSON.stringify({ holdId: hid })], { type: "application/json" }),
+          );
+        } catch {}
+      }
     };
   }, []);
 
@@ -257,8 +266,47 @@ export default function BookWizard() {
 
   const activeSelectionServiceId = selectedService?.id ?? (selectedPackage?.services?.[0] as any)?.id ?? undefined;
 
+  /* ── Queries ────────────────────────────────────────────────────── */
+  const { data: providers = [], isLoading: loadingProviders } = useQuery<Provider[]>({
+    queryKey: QK.providerBySearch(providerSearch.trim()),
+    queryFn: () => {
+      const u = providerSearch.trim()
+        ? `/api/providers?q=${encodeURIComponent(providerSearch.trim())}&limit=100`
+        : "/api/providers?limit=100";
+      return fetch(u).then(r => r.json()).then(d => Array.isArray(d) ? d : (d?.providers ?? []));
+    },
+  });
+
+  const { data: initialProviderData } = useQuery<Provider | null>({
+    queryKey: QK.provider(initialProviderId ?? ""),
+    enabled: !!initialProviderId && !selectedProvider,
+    staleTime: 0,
+  });
+
+  const { data: providerDetails, isLoading: loadingServices } = useQuery<any>({
+    queryKey: QK.provider(selectedProvider?.id ?? ""),
+    enabled: !!selectedProvider?.id,
+    staleTime: 0,
+  });
+  const providerServices: ProviderService[] =
+    providerDetails?.services?.filter((s: any) => s.isActive !== false) ?? [];
+
+  const { data: providerPackages = [], isLoading: loadingPackages } = useQuery<ServicePackageWithServices[]>({
+    queryKey: QK.providerPackagesById(selectedProvider?.id ?? ""),
+    enabled: !!selectedProvider?.id,
+    staleTime: 0,
+  });
+
+  const effectivePackages: ServicePackageWithServices[] =
+    providerPackages.length > 0
+      ? providerPackages
+      : (Array.isArray(providerDetails?.packages) ? providerDetails.packages : []);
+
+  const effectiveServiceModes: string[] =
+    providerDetails?.serviceModes ?? selectedProvider?.serviceModes ?? [];
+
   const activeSupportedVisitTypes = useMemo<BookingVisitType[]>(() => {
-    const spModes: string[] = selectedProvider?.serviceModes ?? [];
+    const spModes: string[] = effectiveServiceModes;
     if (selectedPackage) {
       return getPackageSupportedVisitTypes(selectedPackage.services as any[], spModes);
     }
@@ -278,7 +326,7 @@ export default function BookWizard() {
       );
     }
     return [];
-  }, [selectedPackage, selectedService, selectedProvider?.serviceModes]);
+  }, [selectedPackage, selectedService, effectiveServiceModes]);
 
   /* ── Visit-type auto-detection ──────────────────────────────────── */
   useEffect(() => {
@@ -375,39 +423,98 @@ export default function BookWizard() {
     return `${y}-${m}-${day}`;
   }
 
-  /* ── Calendar days (next 30) ────────────────────────────────────── */
+  function addDaysToIso(isoDate: string, days: number): string {
+    const d = new Date(`${isoDate}T12:00:00`);
+    if (isNaN(d.getTime())) return isoDate;
+    d.setDate(d.getDate() + days);
+    return toLocalDateStr(d);
+  }
+
+  /* ── Calendar days (at least 90 so multi-session recurrence fits) ─ */
+  const bookingWindowDays = Math.max(
+    90,
+    Math.min(180, Number(providerDetails?.maximumBookingDays ?? 90)),
+  );
   const calendarDays = useMemo(
-    () => Array.from({ length: 30 }, (_, i) => {
+    () => Array.from({ length: bookingWindowDays }, (_, i) => {
       const d = new Date(); d.setDate(d.getDate() + i);
       return toLocalDateStr(d);
     }),
-    [],
+    [bookingWindowDays],
   );
   const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
 
-  /* ── Queries ────────────────────────────────────────────────────── */
-  const { data: providers = [], isLoading: loadingProviders } = useQuery<Provider[]>({
-    queryKey: QK.providerBySearch(providerSearch.trim()),
-    queryFn: () => {
-      const u = providerSearch.trim()
-        ? `/api/providers?q=${encodeURIComponent(providerSearch.trim())}`
-        : "/api/providers";
-      return fetch(u).then(r => r.json()).then(d => Array.isArray(d) ? d : (d?.providers ?? []));
-    },
-  });
+  const handleSessionsCountChange = (count: number) => {
+    const clamped = Math.max(1, Math.min(6, count));
+    setSessionsCount(clamped);
+    if (clamped === 1) {
+      setRecurrence("once");
+      setExtraDates([]);
+      setExtraSlots([]);
+      return;
+    }
+    const needed = clamped - 1;
+    const stepDays = recurrence === "weekly" ? 7 : recurrence === "biweekly" ? 14 : 1;
+    setExtraDates(prev =>
+      Array.from({ length: needed }, (_, i) => {
+        if (recurrence === "once" && prev[i]) return prev[i];
+        return selectedDate ? addDaysToIso(selectedDate, stepDays * (i + 1)) : (prev[i] ?? "");
+      }),
+    );
+    setExtraSlots(prev => {
+      const next = prev.slice(0, needed);
+      while (next.length < needed) next.push(null);
+      return next;
+    });
+  };
 
-  const { data: providerDetails, isLoading: loadingServices } = useQuery<any>({
-    queryKey: QK.provider(selectedProvider?.id ?? ""),
-    enabled: !!selectedProvider?.id,
-  });
-  const providerServices: ProviderService[] =
-    providerDetails?.services?.filter((s: any) => s.isActive !== false) ?? [];
+  const handleRecurrenceChange = (nextRec: "once" | "weekly" | "biweekly") => {
+    setRecurrence(nextRec);
+    if (sessionsCount <= 1 || !selectedDate) return;
+    const needed = sessionsCount - 1;
+    if (nextRec === "weekly" || nextRec === "biweekly") {
+      const stepDays = nextRec === "weekly" ? 7 : 14;
+      setExtraDates(Array.from({ length: needed }, (_, i) => addDaysToIso(selectedDate, stepDays * (i + 1))));
+      setExtraSlots(Array.from({ length: needed }, () => null));
+    }
+  };
 
-  const { data: providerPackages = [], isLoading: loadingPackages } = useQuery<ServicePackageWithServices[]>({
-    queryKey: QK.providerPackagesById(selectedProvider?.id ?? ""),
-    enabled: !!selectedProvider?.id,
-  });
+  const handleSelectPrimaryDate = (day: string) => {
+    setSelectedDate(day);
+    setSelectedSlot(null);
+    if (sessionsCount > 1) {
+      const needed = sessionsCount - 1;
+      const stepDays = recurrence === "weekly" ? 7 : recurrence === "biweekly" ? 14 : 1;
+      setExtraDates(prev =>
+        Array.from({ length: needed }, (_, i) =>
+          recurrence === "once" && prev[i] ? prev[i] : addDaysToIso(day, stepDays * (i + 1)),
+        ),
+      );
+      if (recurrence !== "once") {
+        setExtraSlots(Array.from({ length: needed }, () => null));
+      }
+    }
+  };
 
+  const filterAvailableSlots = (raw: unknown, excludeKeys: Set<string>): TimeSlot[] => {
+    const now = Date.now();
+    const list: TimeSlot[] = Array.isArray(raw) ? raw : [];
+    return list.filter(s => {
+      if (s.isBooked || s.isBlocked || s.status === "BOOKED") return false;
+      const key = `${selectedProvider?.id ?? ""}|${s.date}|${s.startTime}`;
+      if (slotOverrides.get(key) === false) return false;
+      if (excludeKeys.has(`${s.date}|${s.startTime}`)) return false;
+      try {
+        const slotMs = s.startAtUtc
+          ? new Date(s.startAtUtc).getTime()
+          : new Date(`${s.date}T${s.startTime}:00`).getTime();
+        if (Number.isFinite(slotMs) && slotMs <= now) return false;
+      } catch { /* non-fatal — defer to backend */ }
+      return true;
+    });
+  };
+
+  /* ── Slot queries ───────────────────────────────────────────────── */
   const { data: slots = [], isLoading: loadingSlots } = useQuery<TimeSlot[]>({
     queryKey: QK.providerSlots(
       selectedProvider?.id ?? "",
@@ -435,20 +542,79 @@ export default function BookWizard() {
     staleTime: 0,
   });
 
-  const nowMs = Date.now();
-  const availableSlots = slots.filter(s => {
-    if (s.isBooked || s.isBlocked || s.status === "BOOKED") return false;
-    const key = `${selectedProvider?.id ?? ""}|${s.date}|${s.startTime}`;
-    const override = slotOverrides.get(key);
-    if (override === false) return false;
-    try {
-      const slotMs = s.startAtUtc
-        ? new Date(s.startAtUtc).getTime()
-        : new Date(`${s.date}T${s.startTime}:00`).getTime();
-      if (Number.isFinite(slotMs) && slotMs <= nowMs) return false;
-    } catch { /* non-fatal — defer to backend */ }
-    return true;
+  const extraSlotQueries = useQueries({
+    queries: Array.from({ length: Math.max(0, sessionsCount - 1) }, (_, idx) => {
+      const targetDate = extraDates[idx] ?? "";
+      return {
+        queryKey: QK.providerSlots(
+          selectedProvider?.id ?? "",
+          targetDate,
+          effectivePractitionerId ?? "any",
+          selectedPackage?.id ?? selectedService?.id ?? "any",
+          visitType,
+          quoteLocation.latitude,
+          quoteLocation.longitude,
+          selectedPackage?.id,
+        ),
+        queryFn: () => {
+          const params = new URLSearchParams({ date: targetDate });
+          if (effectivePractitionerId) params.set("practitionerId", effectivePractitionerId);
+          if (selectedPackage?.id) params.set("servicePackageId", selectedPackage.id);
+          else if (selectedService?.id) params.set("serviceId", selectedService.id);
+          params.set("visitType", visitType);
+          if (Number.isFinite(quoteLocation.latitude)) params.set("patientLatitude", String(quoteLocation.latitude));
+          if (Number.isFinite(quoteLocation.longitude)) params.set("patientLongitude", String(quoteLocation.longitude));
+          return fetch(
+            `/api/providers/${selectedProvider!.id}/available-slots?${params}`,
+          ).then(r => r.json());
+        },
+        enabled: !!selectedProvider && !!targetDate && step >= 2 && sessionsCount > 1,
+        staleTime: 0,
+      };
+    }),
   });
+
+  const availableSlots = filterAvailableSlots(slots, new Set());
+
+  const extraSlotDataUpdatedKey = extraSlotQueries.map(q => q.dataUpdatedAt).join(",");
+
+  // Auto-suggest matching startTime on recurring weekly/biweekly dates if empty
+  useEffect(() => {
+    if (sessionsCount <= 1 || recurrence === "once" || !selectedSlot) return;
+    setExtraSlots(prev => {
+      let changed = false;
+      const next = prev.slice(0, sessionsCount - 1);
+      while (next.length < sessionsCount - 1) next.push(null);
+      const claimed = new Set<string>([`${selectedSlot.date}|${selectedSlot.startTime}`]);
+      for (const s of next) {
+        if (s) claimed.add(`${s.date}|${s.startTime}`);
+      }
+      for (let i = 0; i < sessionsCount - 1; i++) {
+        if (next[i]) continue;
+        const avail = filterAvailableSlots(extraSlotQueries[i]?.data, claimed);
+        const match = avail.find(s => s.startTime === selectedSlot.startTime);
+        if (match) {
+          next[i] = match;
+          claimed.add(`${match.date}|${match.startTime}`);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    sessionsCount,
+    recurrence,
+    selectedSlot?.date,
+    selectedSlot?.startTime,
+    extraSlotDataUpdatedKey,
+  ]);
+
+  const validExtraSlots = extraSlots
+    .slice(0, Math.max(0, sessionsCount - 1))
+    .filter((s): s is TimeSlot => !!s);
+  const allExtraSlotsSelected =
+    sessionsCount <= 1 || validExtraSlots.length === sessionsCount - 1;
 
   const { data: walletData } = useQuery<{ balance: string | number; isFrozen?: boolean }>({
     queryKey: QK.wallet(),
@@ -460,7 +626,7 @@ export default function BookWizard() {
     queryKey: QK.pricingQuote(
       selectedService?.id,
       visitType,
-      1,
+      sessionsCount,
       quotePromoCode,
       effectivePractitionerId ?? "none",
       quotePaymentMethod,
@@ -475,7 +641,7 @@ export default function BookWizard() {
         providerId: selectedProvider?.id,
         practitionerId: effectivePractitionerId,
         visitType,
-        sessions: 1,
+        sessions: sessionsCount,
         promoCode: quotePromoCode || undefined,
         paymentMethod: quotePaymentMethod,
         patientLatitude: quoteLocation.latitude,
@@ -496,6 +662,9 @@ export default function BookWizard() {
   /* ── Slot-hold mutation ─────────────────────────────────────────── */
   const createHoldMut = useMutation({
     mutationFn: async (slot: TimeSlot) => {
+      const additionalPayload = sessionsCount > 1
+        ? validExtraSlots.map(s => ({ date: s.date, startTime: s.startTime, endTime: s.endTime }))
+        : undefined;
       const res = await apiRequest("POST", "/api/slot-holds", {
         providerId: selectedProvider!.id,
         serviceId: selectedService?.id ?? null,
@@ -507,6 +676,7 @@ export default function BookWizard() {
         visitType,
         patientLatitude: visitType === "home" ? quoteLocation.latitude ?? null : null,
         patientLongitude: visitType === "home" ? quoteLocation.longitude ?? null : null,
+        additionalSlots: additionalPayload,
       });
       return res.json();
     },
@@ -516,6 +686,7 @@ export default function BookWizard() {
         : new Date(Date.now() + 3 * 60 * 1000);
       setHoldExpiresAt(expiry);
       setHoldId(data?.id ?? null);
+      setHoldIds(Array.isArray(data?.holdIds) ? data.holdIds : (data?.id ? [data.id] : []));
       setCanvasOpen(true);
     },
     onError: (e: any) => {
@@ -571,7 +742,9 @@ export default function BookWizard() {
         setConflictModalOpen(true);
         setCanvasOpen(false);
         setSelectedSlot(null);
+        setExtraSlots(Array.from({ length: Math.max(0, sessionsCount - 1) }, () => null));
         setHoldId(null);
+        setHoldIds([]);
         setHoldExpiresAt(null);
         queryClient.invalidateQueries({
           queryKey: QK.providerSlots(
@@ -598,6 +771,7 @@ export default function BookWizard() {
   /* ── Canvas confirm ─────────────────────────────────────────────── */
   const handleCanvasConfirm = (cv: BookingCanvasValues) => {
     if (!selectedProvider || !selectedSlot || (!selectedService && !selectedPackage)) return;
+    if (sessionsCount > 1 && !allExtraSlotsSelected) return;
     const idemKey =
       typeof crypto?.randomUUID === "function"
         ? crypto.randomUUID()
@@ -624,7 +798,10 @@ export default function BookWizard() {
       startTime: selectedSlot.startTime,
       endTime: selectedSlot.endTime,
       visitType: cv.visitType,
-      sessions: 1,
+      sessions: sessionsCount,
+      additionalSlots: sessionsCount > 1
+        ? validExtraSlots.map(s => ({ date: s.date, startTime: s.startTime, endTime: s.endTime }))
+        : undefined,
       paymentMethod: cv.payMethod,
       walletAmountUsed: walletIsPartial ? walletApplied : undefined,
       notes: [cv.reason, cv.notes].filter(Boolean).join("\n\n"),
@@ -646,13 +823,15 @@ export default function BookWizard() {
   /* ── Visit type change during checkout ───────────────────────────── */
   const handleCanvasVisitTypeChange = (nextVisitType: "clinic" | "home" | "online") => {
     if (nextVisitType === visitType) return;
-    const hid = holdId;
+    const idsToRelease = holdIds.length > 0 ? holdIds : (holdId ? [holdId] : []);
     setVisitType(nextVisitType);
     setCanvasOpen(false);
     setSelectedSlot(null);
+    setExtraSlots(Array.from({ length: Math.max(0, sessionsCount - 1) }, () => null));
     setHoldId(null);
+    setHoldIds([]);
     setHoldExpiresAt(null);
-    if (hid) {
+    for (const hid of idsToRelease) {
       apiRequest("DELETE", `/api/slot-holds/${hid}`).catch(() => {});
     }
     queryClient.invalidateQueries({
@@ -673,41 +852,42 @@ export default function BookWizard() {
     });
   };
 
-  /* ── Canvas close: release hold ─────────────────────────────────── */
+  /* ── Canvas close: release holds ────────────────────────────────── */
   const handleCanvasClose = async () => {
     setCanvasOpen(false);
     setSelectedSlot(null);
-    const hid = holdId;
+    const idsToRelease = holdIds.length > 0 ? holdIds : (holdId ? [holdId] : []);
     setHoldId(null);
+    setHoldIds([]);
     setHoldExpiresAt(null);
-    if (hid) {
-      try { await apiRequest("DELETE", `/api/slot-holds/${hid}`); } catch {}
-    }
+    await Promise.all(
+      idsToRelease.map(hid => apiRequest("DELETE", `/api/slot-holds/${hid}`).catch(() => {})),
+    );
   };
 
   /* ── Deep-link prefill ──────────────────────────────────────────── */
   const deepLinkProviderApplied = useRef(false);
   useEffect(() => {
-    if (deepLinkProviderApplied.current || !initialProviderId || providers.length === 0 || selectedProvider) return;
-    const match = providers.find(p => p.id === initialProviderId);
+    if (deepLinkProviderApplied.current || !initialProviderId || selectedProvider) return;
+    const match = providers.find(p => p.id === initialProviderId) ?? initialProviderData ?? null;
     if (match) {
       setSelectedProvider(match);
       setStep(s => Math.max(s, 1));
       deepLinkProviderApplied.current = true;
     }
-  }, [initialProviderId, providers, selectedProvider]);
+  }, [initialProviderId, providers, initialProviderData, selectedProvider]);
 
   const deepLinkPackageApplied = useRef(false);
   useEffect(() => {
-    if (deepLinkPackageApplied.current || !initialServicePackageId || !selectedProvider || providerPackages.length === 0) return;
-    const match = providerPackages.find(p => p.id === initialServicePackageId);
+    if (deepLinkPackageApplied.current || !initialServicePackageId || !selectedProvider || effectivePackages.length === 0) return;
+    const match = effectivePackages.find(p => p.id === initialServicePackageId);
     if (match) {
       setSelectedPackage(match);
       setSelectedService(null);
       setStep(s => Math.max(s, 2));
       deepLinkPackageApplied.current = true;
     }
-  }, [initialServicePackageId, selectedProvider, providerPackages]);
+  }, [initialServicePackageId, selectedProvider, effectivePackages]);
 
   const deepLinkServiceApplied = useRef(false);
   useEffect(() => {
@@ -923,31 +1103,32 @@ export default function BookWizard() {
                 </p>
               </div>
 
-              {loadingServices || (loadingPackages && providerServices.length === 0) ? (
+              {loadingServices || loadingPackages ? (
                 <div className="flex justify-center py-16">
                   <Loader2 className="h-8 w-8 animate-spin text-primary" />
                 </div>
-              ) : providerServices.length === 0 && providerPackages.length === 0 ? (
+              ) : providerServices.length === 0 && effectivePackages.length === 0 ? (
                 <div className="text-center py-16 text-muted-foreground border-2 border-dashed rounded-xl px-4">
                   <Layers className="h-10 w-10 mx-auto mb-3 opacity-30" />
                   <p>{t("booking.wizard.no_services", "No services available.")}</p>
                 </div>
               ) : (
                 <div className="space-y-5">
-                  {providerPackages.length > 0 && (
+                  {effectivePackages.length > 0 && (
                     <div className="space-y-2.5 sm:space-y-3" data-testid="wizard-packages-section">
                       <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                         <Award className="h-3.5 w-3.5 text-primary" />
                         {t("profile.packages", "Bundled Packages")}
                       </p>
-                      {providerPackages.map((pkg) => {
+                      {effectivePackages.map((pkg) => {
                         const isSelected = selectedPackage?.id === pkg.id;
                         const nativeCur = (providerNativeCur ?? "USD") as SupportedCurrency;
                         const pkgPriceNative =
                           nativeCur === "USD"
                             ? Number(pkg.price)
                             : convertBetweenCurrencies(Number(pkg.price), "USD", nativeCur);
-                        const fullPriceNative = (pkg.services as any[]).reduce((sum, s) => {
+                        const pkgChildServices = Array.isArray(pkg.services) ? (pkg.services as any[]) : [];
+                        const fullPriceNative = pkgChildServices.reduce((sum, s) => {
                           const n = Number(s.price ?? 0);
                           const sc = (s.currency ?? nativeCur) as SupportedCurrency;
                           const inNative = sc === nativeCur ? n : convertBetweenCurrencies(n, sc, nativeCur);
@@ -956,8 +1137,8 @@ export default function BookWizard() {
                         const savings = Math.max(0, fullPriceNative - pkgPriceNative);
                         const totalDuration = getServicePackageDurationMinutes(pkg as any);
                         const supportedModes = getPackageSupportedVisitTypes(
-                          pkg.services as any[],
-                          selectedProvider?.serviceModes,
+                          pkgChildServices,
+                          effectiveServiceModes,
                         );
                         const isBookable = isServicePackageBookable(pkg as any) && supportedModes.length > 0;
                         const formattedPkgPrice = formatConverted(pkgPriceNative, nativeCur);
@@ -971,6 +1152,7 @@ export default function BookWizard() {
                               setSelectedPackage(pkg);
                               setSelectedService(null);
                               setSelectedSlot(null);
+                              setExtraSlots(prev => prev.map(() => null));
                               setSelectedDate("");
                               setAutoPractitioner(null);
                             }}
@@ -1000,7 +1182,7 @@ export default function BookWizard() {
                                 <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{pkg.description}</p>
                               )}
                               <div className="mt-2 space-y-0.5">
-                                {pkg.services.map((s) => (
+                                {pkgChildServices.map((s) => (
                                   <div key={s.id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
                                     <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                                     <span className="truncate">{localize(s.name)}</span>
@@ -1041,7 +1223,7 @@ export default function BookWizard() {
 
                   {providerServices.length > 0 && (
                     <div className="space-y-2.5 sm:space-y-3">
-                      {providerPackages.length > 0 && (
+                      {effectivePackages.length > 0 && (
                         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                           {t("booking.wizard.individual_services", "Individual Services")}
                         </p>
@@ -1062,6 +1244,7 @@ export default function BookWizard() {
                               setSelectedService(svc);
                               setSelectedPackage(null);
                               setSelectedSlot(null);
+                              setExtraSlots(prev => prev.map(() => null));
                               setSelectedDate("");
                               setAutoPractitioner(null);
                             }}
@@ -1106,46 +1289,123 @@ export default function BookWizard() {
                 </div>
               )}
 
-              {/* Visit type — shown once a service or bundled package is selected */}
+              {/* Visit type & multi-session options — shown once a service or bundled package is selected */}
               {(selectedService || selectedPackage) && (
-                <div className="pt-3 border-t border-border/60">
-                  <p className="text-sm font-medium mb-2">
-                    {t("booking.wizard.visit_type", "Visit type")}
-                  </p>
-                  {activeSupportedVisitTypes.length === 0 ? (
-                    <p className="text-xs text-amber-600 dark:text-amber-400">
-                      {t("booking.wizard.no_common_visit_type", "No shared visit mode is available for this selection.")}
+                <div className="space-y-4 pt-3 border-t border-border/60">
+                  <div>
+                    <p className="text-sm font-medium mb-2">
+                      {t("booking.wizard.visit_type", "Visit type")}
                     </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {([
-                        { vt: "clinic" as BookingVisitType, label: t("booking.wizard.visit_clinic", "In-clinic") },
-                        { vt: "home" as BookingVisitType, label: t("booking.wizard.visit_home", "Home visit") },
-                        { vt: "online" as BookingVisitType, label: t("booking.wizard.visit_online", "Online") },
-                      ])
-                        .filter((m) => activeSupportedVisitTypes.includes(m.vt))
-                        .map(({ vt, label }) => {
-                          const Icon = VISIT_ICONS[vt];
-                          return (
+                    {activeSupportedVisitTypes.length === 0 ? (
+                      <p className="text-xs text-amber-600 dark:text-amber-400">
+                        {t("booking.wizard.no_common_visit_type", "No shared visit mode is available for this selection.")}
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {([
+                          { vt: "clinic" as BookingVisitType, label: t("booking.wizard.visit_clinic", "In-clinic") },
+                          { vt: "home" as BookingVisitType, label: t("booking.wizard.visit_home", "Home visit") },
+                          { vt: "online" as BookingVisitType, label: t("booking.wizard.visit_online", "Online") },
+                        ])
+                          .filter((m) => activeSupportedVisitTypes.includes(m.vt))
+                          .map(({ vt, label }) => {
+                            const Icon = VISIT_ICONS[vt];
+                            return (
+                              <button
+                                key={vt}
+                                type="button"
+                                onClick={() => setVisitType(vt)}
+                                data-testid={`visit-type-${vt}`}
+                                className={cn(
+                                  "min-h-[44px] rounded-xl border py-2.5 px-3 flex items-center justify-center gap-2 text-sm font-medium capitalize transition-all",
+                                  visitType === vt
+                                    ? "border-primary bg-primary/10 text-primary"
+                                    : "border-border text-muted-foreground hover:border-primary/40",
+                                )}
+                              >
+                                <Icon className="h-4 w-4 shrink-0" />
+                                {label}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Multi-session booking selector */}
+                  <div className="pt-3 border-t border-border/60 space-y-3" data-testid="multi-session-selector">
+                    <div>
+                      <p className="text-sm font-medium">
+                        {t("booking.wizard.how_many_sessions", "How many sessions?")}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {t("booking.wizard.sessions_desc", "Booking more than one session pre-pays the total. Future sessions can be scheduled with the provider after the first appointment.")}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                      {[1, 2, 3, 4, 5, 6].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => handleSessionsCountChange(n)}
+                          data-testid={`session-count-${n}`}
+                          className={cn(
+                            "min-h-[42px] rounded-xl border px-2 py-2 text-xs sm:text-sm font-medium transition-all tabular-nums",
+                            sessionsCount === n
+                              ? "border-primary bg-primary/10 text-primary font-semibold"
+                              : "border-border text-muted-foreground hover:border-primary/40",
+                          )}
+                        >
+                          {n}{" "}
+                          {n === 1
+                            ? t("booking.wizard.session_singular", "session")
+                            : t("booking.wizard.session_plural", "sessions")}
+                        </button>
+                      ))}
+                    </div>
+
+                    {sessionsCount > 1 && (
+                      <div className="space-y-2 rounded-xl border border-border/70 bg-muted/30 p-3">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                          {t("booking.wizard.recurrence", "Recurrence")}
+                        </p>
+                        <div className="grid grid-cols-3 gap-2">
+                          {(
+                            [
+                              { key: "once", label: t("booking.wizard.once", "One-off") },
+                              { key: "weekly", label: t("booking.wizard.weekly", "Weekly") },
+                              { key: "biweekly", label: t("booking.wizard.biweekly", "Every 2 weeks") },
+                            ] as const
+                          ).map((opt) => (
                             <button
-                              key={vt}
+                              key={opt.key}
                               type="button"
-                              onClick={() => setVisitType(vt)}
-                              data-testid={`visit-type-${vt}`}
+                              onClick={() => handleRecurrenceChange(opt.key)}
+                              data-testid={`recurrence-${opt.key}`}
                               className={cn(
-                                "min-h-[44px] rounded-xl border py-2.5 px-3 flex items-center justify-center gap-2 text-sm font-medium capitalize transition-all",
-                                visitType === vt
+                                "min-h-[38px] rounded-lg border px-2 py-1.5 text-xs font-medium transition-all",
+                                recurrence === opt.key
                                   ? "border-primary bg-primary/10 text-primary"
                                   : "border-border text-muted-foreground hover:border-primary/40",
                               )}
                             >
-                              <Icon className="h-4 w-4 shrink-0" />
-                              {label}
+                              {opt.label}
                             </button>
-                          );
-                        })}
-                    </div>
-                  )}
+                          ))}
+                        </div>
+                        {recurrence === "weekly" && (
+                          <p className="text-xs text-muted-foreground">
+                            {t("booking.wizard.weekly_note", "Each session will be booked on the same weekday, 7 days apart.")}
+                          </p>
+                        )}
+                        {recurrence === "biweekly" && (
+                          <p className="text-xs text-muted-foreground">
+                            {t("booking.wizard.biweekly_note", "Each session will be booked on the same weekday, 14 days apart.")}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1170,20 +1430,33 @@ export default function BookWizard() {
                 </p>
               </div>
 
+              {sessionsCount > 1 && (
+                <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs text-foreground" data-testid="banner-multi-session">
+                  <p className="font-semibold text-primary mb-1">
+                    {sessionsCount} {t("booking.wizard.session_plural", "sessions")}
+                  </p>
+                  <p className="text-muted-foreground">
+                    {t("booking.wizard.multi_session_note", "Pricing reflects all {{n}} sessions. Pick a date and time for each additional session below — they're all booked together with one payment.", { n: sessionsCount })}
+                  </p>
+                </div>
+              )}
+
               {/* Date strip — smooth horizontal snap scroll on mobile */}
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                  {t("booking.wizard.date", "Date")}
+                  {sessionsCount > 1
+                    ? `${t("booking.wizard.session_1_label", "Session 1")} — ${t("booking.wizard.date", "Date")}`
+                    : t("booking.wizard.date", "Date")}
                 </p>
                 <div className="flex gap-2 overflow-x-auto pb-2 -mx-3 px-3 sm:-mx-1 sm:px-1 snap-x snap-mandatory">
-                  {calendarDays.map(day => {
+                  {calendarDays.slice(0, 35).map(day => {
                     const isSelected = selectedDate === day;
                     const isToday = day === todayStr;
                     return (
                       <button
                         key={day}
                         type="button"
-                        onClick={() => { setSelectedDate(day); setSelectedSlot(null); }}
+                        onClick={() => handleSelectPrimaryDate(day)}
                         data-testid={`date-btn-${day}`}
                         className={cn(
                           "shrink-0 snap-start min-w-[4rem] min-h-[4.5rem] px-2.5 py-2 rounded-xl border text-center transition-all flex flex-col items-center justify-center active:scale-[0.97]",
@@ -1259,6 +1532,119 @@ export default function BookWizard() {
                   </p>
                 </div>
               )}
+
+              {/* Additional sessions picker (Session 2 .. Session N) */}
+              {sessionsCount > 1 && selectedDate && (
+                <div className="space-y-4 pt-2" data-testid="additional-sessions-section">
+                  {Array.from({ length: sessionsCount - 1 }, (_, idx) => {
+                    const targetDate = extraDates[idx] ?? "";
+                    const q = extraSlotQueries[idx];
+                    const excludeKeys = new Set<string>();
+                    if (selectedSlot) excludeKeys.add(`${selectedSlot.date}|${selectedSlot.startTime}`);
+                    extraSlots.forEach((other, otherIdx) => {
+                      if (other && otherIdx !== idx) excludeKeys.add(`${other.date}|${other.startTime}`);
+                    });
+                    const daySlots = filterAvailableSlots(q?.data, excludeKeys);
+                    const picked = extraSlots[idx] ?? null;
+
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-border/80 bg-card p-3.5 sm:p-4 space-y-3"
+                        data-testid={`extra-session-card-${idx + 2}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm">
+                              {t("booking.wizard.session_label", "Session {{n}}", { n: idx + 2 })}
+                            </span>
+                            {picked && (
+                              <Badge variant="secondary" className="text-xs gap-1 tabular-nums text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="h-3 w-3" />
+                                {picked.startTime} – {picked.endTime}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="w-full sm:w-56">
+                            <Select
+                              value={targetDate}
+                              onValueChange={(nextDate) => {
+                                setExtraDates(prev => {
+                                  const copy = prev.slice(0, sessionsCount - 1);
+                                  while (copy.length < sessionsCount - 1) copy.push("");
+                                  copy[idx] = nextDate;
+                                  return copy;
+                                });
+                                setExtraSlots(prev => {
+                                  const copy = prev.slice(0, sessionsCount - 1);
+                                  while (copy.length < sessionsCount - 1) copy.push(null);
+                                  copy[idx] = null;
+                                  return copy;
+                                });
+                              }}
+                            >
+                              <SelectTrigger className="h-9 text-xs" data-testid={`extra-session-date-${idx + 2}`}>
+                                <SelectValue placeholder={t("booking.wizard.date", "Date")} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {calendarDays.map((d) => (
+                                  <SelectItem key={d} value={d} className="text-xs">
+                                    {formatDate(d, { weekday: "short", month: "short", day: "numeric" })}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+
+                        {!targetDate ? (
+                          <p className="text-xs text-muted-foreground">
+                            {t("booking.wizard.select_date_first", "Select a date above to see available slots.")}
+                          </p>
+                        ) : q?.isLoading ? (
+                          <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>{t("booking.wizard.loading_slots", "Loading slots…")}</span>
+                          </div>
+                        ) : daySlots.length === 0 ? (
+                          <p className="text-xs text-muted-foreground py-2">
+                            {t("booking.wizard.no_slots_date", "No available slots on this date. Try another day.")}
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                            {daySlots.map((s) => {
+                              const isChosen = picked?.date === s.date && picked?.startTime === s.startTime;
+                              return (
+                                <button
+                                  key={`${s.date}-${s.startTime}`}
+                                  type="button"
+                                  onClick={() => {
+                                    setExtraSlots(prev => {
+                                      const copy = prev.slice(0, sessionsCount - 1);
+                                      while (copy.length < sessionsCount - 1) copy.push(null);
+                                      copy[idx] = s;
+                                      return copy;
+                                    });
+                                  }}
+                                  data-testid={`extra-slot-${idx + 2}-${s.startTime}`}
+                                  className={cn(
+                                    "min-h-[40px] rounded-lg border px-2 py-1.5 text-xs font-medium tabular-nums transition-all",
+                                    isChosen
+                                      ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                                      : "border-border hover:border-primary/50 bg-background text-foreground",
+                                  )}
+                                >
+                                  {s.startTime}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -1268,6 +1654,8 @@ export default function BookWizard() {
               slot={selectedSlot}
               onBeginCheckout={() => createHoldMut.mutate(selectedSlot)}
               isLoading={createHoldMut.isPending}
+              sessionsCount={sessionsCount}
+              allSessionsSelected={allExtraSlotsSelected}
             />
           )}
 
@@ -1338,7 +1726,7 @@ export default function BookWizard() {
             <Button
               type="button"
               className="min-h-[44px] flex-1 max-w-[220px]"
-              disabled={createHoldMut.isPending}
+              disabled={createHoldMut.isPending || !allExtraSlotsSelected}
               onClick={() => createHoldMut.mutate(selectedSlot)}
               data-testid="button-begin-checkout-mobile"
             >
@@ -1411,6 +1799,8 @@ export default function BookWizard() {
           provider={canvasProvider}
           serviceName={selectedServiceName}
           slot={selectedSlot}
+          sessionsCount={sessionsCount}
+          additionalSlots={validExtraSlots.map(s => ({ date: s.date, startTime: s.startTime, endTime: s.endTime }))}
           holdExpiresAt={holdExpiresAt}
           walletBalance={walletBalance}
           totalDue={totalDue}
@@ -1434,6 +1824,7 @@ export default function BookWizard() {
             setCanvasOpen(false);
             setSelectedSlot(null);
             setHoldId(null);
+            setHoldIds([]);
             setHoldExpiresAt(null);
             setHoldExpiredModalOpen(true);
           }}

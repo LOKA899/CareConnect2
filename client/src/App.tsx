@@ -377,7 +377,7 @@ function App() {
           <AuthProvider>
             <ErrorModalProvider>
               <GoogleMapsRoot>
-                <div className="w-full max-w-full overflow-x-clip">
+                <div className="w-full max-w-full">
                   <GoogleMapsQuotaBanner />
                   <SiteBrandingHeadSync />
                   <ScrollToTopOnRouteChange />

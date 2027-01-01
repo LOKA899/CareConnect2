@@ -5,7 +5,7 @@ import { formatCount } from "@/lib/format-utils";
  * The single admin control panel for all pricing, fee, commission,
  * payment, travel, wallet, payout, and revenue-sharing configuration.
  */
-import { useState, lazy, Suspense } from "react";
+import { useState, useMemo, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -43,7 +43,7 @@ import {
   Plus, Pencil, Trash2, Play, CheckCircle2, XCircle, AlertCircle,
   BarChart3, Clock, RefreshCw, Layers, Gift, Shield, Receipt,
   Zap, Target, Activity, RotateCcw, Tag, FileText, Loader2,
-  Building2, Banknote,
+  Building2, Banknote, Search, X,
 } from "lucide-react";
 
 
@@ -135,6 +135,152 @@ function StatusBadge({ enabled, maintenanceMode }: { enabled: boolean; maintenan
   return enabled
      ? <Badge variant="outline" className="text-emerald-600 border-emerald-400 gap-1"><CheckCircle2 className="h-3 w-3" />{t("admin.active", "Active")}</Badge>
      : <Badge variant="outline" className="text-muted-foreground gap-1"><XCircle className="h-3 w-3" />{t("admin.disabled", "Disabled")}</Badge>;
+}
+
+interface FilterOption {
+  value: string;
+  label: string;
+}
+
+function RuleFilterBar({
+  search,
+  onSearchChange,
+  searchPlaceholder,
+  country,
+  onCountryChange,
+  countryOptions,
+  status,
+  onStatusChange,
+  statusOptions,
+  extraFilter,
+  totalCount,
+  filteredCount,
+  testIdPrefix,
+}: {
+  search: string;
+  onSearchChange: (v: string) => void;
+  searchPlaceholder?: string;
+  country?: string;
+  onCountryChange?: (v: string) => void;
+  countryOptions?: FilterOption[];
+  status?: string;
+  onStatusChange?: (v: string) => void;
+  statusOptions?: FilterOption[];
+  extraFilter?: {
+    value: string;
+    onChange: (v: string) => void;
+    options: FilterOption[];
+    placeholder: string;
+    testId?: string;
+  };
+  totalCount: number;
+  filteredCount: number;
+  testIdPrefix: string;
+}) {
+  const tr = useRevenueCenterText();
+  const hasFilters =
+    !!search.trim() ||
+    (!!country && country !== "all") ||
+    (!!status && status !== "all") ||
+    (!!extraFilter && extraFilter.value !== "all");
+
+  const defaultCountries: FilterOption[] = countryOptions ?? [
+    { value: "all", label: tr("filter_all_countries", "All countries") },
+    ...ADMIN_COUNTRIES.map((c) => ({ value: c.code, label: c.label })),
+  ];
+  const defaultStatuses: FilterOption[] = statusOptions ?? [
+    { value: "all", label: tr("filter_all_statuses", "All statuses") },
+    { value: "active", label: tr("filter_active_only", "Active") },
+    { value: "disabled", label: tr("filter_disabled_only", "Disabled") },
+  ];
+
+  return (
+    <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 rounded-lg border bg-muted/25 p-2.5">
+      <div className="relative flex-1 min-w-[180px]">
+        <Search className="h-3.5 w-3.5 text-muted-foreground absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <Input
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          placeholder={searchPlaceholder || tr("filter_search_rules", "Search rules…")}
+          className="h-8 ps-8 pe-8 text-xs bg-background"
+          data-testid={`input-${testIdPrefix}-search`}
+        />
+        {search && (
+          <button
+            type="button"
+            onClick={() => onSearchChange("")}
+            className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            aria-label={tr("clear_search", "Clear search")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+
+      {onCountryChange && (
+        <Select value={country ?? "all"} onValueChange={onCountryChange}>
+          <SelectTrigger className="h-8 w-full sm:w-[155px] text-xs bg-background" data-testid={`select-${testIdPrefix}-country`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {defaultCountries.map((o) => (
+              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+
+      {extraFilter && (
+        <Select value={extraFilter.value} onValueChange={extraFilter.onChange}>
+          <SelectTrigger className="h-8 w-full sm:w-[155px] text-xs bg-background" data-testid={extraFilter.testId ?? `select-${testIdPrefix}-type`}>
+            <SelectValue placeholder={extraFilter.placeholder} />
+          </SelectTrigger>
+          <SelectContent>
+            {extraFilter.options.map((o) => (
+              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+
+      {onStatusChange && (
+        <Select value={status ?? "all"} onValueChange={onStatusChange}>
+          <SelectTrigger className="h-8 w-full sm:w-[140px] text-xs bg-background" data-testid={`select-${testIdPrefix}-status`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {defaultStatuses.map((o) => (
+              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+
+      <div className="flex items-center justify-between sm:justify-end gap-2 ms-auto">
+        <span className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap px-1">
+          {tr("showing_count", "{{filtered}} of {{total}}", { filtered: filteredCount, total: totalCount })}
+        </span>
+        {hasFilters && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              onSearchChange("");
+              onCountryChange?.("all");
+              onStatusChange?.("all");
+              extraFilter?.onChange("all");
+            }}
+            data-testid={`button-${testIdPrefix}-reset`}
+          >
+            <X className="h-3 w-3 me-1" />
+            {tr("reset_filters", "Reset")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 // ── Overview ──────────────────────────────────────────────────────────────────
@@ -255,6 +401,24 @@ function PlatformFeeRulesPanel() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [delTarget, setDelTarget] = useState<{ id: string; name: string } | null>(null);
+  const [search, setSearch] = useState("");
+  const [countryFilter, setCountryFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const filteredRules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rules.filter((r: any) => {
+      if (countryFilter !== "all" && (r.countryCode || "").toUpperCase() !== countryFilter) return false;
+      if (typeFilter !== "all" && String(r.feeType || "") !== typeFilter) return false;
+      if (statusFilter === "active" && !r.enabled) return false;
+      if (statusFilter === "disabled" && r.enabled) return false;
+      if (!q) return true;
+      const hay = [r.name, r.description, r.feeType, r.targetScope, r.countryCode, r.currency, r.providerType, r.serviceCategory, r.modality]
+        .filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }, [rules, search, countryFilter, typeFilter, statusFilter]);
 
   const form = useForm<PfForm>({ resolver: zodResolver(pfSchema), defaultValues: pfDefaults });
 
@@ -308,6 +472,30 @@ function PlatformFeeRulesPanel() {
         </Button>
       </div>
 
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_platform_fee", "Search fee rules by name, scope, country…")}
+        country={countryFilter}
+        onCountryChange={setCountryFilter}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        extraFilter={{
+          value: typeFilter,
+          onChange: setTypeFilter,
+          placeholder: tr("fee_type", "Fee Type"),
+          options: [
+            { value: "all", label: tr("filter_all_types", "All fee types") },
+            { value: "percent", label: tr("percent", "Percent") },
+            { value: "fixed", label: tr("fixed", "Fixed") },
+            { value: "hybrid", label: tr("hybrid", "Hybrid") },
+          ],
+        }}
+        totalCount={rules.length}
+        filteredCount={filteredRules.length}
+        testIdPrefix="platform-fee"
+      />
+
       {isLoading ? <div className="h-24 flex items-center justify-center text-muted-foreground">{tr("loading", "Loading…")}</div> : (
         <Table>
           <TableHeader><TableRow>
@@ -315,8 +503,8 @@ function PlatformFeeRulesPanel() {
             <TableHead>{tr("scope", "Scope")}</TableHead><TableHead>{tr("priority", "Priority")}</TableHead><TableHead>{tr("status", "Status")}</TableHead><TableHead className="w-20" />
           </TableRow></TableHeader>
           <TableBody>
-            {rules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{tr("no_rules_yet", "No rules yet.")}</TableCell></TableRow>}
-            {rules.map((r: any) => (
+            {filteredRules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{rules.length === 0 ? tr("no_rules_yet", "No rules yet.") : tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
+            {filteredRules.map((r: any) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{localizeRuleText(r.name, tr)}<br /><span className="text-xs text-muted-foreground">{localizeRuleText(r.description, tr)}</span></TableCell>
                 <TableCell><Badge variant="secondary">{localizeRuleText(r.feeType, tr)}</Badge></TableCell>
@@ -449,6 +637,24 @@ function CommissionRulesPanel() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [delTarget, setDelTarget] = useState<{ id: string; name: string } | null>(null);
+  const [search, setSearch] = useState("");
+  const [countryFilter, setCountryFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const filteredRules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rules.filter((r: any) => {
+      if (countryFilter !== "all" && (r.countryCode || "").toUpperCase() !== countryFilter) return false;
+      if (typeFilter !== "all" && String(r.commissionType || "") !== typeFilter) return false;
+      if (statusFilter === "active" && !r.enabled) return false;
+      if (statusFilter === "disabled" && r.enabled) return false;
+      if (!q) return true;
+      const hay = [r.name, r.description, r.commissionType, r.providerType, r.serviceCategory, r.tier, r.countryCode, r.currency, r.providerId]
+        .filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }, [rules, search, countryFilter, typeFilter, statusFilter]);
 
   const form = useForm<CrForm>({ resolver: zodResolver(crSchema), defaultValues: crDefaults });
 
@@ -499,6 +705,32 @@ function CommissionRulesPanel() {
         <Button size="sm" onClick={() => { setEditingId(null); form.reset(crDefaults); setShowForm(true); }} data-testid="button-add-commission-rule"><Plus className="h-4 w-4 mr-1" />{tr("add_rule", "Add Rule")}</Button>
       </div>
 
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_commission", "Search commissions by name, provider type, category…")}
+        country={countryFilter}
+        onCountryChange={setCountryFilter}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        extraFilter={{
+          value: typeFilter,
+          onChange: setTypeFilter,
+          placeholder: tr("type", "Type"),
+          options: [
+            { value: "all", label: tr("filter_all_types", "All types") },
+            { value: "global", label: tr("global", "Global") },
+            { value: "tier", label: tr("tier", "Tier") },
+            { value: "provider_specific", label: tr("provider_specific", "Provider-Specific") },
+            { value: "category_specific", label: tr("category", "Category") },
+            { value: "promotional", label: tr("promotional", "Promotional") },
+          ],
+        }}
+        totalCount={rules.length}
+        filteredCount={filteredRules.length}
+        testIdPrefix="commission"
+      />
+
       {isLoading ? <div className="h-24 flex items-center justify-center text-muted-foreground">{tr("loading", "Loading…")}</div> : (
         <Table>
           <TableHeader><TableRow>
@@ -506,8 +738,8 @@ function CommissionRulesPanel() {
             <TableHead>{tr("scope", "Scope")}</TableHead><TableHead>{tr("priority", "Priority")}</TableHead><TableHead>{tr("status", "Status")}</TableHead><TableHead className="w-20" />
           </TableRow></TableHeader>
           <TableBody>
-            {rules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{tr("no_commission_rules", "No rules. Default 10% seeded on first boot.")}</TableCell></TableRow>}
-            {rules.map((r: any) => (
+            {filteredRules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{rules.length === 0 ? tr("no_commission_rules", "No rules. Default 10% seeded on first boot.") : tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
+            {filteredRules.map((r: any) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{localizeRuleText(r.name, tr)}<br /><span className="text-xs text-muted-foreground">{localizeRuleText(r.description, tr)}</span></TableCell>
                 <TableCell><Badge variant="secondary">{CT_LABELS[r.commissionType] ?? r.commissionType}</Badge></TableCell>
@@ -610,6 +842,21 @@ function PaymentMethodRulesPanel() {
   const [pmCurrency, setPmCurrency] = useState("HUF");
   const [maintenance, setMaintenance] = useState(false);
   const [notes, setNotes] = useState("");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const filteredRules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rules.filter((r: any) => {
+      if (statusFilter === "active" && (!r.enabled || r.maintenanceMode)) return false;
+      if (statusFilter === "maintenance" && !r.maintenanceMode) return false;
+      if (statusFilter === "disabled" && (r.enabled || r.maintenanceMode)) return false;
+      if (!q) return true;
+      const hay = [r.label, r.paymentMethod, r.notes, r.currency, r.countryCode]
+        .filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }, [rules, search, statusFilter]);
 
   const toggleMutation = useMutation({
     mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) =>
@@ -634,6 +881,22 @@ function PaymentMethodRulesPanel() {
   return (
     <div className="space-y-4">
       <div><h3 className="font-semibold">{tr("payment_method_rules_title", "Payment Method Rules")}</h3><p className="text-sm text-muted-foreground">{tr("payment_method_rules_description", "Surcharges and discounts per payment method. Toggle availability and maintenance mode.")}</p></div>
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_payment_methods", "Search payment methods, notes, currency…")}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        statusOptions={[
+          { value: "all", label: tr("filter_all_statuses", "All statuses") },
+          { value: "active", label: tr("filter_active_only", "Active") },
+          { value: "maintenance", label: tr("maintenance_mode", "Maintenance") },
+          { value: "disabled", label: tr("filter_disabled_only", "Disabled") },
+        ]}
+        totalCount={rules.length}
+        filteredCount={filteredRules.length}
+        testIdPrefix="payment-rules"
+      />
       {isLoading ? <div className="h-24 flex items-center justify-center text-muted-foreground">{tr("loading", "Loading…")}</div> : (
         <Table>
           <TableHeader><TableRow>
@@ -641,7 +904,8 @@ function PaymentMethodRulesPanel() {
             <TableHead>{tr("status", "Status")}</TableHead><TableHead>{tr("active", "Active")}</TableHead><TableHead className="w-20" />
           </TableRow></TableHeader>
           <TableBody>
-            {rules.map((r: any) => (
+            {filteredRules.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">{tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
+            {filteredRules.map((r: any) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.label}<br /><span className="text-xs font-mono text-muted-foreground">{r.paymentMethod}</span></TableCell>
                 <TableCell>{r.surchargeType === "none" ? "—" : r.surchargeType === "percent" ? fmtPct(r.surchargeValue) : fmtRule(r.surchargeValue, resolveRuleCcy(r))}</TableCell>
@@ -722,6 +986,24 @@ function TravelFeeRulesPanel() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [delTarget, setDelTarget] = useState<{ id: string; name: string } | null>(null);
+  const [search, setSearch] = useState("");
+  const [countryFilter, setCountryFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const filteredRules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rules.filter((r: any) => {
+      if (countryFilter !== "all" && (r.countryCode || "").toUpperCase() !== countryFilter) return false;
+      if (typeFilter !== "all" && String(r.feeType || "") !== typeFilter) return false;
+      if (statusFilter === "active" && !r.enabled) return false;
+      if (statusFilter === "disabled" && r.enabled) return false;
+      if (!q) return true;
+      const hay = [r.name, r.description, r.feeType, r.countryCode, r.currency, r.providerType]
+        .filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }, [rules, search, countryFilter, typeFilter, statusFilter]);
 
   const form = useForm<TfForm>({ resolver: zodResolver(tfSchema), defaultValues: tfDefaults });
 
@@ -761,6 +1043,32 @@ function TravelFeeRulesPanel() {
         </div>
         <Button size="sm" onClick={() => { setEditingId(null); form.reset(tfDefaults); setShowForm(true); }} data-testid="button-add-travel-rule"><Plus className="h-4 w-4 mr-1" />{tr("add_rule", "Add Rule")}</Button>
       </div>
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_travel_fee", "Search travel fee rules by name, country, type…")}
+        country={countryFilter}
+        onCountryChange={setCountryFilter}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        extraFilter={{
+          value: typeFilter,
+          onChange: setTypeFilter,
+          placeholder: tr("fee_type", "Fee Type"),
+          options: [
+            { value: "all", label: tr("filter_all_types", "All types") },
+            { value: "flat", label: tr("flat", "Flat") },
+            { value: "distance", label: tr("per_km", "Per km") },
+            { value: "radius", label: tr("radius", "Radius") },
+            { value: "zone", label: tr("zone", "Zone") },
+            { value: "provider_defined", label: tr("provider_defined", "Provider Defined") },
+            { value: "platform_defined", label: tr("platform_defined", "Platform Defined") },
+          ],
+        }}
+        totalCount={rules.length}
+        filteredCount={filteredRules.length}
+        testIdPrefix="travel-fee"
+      />
       {isLoading ? <div className="h-24 flex items-center justify-center text-muted-foreground">{tr("loading", "Loading…")}</div> : (
         <Table>
           <TableHeader><TableRow>
@@ -768,8 +1076,8 @@ function TravelFeeRulesPanel() {
             <TableHead>{tr("scope", "Scope")}</TableHead><TableHead>{tr("priority", "Priority")}</TableHead><TableHead>{tr("status", "Status")}</TableHead><TableHead className="w-20" />
           </TableRow></TableHeader>
           <TableBody>
-            {rules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{tr("no_travel_fee_rules", "No travel fee rules.")}</TableCell></TableRow>}
-            {rules.map((r: any) => {
+            {filteredRules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{rules.length === 0 ? tr("no_travel_fee_rules", "No travel fee rules.") : tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
+            {filteredRules.map((r: any) => {
               const ft = String(r.feeType ?? "flat");
               const ccy = resolveRuleCcy(r);
               const amountLabel =
@@ -894,6 +1202,24 @@ function PayoutConfigPanel() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [delTarget, setDelTarget] = useState<{ id: string; name: string } | null>(null);
+  const [search, setSearch] = useState("");
+  const [countryFilter, setCountryFilter] = useState("all");
+  const [scheduleFilter, setScheduleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const filteredConfigs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return configs.filter((c: any) => {
+      if (countryFilter !== "all" && (c.countryCode || "").toUpperCase() !== countryFilter) return false;
+      if (scheduleFilter !== "all" && String(c.schedule || "") !== scheduleFilter) return false;
+      if (statusFilter === "active" && !c.enabled) return false;
+      if (statusFilter === "disabled" && c.enabled) return false;
+      if (!q) return true;
+      const hay = [c.name, c.description, c.schedule, c.countryCode, c.currency, c.providerType]
+        .filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }, [configs, search, countryFilter, scheduleFilter, statusFilter]);
 
   const form = useForm<PcForm>({ resolver: zodResolver(pcSchema), defaultValues: pcDefaults });
 
@@ -931,6 +1257,31 @@ function PayoutConfigPanel() {
         <div><h3 className="font-semibold">{tr("payout_configuration_title", "Payout Configuration")}</h3><p className="text-sm text-muted-foreground">{tr("payout_configuration_description", "Payout schedules, reserve %, holdback %, and refund protection")}</p></div>
         <Button size="sm" onClick={() => { setEditingId(null); form.reset(pcDefaults); setShowForm(true); }} data-testid="button-add-payout-config"><Plus className="h-4 w-4 mr-1" />{tr("add_config", "Add Config")}</Button>
       </div>
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_payout_config", "Search payout configs by name, schedule, country…")}
+        country={countryFilter}
+        onCountryChange={setCountryFilter}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        extraFilter={{
+          value: scheduleFilter,
+          onChange: setScheduleFilter,
+          placeholder: tr("schedule", "Schedule"),
+          options: [
+            { value: "all", label: tr("filter_all_schedules", "All schedules") },
+            { value: "instant", label: tr("instant", "Instant") },
+            { value: "manual", label: tr("manual", "Manual") },
+            { value: "weekly", label: tr("weekly", "Weekly") },
+            { value: "biweekly", label: tr("biweekly", "Biweekly") },
+            { value: "monthly", label: tr("monthly", "Monthly") },
+          ],
+        }}
+        totalCount={configs.length}
+        filteredCount={filteredConfigs.length}
+        testIdPrefix="payout-config"
+      />
       {isLoading ? <div className="h-24 flex items-center justify-center text-muted-foreground">{tr("loading", "Loading…")}</div> : (
         <Table>
           <TableHeader><TableRow>
@@ -938,8 +1289,8 @@ function PayoutConfigPanel() {
             <TableHead>{tr("holdback", "Holdback")}</TableHead><TableHead>{tr("refund_protect", "Refund Protect")}</TableHead><TableHead>{tr("min_payout", "Min Payout")}</TableHead><TableHead>{tr("status", "Status")}</TableHead><TableHead className="w-20" />
           </TableRow></TableHeader>
           <TableBody>
-            {configs.length === 0 && <TableRow><TableCell colSpan={8} className="text-center text-muted-foreground py-8">{tr("no_payout_configs", "No configs. Default seeded on first boot.")}</TableCell></TableRow>}
-            {configs.map((c: any) => (
+            {filteredConfigs.length === 0 && <TableRow><TableCell colSpan={8} className="text-center text-muted-foreground py-8">{configs.length === 0 ? tr("no_payout_configs", "No configs. Default seeded on first boot.") : tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
+            {filteredConfigs.map((c: any) => (
               <TableRow key={c.id}>
                 <TableCell className="font-medium">{c.name}<br /><span className="text-xs text-muted-foreground">{c.countryCode || "—"} · {resolveRuleCcy(c)}{c.providerType ? ` · ${c.providerType}` : ""}</span></TableCell>
                 <TableCell><Badge variant="secondary">{c.schedule}</Badge></TableCell>
@@ -1050,6 +1401,24 @@ function RevenueSharePanel() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [delTarget, setDelTarget] = useState<{ id: string; name: string } | null>(null);
+  const [search, setSearch] = useState("");
+  const [countryFilter, setCountryFilter] = useState("all");
+  const [participantFilter, setParticipantFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const filteredRules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rules.filter((r: any) => {
+      if (countryFilter !== "all" && (r.countryCode || "").toUpperCase() !== countryFilter) return false;
+      if (participantFilter !== "all" && String(r.participantType || "") !== participantFilter) return false;
+      if (statusFilter === "active" && !r.enabled) return false;
+      if (statusFilter === "disabled" && r.enabled) return false;
+      if (!q) return true;
+      const hay = [r.name, r.description, r.participantType, r.countryCode, r.currency, r.providerType, r.serviceCategory]
+        .filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }, [rules, search, countryFilter, participantFilter, statusFilter]);
 
   const form = useForm<RsForm>({ resolver: zodResolver(rsSchema), defaultValues: rsDefaults });
 
@@ -1088,6 +1457,32 @@ function RevenueSharePanel() {
         <div><h3 className="font-semibold">{tr("revenue_sharing_rules", "Revenue Sharing Rules")}</h3><p className="text-sm text-muted-foreground">{tr("revenue_sharing_desc", "Split revenue among providers, clinics, partners, and the platform")}</p></div>
         <Button size="sm" onClick={() => { setEditingId(null); form.reset(rsDefaults); setShowForm(true); }} data-testid="button-add-share-rule"><Plus className="h-4 w-4 mr-1" />{tr("add_rule", "Add Rule")}</Button>
       </div>
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_revenue_share", "Search share rules by name, participant, country…")}
+        country={countryFilter}
+        onCountryChange={setCountryFilter}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        extraFilter={{
+          value: participantFilter,
+          onChange: setParticipantFilter,
+          placeholder: tr("participant", "Participant"),
+          options: [
+            { value: "all", label: tr("filter_all_participants", "All participants") },
+            { value: "provider", label: tr("provider", "Provider") },
+            { value: "clinic", label: tr("clinic", "Clinic") },
+            { value: "franchise", label: tr("franchise", "Franchise") },
+            { value: "partner", label: tr("partner", "Partner") },
+            { value: "referral_partner", label: tr("referral_partner", "Referral Partner") },
+            { value: "platform", label: tr("goldenlife_platform", "GoldenLife (Platform)") },
+          ],
+        }}
+        totalCount={rules.length}
+        filteredCount={filteredRules.length}
+        testIdPrefix="revenue-share"
+      />
       {isLoading ? <div className="h-24 flex items-center justify-center text-muted-foreground">{tr("loading", "Loading…")}</div> : (
         <Table>
           <TableHeader><TableRow>
@@ -1095,8 +1490,8 @@ function RevenueSharePanel() {
             <TableHead>{tr("fixed", "Fixed")}</TableHead><TableHead>{tr("scope", "Scope")}</TableHead><TableHead>{tr("status", "Status")}</TableHead><TableHead className="w-20" />
           </TableRow></TableHeader>
           <TableBody>
-            {rules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{tr("no_revenue_share_rules", "No revenue share rules configured.")}</TableCell></TableRow>}
-            {rules.map((r: any) => (
+            {filteredRules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{rules.length === 0 ? tr("no_revenue_share_rules", "No revenue share rules configured.") : tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
+            {filteredRules.map((r: any) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{localizeRuleText(r.name, tr)}<br /><span className="text-xs text-muted-foreground">{localizeRuleText(r.description, tr)}</span></TableCell>
                 <TableCell><Badge variant="secondary">{PT_LABELS[r.participantType] ?? r.participantType}</Badge></TableCell>
@@ -1196,6 +1591,22 @@ function WalletRulesPanel() {
   const [editCanPromo, setEditCanPromo] = useState(true);
   const [editCanMembership, setEditCanMembership] = useState(true);
   const [editNotes, setEditNotes] = useState("");
+  const [search, setSearch] = useState("");
+  const [countryFilter, setCountryFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const filteredRules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rules.filter((r: any) => {
+      if (countryFilter !== "all" && (r.countryCode || "").toUpperCase() !== countryFilter) return false;
+      if (statusFilter === "active" && !r.enabled) return false;
+      if (statusFilter === "disabled" && r.enabled) return false;
+      if (!q) return true;
+      const hay = [r.label, r.creditType, r.countryCode, r.currency, r.notes]
+        .filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }, [rules, search, countryFilter, statusFilter]);
 
   const saveMutation = useMutation({
     mutationFn: async ({ id, ...data }: { id: string } & Record<string, unknown>) =>
@@ -1215,6 +1626,18 @@ function WalletRulesPanel() {
   return (
     <div className="space-y-4">
       <div><h3 className="font-semibold">{tr("wallet_rules", "Wallet Rules")}</h3><p className="text-sm text-muted-foreground">{tr("wallet_rules_desc", "Usage rules for each credit type — balance limits, expiry, stacking")}</p></div>
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_wallet_rules", "Search wallet rules by credit type, notes…")}
+        country={countryFilter}
+        onCountryChange={setCountryFilter}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        totalCount={rules.length}
+        filteredCount={filteredRules.length}
+        testIdPrefix="wallet-rules"
+      />
       {isLoading ? <div className="h-24 flex items-center justify-center text-muted-foreground">{tr("loading", "Loading…")}</div> : (
         <Table>
           <TableHeader><TableRow>
@@ -1222,7 +1645,8 @@ function WalletRulesPanel() {
             <TableHead>{tr("combine_promo", "Combine w/ Promo")}</TableHead><TableHead>{tr("combine_membership", "Combine w/ Membership")}</TableHead><TableHead>{tr("status", "Status")}</TableHead><TableHead className="w-20" />
           </TableRow></TableHeader>
           <TableBody>
-            {rules.map((r: any) => (
+            {filteredRules.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">{tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
+            {filteredRules.map((r: any) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.label}<br /><span className="text-xs font-mono text-muted-foreground">{r.creditType}{r.countryCode ? ` · ${r.countryCode}` : ""} · {resolveRuleCcy(r)}</span></TableCell>
                 <TableCell>{r.maxBalanceUsd ? fmtRule(r.maxBalanceUsd, resolveRuleCcy(r)) : tr("unlimited", "Unlimited")}</TableCell>
@@ -1933,6 +2357,9 @@ function TaxSettingsPanel() {
   });
   const [editingPlatform, setEditingPlatform] = useState<any | null>(null);
   const [editingService, setEditingService] = useState<any | null>(null);
+  const [search, setSearch] = useState("");
+  const [countryFilter, setCountryFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const platformForm = useForm<any>({
     defaultValues: {
       countryCode: "", taxName: "VAT", taxRate: 0, year: new Date().getFullYear(),
@@ -1973,6 +2400,31 @@ function TaxSettingsPanel() {
   if (isLoading) return <p className="text-sm text-muted-foreground p-4">{tr("tax_rules_loading", "Loading canonical tax rules…")}</p>;
   const platformRules = data?.platformRules ?? [];
   const serviceRules = data?.serviceRules ?? [];
+  const taxCountries = Array.from(new Set([
+    ...ADMIN_COUNTRIES.map((c) => c.code),
+    ...platformRules.map((r: any) => String(r.countryCode || r.country || "").toUpperCase()).filter(Boolean),
+    ...serviceRules.map((r: any) => String(r.countryCode || "").toUpperCase()).filter(Boolean),
+  ])).map((code) => ({
+    value: code,
+    label: ADMIN_COUNTRIES.find((c) => c.code === code)?.label ?? code,
+  }));
+  const q = search.trim().toLowerCase();
+  const filteredPlatformRules = platformRules.filter((r: any) => {
+    const cc = String(r.countryCode || r.country || "").toUpperCase();
+    if (countryFilter !== "all" && cc !== countryFilter) return false;
+    if (statusFilter === "active" && !r.isActive) return false;
+    if (statusFilter === "disabled" && r.isActive) return false;
+    if (!q) return true;
+    return [r.country, r.countryCode, r.taxName, String(r.taxRate ?? ""), String(r.year ?? "")].filter(Boolean).join(" ").toLowerCase().includes(q);
+  });
+  const filteredServiceRules = serviceRules.filter((r: any) => {
+    const cc = String(r.countryCode || "").toUpperCase();
+    if (countryFilter !== "all" && cc !== countryFilter) return false;
+    if (statusFilter === "active" && !r.isActive) return false;
+    if (statusFilter === "disabled" && r.isActive) return false;
+    if (!q) return true;
+    return [r.subServiceName, r.subServiceId, r.countryCode, String(r.taxRate ?? "")].filter(Boolean).join(" ").toLowerCase().includes(q);
+  });
   const beginPlatform = (rule?: any) => {
     platformForm.reset(rule ? {
       countryCode: rule.countryCode, taxName: rule.taxName || "VAT",
@@ -1998,16 +2450,29 @@ function TaxSettingsPanel() {
       <div className="rounded-md border border-blue-200 bg-blue-50/50 p-3 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950/20 dark:text-blue-200">
         {tr("tax_rules_notice", "Tax is resolved only from these country-specific canonical rules. The legacy sub-service tax percentage is not used.")}
       </div>
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_tax_rules", "Search tax rules by sub-service, tax name, country, rate…")}
+        country={countryFilter}
+        onCountryChange={setCountryFilter}
+        countryOptions={[{ value: "all", label: tr("filter_all_countries", "All countries") }, ...taxCountries]}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        totalCount={platformRules.length + serviceRules.length}
+        filteredCount={filteredPlatformRules.length + filteredServiceRules.length}
+        testIdPrefix="tax-rules"
+      />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-base flex items-center gap-2"><Receipt className="h-4 w-4" /> {tr("platform_tax_rules", "Platform tax / VAT rules")}</CardTitle>
+          <CardTitle className="text-base flex items-center gap-2"><Receipt className="h-4 w-4" /> {tr("platform_tax_rules", "Platform tax / VAT rules")} <span className="text-xs font-normal text-muted-foreground tabular-nums">({filteredPlatformRules.length})</span></CardTitle>
           <Button size="sm" onClick={() => beginPlatform()} data-testid="btn-add-platform-tax-rule"><Plus className="h-4 w-4 mr-1" />{tr("add_tax_rule", "Add rule")}</Button>
         </CardHeader>
         <CardContent className="space-y-4">
           <Table>
             <TableHeader><TableRow><TableHead>{tr("country", "Country")}</TableHead><TableHead>{tr("name", "Name")}</TableHead><TableHead>{tr("rate", "Rate")}</TableHead><TableHead>{tr("effective", "Effective")}</TableHead><TableHead>{tr("active", "Active")}</TableHead><TableHead /></TableRow></TableHeader>
             <TableBody>
-              {platformRules.map((r: any) => (
+              {filteredPlatformRules.map((r: any) => (
                 <TableRow key={r.id}>
                   <TableCell className="font-mono text-xs">{r.country}</TableCell>
                   <TableCell>{r.taxName || "VAT"}</TableCell>
@@ -2020,7 +2485,7 @@ function TaxSettingsPanel() {
                   </TableCell>
                 </TableRow>
               ))}
-              {!platformRules.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground text-sm">{tr("no_platform_tax_rules", "No platform tax rules configured")}</TableCell></TableRow>}
+              {!filteredPlatformRules.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground text-sm">{platformRules.length === 0 ? tr("no_platform_tax_rules", "No platform tax rules configured") : tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
             </TableBody>
           </Table>
           {editingPlatform !== null && (
@@ -2041,14 +2506,14 @@ function TaxSettingsPanel() {
       </Card>
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-base flex items-center gap-2"><Percent className="h-4 w-4" /> {tr("subservice_tax_rules", "Sub-service tax rules")}</CardTitle>
+          <CardTitle className="text-base flex items-center gap-2"><Percent className="h-4 w-4" /> {tr("subservice_tax_rules", "Sub-service tax rules")} <span className="text-xs font-normal text-muted-foreground tabular-nums">({filteredServiceRules.length})</span></CardTitle>
           <Button size="sm" onClick={() => beginService()} data-testid="btn-add-service-tax-rule"><Plus className="h-4 w-4 mr-1" />{tr("add_tax_rule", "Add rule")}</Button>
         </CardHeader>
         <CardContent className="space-y-4">
           <Table>
             <TableHeader><TableRow><TableHead>{tr("subservice", "Sub-service")}</TableHead><TableHead>{tr("country", "Country")}</TableHead><TableHead>{tr("rate", "Rate")}</TableHead><TableHead>{tr("effective", "Effective")}</TableHead><TableHead>{tr("active", "Active")}</TableHead><TableHead /></TableRow></TableHeader>
             <TableBody>
-              {serviceRules.map((r: any) => (
+              {filteredServiceRules.map((r: any) => (
                 <TableRow key={r.id}>
                   <TableCell>{r.subServiceName || r.subServiceId}</TableCell>
                   <TableCell className="font-mono text-xs">{r.countryCode}</TableCell>
@@ -2061,7 +2526,7 @@ function TaxSettingsPanel() {
                   </TableCell>
                 </TableRow>
               ))}
-              {!serviceRules.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground text-sm">{tr("no_subservice_tax_rules", "No sub-service tax rules configured")}</TableCell></TableRow>}
+              {!filteredServiceRules.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground text-sm">{serviceRules.length === 0 ? tr("no_subservice_tax_rules", "No sub-service tax rules configured") : tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
             </TableBody>
           </Table>
           {editingService !== null && (
@@ -2090,6 +2555,9 @@ function GiftCardsAdminPanel() {
   const qc = useQueryClient();
   const { data: cards = [], isLoading } = useQuery<any[]>({ queryKey: ["/api/admin/gift-cards"] });
   const [issuing, setIssuing] = useState(false);
+  const [search, setSearch] = useState("");
+  const [currencyFilter, setCurrencyFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const form = useForm<any>({ defaultValues: { amount: 5000, recipientEmail: "", currency: "HUF", daysValid: 365 } });
   const gcCurrency = form.watch("currency") || "HUF";
   const issueMut = useMutation({
@@ -2102,6 +2570,16 @@ function GiftCardsAdminPanel() {
     onSuccess: () => { toast({ title: tr("gift_card_deactivated", "Gift card deactivated") }); qc.invalidateQueries({ queryKey: ["/api/admin/gift-cards"] }); },
     onError: () => toast({ title: tr("error", "Error"), variant: "destructive" }),
   });
+  const filteredCards = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (cards as any[]).filter((c: any) => {
+      if (currencyFilter !== "all" && String(c.currency || "").toUpperCase() !== currencyFilter) return false;
+      if (statusFilter === "active" && !c.is_active) return false;
+      if (statusFilter === "disabled" && c.is_active) return false;
+      if (!q) return true;
+      return [c.code, c.recipient_email, c.purchaser_email, c.currency].filter(Boolean).join(" ").toLowerCase().includes(q);
+    });
+  }, [cards, search, currencyFilter, statusFilter]);
   if (isLoading) return <p className="text-sm text-muted-foreground p-4">{tr("loading", "Loading…")}</p>;
   return (
     <div className="space-y-4">
@@ -2109,6 +2587,25 @@ function GiftCardsAdminPanel() {
         <h3 className="font-semibold flex items-center gap-2"><Gift className="h-4 w-4" /> {tr("tab_gift_cards", "Gift Cards")}</h3>
         <Button size="sm" onClick={() => setIssuing(true)} data-testid="btn-issue-gift-card"><Plus className="h-4 w-4 mr-1" />{tr("issue_card", "Issue Card")}</Button>
       </div>
+      <RuleFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={tr("search_gift_cards", "Search gift cards by code or email…")}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        extraFilter={{
+          value: currencyFilter,
+          onChange: setCurrencyFilter,
+          placeholder: tr("currency", "Currency"),
+          options: [
+            { value: "all", label: tr("filter_all_currencies", "All currencies") },
+            ...SUPPORTED_CURRENCY_CODES.map((code) => ({ value: code, label: `${code} (${CURRENCY_CONFIGS[code].symbol})` })),
+          ],
+        }}
+        totalCount={cards.length}
+        filteredCount={filteredCards.length}
+        testIdPrefix="gift-cards"
+      />
       {issuing && (
         <Card><CardContent className="pt-4 space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -2136,7 +2633,7 @@ function GiftCardsAdminPanel() {
       <Table>
         <TableHeader><TableRow><TableHead>{tr("code", "Code")}</TableHead><TableHead>{tr("balance", "Balance")}</TableHead><TableHead>{tr("issued_to", "Issued To")}</TableHead><TableHead>{tr("expires", "Expires")}</TableHead><TableHead>{tr("active", "Active")}</TableHead><TableHead /></TableRow></TableHeader>
         <TableBody>
-          {(cards as any[]).map((c: any) => (
+          {filteredCards.map((c: any) => (
             <TableRow key={c.id}>
               <TableCell className="font-mono text-xs">{c.code}</TableCell>
               <TableCell>{formatInCurrency(Number(c.balance), c.currency as string)}</TableCell>
@@ -2148,58 +2645,103 @@ function GiftCardsAdminPanel() {
               </TableCell>
             </TableRow>
           ))}
-          {cards.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground text-sm">{tr("no_gift_cards", "No gift cards issued")}</TableCell></TableRow>}
+          {filteredCards.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground text-sm">{cards.length === 0 ? tr("no_gift_cards", "No gift cards issued") : tr("no_matching_rules", "No rules match your filter.")}</TableCell></TableRow>}
         </TableBody>
       </Table>
     </div>
   );
 }
 
+type RevenueTabCategory = "all" | "rules" | "tax_compliance" | "wallets_payouts" | "tools";
+
 export function RevenueBillingCenter() {
   const { t } = useTranslation();
-  const sections = [
-    { value: "overview",        label: t("admin.revenue_center.tab_overview", "Overview"),         icon: BarChart3,  component: <OverviewPanel /> },
-    { value: "platform-fees",   label: t("admin.revenue_center.tab_platform_fees", "Platform Fees"),    icon: Percent,    component: <PlatformFeeRulesPanel /> },
-    { value: "commissions",     label: t("admin.revenue_center.tab_commissions", "Commissions"),      icon: TrendingUp, component: <CommissionRulesPanel /> },
-    { value: "payment-rules",   label: t("admin.revenue_center.tab_payment_rules", "Payment Rules"),    icon: CreditCard, component: <PaymentMethodRulesPanel /> },
-    { value: "travel-fees",     label: t("admin.revenue_center.tab_travel_fees", "Travel Fees"),      icon: Car,        component: <TravelFeeRulesPanel /> },
-    { value: "payout-rules",    label: t("admin.revenue_center.tab_payout_rules", "Payout Rules"),     icon: Clock,      component: <PayoutConfigPanel /> },
-    { value: "revenue-sharing", label: t("admin.revenue_center.tab_revenue_sharing", "Revenue Sharing"),  icon: Users,      component: <RevenueSharePanel /> },
-    { value: "wallet-rules",    label: t("admin.revenue_center.tab_wallet_rules", "Wallet Rules"),     icon: Wallet,     component: <WalletRulesPanel /> },
-    { value: "simulator",       label: t("admin.revenue_center.tab_simulator", "Simulator"),        icon: Play,       component: <RevenueSimulatorPanel /> },
-    { value: "tax-settings",    label: t("admin.revenue_center.tab_tax_settings", "Tax / VAT"),        icon: Receipt,    component: <TaxSettingsPanel /> },
-    { value: "gift-cards",      label: t("admin.revenue_center.tab_gift_cards", "Gift Cards"),       icon: Gift,       component: <GiftCardsAdminPanel /> },
+  const tr = useRevenueCenterText();
+  const [activeTab, setActiveTab] = useState("overview");
+  const [tabSearch, setTabSearch] = useState("");
+  const [tabCategory, setTabCategory] = useState<RevenueTabCategory>("all");
+
+  const sections: Array<{
+    value: string;
+    label: string;
+    category: Exclude<RevenueTabCategory, "all">;
+    keywords: string;
+    icon: any;
+    component: React.ReactNode;
+  }> = [
+    { value: "overview",         label: t("admin.revenue_center.tab_overview", "Overview"),             category: "tools",           keywords: "overview summary metrics kpi",                    icon: BarChart3,  component: <OverviewPanel /> },
+    { value: "platform-fees",    label: t("admin.revenue_center.tab_platform_fees", "Platform Fees"),   category: "rules",           keywords: "fee platform fees surcharge percent fixed",       icon: Percent,    component: <PlatformFeeRulesPanel /> },
+    { value: "commissions",      label: t("admin.revenue_center.tab_commissions", "Commissions"),       category: "rules",           keywords: "commission rate tier provider split",             icon: TrendingUp, component: <CommissionRulesPanel /> },
+    { value: "payment-rules",    label: t("admin.revenue_center.tab_payment_rules", "Payment Rules"),   category: "rules",           keywords: "payment method card wallet cash surcharge",       icon: CreditCard, component: <PaymentMethodRulesPanel /> },
+    { value: "travel-fees",      label: t("admin.revenue_center.tab_travel_fees", "Travel Fees"),       category: "rules",           keywords: "travel home visit distance km radius",            icon: Car,        component: <TravelFeeRulesPanel /> },
+    { value: "payout-rules",     label: t("admin.revenue_center.tab_payout_rules", "Payout Rules"),     category: "tax_compliance",  keywords: "payout schedule reserve holdback refund",         icon: Clock,      component: <PayoutConfigPanel /> },
+    { value: "revenue-sharing",  label: t("admin.revenue_center.tab_revenue_sharing", "Revenue Sharing"), category: "rules",         keywords: "revenue share split clinic franchise partner",    icon: Users,      component: <RevenueSharePanel /> },
+    { value: "wallet-rules",     label: t("admin.revenue_center.tab_wallet_rules", "Wallet Rules"),     category: "tax_compliance",  keywords: "wallet credit expiry balance stacking",           icon: Wallet,     component: <WalletRulesPanel /> },
+    { value: "simulator",        label: t("admin.revenue_center.tab_simulator", "Simulator"),           category: "tools",           keywords: "simulator preview calculate quote",               icon: Play,       component: <RevenueSimulatorPanel /> },
+    { value: "tax-settings",     label: t("admin.revenue_center.tab_tax_settings", "Tax / VAT"),        category: "tax_compliance",  keywords: "tax vat country rate subservice",                 icon: Receipt,    component: <TaxSettingsPanel /> },
+    { value: "gift-cards",       label: t("admin.revenue_center.tab_gift_cards", "Gift Cards"),         category: "tools",           keywords: "gift card voucher code balance",                   icon: Gift,       component: <GiftCardsAdminPanel /> },
     {
       value: "invoices",
       label: t("admin.revenue_center.tab_invoices", "Invoices"),
+      category: "wallets_payouts",
+      keywords: "invoice receipt pdf billing",
       icon: FileText,
       component: <Suspense fallback={<PanelLoader />}><LazyInvoiceManagement /></Suspense>,
     },
     {
       value: "patient-wallets",
       label: t("admin.revenue_center.tab_patient_wallets", "Member Wallets"),
+      category: "wallets_payouts",
+      keywords: "member patient wallet balance topup",
       icon: Wallet,
       component: <Suspense fallback={<PanelLoader />}><LazyAdminWallets /></Suspense>,
     },
     {
       value: "payouts",
       label: t("admin.revenue_center.tab_payouts", "Payouts"),
+      category: "wallets_payouts",
+      keywords: "payout withdrawal transfer bank provider",
       icon: Banknote,
       component: <Suspense fallback={<PanelLoader />}><LazyAdminPayoutsPanel /></Suspense>,
     },
     {
       value: "provider-wallets",
       label: t("admin.revenue_center.tab_provider_wallets", "Provider Wallets"),
+      category: "wallets_payouts",
+      keywords: "provider wallet ledger balance",
       icon: Building2,
       component: <Suspense fallback={<PanelLoader />}><LazyAdminProviderWalletsPanel /></Suspense>,
     },
     {
       value: "promo-codes",
       label: t("admin.revenue_center.tab_promo_codes", "Promo Codes"),
+      category: "tools",
+      keywords: "promo coupon discount code",
       icon: Tag,
       component: <Suspense fallback={<PanelLoader />}><LazyPromoCodeManagement /></Suspense>,
     },
   ];
+
+  const categoryChips: Array<{ key: RevenueTabCategory; label: string }> = [
+    { key: "all", label: tr("tab_cat_all", "All tabs") },
+    { key: "rules", label: tr("tab_cat_rules", "Fees & Commissions") },
+    { key: "tax_compliance", label: tr("tab_cat_tax", "Tax & Payout Rules") },
+    { key: "wallets_payouts", label: tr("tab_cat_wallets", "Wallets & Invoices") },
+    { key: "tools", label: tr("tab_cat_tools", "Tools & Promos") },
+  ];
+
+  const filteredSections = useMemo(() => {
+    const q = tabSearch.trim().toLowerCase();
+    return sections.filter((s) => {
+      if (tabCategory !== "all" && s.category !== tabCategory) return false;
+      if (!q) return true;
+      return (
+        s.label.toLowerCase().includes(q) ||
+        s.value.toLowerCase().includes(q) ||
+        s.keywords.includes(q)
+      );
+    });
+  }, [sections, tabSearch, tabCategory]);
 
   return (
     <div className="space-y-6">
@@ -2215,17 +2757,72 @@ export function RevenueBillingCenter() {
         </div>
       </div>
 
-      <Tabs defaultValue="overview" className="w-full">
-        <div className="overflow-x-auto pb-1">
-          <TabsList className="inline-flex h-9 gap-0.5 bg-muted rounded-lg p-1 min-w-max">
-            {sections.map(s => (
-              <TabsTrigger key={s.value} value={s.value} className="flex items-center gap-1.5 text-xs px-3 h-7 whitespace-nowrap" data-testid={`tab-revenue-${s.value}`}>
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 rounded-lg border bg-card/60 p-2.5">
+          <div className="relative flex-1 min-w-[200px] lg:max-w-sm">
+            <Search className="h-3.5 w-3.5 text-muted-foreground absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              value={tabSearch}
+              onChange={(e) => setTabSearch(e.target.value)}
+              placeholder={tr("search_tabs_placeholder", "Search tabs (tax, commission, fee, wallet…)")}
+              className="h-8 ps-8 pe-8 text-xs"
+              data-testid="input-revenue-tab-search"
+            />
+            {tabSearch && (
+              <button
+                type="button"
+                onClick={() => setTabSearch("")}
+                className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                aria-label={tr("clear_search", "Clear search")}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={tr("filter_tab_category", "Filter tab category")}>
+            {categoryChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => setTabCategory(chip.key)}
+                data-testid={`button-revenue-cat-${chip.key}`}
+                className={cn(
+                  "px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors",
+                  tabCategory === chip.key
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <TabsList className="flex flex-wrap h-auto w-full justify-start gap-1 bg-muted rounded-lg p-1.5">
+          {filteredSections.length > 0 ? (
+            filteredSections.map(s => (
+              <TabsTrigger key={s.value} value={s.value} className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 h-auto whitespace-nowrap shrink-0" data-testid={`tab-revenue-${s.value}`}>
                 <s.icon className="h-3.5 w-3.5 shrink-0" />
                 {s.label}
               </TabsTrigger>
-            ))}
-          </TabsList>
-        </div>
+            ))
+          ) : (
+            <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+              <span>{tr("no_matching_tabs", "No matching billing tabs.")}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => { setTabSearch(""); setTabCategory("all"); }}
+              >
+                {tr("reset_filters", "Reset")}
+              </Button>
+            </div>
+          )}
+        </TabsList>
 
         {sections.map(s => (
           <TabsContent key={s.value} value={s.value} className="mt-4">

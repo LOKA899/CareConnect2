@@ -1962,34 +1962,68 @@ export class DatabaseStorage extends PackagesMixin implements IStorage {
     await runServicePackagesAndRequestsMigration().catch(() => {});
     const [pkg] = await db.select().from(servicePackages).where(eq(servicePackages.id, id));
     if (!pkg) return undefined;
-    const links = await db.select().from(packageServices).where(eq(packageServices.packageId, id));
+    const links = await db
+      .select()
+      .from(packageServices)
+      .where(eq(packageServices.packageId, id))
+      .orderBy(asc(packageServices.sortOrder));
     const serviceIds = links.map(l => l.serviceId);
-    let pkgServices: Service[] = [];
+    let pkgServices: any[] = [];
     if (serviceIds.length) {
-      pkgServices = await db.select().from(services).where(inArray(services.id, serviceIds));
+      const rows = await db
+        .select()
+        .from(services)
+        .leftJoin(subServices, eq(services.subServiceId, subServices.id))
+        .where(inArray(services.id, serviceIds));
+      const svcMap = new Map(
+        rows.map(r => [
+          r.services.id,
+          { ...r.services, subService: r.sub_services || undefined },
+        ]),
+      );
+      pkgServices = links.map(l => svcMap.get(l.serviceId)).filter(Boolean);
     }
     return { ...pkg, services: pkgServices };
   }
 
   async getPackagesByProvider(providerId: string, opts?: { activeOnly?: boolean }): Promise<ServicePackageWithServices[]> {
     await runServicePackagesAndRequestsMigration().catch(() => {});
-    const conds = [eq(servicePackages.providerId, providerId)];
-    if (opts?.activeOnly) conds.push(eq(servicePackages.isActive, true));
-    const pkgs = await db.select().from(servicePackages).where(and(...conds)).orderBy(servicePackages.sortOrder, servicePackages.createdAt);
+    const conds: SQL[] = [eq(servicePackages.providerId, providerId)];
+    if (opts?.activeOnly) {
+      conds.push(or(eq(servicePackages.isActive, true), isNull(servicePackages.isActive))!);
+    }
+    const pkgs = await db
+      .select()
+      .from(servicePackages)
+      .where(and(...conds))
+      .orderBy(servicePackages.sortOrder, servicePackages.createdAt);
     if (!pkgs.length) return [];
     const pkgIds = pkgs.map(p => p.id);
-    const links = await db.select().from(packageServices).where(inArray(packageServices.packageId, pkgIds));
+    const links = await db
+      .select()
+      .from(packageServices)
+      .where(inArray(packageServices.packageId, pkgIds))
+      .orderBy(asc(packageServices.sortOrder));
     const serviceIds = Array.from(new Set(links.map(l => l.serviceId)));
-    const allServices = serviceIds.length
-      ? await db.select().from(services).where(inArray(services.id, serviceIds))
+    const rows = serviceIds.length
+      ? await db
+          .select()
+          .from(services)
+          .leftJoin(subServices, eq(services.subServiceId, subServices.id))
+          .where(inArray(services.id, serviceIds))
       : [];
-    const svcMap = new Map(allServices.map(s => [s.id, s]));
+    const svcMap = new Map(
+      rows.map(r => [
+        r.services.id,
+        { ...r.services, subService: r.sub_services || undefined },
+      ]),
+    );
     return pkgs.map(p => ({
       ...p,
       services: links
         .filter(l => l.packageId === p.id)
         .map(l => svcMap.get(l.serviceId))
-        .filter((s): s is Service => !!s),
+        .filter((s): s is any => !!s),
     }));
   }
 

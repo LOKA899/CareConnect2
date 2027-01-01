@@ -1,9 +1,23 @@
 import * as React from "react"
 import * as TabsPrimitive from "@radix-ui/react-tabs"
+import { useTranslation } from "react-i18next"
 
 import { cn } from "@/lib/utils"
 
-const Tabs = TabsPrimitive.Root
+const Tabs = React.forwardRef<
+  React.ElementRef<typeof TabsPrimitive.Root>,
+  React.ComponentPropsWithoutRef<typeof TabsPrimitive.Root>
+>(({ dir, ...props }, ref) => {
+  const { i18n } = useTranslation()
+  const resolvedDir =
+    dir ??
+    (i18n?.language?.startsWith("fa") ||
+    (typeof document !== "undefined" && document.dir === "rtl")
+      ? "rtl"
+      : "ltr")
+  return <TabsPrimitive.Root ref={ref} dir={resolvedDir} {...props} />
+})
+Tabs.displayName = TabsPrimitive.Root.displayName
 
 const TabsList = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.List>,

@@ -377,7 +377,6 @@
   }
 
   html, body {
-    overflow-x: clip;
     max-width: 100%;
   }
 
@@ -637,7 +636,6 @@
 @layer base {
   html,
   body {
-    overflow-x: clip;
     -webkit-text-size-adjust: 100%;
     overscroll-behavior-x: none;
   }
