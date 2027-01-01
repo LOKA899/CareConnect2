@@ -23,6 +23,7 @@ import { SUPPORTED_CURRENCY_CODES, roundCurrencyAmount } from "@shared/currency"
 import { localizeInvoiceMedicalTerm, normalizeLang, t } from "../services/i18n";
 import { canAccessCountry, isAdminRole, isCountryCode, listingCountryFilter } from "../middleware/country";
 import { requirePermission, PERMISSIONS } from "../middleware/rbac";
+import { rejectIfPlatformFrozen } from "../lib/circuit-breaker";
 
 function generateGiftCardCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -36,6 +37,7 @@ export function registerPaymentRoutes(app: Express): void {
   // ── Gift Cards ────────────────────────────────────────────────────────────
   app.post("/api/gift-cards/purchase", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       const schema = z.object({
         amount: z.number().positive().max(100000000),
         recipientEmail: z.string().trim().email().max(254).optional(),

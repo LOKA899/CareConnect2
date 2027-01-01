@@ -591,7 +591,9 @@ export default function Login() {
                             className="text-sm text-muted-foreground hover:text-foreground transition-colors min-h-[36px]"
                           >
                             {mfaState.activeMethod === "recovery"
-                              ? t("admin.admin_login_use_authenticator")
+                              ? !mfaState.methods.includes("totp") && mfaState.methods.includes("email")
+                                ? t("admin_mfa.use_email_code", "Use email verification code")
+                                : t("admin.admin_login_use_authenticator")
                               : t("admin.admin_login_use_recovery")}
                           </button>
                         )}

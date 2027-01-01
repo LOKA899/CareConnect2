@@ -13,8 +13,106 @@
  * Extend this file with additional circuit-breaker wrappers as needed.
  */
 
+import type { NextFunction, Request, Response } from "express";
 import { pool } from "../db";
 import { roundToCents } from "./math";
+
+export interface PlatformCircuitBreakerState {
+  frozen: boolean;
+  reason: string | null;
+  frozenAt: string | null;
+  frozenBy: string | null;
+  frozenByName: string | null;
+}
+
+export const PLATFORM_FROZEN_MESSAGE =
+  "Bookings and financial transactions are temporarily paused while platform maintenance is underway. Please try again shortly.";
+
+const DEFAULT_BREAKER_STATE: PlatformCircuitBreakerState = {
+  frozen: false,
+  reason: null,
+  frozenAt: null,
+  frozenBy: null,
+  frozenByName: null,
+};
+
+const BREAKER_CACHE_TTL_MS = 3_000;
+let cachedBreakerState: PlatformCircuitBreakerState | null = null;
+let cachedBreakerExpiresAt = 0;
+
+export function parseCircuitBreakerState(rawValue: unknown): PlatformCircuitBreakerState {
+  if (typeof rawValue !== "string" || !rawValue.trim()) {
+    return { ...DEFAULT_BREAKER_STATE };
+  }
+  try {
+    const parsed = JSON.parse(rawValue);
+    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_BREAKER_STATE };
+    return {
+      frozen: parsed.frozen === true,
+      reason: typeof parsed.reason === "string" ? parsed.reason : null,
+      frozenAt: typeof parsed.frozenAt === "string" ? parsed.frozenAt : null,
+      frozenBy: typeof parsed.frozenBy === "string" ? parsed.frozenBy : null,
+      frozenByName: typeof parsed.frozenByName === "string" ? parsed.frozenByName : null,
+    };
+  } catch {
+    return { ...DEFAULT_BREAKER_STATE };
+  }
+}
+
+export function invalidatePlatformCircuitBreakerCache(): void {
+  cachedBreakerState = null;
+  cachedBreakerExpiresAt = 0;
+}
+
+export async function getPlatformCircuitBreakerState(
+  forceRefresh = false,
+): Promise<PlatformCircuitBreakerState> {
+  const now = Date.now();
+  if (!forceRefresh && cachedBreakerState && now < cachedBreakerExpiresAt) {
+    return cachedBreakerState;
+  }
+  try {
+    const { rows } = await pool.query<{ value: string }>(
+      `SELECT value FROM platform_settings WHERE key = 'platform_circuit_breaker' LIMIT 1`,
+    );
+    const state = rows.length
+      ? parseCircuitBreakerState(rows[0].value)
+      : { ...DEFAULT_BREAKER_STATE };
+    cachedBreakerState = state;
+    cachedBreakerExpiresAt = Date.now() + BREAKER_CACHE_TTL_MS;
+    return state;
+  } catch (err) {
+    console.warn("[circuit-breaker] failed to read platform_circuit_breaker:", (err as Error)?.message ?? err);
+    return cachedBreakerState ?? { ...DEFAULT_BREAKER_STATE };
+  }
+}
+
+export async function isPlatformFrozen(forceRefresh = false): Promise<boolean> {
+  const state = await getPlatformCircuitBreakerState(forceRefresh);
+  return state.frozen === true;
+}
+
+export async function rejectIfPlatformFrozen(
+  res: Response,
+  message: string = PLATFORM_FROZEN_MESSAGE,
+): Promise<boolean> {
+  const state = await getPlatformCircuitBreakerState();
+  if (!state.frozen) return false;
+  res.status(503).json({
+    message,
+    code: "PLATFORM_FROZEN",
+    frozen: true,
+    frozenAt: state.frozenAt,
+  });
+  return true;
+}
+
+export function requirePlatformNotFrozen(message: string = PLATFORM_FROZEN_MESSAGE) {
+  return async (_req: Request, res: Response, next: NextFunction) => {
+    if (await rejectIfPlatformFrozen(res, message)) return;
+    next();
+  };
+}
 
 export function withTimeout<T>(
   promise: Promise<T>,

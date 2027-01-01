@@ -11,6 +11,7 @@ import {
   Download,
   CheckCircle,
   RefreshCw,
+  Info,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { toAsciiDigits } from "@shared/phone";
 
 export type AdminMfaMode = "off" | "optional" | "required";
@@ -111,7 +112,11 @@ export function MfaSecurityCard({
       setSetupData(null);
       setSetupCode("");
       setRecoveryCodes(data.recoveryCodes || []);
-      await Promise.all([refetchMyStatus(), onStatusChange?.()]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/auth/mfa/status"] }),
+        refetchMyStatus(),
+        onStatusChange?.(),
+      ]);
       toast({
         title: t("admin_mfa.enabled_title", "Google Authenticator enabled"),
         description: t("admin_mfa.enabled_desc", "Save your recovery codes somewhere safe."),
@@ -135,7 +140,11 @@ export function MfaSecurityCard({
       setRegenOpen(false);
       setRegenCode("");
       setRecoveryCodes(data.recoveryCodes || []);
-      await Promise.all([refetchMyStatus(), onStatusChange?.()]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/auth/mfa/status"] }),
+        refetchMyStatus(),
+        onStatusChange?.(),
+      ]);
       toast({ title: t("admin_mfa.codes_regenerated", "New recovery codes generated") });
     },
     onError: (err: any) => {
@@ -163,7 +172,11 @@ export function MfaSecurityCard({
       setDisablePassword("");
       setDisableCode("");
       setRecoveryCodes(null);
-      await Promise.all([refetchMyStatus(), onStatusChange?.()]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/auth/mfa/status"] }),
+        refetchMyStatus(),
+        onStatusChange?.(),
+      ]);
       toast({ title: t("admin_mfa.disabled_title", "MFA disabled") });
     },
     onError: (err: any) => {
@@ -244,6 +257,28 @@ export function MfaSecurityCard({
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {isAdmin && myStatus?.policy?.mode === "off" && (
+            <div className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+              <span>
+                {t(
+                  "admin_mfa.policy_paused_notice",
+                  "Admin MFA policy is currently Off — authenticator prompts are disabled for all admin sign-ins.",
+                )}
+              </span>
+            </div>
+          )}
+          {isAdmin && myStatus?.policy && myStatus.policy.mode !== "off" && !myStatus.policy.allowTotp && (
+            <div className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+              <span>
+                {t(
+                  "admin_mfa.totp_disabled_by_policy_notice",
+                  "Google Authenticator (TOTP) is currently turned off in Admin MFA Policy.",
+                )}
+              </span>
+            </div>
+          )}
           {!myStatus?.enabled && !setupData && (
             <Button
               type="button"

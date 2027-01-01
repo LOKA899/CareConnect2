@@ -148,7 +148,7 @@ async function transitionOnClient(
       const existing = await client.query(`SELECT * FROM payments WHERE id = $1`, [paymentId]);
       if (existing.rows[0]?.appointment_id) {
         await client.query(
-          `UPDATE appointments SET payment_status = $1 WHERE id = $2`,
+          `UPDATE appointments SET payment_status = $1 WHERE id = $2 OR parent_appointment_id = $2`,
           [existing.rows[0].status, existing.rows[0].appointment_id],
         );
       }
@@ -182,7 +182,7 @@ async function transitionOnClient(
     // especially important for cash/bank-transfer receipts, which are
     // confirmed by the provider after booking.
     await client.query(
-      `UPDATE appointments SET payment_status = $1 WHERE id = $2`,
+      `UPDATE appointments SET payment_status = $1 WHERE id = $2 OR parent_appointment_id = $2`,
       [toStatus, updated.rows[0].appointment_id],
     );
   }

@@ -58,6 +58,7 @@ import {
   checkAction,
 } from "../lib/appointmentActions";
 import { icsAttachment } from "../utils/ics";
+import { rejectIfPlatformFrozen } from "../lib/circuit-breaker";
 import { generateInvoicePDF } from "../utils/invoice-gen";
 import { createInvoiceForAppointment } from "../utils/invoice-helper";
 import { sanitizeUser } from "../utils/sanitize";
@@ -182,6 +183,7 @@ export function registerAppointmentWaitlistRoutes(app: Express): void {
   // so the user gets immediate feedback like "Referred by Jane D. ✓".
   app.post("/api/slot-holds", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
+      if (await rejectIfPlatformFrozen(res)) return;
       const userId = req.user!.id;
       const schema = z.object({
         providerId: z.string(),

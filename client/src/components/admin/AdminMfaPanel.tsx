@@ -18,7 +18,8 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
-import { apiRequest } from "@/lib/queryClient";
+import { isGlobalAdmin as isGlobalAdminRole } from "@/lib/roles";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { MfaSecurityCard, type AdminMfaMode, type MfaStatusResponse } from "@/components/security/MfaSecurityCard";
 
 interface MfaPolicy {
@@ -55,7 +56,7 @@ export default function AdminMfaPanel() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { user } = useAuth();
-  const isGlobalAdmin = user?.role === "global_admin";
+  const isGlobalAdmin = isGlobalAdminRole(user?.role);
 
   // ── Personal MFA status (used for policy self-lockout hint) ───────────────
   const {
@@ -83,21 +84,54 @@ export default function AdminMfaPanel() {
   useEffect(() => {
     if (!policyData) return;
     setDraftMode(policyData.mode);
-    setDraftTotp(policyData.allowTotp);
-    setDraftEmailOtp(policyData.allowEmailOtp);
+    setDraftTotp(policyData.mode === "off" ? false : policyData.allowTotp);
+    setDraftEmailOtp(policyData.mode === "off" ? false : policyData.allowEmailOtp);
   }, [policyData]);
+
+  const handleModeChange = (nextMode: AdminMfaMode) => {
+    setDraftMode(nextMode);
+    if (nextMode === "off") {
+      setDraftTotp(false);
+      setDraftEmailOtp(false);
+    } else if (!draftTotp && !draftEmailOtp) {
+      setDraftTotp(true);
+    }
+  };
+
+  const handleTotpToggle = (checked: boolean) => {
+    setDraftTotp(checked);
+    if (checked && draftMode === "off") {
+      setDraftMode("optional");
+    } else if (!checked && !draftEmailOtp && draftMode !== "required") {
+      setDraftMode("off");
+    }
+  };
+
+  const handleEmailOtpToggle = (checked: boolean) => {
+    setDraftEmailOtp(checked);
+    if (checked && draftMode === "off") {
+      setDraftMode("optional");
+    } else if (!checked && !draftTotp && draftMode !== "required") {
+      setDraftMode("off");
+    }
+  };
 
   const savePolicyMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("PATCH", "/api/admin/mfa/policy", {
         mode: draftMode,
-        allowTotp: draftTotp,
-        allowEmailOtp: draftEmailOtp,
+        allowTotp: draftMode === "off" ? false : draftTotp,
+        allowEmailOtp: draftMode === "off" ? false : draftEmailOtp,
       });
       return res.json();
     },
     onSuccess: async () => {
-      await Promise.all([refetchPolicy(), refetchMyStatus()]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/admin/mfa/policy"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/auth/mfa/status"] }),
+        refetchPolicy(),
+        refetchMyStatus(),
+      ]);
       toast({
         title: t("admin_mfa.policy_saved", "MFA policy updated"),
         description: t("admin_mfa.policy_saved_desc", "Changes apply immediately on the next admin sign-in."),
@@ -145,11 +179,16 @@ export default function AdminMfaPanel() {
     },
   });
 
+  const savedEffectiveTotp = policyData ? (policyData.mode === "off" ? false : policyData.allowTotp) : true;
+  const savedEffectiveEmail = policyData ? (policyData.mode === "off" ? false : policyData.allowEmailOtp) : false;
+  const draftEffectiveTotp = draftMode === "off" ? false : draftTotp;
+  const draftEffectiveEmail = draftMode === "off" ? false : draftEmailOtp;
+
   const policyDirty =
     policyData &&
     (draftMode !== policyData.mode ||
-      draftTotp !== policyData.allowTotp ||
-      draftEmailOtp !== policyData.allowEmailOtp);
+      draftEffectiveTotp !== savedEffectiveTotp ||
+      draftEffectiveEmail !== savedEffectiveEmail);
 
   return (
     <div className="space-y-6" data-testid="panel-admin-mfa">
@@ -172,22 +211,44 @@ export default function AdminMfaPanel() {
       {isGlobalAdmin && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Lock className="h-4 w-4 text-primary" />
-              {t("admin_mfa.policy_title", "Admin MFA Policy")}
-            </CardTitle>
-            <CardDescription>
-              {t(
-                "admin_mfa.policy_desc",
-                "Applies to all admin, country admin, and global admin accounts at sign-in.",
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Lock className="h-4 w-4 text-primary" />
+                  {t("admin_mfa.policy_title", "Admin MFA Policy")}
+                </CardTitle>
+                <CardDescription>
+                  {t(
+                    "admin_mfa.policy_desc",
+                    "Applies to all admin, country admin, and global admin accounts at sign-in.",
+                  )}
+                </CardDescription>
+              </div>
+              {policyData && (
+                <Badge
+                  variant={policyData.mode === "off" ? "outline" : "secondary"}
+                  className={
+                    policyData.mode === "off"
+                      ? "text-muted-foreground"
+                      : policyData.mode === "required"
+                      ? "bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      : ""
+                  }
+                >
+                  {policyData.mode === "off"
+                    ? t("admin_mfa.mode_off", "Off (disabled)")
+                    : policyData.mode === "required"
+                    ? t("admin_mfa.mode_required", "Required for all admins")
+                    : t("admin_mfa.mode_optional", "Optional (recommended rollout)")}
+                </Badge>
               )}
-            </CardDescription>
+            </div>
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="grid sm:grid-cols-2 gap-4 items-start">
               <div className="space-y-2">
                 <Label htmlFor="admin-mfa-mode">{t("admin_mfa.enforcement_mode", "Enforcement Mode")}</Label>
-                <Select value={draftMode} onValueChange={(v) => setDraftMode(v as AdminMfaMode)}>
+                <Select value={draftMode} onValueChange={(v) => handleModeChange(v as AdminMfaMode)}>
                   <SelectTrigger id="admin-mfa-mode" data-testid="select-admin-mfa-mode">
                     <SelectValue />
                   </SelectTrigger>
@@ -218,8 +279,8 @@ export default function AdminMfaPanel() {
                     </p>
                   </div>
                   <Switch
-                    checked={draftTotp}
-                    onCheckedChange={setDraftTotp}
+                    checked={draftEffectiveTotp}
+                    onCheckedChange={handleTotpToggle}
                     data-testid="switch-mfa-totp"
                   />
                 </div>
@@ -237,9 +298,9 @@ export default function AdminMfaPanel() {
                     </p>
                   </div>
                   <Switch
-                    checked={draftEmailOtp}
-                    onCheckedChange={setDraftEmailOtp}
-                    disabled={!policyData?.emailConfigured && !draftEmailOtp}
+                    checked={draftEffectiveEmail}
+                    onCheckedChange={handleEmailOtpToggle}
+                    disabled={!policyData?.emailConfigured && !draftEffectiveEmail}
                     data-testid="switch-mfa-email"
                   />
                 </div>
@@ -258,7 +319,12 @@ export default function AdminMfaPanel() {
               </div>
             )}
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {policyDirty && (
+                <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                  {t("admin_mfa.unsaved_policy_changes", "Unsaved policy changes — click Save Policy to apply.")}
+                </span>
+              )}
               <Button
                 onClick={() => savePolicyMutation.mutate()}
                 disabled={savePolicyMutation.isPending || !policyDirty}

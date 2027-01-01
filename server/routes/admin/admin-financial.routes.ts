@@ -54,6 +54,10 @@ import {
 import { round2, roundToCents, roundBookingAmount } from "../../lib/math";
 import { currencyFractionDigits, DEFAULT_EXCHANGE_RATES } from "@shared/currency";
 import { formatLocalizedDate, normalizeLang, t } from "../../services/i18n";
+import {
+  getPlatformCircuitBreakerState,
+  invalidatePlatformCircuitBreakerCache,
+} from "../../lib/circuit-breaker";
 
 /**
  * Safe USD-per-local-unit multiplier for provider_earnings repair/reconciliation.
@@ -2022,21 +2026,8 @@ export function registerAdminFinancialRoutes(app: Express): void {
 
   app.get("/api/admin/system/circuit-breaker", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const { rows } = await pool.query(
-        `SELECT value FROM platform_settings WHERE key = 'platform_circuit_breaker' LIMIT 1`
-      );
-      if (!rows.length) {
-        return res.json({ frozen: false, reason: null, frozenAt: null, frozenBy: null, frozenByName: null });
-      }
-      let state: any = {};
-      try { state = JSON.parse(rows[0].value); } catch {}
-      return res.json({
-        frozen: state.frozen === true,
-        reason: state.reason ?? null,
-        frozenAt: state.frozenAt ?? null,
-        frozenBy: state.frozenBy ?? null,
-        frozenByName: state.frozenByName ?? null,
-      });
+      const state = await getPlatformCircuitBreakerState(true);
+      return res.json(state);
     } catch (err) {
       console.error("[circuit-breaker GET]", err);
       res.status(500).json({ message: "Failed to read circuit breaker state" });
@@ -2065,11 +2056,12 @@ export function registerAdminFinancialRoutes(app: Express): void {
       };
 
       await pool.query(
-        `INSERT INTO platform_settings (key, value, category, description)
-         VALUES ('platform_circuit_breaker', $1, 'system', 'Global platform circuit breaker state')
+        `INSERT INTO platform_settings (key, value, category, updated_at)
+         VALUES ('platform_circuit_breaker', $1, 'system', NOW())
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
         [JSON.stringify(state)]
       );
+      invalidatePlatformCircuitBreakerCache();
 
       pool.query(
         `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address, country_code)

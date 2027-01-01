@@ -430,14 +430,18 @@ export function registerMfaRoutes(app: Express): void {
         allowEmailOtp: boolean;
       };
 
-      if (mode !== "off" && !allowTotp && !allowEmailOtp) {
+      let effectiveMode: AdminMfaMode = mode;
+      if (effectiveMode === "required" && !allowTotp && !allowEmailOtp) {
         return res.status(400).json({
-          error: "Enable at least one MFA method (Google Authenticator or Email OTP) when policy is not Off.",
+          error: "Enable at least one MFA method (Google Authenticator or Email OTP) when policy is Required.",
         });
+      }
+      if (effectiveMode === "optional" && !allowTotp && !allowEmailOtp) {
+        effectiveMode = "off";
       }
 
       // Prevent self-lockout when switching policy to Required
-      if (mode === "required") {
+      if (effectiveMode === "required") {
         const currentPolicy = await getAdminMfaPolicy();
         if (allowTotp && !allowEmailOtp) {
           const ownMfaEnabled = await isMfaEnabled(req.user!.id);
@@ -455,14 +459,14 @@ export function registerMfaRoutes(app: Express): void {
       }
 
       const updated = await updateAdminMfaPolicy({
-        mode,
+        mode: effectiveMode,
         allowTotp,
         allowEmailOtp,
         updatedBy: req.user!.id,
       });
 
       await writeMfaAudit(req.user!.id, "update", "admin_mfa_policy_updated", {
-        mode,
+        mode: effectiveMode,
         allowTotp,
         allowEmailOtp,
       });

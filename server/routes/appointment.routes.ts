@@ -25,8 +25,8 @@ import type { Express, Request, Response } from "express";
 import { storage } from "../storage";
 import { db, pool } from "../db";
 import { z } from "zod";
-import { eq, and, inArray } from "drizzle-orm";
-import { randomInt } from "crypto";
+import { eq, and, inArray, asc, or } from "drizzle-orm";
+import { randomInt, createHash } from "crypto";
 import {
   reviews,
   appointments,
@@ -76,6 +76,7 @@ import {
   createCheckoutSession,
 } from "../stripe";
 import { getAppUrl } from "../lib/google-oauth";
+import { rejectIfPlatformFrozen } from "../lib/circuit-breaker";
 import {
   canTransition,
   isTerminalStatus,
@@ -94,6 +95,11 @@ import {
   quoteRefundWithRule,
   checkAction,
 } from "../lib/appointmentActions";
+import {
+  computeSeriesSessionShares,
+  planMultiSessionCancellationRefund,
+  resolveSessionPaymentStatus,
+} from "../lib/multi-session";
 import { icsAttachment } from "../utils/ics";
 import { generateInvoicePDF } from "../utils/invoice-gen";
 import { createInvoiceForAppointment } from "../utils/invoice-helper";
@@ -356,6 +362,29 @@ function resolveAppointmentRefundContext(existing: any, payment: any) {
   };
 }
 
+async function loadAppointmentSeries(appointmentId: string): Promise<{
+  existing: any;
+  root: any;
+  sessions: any[];
+  payment: any | null;
+} | null> {
+  const existing = await storage.getAppointment(appointmentId);
+  if (!existing) return null;
+  const rootId = (existing as any).parentAppointmentId || existing.id;
+  const rows = await db
+    .select()
+    .from(appointments)
+    .where(or(eq(appointments.id, rootId), eq(appointments.parentAppointmentId, rootId)))
+    .orderBy(asc(appointments.date), asc(appointments.startTime), asc(appointments.createdAt));
+  const sessions = rows.length > 0 ? rows : [existing];
+  const root =
+    sessions.find((r) => !(r as any).parentAppointmentId) ??
+    sessions.find((r) => r.id === rootId) ??
+    existing;
+  const payment = (await storage.getPaymentByAppointment(root.id)) ?? null;
+  return { existing, root, sessions, payment };
+}
+
 const PROVIDER_HIDDEN_SERVICE_PRICE_FIELDS = [
   "price",
   "adminPriceOverride",
@@ -437,8 +466,10 @@ function toProviderAppointmentView(
     safe.payment = {
       id: payment.id,
       status: payment.status,
+      seriesPaymentStatus: payment.seriesPaymentStatus ?? payment.status,
       paymentMethod: payment.paymentMethod,
       paidAt: payment.paidAt ?? null,
+      isInheritedFromParent: Boolean(payment.isInheritedFromParent),
     };
   }
 
@@ -629,15 +660,89 @@ export function registerAppointmentRoutes(app: Express): void {
         }
       }
 
+      // Load sibling/child sessions if this appointment is part of a multi-session booking
+      const seriesData = await loadAppointmentSeries(appointment.id);
+      const seriesSessionsRaw = seriesData?.sessions ?? [appointment];
+      const rootAppt = seriesData?.root ?? appointment;
+      const rootPayment = seriesData?.payment ?? (appointment as any).payment ?? null;
+      const seriesShares = computeSeriesSessionShares({
+        sessions: seriesSessionsRaw,
+        root: rootAppt,
+        payment: rootPayment,
+      });
+
+      const resolvedCurrentPaymentStatus = resolveSessionPaymentStatus({
+        session: appointment,
+        rootPayment,
+      });
+      const effectiveAppointmentPayload: any = rootPayment
+        ? {
+            ...appointment,
+            payment: {
+              ...rootPayment,
+              status: resolvedCurrentPaymentStatus,
+              seriesPaymentStatus: rootPayment.status ?? "pending",
+              paymentMethod: rootPayment.paymentMethod ?? null,
+              isInheritedFromParent: !(appointment as any).payment?.id || Boolean((appointment as any).parentAppointmentId),
+            },
+          }
+        : appointment;
+
       const responseAppointment = role === "provider"
         ? toProviderAppointmentView(
-            appointment as any,
+            effectiveAppointmentPayload,
             (await getProviderFinancialSnapshots([appointment.id])).get(appointment.id),
           )
-        : appointment;
+        : effectiveAppointmentPayload;
+
+      const seriesAppointments = seriesSessionsRaw.map((s: any, idx: number) => {
+        const share = seriesShares.perSession.get(s.id);
+        const sessionPaymentStatus = resolveSessionPaymentStatus({
+          session: s,
+          rootPayment,
+        });
+        const baseSession = {
+          id: s.id,
+          appointmentNumber: s.appointmentNumber ?? null,
+          parentAppointmentId: s.parentAppointmentId ?? null,
+          date: s.date,
+          startTime: s.startTime,
+          endTime: s.endTime ?? null,
+          startAt: s.startAt ?? null,
+          endAt: s.endAt ?? null,
+          visitType: s.visitType ?? null,
+          status: s.status,
+          paymentStatus: sessionPaymentStatus,
+          paymentMethod: rootPayment?.paymentMethod ?? null,
+          refundStatus: s.refundStatus ?? null,
+          refundAmount: role === "provider" ? undefined : (s.refundAmount ?? null),
+          shareLocal: role === "provider" ? undefined : (share?.shareLocal ?? 0),
+          sessionIndex: idx + 1,
+          isParent: !s.parentAppointmentId,
+          isCurrent: s.id === appointment.id,
+        };
+        return baseSession;
+      });
 
       res.json({
         ...responseAppointment,
+        rootAppointmentId: rootAppt.id,
+        totalSessions: seriesSessionsRaw.length,
+        seriesAppointments,
+        ...(role !== "provider"
+          ? {
+              seriesSummary: {
+                rootAppointmentId: rootAppt.id,
+                totalSessions: seriesSessionsRaw.length,
+                bookingCurrency: seriesShares.bookingCurrency,
+                bookingTotal: seriesShares.bookingTotal,
+                paidAmountUsd: seriesShares.paidAmountUsd,
+                alreadyRefundedUsd: seriesShares.alreadyRefundedUsd,
+                alreadyRefundedLocal: seriesShares.usdToLocal(seriesShares.alreadyRefundedUsd),
+                remainingRefundableLocal: seriesShares.remainingRefundableLocal,
+              },
+            }
+          : {}),
         invoiceId,
         hasReview,
         ...(signOffCode ? { signOffCode } : {}),
@@ -701,6 +806,7 @@ export function registerAppointmentRoutes(app: Express): void {
         code: "DATABASE_NOT_READY",
       });
     }
+    if (await rejectIfPlatformFrozen(res)) return;
     const _bookingStart = Date.now(); // cold-start / slow-path timing
     try {
       const { providerId, serviceId, servicePackageId, practitionerId, date, startTime, endTime, visitType, paymentMethod, notes, patientAddress, patientLatitude, patientLongitude, totalAmount, promoCode, giftCardCode, contactMobile, familyMemberId, intakeResponses, consentTerms, consentData } = req.body;
@@ -1823,6 +1929,7 @@ export function registerAppointmentRoutes(app: Express): void {
               );
             }
             const reservedExtra = await storage.reserveTimeSlot(providerId, extra.date, extra.startTime, extra.endTime, visitType);
+            const childEndAtUtc = localToUTC(extra.date, extra.endTime || extra.startTime, provTzMulti);
             const childRes = await storage.createAppointmentWithEvent(
               {
                 patientId: userId,
@@ -1841,12 +1948,19 @@ export function registerAppointmentRoutes(app: Express): void {
                 patientAddress: patientAddress || null,
                 patientLatitude: resolvedPatientLat,
                 patientLongitude: resolvedPatientLng,
+                contactPerson: (req.body as any).contactPerson || null,
+                contactMobile: bookingContactMobile || null,
                 totalAmount: "0.00",
                 platformFeeAmount: "0.00",
                 promoCode: null,
                 promoDiscount: "0.00",
                 parentAppointmentId: appointment.id,
                 countryCode: providerCountry,
+                bookingCurrency: _bookingCurrency,
+                displayCurrency: _bookingCurrency,
+                providerTimezone: provTzMulti,
+                startAt: !isNaN(t.getTime()) ? t : undefined,
+                endAt: !isNaN(childEndAtUtc.getTime()) ? childEndAtUtc : undefined,
               } as any,
               {
                 action: "book" as any,
@@ -2083,6 +2197,21 @@ export function registerAppointmentRoutes(app: Express): void {
             }
             appointment = confirmRes.appointment;
             walletPaid = true;
+            for (const c of childAppointments) {
+              await storage.transitionAppointment(
+                c.id,
+                { status: "confirmed" } as any,
+                {
+                  action: "confirm" as any,
+                  actorUserId: userId,
+                  actorRole: "patient" as any,
+                  fromStatus: c.status as any,
+                  toStatus: "confirmed" as any,
+                  reason: "Paid in full via wallet",
+                },
+                { allowNoop: true },
+              ).catch(() => {});
+            }
           }
           // Else: partial — payment row stays pending; remainder handled below.
         } catch (walletErr: any) {
@@ -2103,6 +2232,23 @@ export function registerAppointmentRoutes(app: Express): void {
               },
             );
             if (reservedSlotId) await storage.updateTimeSlot(reservedSlotId, { isBooked: false });
+            for (const c of childAppointments) {
+              await storage.transitionAppointment(
+                c.id,
+                { status: "cancelled" } as any,
+                {
+                  action: "cancel" as any,
+                  actorUserId: null,
+                  actorRole: null,
+                  fromStatus: c.status as any,
+                  toStatus: "cancelled" as any,
+                  reason: walletErr?.message || "Wallet payment failed during booking",
+                  reasonCode: "wallet_payment_failed",
+                },
+                { allowNoop: true },
+              ).catch(() => {});
+              if (c.timeSlotId) await storage.updateTimeSlot(c.timeSlotId, { isBooked: false }).catch(() => {});
+            }
             await transitionPayment(payment.id, "failed", {
               idempotencyKey: `appointment:${appointment.id}:wallet-failed`,
               metadata: { source: "wallet", error: walletErr?.message },
@@ -2145,6 +2291,21 @@ export function registerAppointmentRoutes(app: Express): void {
           },
           { allowNoop: true },
         ).catch(() => {});
+        for (const c of childAppointments) {
+          if (c.timeSlotId) await storage.updateTimeSlot(c.timeSlotId, { isBooked: false }).catch(() => {});
+          await storage.transitionAppointment(
+            c.id,
+            { status: "cancelled" } as any,
+            {
+              action: "cancel" as any,
+              actorUserId: null,
+              actorRole: null,
+              reason: "Stripe is not configured",
+              reasonCode: "stripe_unavailable",
+            },
+            { allowNoop: true },
+          ).catch(() => {});
+        }
         await transitionPayment(payment.id, "failed", {
           idempotencyKey: `appointment:${appointment.id}:stripe-unavailable`,
           metadata: { source: "stripe", error: "Stripe is not configured" },
@@ -2245,6 +2406,23 @@ export function registerAppointmentRoutes(app: Express): void {
             },
             { allowNoop: true },
           ).catch(() => {});
+          for (const c of childAppointments) {
+            if (c.timeSlotId) {
+              await storage.updateTimeSlot(c.timeSlotId, { isBooked: false }).catch(() => {});
+            }
+            await storage.transitionAppointment(
+              c.id,
+              { status: "cancelled" } as any,
+              {
+                action: "cancel" as any,
+                actorUserId: null,
+                actorRole: null,
+                reason: "Stripe checkout session creation failed",
+                reasonCode: "stripe_checkout_failed",
+              },
+              { allowNoop: true },
+            ).catch(() => {});
+          }
           return res.status(502).json({
             message: "Payment session could not be created. Your slot has been released — please try booking again.",
           });
@@ -2313,6 +2491,12 @@ export function registerAppointmentRoutes(app: Express): void {
               details: [
                 { label: "Date", value: date },
                 { label: "Time", value: `${startTime} - ${endTime}` },
+                ...(childAppointments.length > 0
+                  ? childAppointments.map((c: any, idx: number) => ({
+                      label: `Session ${idx + 2}`,
+                      value: `${c.date} · ${c.startTime} - ${c.endTime}`,
+                    }))
+                  : []),
                 ...(service ? [{ label: "Service", value: service.name }] : []),
                 { label: "Visit Type", value: visitType === "home" ? "Home Visit" : visitType === "clinic" ? "Clinic Visit" : "Online Consultation" },
                 { label: "Member Name", value: `${user.firstName} ${user.lastName}` },
@@ -2401,6 +2585,12 @@ export function registerAppointmentRoutes(app: Express): void {
               : []),
             { label: "Date", labelKey: "label.date", value: date },
             { label: "Time", labelKey: "label.time", value: `${startTime} - ${endTime}` },
+            ...(childAppointments.length > 0
+              ? childAppointments.map((c: any, idx: number) => ({
+                  label: `Session ${idx + 2}`,
+                  value: `${c.date} · ${c.startTime} - ${c.endTime}`,
+                }))
+              : []),
             ...(service ? [{ label: "Service", labelKey: "label.service", value: service.name }] : []),
             { label: "Visit Type", labelKey: "label.visit_type", value: visitType },
             ...(visitType === "home" && patientAddressLine
@@ -2449,7 +2639,12 @@ export function registerAppointmentRoutes(app: Express): void {
         );
       }
 
-      const responseBody = { ...appointment, checkoutUrl };
+      const responseBody = {
+        ...appointment,
+        childAppointments,
+        totalSessions: 1 + childAppointments.length,
+        checkoutUrl,
+      };
       if (idemCacheKey && userId) {
         storage.setIdempotencyKey(idemCacheKey, "appointment", userId, 201, responseBody, Date.now() + APPT_IDEMPOTENCY_TTL_MS)
           .catch((e) => console.warn("[idem] failed to persist idempotency key:", e?.message));
@@ -2529,6 +2724,28 @@ export function registerAppointmentRoutes(app: Express): void {
       if (!transition.ok) {
         return res.status(409).json({ message: transition.message || "Unable to confirm appointment" });
       }
+      try {
+        const childRows = await pool.query(
+          `SELECT id, status FROM appointments WHERE parent_appointment_id = $1 AND status = 'pending'`,
+          [appointment.id],
+        );
+        for (const child of childRows.rows) {
+          await storage.transitionAppointment(
+            child.id,
+            { status: "confirmed" } as any,
+            {
+              action: "confirm" as any,
+              actorUserId: null,
+              actorRole: null,
+              fromStatus: child.status as any,
+              toStatus: "confirmed" as any,
+              reason: `Stripe payment ${payment.status}`,
+              reasonCode: "stripe_payment_completed",
+            },
+            { allowNoop: true },
+          ).catch(() => {});
+        }
+      } catch {}
 
       return res.json({ payment, appointment: transition.appointment });
     } catch (error: any) {
@@ -2614,7 +2831,8 @@ export function registerAppointmentRoutes(app: Express): void {
       // Block completion until the canonical payment aggregate is paid. Payment
       // confirmation never happens implicitly from appointment completion.
       if (status === "completed") {
-        const existingPayment = await storage.getPaymentByAppointment(req.params.id);
+        const paymentLookupId = (existing as any).parentAppointmentId || req.params.id;
+        const existingPayment = await storage.getPaymentByAppointment(paymentLookupId);
         if (!existingPayment) {
           return res.status(400).json({
              message: "Payment must be marked as paid before this appointment can be closed.",
@@ -2680,6 +2898,32 @@ export function registerAppointmentRoutes(app: Express): void {
          });
       }
        const appointment = updateRes.appointment;
+      if (!(existing as any).parentAppointmentId && ["approved", "confirmed", "rejected"].includes(status)) {
+        try {
+          const childRows = await pool.query(
+            `SELECT id, status, time_slot_id FROM appointments WHERE parent_appointment_id = $1 AND status = 'pending'`,
+            [existing.id],
+          );
+          for (const child of childRows.rows) {
+            await storage.transitionAppointment(
+              child.id,
+              { status: status as any },
+              {
+                action: actionVerb as any,
+                actorUserId: req.user?.id ?? null,
+                actorRole: (req.user?.role ?? null) as any,
+                fromStatus: child.status as any,
+                toStatus: status as any,
+                reason: typeof req.body?.reason === "string" ? req.body.reason : null,
+              },
+              { allowAdminOverride: isAdminRole(req.user?.role), allowNoop: true },
+            ).catch(() => {});
+            if (status === "rejected" && child.time_slot_id) {
+              await storage.updateTimeSlot(child.time_slot_id, { isBooked: false }).catch(() => {});
+            }
+          }
+        } catch {}
+      }
 
       // ── Sign-off code generation (session starting) ──────────────────────────
       // Generate a random 4-digit code when the session moves to in_progress.
@@ -2955,7 +3199,8 @@ export function registerAppointmentRoutes(app: Express): void {
         }
       }
 
-      const payment = await storage.getPaymentByAppointment(req.params.id);
+      const paymentLookupId = (appointment as any).parentAppointmentId || req.params.id;
+      const payment = await storage.getPaymentByAppointment(paymentLookupId);
       if (!payment) return res.status(404).json({ message: "Payment record not found" });
 
        // Stripe/card, Net Banking, and wallet payments are completed online by
@@ -3160,6 +3405,7 @@ export function registerAppointmentRoutes(app: Express): void {
         action: z.enum(["cancel", "reschedule", "no_show", "propose"]),
         reason: z.string().max(2000).optional(),
         reasonCode: z.string().max(64).optional(),
+        sessionIds: z.array(z.string().min(1)).max(20).optional(),
         // Reschedule-only:
         newDate: z.string().optional(),
         newStartTime: z.string().optional(),
@@ -3169,7 +3415,7 @@ export function registerAppointmentRoutes(app: Express): void {
       if (!parsed.success) {
         return res.status(400).json({ message: "Invalid request", errors: parsed.error.errors });
       }
-      const { action, reason, reasonCode, newDate, newStartTime, newEndTime } = parsed.data;
+      const { action, reason, reasonCode, sessionIds, newDate, newStartTime, newEndTime } = parsed.data;
 
       const existing = await storage.getAppointment(req.params.id);
       if (!existing) {
@@ -3178,51 +3424,440 @@ export function registerAppointmentRoutes(app: Express): void {
 
       const role = (req.user?.role ?? "patient") as ActorRole;
 
-      // Ownership check
-      let ownsAppointment = false;
-      if (isAdminRole(role)) {
-        ownsAppointment = true;
-      } else if (role === "patient") {
-        ownsAppointment = existing.patientId === req.user!.id;
-      } else if (role === "provider") {
-        const provider = await storage.getProviderByUserId(req.user!.id);
-        ownsAppointment = !!provider && provider.id === existing.providerId;
-      }
+      // Resolve provider record once if actor is a provider
+      const actingProvider = role === "provider"
+        ? await storage.getProviderByUserId(req.user!.id)
+        : null;
 
-      const hours = hoursUntilStart(existing.date, existing.startTime, new Date(), (existing as any).startAt);
+      const checkOwnership = (apptRow: any): boolean => {
+        if (isAdminRole(role)) return true;
+        if (role === "patient") return apptRow.patientId === req.user!.id;
+        if (role === "provider") return !!actingProvider && actingProvider.id === apptRow.providerId;
+        return false;
+      };
 
-      // W1: Check free_cancellations membership benefit — allows late cancellations
-      let hasFreeCancel = false;
-      if (action === "cancel" && role === "patient") {
-        try {
-          const patientPkg = await storage.getActiveUserPackage(req.user!.id);
-          if (patientPkg) {
-            const fcBenefit = patientPkg.benefits.find(b => b.benefitKey === "free_cancellations");
-            if (fcBenefit && Number(fcBenefit.benefitValue) > 0) {
-              // Count how many free cancellations the patient has already used
-              const { rows: usedRows } = await pool.query(
-                `SELECT COUNT(*) AS cnt FROM membership_benefit_usage
-                  WHERE user_package_id = $1 AND benefit_key = 'free_cancellations'`,
-                [patientPkg.id],
-              );
-              const usedCount = Number(usedRows[0]?.cnt ?? 0);
-              if (usedCount < Number(fcBenefit.benefitValue)) {
-                hasFreeCancel = true;
-                // Log this use of the free_cancellations benefit (fire-and-forget)
-                storage.recordBenefitUsage({
-                  userPackageId: patientPkg.id,
-                  appointmentId: existing.id,
-                  benefitKey: "free_cancellations" as any,
-                  amountUsed: "1",
-                  notes: "Late cancellation waived by free_cancellations benefit",
-                } as any).catch(() => {});
+      // ============================================================
+      // Multi-session aware CANCEL flow (1 / many / all sessions)
+      // ============================================================
+      if (action === "cancel") {
+        const seriesData = await loadAppointmentSeries(existing.id);
+        if (!seriesData) {
+          return res.status(404).json({ message: "Appointment not found" });
+        }
+
+        const requestedIds = sessionIds && sessionIds.length > 0
+          ? Array.from(new Set(sessionIds))
+          : [existing.id];
+
+        const sessionById = new Map(seriesData.sessions.map((s: any) => [s.id, s]));
+        const targetSessions = requestedIds
+          .map((id) => sessionById.get(id))
+          .filter(Boolean) as any[];
+        if (targetSessions.length !== requestedIds.length || targetSessions.length === 0) {
+          return res.status(400).json({ message: "One or more selected sessions do not belong to this booking." });
+        }
+
+        // Sort chronologically for deterministic audit logs and emails
+        targetSessions.sort((a, b) => {
+          const da = `${a.date} ${a.startTime}`;
+          const dbKey = `${b.date} ${b.startTime}`;
+          return da.localeCompare(dbKey);
+        });
+
+        // W1: Check remaining free_cancellations membership benefit
+        let patientPkgId: string | null = null;
+        let remainingFreeCancels = 0;
+        if (role === "patient") {
+          try {
+            const patientPkg = await storage.getActiveUserPackage(req.user!.id);
+            if (patientPkg) {
+              const fcBenefit = patientPkg.benefits.find((b) => b.benefitKey === "free_cancellations");
+              if (fcBenefit && Number(fcBenefit.benefitValue) > 0) {
+                const { rows: usedRows } = await pool.query(
+                  `SELECT COUNT(*) AS cnt FROM membership_benefit_usage
+                    WHERE user_package_id = $1 AND benefit_key = 'free_cancellations'`,
+                  [patientPkg.id],
+                );
+                const usedCount = Number(usedRows[0]?.cnt ?? 0);
+                remainingFreeCancels = Math.max(0, Number(fcBenefit.benefitValue) - usedCount);
+                if (remainingFreeCancels > 0) patientPkgId = patientPkg.id;
               }
             }
+          } catch (fcErr) {
+            console.warn("[action] free_cancellations check failed (non-fatal):", (fcErr as Error).message);
           }
-        } catch (fcErr) {
-          console.warn("[action] free_cancellations check failed (non-fatal):", (fcErr as Error).message);
         }
+
+        const hoursBySessionId: Record<string, number | null> = {};
+        const permitBySessionId: Record<string, ReturnType<typeof checkAction>> = {};
+        const waivedSessionIds: string[] = [];
+
+        // Pre-validate every target session BEFORE mutating any database rows
+        for (const sess of targetSessions) {
+          const sHours = hoursUntilStart(sess.date, sess.startTime, new Date(), (sess as any).startAt);
+          hoursBySessionId[sess.id] = sHours;
+          const owns = checkOwnership(sess);
+          let permit = checkAction({
+            action: "cancel",
+            actorRole: role,
+            currentStatus: sess.status,
+            hoursBeforeStart: sHours,
+            ownsAppointment: owns,
+            bypassPatientCancelHours: false,
+          });
+          if (!permit.ok && owns && role === "patient" && remainingFreeCancels > 0) {
+            const withWaiver = checkAction({
+              action: "cancel",
+              actorRole: role,
+              currentStatus: sess.status,
+              hoursBeforeStart: sHours,
+              ownsAppointment: owns,
+              bypassPatientCancelHours: true,
+            });
+            if (withWaiver.ok) {
+              permit = withWaiver;
+              remainingFreeCancels -= 1;
+              waivedSessionIds.push(sess.id);
+            }
+          }
+          if (!permit.ok) {
+            return res.status(permit.status).json({ message: permit.message });
+          }
+          permitBySessionId[sess.id] = permit;
+        }
+
+        // Record free_cancellations benefit usage once pre-validation passes
+        if (patientPkgId && waivedSessionIds.length > 0) {
+          for (const waivedId of waivedSessionIds) {
+            storage.recordBenefitUsage({
+              userPackageId: patientPkgId,
+              appointmentId: waivedId,
+              benefitKey: "free_cancellations" as any,
+              amountUsed: "1",
+              notes: "Late cancellation waived by free_cancellations benefit",
+            } as any).catch(() => {});
+          }
+        }
+
+        const seriesShares = computeSeriesSessionShares({
+          sessions: seriesData.sessions,
+          root: seriesData.root,
+          payment: seriesData.payment,
+        });
+        const activeRefundRule = await loadActiveRefundRule(
+          (seriesData.root as any).countryCode ?? (existing as any).countryCode ?? null,
+        );
+        const hasPaidPayment = !!seriesData.payment && seriesShares.paidAmountUsd > 0;
+        const refundPlan = planMultiSessionCancellationRefund({
+          shares: seriesShares,
+          targetSessions,
+          actorRole: role,
+          refundRule: activeRefundRule,
+          hoursBySessionId,
+          hasPayment: hasPaidPayment,
+        });
+        const planBySessionId = new Map(refundPlan.perSession.map((p) => [p.sessionId, p]));
+
+        const updatedAppointments: any[] = [];
+        let primaryEvent: any = null;
+
+        for (const sess of targetSessions) {
+          const permit = permitBySessionId[sess.id];
+          const planned = planBySessionId.get(sess.id);
+          const plannedLocal = planned?.refundLocal ?? 0;
+          const formattedPlannedLocal = formatBookingMoneyForStorage(plannedLocal, seriesShares.bookingCurrency);
+
+          const txRes = await storage.transitionAppointment(
+            sess.id,
+            {
+              status: permit.toStatus as any,
+              cancelledBy: role,
+              cancelledAt: new Date(),
+              refundAmount: formattedPlannedLocal,
+              refundStatus: plannedLocal > 0 ? "pending" : "none",
+            } as any,
+            {
+              action: "cancel" as any,
+              actorUserId: req.user?.id ?? null,
+              actorRole: role as any,
+              fromStatus: sess.status as any,
+              toStatus: permit.toStatus as any,
+              reason: reason || null,
+              reasonCode: reasonCode || null,
+              refundAmount: formattedPlannedLocal as any,
+              metadata: targetSessions.length > 1 || seriesData.sessions.length > 1
+                ? JSON.stringify({
+                    seriesCancellation: true,
+                    rootAppointmentId: seriesData.root.id,
+                    sessionIds: targetSessions.map((t) => t.id),
+                  })
+                : null,
+            },
+          );
+          if (!txRes.ok || !txRes.appointment) {
+            return res.status(txRes.status).json({
+              message: txRes.message || "Failed to update appointment",
+              ...(txRes.allowed ? { allowed: txRes.allowed } : {}),
+            });
+          }
+          const transitioned = txRes.appointment;
+          updatedAppointments.push(transitioned);
+          if (!primaryEvent || transitioned.id === existing.id) {
+            primaryEvent = txRes.event;
+          }
+
+          // Free time slot & notify waitlist for each cancelled session
+          try {
+            if (transitioned.timeSlotId) {
+              await storage.updateTimeSlot(transitioned.timeSlotId, { isBooked: false });
+            } else if (transitioned.providerId && transitioned.date && transitioned.startTime) {
+              await pool.query(
+                `UPDATE time_slots SET is_booked = false, version = version + 1
+                 WHERE provider_id = $1 AND date::date = $2::date AND start_time = $3 AND is_booked = true`,
+                [transitioned.providerId, transitioned.date, transitioned.startTime],
+              );
+            }
+          } catch (e) {
+            console.error("[action] failed to free slot:", e);
+          }
+          notifyWaitlistForFreedSlot({
+            providerId: transitioned.providerId,
+            date: transitioned.date,
+            startTime: transitioned.startTime,
+            endTime: transitioned.endTime,
+          }).catch((e) => console.error("[action] waitlist notify failed:", e));
+        }
+
+        const primaryUpdated = updatedAppointments.find((a) => a.id === existing.id) ?? updatedAppointments[0];
+        const cancelledIds = updatedAppointments.map((a) => a.id);
+
+        let refundedAmountUsd = 0;
+        let refundedLocalAmount = 0;
+        let refundBreakdown: RefundBreakdown | null = null;
+        let effectiveRefundStatus: string = (primaryUpdated as any)?.refundStatus ?? "none";
+
+        const isRefundEligiblePolicy =
+          refundPlan.combinedPolicy === "full" ||
+          refundPlan.combinedPolicy === "provider_full" ||
+          refundPlan.combinedPolicy === "partial";
+        const alreadyProcessed = updatedAppointments.every(
+          (a: any) => (a.refundStatus ?? "none") === "processed",
+        );
+
+        if (isRefundEligiblePolicy && !alreadyProcessed) {
+          try {
+            if (seriesData.payment && refundPlan.totalRefundUsd > 0) {
+              const isSingleStandalone =
+                seriesData.sessions.length === 1 && cancelledIds.length === 1;
+              const sortedHash = createHash("sha256")
+                .update([...cancelledIds].sort().join(","))
+                .digest("hex")
+                .slice(0, 24);
+              const cancelIdempotencyKey = isSingleStandalone
+                ? `appointment:${primaryUpdated.id}:cancel-refund`
+                : `appointment:${seriesData.root.id}:cancel-refund:${sortedHash}`;
+
+              const refundRes = await refundAppointmentPayment({
+                paymentId: seriesData.payment.id,
+                amountUsd: refundPlan.totalRefundUsd,
+                reason:
+                  cancelledIds.length > 1
+                    ? `Multi-session cancellation (${cancelledIds.length} sessions, ${refundPlan.combinedPolicy})`
+                    : `Appointment cancellation (${refundPlan.combinedPolicy})`,
+                idempotencyKey: cancelIdempotencyKey,
+              });
+              refundBreakdown = (refundRes as any)?.refundBreakdown ?? null;
+              refundedAmountUsd = refundPlan.totalRefundUsd;
+              refundedLocalAmount = refundPlan.totalRefundLocal;
+              effectiveRefundStatus = "processed";
+
+              for (const cancelledAppt of updatedAppointments) {
+                const perLocal = planBySessionId.get(cancelledAppt.id)?.refundLocal ?? 0;
+                const storedAmt = formatBookingMoneyForStorage(perLocal, seriesShares.bookingCurrency);
+                await db
+                  .update(appointments)
+                  .set({
+                    refundStatus: "processed",
+                    refundAmount: storedAmt,
+                  } as any)
+                  .where(eq(appointments.id, cancelledAppt.id));
+                (cancelledAppt as any).refundStatus = "processed";
+                (cancelledAppt as any).refundAmount = storedAmt;
+              }
+            } else {
+              effectiveRefundStatus = "none";
+              const zeroAmt = formatBookingMoneyForStorage(0, seriesShares.bookingCurrency);
+              await db
+                .update(appointments)
+                .set({
+                  refundStatus: "none",
+                  refundAmount: zeroAmt,
+                } as any)
+                .where(inArray(appointments.id, cancelledIds));
+              for (const cancelledAppt of updatedAppointments) {
+                (cancelledAppt as any).refundStatus = "none";
+                (cancelledAppt as any).refundAmount = zeroAmt;
+              }
+            }
+          } catch (refundErr) {
+            console.error("[action] canonical refund failed:", refundErr);
+            effectiveRefundStatus = "failed";
+            await db
+              .update(appointments)
+              .set({ refundStatus: "failed" } as any)
+              .where(inArray(appointments.id, cancelledIds))
+              .catch(() => {});
+            for (const cancelledAppt of updatedAppointments) {
+              (cancelledAppt as any).refundStatus = "failed";
+            }
+          }
+        } else if (!isRefundEligiblePolicy) {
+          effectiveRefundStatus = "none";
+          const zeroAmt = formatBookingMoneyForStorage(0, seriesShares.bookingCurrency);
+          await db
+            .update(appointments)
+            .set({ refundStatus: "none", refundAmount: zeroAmt } as any)
+            .where(inArray(appointments.id, cancelledIds))
+            .catch(() => {});
+          for (const cancelledAppt of updatedAppointments) {
+            (cancelledAppt as any).refundStatus = "none";
+            (cancelledAppt as any).refundAmount = zeroAmt;
+          }
+        }
+
+        // Notify counter-party + dispatch
+        try {
+          const providerWithUser = await storage.getProviderWithUser(primaryUpdated.providerId);
+          const patient = await storage.getUser(primaryUpdated.patientId);
+          const actorLabel = role === "patient" ? "patient" : role === "provider" ? "provider" : "admin";
+
+          if (patient) {
+            const _cancelRates = await getRates();
+            const _cancelCurr = String(
+              (patient as any).preferredCurrency || countryCurrency((seriesData.root as any).countryCode ?? (existing as any).countryCode),
+            ).toUpperCase();
+            const _formattedRefund = refundedAmountUsd > 0
+              ? (_cancelCurr === seriesShares.bookingCurrency
+                  ? formatLocal(refundedLocalAmount, seriesShares.bookingCurrency)
+                  : formatSync(refundedAmountUsd, _cancelCurr, _cancelRates))
+              : "";
+
+            const sessionDetailRows =
+              updatedAppointments.length === 1
+                ? [
+                    { label: "Date", value: updatedAppointments[0].date },
+                    { label: "Time", value: `${updatedAppointments[0].startTime} - ${updatedAppointments[0].endTime}` },
+                  ]
+                : [
+                    { label: "Sessions cancelled", value: `${updatedAppointments.length} of ${seriesData.sessions.length}` },
+                    ...updatedAppointments.map((s: any, idx: number) => ({
+                      label: `Session ${idx + 1}`,
+                      value: `${s.date} (${s.startTime} - ${s.endTime})`,
+                    })),
+                  ];
+
+            await sendAppointmentEmail({
+              to: patient.email,
+              subject: "",
+              heading: "",
+              intro: "",
+              subjectKey: "appt.cancel.subject",
+              headingKey: "appt.cancel.heading",
+              introKey: "appt.cancel.detail_intro",
+              ...(actorLabel !== "patient" ? { ctaKey: "appt.cancel.rebook_cta" } : {}),
+              variables: {
+                name: patient.firstName,
+                provider: `${providerWithUser?.user.firstName ?? ""} ${providerWithUser?.user.lastName ?? ""}`.trim(),
+              },
+              details: [
+                ...sessionDetailRows,
+                { label: "Cancelled by", value: actorLabel },
+                ...(refundedAmountUsd > 0 ? [{ label: "Refund", value: _formattedRefund }] : []),
+              ],
+              cta: actorLabel === "patient" ? undefined : "",
+            });
+
+            if (refundedAmountUsd > 0) {
+              const refundCtxFallback = resolveAppointmentRefundContext(seriesData.root, seriesData.payment);
+              const actualDestination: RefundDestination =
+                refundBreakdown?.destination && refundBreakdown.destination !== "none"
+                  ? refundBreakdown.destination
+                  : refundCtxFallback.refundDestination;
+              const destinationLabel = formatRefundDestinationLabel(actualDestination);
+              const refundMsg =
+                actualDestination === "cash"
+                  ? `Your booking paid in cash has been cancelled. Refund amount: ${_formattedRefund} (to be returned directly by the provider — not credited to your wallet).`
+                  : `Your refund of ${_formattedRefund} has been processed to your ${destinationLabel}.`;
+              storage.createUserNotification({
+                userId: primaryUpdated.patientId,
+                type: "payment",
+                title: actualDestination === "cash" ? "Refund recorded" : "Refund processed",
+                message: refundMsg,
+                data: JSON.stringify({
+                  _eventKey: "payment.refunded",
+                  formattedAmount: _formattedRefund,
+                  method: actualDestination,
+                  breakdown: refundBreakdown,
+                  cancelledSessionCount: updatedAppointments.length,
+                }),
+                isRead: false,
+              } as any).catch(() => {});
+            }
+          }
+
+          notify.appointmentCancelled(primaryUpdated.patientId, {
+            date: primaryUpdated.date,
+            time: primaryUpdated.startTime,
+            appointmentId: primaryUpdated.id,
+            channelOverrides: patient ? { email: false } : undefined,
+          }).catch((err) => console.error("[notify] cancel patient", err));
+          if (providerWithUser?.userId) {
+            notify.appointmentCancelled(providerWithUser.userId, {
+              date: primaryUpdated.date,
+              time: primaryUpdated.startTime,
+              appointmentId: primaryUpdated.id,
+            }).catch((err) => console.error("[notify] cancel provider", err));
+          }
+        } catch (e) {
+          console.error("[action] notification dispatch failed:", e);
+        }
+
+        const refundCtxFallback = resolveAppointmentRefundContext(seriesData.root, seriesData.payment);
+        const actionRefundDestination: RefundDestination =
+          refundBreakdown?.destination && refundBreakdown.destination !== "none"
+            ? refundBreakdown.destination
+            : (refundedAmountUsd > 0 ? refundCtxFallback.refundDestination : "none");
+
+        const validHours = Object.values(hoursBySessionId).filter((v): v is number => v !== null);
+        return res.json({
+          appointment: primaryUpdated,
+          cancelledAppointments: updatedAppointments,
+          cancelledIds,
+          event: primaryEvent,
+          refund: {
+            amount: refundedLocalAmount,
+            amountUsd: refundedAmountUsd,
+            currency: seriesShares.bookingCurrency,
+            displayCurrency: seriesShares.bookingCurrency,
+            status: effectiveRefundStatus,
+            method: actionRefundDestination,
+            paymentMethod: seriesShares.paymentMethod,
+            breakdown: refundBreakdown,
+            quote: {
+              amount: refundPlan.totalRefundLocal,
+              policy: refundPlan.combinedPolicy,
+              reason: refundPlan.combinedReason,
+              hoursBeforeStart: validHours.length > 0 ? Math.min(...validHours) : null,
+            },
+          },
+        });
       }
+
+      // ============================================================
+      // Single-appointment RESCHEDULE / PROPOSE / NO_SHOW flow
+      // ============================================================
+      const ownsAppointment = checkOwnership(existing);
+      const hours = hoursUntilStart(existing.date, existing.startTime, new Date(), (existing as any).startAt);
 
       const permit = checkAction({
         action: action as AppointmentAction,
@@ -3230,7 +3865,6 @@ export function registerAppointmentRoutes(app: Express): void {
         currentStatus: existing.status,
         hoursBeforeStart: hours,
         ownsAppointment,
-        bypassPatientCancelHours: hasFreeCancel,
       });
       if (!permit.ok) {
         return res.status(permit.status).json({ message: permit.message });
@@ -3258,14 +3892,11 @@ export function registerAppointmentRoutes(app: Express): void {
         if (!slotValidation.ok) {
           return res.status(slotValidation.status).json({ message: slotValidation.message });
         }
-        // For reschedule: apply the new time immediately.
-        // For propose: keep original date/time; the proposed time is stored in event metadata only.
         if (action === "reschedule") {
           updates.date = newDate as any;
           updates.startTime = newStartTime as any;
           updates.endTime = newEndTime as any;
           updates.isRescheduled = true as any;
-          // Preserve the original slot on the first reschedule only.
           if (!(existing as any).isRescheduled) {
             (updates as any).originalDate = existing.date;
             (updates as any).originalStartTime = existing.startTime;
@@ -3302,38 +3933,17 @@ export function registerAppointmentRoutes(app: Express): void {
         } catch (gapErr) {
           console.error("[reschedule] min-gap check failed (continuing):", gapErr);
         }
-
       }
 
-      // Compute refund quote (cancel only — reschedule/no_show return zero)
-      // W4: Load DB-driven refund rule for this country (falls back to hardcoded defaults)
-      const payment = action === "cancel"
-        ? await storage.getPaymentByAppointment(existing.id)
-        : null;
-      const refundCtx = resolveAppointmentRefundContext(existing, payment);
-      const activeRefundRule = action === "cancel"
-        ? await loadActiveRefundRule((existing as any).countryCode ?? null)
-        : null;
+      const refundCtx = resolveAppointmentRefundContext(existing, null);
       const quote = quoteRefundWithRule({
         action: action as AppointmentAction,
         actorRole: role,
         totalPaid: refundCtx.refundableLocal,
         currency: refundCtx.bookingCurrency,
         hoursBeforeStart: hours,
-      }, activeRefundRule);
+      }, null);
 
-      // Stamp cancellation metadata onto the appointment updates
-      if (action === "cancel") {
-        (updates as any).cancelledBy = role;
-        (updates as any).cancelledAt = new Date();
-        (updates as any).refundAmount = formatBookingMoneyForStorage(quote.amount, refundCtx.bookingCurrency);
-        (updates as any).refundStatus = quote.amount > 0 ? "pending" : "none";
-      }
-
-      // Atomic: update appointment + write audit event in one transaction so
-      // the status flip and the audit row are always consistent. We record
-      // the policy-promised refund amount (quote.amount); the actual refund
-      // is processed separately after the tx and tracked in wallet_transactions.
       const txRes = await storage.transitionAppointment(
         existing.id,
         updates as any,
@@ -3361,7 +3971,6 @@ export function registerAppointmentRoutes(app: Express): void {
       }
       const updated = txRes.appointment;
 
-      // TZ Sprint — when rescheduled to a new date/time, update UTC timestamps (fire-and-forget).
       if (action === "reschedule" && newDate && newStartTime) {
         try {
           const prov = await storage.getProvider(existing.providerId);
@@ -3379,11 +3988,7 @@ export function registerAppointmentRoutes(app: Express): void {
         } catch (e: any) { console.warn("[reschedule] TZ update failed (non-fatal):", e?.message); }
       }
 
-      // Free the slot when terminal (cancel / no_show)
-      const isTerminalNow = ["cancelled_by_patient", "cancelled_by_provider", "no_show"].includes(permit.toStatus!);
-      if (isTerminalNow) {
-        // Release the explicit time_slot row if one was reserved (published-slot bookings).
-        // Fall back to freeing by coordinates for synthetic-slot bookings with no timeSlotId.
+      if (permit.toStatus === "no_show") {
         try {
           if (updated.timeSlotId) {
             await storage.updateTimeSlot(updated.timeSlotId, { isBooked: false });
@@ -3397,10 +4002,6 @@ export function registerAppointmentRoutes(app: Express): void {
         } catch (e) {
           console.error("[action] failed to free slot:", e);
         }
-        // Notify waitlisted patients that a slot just opened. Runs for ALL
-        // terminal cancellations — including synthetic-slot bookings that have
-        // no timeSlotId — so the waitlist is always drained. Best-effort: any
-        // failure here must not block the cancellation response.
         notifyWaitlistForFreedSlot({
           providerId: updated.providerId,
           date: updated.date,
@@ -3409,77 +4010,10 @@ export function registerAppointmentRoutes(app: Express): void {
         }).catch((e) => console.error("[action] waitlist notify failed:", e));
       }
 
-      // Process cancellation refunds through the canonical payment aggregate.
-      // The refund policy is applied to the amount actually paid (in canonical USD),
-      // never to appointment snapshots or to whichever wallet transaction is found first.
-      let refundedAmountUsd = 0;
-      let refundedLocalAmount = 0;
-      let refundBreakdown: RefundBreakdown | null = null;
-      let effectiveRefundStatus: string = (updated as any).refundStatus ?? "none";
-      const alreadyProcessed = effectiveRefundStatus === "processed";
-      if (action === "cancel" && (quote.policy === "full" || quote.policy === "provider_full" || quote.policy === "partial") && !alreadyProcessed) {
-        try {
-          const refundableUsd = refundCtx.refundableUsd;
-          let toRefund = refundableUsd;
-          if (quote.policy === "full" || quote.policy === "provider_full") {
-            toRefund = refundableUsd;
-          } else if (quote.policy === "partial") {
-            const pct = activeRefundRule?.partial_refund_percent != null
-              ? Number(activeRefundRule.partial_refund_percent) / 100
-              : PARTIAL_REFUND_PERCENT;
-            toRefund = Math.min(refundableUsd, round2(refundableUsd * pct));
-          } else {
-            toRefund = 0;
-          }
-          if (payment && toRefund > 0) {
-            const refundRes = await refundAppointmentPayment({
-              paymentId: payment.id,
-              amountUsd: toRefund,
-              reason: `Appointment cancellation (${quote.policy})`,
-              idempotencyKey: `appointment:${updated.id}:cancel-refund`,
-            });
-            refundBreakdown = (refundRes as any)?.refundBreakdown ?? null;
-            refundedAmountUsd = toRefund;
-            refundedLocalAmount = refundCtx.usdToLocal(toRefund);
-            effectiveRefundStatus = "processed";
-            await db
-              .update(appointments)
-              .set({
-                refundStatus: "processed",
-                refundAmount: formatBookingMoneyForStorage(refundedLocalAmount, refundCtx.bookingCurrency),
-              } as any)
-              .where(eq(appointments.id, updated.id));
-          } else {
-            effectiveRefundStatus = "none";
-            await db
-              .update(appointments)
-              .set({
-                refundStatus: "none",
-                refundAmount: formatBookingMoneyForStorage(0, refundCtx.bookingCurrency),
-              } as any)
-              .where(eq(appointments.id, updated.id));
-          }
-        } catch (refundErr) {
-          console.error("[action] canonical refund failed:", refundErr);
-          effectiveRefundStatus = "failed";
-          await db
-            .update(appointments)
-            .set({ refundStatus: "failed" } as any)
-            .where(eq(appointments.id, updated.id))
-            .catch(() => {});
-        }
-      }
-
-      // Notify counter-party + dispatch
       try {
         const providerWithUser = await storage.getProviderWithUser(updated.providerId);
-        const patient = await storage.getUser(updated.patientId);
         const apptRef = updated.appointmentNumber ? ` (${updated.appointmentNumber})` : "";
-        const actorLabel = role === "patient" ? "patient" : role === "provider" ? "provider" : "admin";
 
-        // Direct in-app notify for no_show only.
-        // cancel + reschedule are covered by notify.appointmentCancelled / appointmentRescheduled
-        // below, which also fan out to email/SMS/push — sending both would duplicate in-app.
         if (action === "no_show") {
           const recipientUserIds: string[] = [];
           if (role === "patient") {
@@ -3487,7 +4021,6 @@ export function registerAppointmentRoutes(app: Express): void {
           } else if (role === "provider") {
             recipientUserIds.push(updated.patientId);
           } else {
-            // admin — notify both patient and provider
             recipientUserIds.push(updated.patientId);
             if (providerWithUser?.userId) recipientUserIds.push(providerWithUser.userId);
           }
@@ -3508,128 +4041,37 @@ export function registerAppointmentRoutes(app: Express): void {
           }
         }
 
-        if (action === "cancel" && patient) {
-          const _cancelRates = await getRates();
-          const _cancelCurr = String(
-            (patient as any).preferredCurrency || countryCurrency((existing as any).countryCode),
-          ).toUpperCase();
-          const _formattedRefund = refundedAmountUsd > 0
-            ? (_cancelCurr === refundCtx.bookingCurrency
-                ? formatLocal(refundedLocalAmount, refundCtx.bookingCurrency)
-                : formatSync(refundedAmountUsd, _cancelCurr, _cancelRates))
-            : "";
-          await sendAppointmentEmail({
-            to: patient.email,
-            subject: "",
-            heading: "",
-            intro: "",
-            subjectKey: "appt.cancel.subject",
-            headingKey: "appt.cancel.heading",
-            introKey: "appt.cancel.detail_intro",
-            ...(actorLabel !== "patient" ? { ctaKey: "appt.cancel.rebook_cta" } : {}),
-            variables: {
-              name: patient.firstName,
-              provider: `${providerWithUser?.user.firstName ?? ""} ${providerWithUser?.user.lastName ?? ""}`.trim(),
-            },
-            details: [
-              { label: "Date", value: existing.date },
-              { label: "Time", value: `${existing.startTime} - ${existing.endTime}` },
-              { label: "Cancelled by", value: actorLabel },
-              ...(refundedAmountUsd > 0 ? [{ label: "Refund", value: _formattedRefund }] : []),
-            ],
-            cta: actorLabel === "patient" ? undefined : "",
-          });
-          // In-app refund notification — the cancel email already includes refund details,
-          // so only create an in-app entry here (no extra email channel).
-          if (refundedAmountUsd > 0) {
-            const actualDestination: RefundDestination =
-              refundBreakdown?.destination && refundBreakdown.destination !== "none"
-                ? refundBreakdown.destination
-                : refundCtx.refundDestination;
-            const destinationLabel = formatRefundDestinationLabel(actualDestination);
-            const refundMsg =
-              actualDestination === "cash"
-                ? `Your booking paid in cash has been cancelled. Refund amount: ${_formattedRefund} (to be returned directly by the provider — not credited to your wallet).`
-                : `Your refund of ${_formattedRefund} has been processed to your ${destinationLabel}.`;
-            storage.createUserNotification({
-              userId: updated.patientId,
-              type: "payment",
-              title: actualDestination === "cash" ? "Refund recorded" : "Refund processed",
-              message: refundMsg,
-              data: JSON.stringify({
-                _eventKey: "payment.refunded",
-                formattedAmount: _formattedRefund,
-                method: actualDestination,
-                breakdown: refundBreakdown,
-              }),
-              isRead: false,
-            } as any).catch(() => {});
-          }
-        }
-
-        // Multi-channel dispatch
-        if (action === "cancel") {
-          // Detailed cancel+refund email was already sent to the patient above when `patient` exists;
-          // suppress duplicate email channel in notify.appointmentCancelled.
-          notify.appointmentCancelled(updated.patientId, {
-            date: existing.date,
-            time: existing.startTime,
-            appointmentId: updated.id,
-            channelOverrides: patient ? { email: false } : undefined,
-          }).catch(err => console.error("[notify] cancel patient", err));
-          if (providerWithUser?.userId) {
-            notify.appointmentCancelled(providerWithUser.userId, {
-              date: existing.date, time: existing.startTime, appointmentId: updated.id,
-            }).catch(err => console.error("[notify] cancel provider", err));
-          }
-        }
         if (action === "reschedule") {
           notify.appointmentRescheduled(updated.patientId, {
             date: updated.date, time: updated.startTime, appointmentId: updated.id,
-          }).catch(err => console.error("[notify] reschedule patient", err));
+          }).catch((err) => console.error("[notify] reschedule patient", err));
           if (providerWithUser?.userId) {
             notify.appointmentRescheduled(providerWithUser.userId, {
               date: updated.date, time: updated.startTime, appointmentId: updated.id,
-            }).catch(err => console.error("[notify] reschedule provider", err));
+            }).catch((err) => console.error("[notify] reschedule provider", err));
           }
         }
         if (action === "propose") {
-          // Notify the patient that a new time has been proposed — they need to accept or reject.
           notify.appointmentRescheduled(updated.patientId, {
             date: newDate!, time: newStartTime!, appointmentId: updated.id,
-          }).catch(err => console.error("[notify] propose patient", err));
+          }).catch((err) => console.error("[notify] propose patient", err));
         }
       } catch (e) {
         console.error("[action] notification dispatch failed:", e);
       }
 
-      // Reflect processed/failed/none refund status and booking-currency refund
-      // amount in the returned appointment object so the client sees the exact
-      // persisted values immediately.
-      if (action === "cancel") {
-        (updated as any).refundStatus = effectiveRefundStatus;
-        if (effectiveRefundStatus === "processed") {
-          (updated as any).refundAmount = formatBookingMoneyForStorage(refundedLocalAmount, refundCtx.bookingCurrency);
-        } else if (effectiveRefundStatus === "none") {
-          (updated as any).refundAmount = formatBookingMoneyForStorage(0, refundCtx.bookingCurrency);
-        }
-      }
-      const actionRefundDestination: RefundDestination =
-        refundBreakdown?.destination && refundBreakdown.destination !== "none"
-          ? refundBreakdown.destination
-          : (refundedAmountUsd > 0 ? refundCtx.refundDestination : "none");
       res.json({
         appointment: updated,
         event: txRes.event,
         refund: {
-          amount: refundedLocalAmount,
-          amountUsd: refundedAmountUsd,
+          amount: 0,
+          amountUsd: 0,
           currency: refundCtx.bookingCurrency,
           displayCurrency: refundCtx.bookingCurrency,
-          status: effectiveRefundStatus,
-          method: actionRefundDestination,
+          status: "none",
+          method: "none",
           paymentMethod: refundCtx.paymentMethod,
-          breakdown: refundBreakdown,
+          breakdown: null,
           quote,
         },
       });
@@ -3673,12 +4115,209 @@ export function registerAppointmentRoutes(app: Express): void {
       if (!existing) return res.status(404).json({ message: "Appointment not found" });
 
       const role = (req.user?.role ?? "patient") as ActorRole;
-      let ownsAppointment = false;
-      if (isAdminRole(role)) ownsAppointment = true;
-      else if (role === "patient") ownsAppointment = existing.patientId === req.user!.id;
-      else if (role === "provider") {
-        const provider = await storage.getProviderByUserId(req.user!.id);
-        ownsAppointment = !!provider && provider.id === existing.providerId;
+      const actingProvider = role === "provider"
+        ? await storage.getProviderByUserId(req.user!.id)
+        : null;
+      const checkOwnership = (apptRow: any): boolean => {
+        if (isAdminRole(role)) return true;
+        if (role === "patient") return apptRow.patientId === req.user!.id;
+        if (role === "provider") return !!actingProvider && actingProvider.id === apptRow.providerId;
+        return false;
+      };
+      const ownsAppointment = checkOwnership(existing);
+
+      const reasonCodes = (() => {
+        if (action === "cancel") {
+          if (role === "provider" || role === "admin") return PROVIDER_CANCEL_REASON_CODES;
+          return PATIENT_CANCEL_REASON_CODES;
+        }
+        return REASON_CODES[action];
+      })();
+
+      if (action === "cancel") {
+        const seriesData = await loadAppointmentSeries(existing.id);
+        const sessions = seriesData?.sessions ?? [existing];
+        const root = seriesData?.root ?? existing;
+        const payment = seriesData?.payment ?? null;
+
+        const rawSessionParam = req.query.sessionIds;
+        const rawIds: string[] = Array.isArray(rawSessionParam)
+          ? rawSessionParam.flatMap((v) => String(v).split(","))
+          : typeof rawSessionParam === "string"
+            ? rawSessionParam.split(",")
+            : [];
+        const cleanedIds = Array.from(new Set(rawIds.map((s) => s.trim()).filter(Boolean)));
+        const requestedIds = cleanedIds.length > 0 ? cleanedIds : [existing.id];
+
+        const sessionById = new Map(sessions.map((s: any) => [s.id, s]));
+        const targetSessions = requestedIds
+          .map((id) => sessionById.get(id))
+          .filter(Boolean) as any[];
+        if (targetSessions.length !== requestedIds.length || targetSessions.length === 0) {
+          return res.status(400).json({ message: "One or more selected sessions do not belong to this booking." });
+        }
+
+        // Check remaining free_cancellations benefit (read-only)
+        let remainingFreeCancels = 0;
+        if (role === "patient") {
+          try {
+            const patientPkg = await storage.getActiveUserPackage(req.user!.id);
+            if (patientPkg) {
+              const fcBenefit = patientPkg.benefits.find((b) => b.benefitKey === "free_cancellations");
+              if (fcBenefit && Number(fcBenefit.benefitValue) > 0) {
+                const { rows: usedRows } = await pool.query(
+                  `SELECT COUNT(*) AS cnt FROM membership_benefit_usage
+                    WHERE user_package_id = $1 AND benefit_key = 'free_cancellations'`,
+                  [patientPkg.id],
+                );
+                remainingFreeCancels = Math.max(0, Number(fcBenefit.benefitValue) - Number(usedRows[0]?.cnt ?? 0));
+              }
+            }
+          } catch { /* non-fatal */ }
+        }
+
+        const seriesShares = computeSeriesSessionShares({
+          sessions,
+          root,
+          payment,
+        });
+        const activeRefundRule = await loadActiveRefundRule(
+          (root as any).countryCode ?? (existing as any).countryCode ?? null,
+        );
+        const hasPaidPayment = !!payment && seriesShares.paidAmountUsd > 0;
+        const refundCtx = resolveAppointmentRefundContext(root, payment);
+
+        const sessionMetaMap = new Map<string, {
+          hours: number | null;
+          permit: ReturnType<typeof checkAction>;
+          standaloneQuote: ReturnType<typeof quoteRefundWithRule>;
+        }>();
+        let availableFreeWaivers = remainingFreeCancels;
+
+        for (const sess of sessions) {
+          const sHours = hoursUntilStart(sess.date, sess.startTime, new Date(), (sess as any).startAt);
+          const ownsSess = checkOwnership(sess);
+          const permit = checkAction({
+            action: "cancel",
+            actorRole: role,
+            currentStatus: sess.status,
+            hoursBeforeStart: sHours,
+            ownsAppointment: ownsSess,
+            bypassPatientCancelHours: role === "patient" && availableFreeWaivers > 0,
+          });
+          const share = seriesShares.perSession.get(sess.id);
+          const standaloneQuote = quoteRefundWithRule(
+            {
+              action: "cancel",
+              actorRole: role,
+              totalPaid: hasPaidPayment ? (share?.paidShareLocal ?? 0) : 0,
+              currency: seriesShares.bookingCurrency,
+              hoursBeforeStart: sHours,
+            },
+            activeRefundRule,
+          );
+          sessionMetaMap.set(sess.id, { hours: sHours, permit, standaloneQuote });
+        }
+
+        // Validate the currently selected subset cleanly (consuming waivers only across selected)
+        let targetPermitOk = true;
+        let targetPermitReason: string | undefined;
+        let targetToStatus: string | undefined;
+        let waiversLeftForSelection = remainingFreeCancels;
+        const hoursBySessionId: Record<string, number | null> = {};
+
+        for (const sess of targetSessions) {
+          const sHours = sessionMetaMap.get(sess.id)!.hours;
+          hoursBySessionId[sess.id] = sHours;
+          const ownsSess = checkOwnership(sess);
+          let sPermit = checkAction({
+            action: "cancel",
+            actorRole: role,
+            currentStatus: sess.status,
+            hoursBeforeStart: sHours,
+            ownsAppointment: ownsSess,
+            bypassPatientCancelHours: false,
+          });
+          if (!sPermit.ok && ownsSess && role === "patient" && waiversLeftForSelection > 0) {
+            const waivedPermit = checkAction({
+              action: "cancel",
+              actorRole: role,
+              currentStatus: sess.status,
+              hoursBeforeStart: sHours,
+              ownsAppointment: ownsSess,
+              bypassPatientCancelHours: true,
+            });
+            if (waivedPermit.ok) {
+              sPermit = waivedPermit;
+              waiversLeftForSelection -= 1;
+            }
+          }
+          if (!sPermit.ok && targetPermitOk) {
+            targetPermitOk = false;
+            targetPermitReason = sPermit.message;
+          }
+          if (!targetToStatus && sPermit.toStatus) {
+            targetToStatus = sPermit.toStatus;
+          }
+        }
+
+        const refundPlan = planMultiSessionCancellationRefund({
+          shares: seriesShares,
+          targetSessions,
+          actorRole: role,
+          refundRule: activeRefundRule,
+          hoursBySessionId,
+          hasPayment: hasPaidPayment,
+        });
+        const plannedById = new Map(refundPlan.perSession.map((p) => [p.sessionId, p]));
+        const targetHoursList = Object.values(hoursBySessionId).filter((v): v is number => v !== null);
+        const minTargetHours = targetHoursList.length > 0 ? Math.min(...targetHoursList) : null;
+
+        const seriesSessions = sessions.map((s: any, idx: number) => {
+          const meta = sessionMetaMap.get(s.id)!;
+          const share = seriesShares.perSession.get(s.id);
+          const planned = plannedById.get(s.id);
+          return {
+            id: s.id,
+            sessionIndex: idx + 1,
+            appointmentNumber: s.appointmentNumber ?? null,
+            date: s.date,
+            startTime: s.startTime,
+            endTime: s.endTime ?? null,
+            status: s.status,
+            refundStatus: s.refundStatus ?? null,
+            refundAmount: s.refundAmount ?? null,
+            isParent: !s.parentAppointmentId,
+            isCurrent: s.id === existing.id,
+            canCancel: meta.permit.ok,
+            cannotCancelReason: meta.permit.ok ? undefined : meta.permit.message,
+            hoursBeforeStart: meta.hours,
+            shareLocal: share?.shareLocal ?? 0,
+            quoteRefundLocal: planned?.refundLocal ?? meta.standaloneQuote.amount,
+            quotePolicy: planned?.policy ?? meta.standaloneQuote.policy,
+          };
+        });
+
+        return res.json({
+          canPerform: targetPermitOk,
+          reason: targetPermitOk ? undefined : targetPermitReason,
+          toStatus: targetToStatus,
+          hoursBeforeStart: minTargetHours,
+          refund: {
+            amount: refundPlan.totalRefundLocal,
+            policy: refundPlan.combinedPolicy,
+            reason: refundPlan.combinedReason,
+            hoursBeforeStart: minTargetHours,
+          },
+          reasonCodes,
+          displayCurrency: seriesShares.bookingCurrency,
+          paidAmountUsd: seriesShares.paidAmountUsd,
+          refundableUsd: seriesShares.remainingRefundableUsd,
+          paymentMethod: refundCtx.paymentMethod,
+          refundDestination: refundCtx.refundDestination,
+          seriesSessions,
+          selectedSessionIds: requestedIds,
+        });
       }
 
       const hours = hoursUntilStart(existing.date, existing.startTime, new Date(), (existing as any).startAt);
@@ -3689,29 +4328,15 @@ export function registerAppointmentRoutes(app: Express): void {
         hoursBeforeStart: hours,
         ownsAppointment,
       });
-      const payment = action === "cancel"
-        ? await storage.getPaymentByAppointment(existing.id)
-        : null;
-      const refundCtx = resolveAppointmentRefundContext(existing, payment);
-      const activeRefundRule = action === "cancel"
-        ? await loadActiveRefundRule((existing as any).countryCode ?? null)
-        : null;
+      const refundCtx = resolveAppointmentRefundContext(existing, null);
       const quote = quoteRefundWithRule({
         action,
         actorRole: role,
         totalPaid: refundCtx.refundableLocal,
         currency: refundCtx.bookingCurrency,
         hoursBeforeStart: hours,
-      }, activeRefundRule);
-      // Return role-appropriate cancel reasons so providers never see
-      // patient-centric codes (feeling_better, financial, etc.) and vice-versa.
-      const reasonCodes = (() => {
-        if (action === "cancel") {
-          if (role === "provider" || role === "admin") return PROVIDER_CANCEL_REASON_CODES;
-          return PATIENT_CANCEL_REASON_CODES;
-        }
-        return REASON_CODES[action];
-      })();
+      }, null);
+
       res.json({
         canPerform: permit.ok,
         reason: permit.ok ? undefined : permit.message,
@@ -3719,8 +4344,6 @@ export function registerAppointmentRoutes(app: Express): void {
         hoursBeforeStart: hours,
         refund: quote,
         reasonCodes,
-        // The refund.amount is denominated in the booking currency so the UI
-        // can format it correctly without a USD conversion.
         displayCurrency: refundCtx.bookingCurrency,
         paidAmountUsd: refundCtx.paidAmountUsd,
         refundableUsd: refundCtx.refundableUsd,
@@ -3877,16 +4500,31 @@ export function registerAppointmentRoutes(app: Express): void {
           updatesAppt.originalEndTime = existing.endTime;
         }
       } else {
-        paymentForResponse = await storage.getPaymentByAppointment(existing.id);
-        responseRefundCtx = resolveAppointmentRefundContext(existing, paymentForResponse);
-        // Patient rejected the proposal → auto-cancel with full refund.
+        const seriesForResponse = await loadAppointmentSeries(existing.id);
+        const seriesSessions = seriesForResponse?.sessions ?? [existing];
+        const seriesRoot = seriesForResponse?.root ?? existing;
+        paymentForResponse = seriesForResponse?.payment ?? (await storage.getPaymentByAppointment(existing.id));
+        const seriesShares = computeSeriesSessionShares({
+          sessions: seriesSessions,
+          root: seriesRoot,
+          payment: paymentForResponse,
+        });
+        const thisShare = seriesShares.perSession.get(existing.id);
+        responseRefundCtx = resolveAppointmentRefundContext(seriesRoot, paymentForResponse);
+        const perSessionRefundUsd = paymentForResponse
+          ? Math.min(seriesShares.remainingRefundableUsd, thisShare?.paidShareUsd ?? responseRefundCtx.refundableUsd)
+          : 0;
+        const perSessionRefundLocal = paymentForResponse
+          ? seriesShares.usdToLocal(perSessionRefundUsd)
+          : 0;
+        // Patient rejected the proposal → auto-cancel with full refund for this session.
         // Provider initiated the disruption so the cancel is attributed to them.
         toStatus = "cancelled_by_provider";
         updatesAppt.cancelledBy = "provider";
         updatesAppt.cancelledAt = new Date();
-        updatesAppt.refundStatus = responseRefundCtx.refundableLocal > 0 ? "pending" : "none";
+        updatesAppt.refundStatus = perSessionRefundLocal > 0 ? "pending" : "none";
         updatesAppt.refundAmount = formatBookingMoneyForStorage(
-          responseRefundCtx.refundableLocal,
+          perSessionRefundLocal,
           responseRefundCtx.bookingCurrency,
         );
       }
@@ -3906,7 +4544,7 @@ export function registerAppointmentRoutes(app: Express): void {
           reasonCode: accept ? "accepted" : "rejected",
           refundAmount: accept
             ? formatBookingMoneyForStorage(0, responseRefundCtx.bookingCurrency)
-            : formatBookingMoneyForStorage(responseRefundCtx.refundableLocal, responseRefundCtx.bookingCurrency),
+            : updatesAppt.refundAmount,
           metadata: accept && proposedTime
             ? JSON.stringify({ accepted: true, appliedTime: proposedTime })
             : JSON.stringify({ accepted: false, autoCancel: true }),
@@ -3947,9 +4585,7 @@ export function registerAppointmentRoutes(app: Express): void {
 
       const providerWithUser = await storage.getProviderWithUser(existing.providerId).catch(() => null);
 
-      // When rejected: issue a full allocation-aware refund. The canonical
-      // payment service decides whether each portion returns to wallet or
-      // Stripe; this route never chooses the first transaction it finds.
+      // When rejected: issue a full allocation-aware refund for this session.
       let refundedAmountUsd = 0;
       let refundedLocalAmount = 0;
       let responseRefundBreakdown: RefundBreakdown | null = null;
@@ -3957,7 +4593,19 @@ export function registerAppointmentRoutes(app: Express): void {
       if (!accept) {
         try {
           if (paymentForResponse) {
-            const toRefundUsd = responseRefundCtx.refundableUsd;
+            const seriesForRefund = await loadAppointmentSeries(existing.id);
+            const seriesSessions = seriesForRefund?.sessions ?? [existing];
+            const seriesRoot = seriesForRefund?.root ?? existing;
+            const seriesShares = computeSeriesSessionShares({
+              sessions: seriesSessions,
+              root: seriesRoot,
+              payment: paymentForResponse,
+            });
+            const thisShare = seriesShares.perSession.get(existing.id);
+            const toRefundUsd = Math.min(
+              seriesShares.remainingRefundableUsd,
+              thisShare?.paidShareUsd ?? responseRefundCtx.refundableUsd,
+            );
             if (toRefundUsd > 0) {
               const refundRes = await refundAppointmentPayment({
                 paymentId: paymentForResponse.id,
@@ -3967,7 +4615,7 @@ export function registerAppointmentRoutes(app: Express): void {
               });
               responseRefundBreakdown = (refundRes as any)?.refundBreakdown ?? null;
               refundedAmountUsd = toRefundUsd;
-              refundedLocalAmount = responseRefundCtx.usdToLocal(toRefundUsd);
+              refundedLocalAmount = seriesShares.usdToLocal(toRefundUsd);
               responseRefundStatus = "processed";
               await db
                 .update(appointments)

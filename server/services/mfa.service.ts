@@ -30,7 +30,8 @@ export interface AdminMfaPolicy {
 const ADMIN_ROLE_SET = new Set(["admin", "global_admin", "country_admin"]);
 
 export function isAdminAccountRole(role: string | null | undefined): boolean {
-  return Boolean(role && ADMIN_ROLE_SET.has(role));
+  const normalized = typeof role === "string" ? role.trim().toLowerCase() : "";
+  return Boolean(normalized && ADMIN_ROLE_SET.has(normalized));
 }
 
 // Ephemeral CSPRNG fallback avoids any hardcoded literal signing secret
@@ -125,8 +126,11 @@ export async function getAdminMfaPolicy(): Promise<AdminMfaPolicy> {
       LIMIT 1`,
   );
   const row = rows[0];
+  const rawMode = String(row?.mode ?? "optional").trim().toLowerCase();
+  const mode: AdminMfaMode =
+    rawMode === "off" || rawMode === "required" || rawMode === "optional" ? rawMode : "optional";
   return {
-    mode: (row?.mode as AdminMfaMode) || "optional",
+    mode,
     allowTotp: row?.allow_totp !== false,
     allowEmailOtp: Boolean(row?.allow_email_otp),
     emailConfigured: Boolean(resend),
@@ -236,51 +240,61 @@ export async function getStoredSecret(userId: string): Promise<string | null> {
   return rows[0]?.secret ?? null;
 }
 
-/**
- * Decides what MFA step is required when a user finishes primary auth.
- */
-export async function evaluateLoginMfa(
-  userId: string,
-  role: string | null | undefined,
-): Promise<
+export type LoginMfaDecision =
   | { action: "none" }
   | { action: "challenge"; methods: MfaMethod[] }
-  | { action: "setup_required"; methods: MfaMethod[] }
-> {
-  const policy = await getAdminMfaPolicy();
-  const isAdmin = isAdminAccountRole(role);
-  const totpEnrolled = await isMfaEnabled(userId);
+  | { action: "setup_required"; methods: MfaMethod[] };
+
+/**
+ * Pure decision helper for login MFA enforcement so all policy x enrollment combinations
+ * can be reasoned about and unit-tested deterministically.
+ */
+export function resolveLoginMfaDecision(input: {
+  policy: Pick<AdminMfaPolicy, "mode" | "allowTotp" | "allowEmailOtp" | "emailConfigured">;
+  isAdmin: boolean;
+  totpEnrolled: boolean;
+}): LoginMfaDecision {
+  const { policy, isAdmin, totpEnrolled } = input;
 
   if (isAdmin) {
-    if (policy.mode === "off") {
+    const rawMode = String(policy.mode ?? "optional").trim().toLowerCase();
+    const mode: AdminMfaMode =
+      rawMode === "off" || rawMode === "required" || rawMode === "optional" ? rawMode : "optional";
+
+    if (mode === "off") {
       return { action: "none" };
     }
 
-    const emailAvailable = policy.allowEmailOtp && Boolean(resend);
+    const emailAvailable = Boolean(policy.allowEmailOtp && policy.emailConfigured);
+    const allowTotp = policy.allowTotp !== false;
 
-    if (policy.mode === "required") {
+    if (!allowTotp && !emailAvailable) {
+      return { action: "none" };
+    }
+
+    if (mode === "required") {
       if (totpEnrolled) {
         const methods: MfaMethod[] = [];
-        if (policy.allowTotp) methods.push("totp");
+        if (allowTotp) methods.push("totp");
         if (emailAvailable) methods.push("email");
-        // Always allow TOTP if already enrolled and email isn't configured
-        if (methods.length === 0) methods.push("totp");
+        if (methods.length === 0) return { action: "none" };
         return { action: "challenge", methods };
       }
-      if (policy.allowTotp) {
+      if (allowTotp) {
         return { action: "setup_required", methods: emailAvailable ? ["totp", "email"] : ["totp"] };
       }
       if (emailAvailable) {
         return { action: "challenge", methods: ["email"] };
       }
-      // Fail-open safeguard only if admin somehow misconfigured email without Resend key
       return { action: "none" };
     }
 
-    // policy.mode === "optional"
+    // mode === "optional"
     if (totpEnrolled) {
-      const methods: MfaMethod[] = ["totp"];
+      const methods: MfaMethod[] = [];
+      if (allowTotp) methods.push("totp");
       if (emailAvailable) methods.push("email");
+      if (methods.length === 0) return { action: "none" };
       return { action: "challenge", methods };
     }
     return { action: "none" };
@@ -291,6 +305,24 @@ export async function evaluateLoginMfa(
     return { action: "challenge", methods: ["totp"] };
   }
   return { action: "none" };
+}
+
+/**
+ * Decides what MFA step is required when a user finishes primary auth.
+ */
+export async function evaluateLoginMfa(
+  userId: string,
+  role: string | null | undefined,
+): Promise<LoginMfaDecision> {
+  const [policy, totpEnrolled] = await Promise.all([
+    getAdminMfaPolicy(),
+    isMfaEnabled(userId),
+  ]);
+  return resolveLoginMfaDecision({
+    policy,
+    isAdmin: isAdminAccountRole(role),
+    totpEnrolled,
+  });
 }
 
 /**
@@ -356,6 +388,9 @@ export async function disableMfa(userId: string): Promise<void> {
   await pool.query(`UPDATE mfa_secrets SET enabled = false WHERE user_id = $1`, [userId]);
   await pool.query(`DELETE FROM mfa_recovery_codes WHERE user_id = $1`, [userId]);
   await pool.query(`DELETE FROM mfa_email_otps WHERE user_id = $1`, [userId]);
+  await pool
+    .query(`UPDATE users SET two_factor_enabled = false, two_factor_secret = NULL WHERE id = $1`, [userId])
+    .catch(() => null);
 }
 
 // ── Email OTP Backup (free via existing Resend setup) ─────────────────────────

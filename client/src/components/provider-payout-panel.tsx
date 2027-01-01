@@ -117,6 +117,13 @@ export function ProviderPayoutPanel() {
     queryKey: ["/api/provider/me"],
   });
 
+  const { data: breakerStatus } = useQuery<{ frozen: boolean; frozenAt: string | null }>({
+    queryKey: ["/api/system/circuit-breaker"],
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+  const platformFrozen = breakerStatus?.frozen === true;
+
   useEffect(() => {
     if (dialogOpen && providerProfile) {
       if (providerProfile.bankName) setBankName(providerProfile.bankName);
@@ -250,7 +257,7 @@ export function ProviderPayoutPanel() {
             </div>
             <Button
               onClick={() => setDialogOpen(true)}
-              disabled={available <= 0 || hasOpenRequest || !bankVerified || summaryLoading}
+              disabled={platformFrozen || available <= 0 || hasOpenRequest || !bankVerified || summaryLoading}
               className="w-full sm:w-auto min-h-[44px] sm:min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white"
               data-testid="button-request-payout"
             >
@@ -258,6 +265,12 @@ export function ProviderPayoutPanel() {
                {t("provider_dashboard.request_withdrawal", "Request Withdrawal")}
             </Button>
           </div>
+          {platformFrozen && (
+            <div className="mt-3 flex items-center gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2 dark:bg-red-950/30 dark:border-red-900/50 dark:text-red-300" data-testid="banner-platform-frozen-payout">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              {t("provider_dashboard.withdraw_blocked_frozen", "Withdrawals are temporarily paused while platform maintenance is underway. Please try again shortly.")}
+            </div>
+          )}
           {!summaryLoading && !bankVerified && (
             <div className="mt-3 flex items-center gap-2 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 dark:bg-amber-950/20 dark:border-amber-900/50 dark:text-amber-300" data-testid="banner-bank-unverified">
               <AlertCircle className="h-4 w-4 shrink-0" />

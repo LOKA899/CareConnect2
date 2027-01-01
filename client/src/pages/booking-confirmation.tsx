@@ -11,6 +11,7 @@ import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -278,6 +279,11 @@ export default function BookingConfirmation() {
 
   // Unified appointment action dialog state
   const [actionTarget, setActionTarget] = useState<AppointmentAction | null>(null);
+  const [cancelDefaultSessionIds, setCancelDefaultSessionIds] = useState<string[] | undefined>(undefined);
+  const openCancelDialog = (ids?: string[]) => {
+    setCancelDefaultSessionIds(ids);
+    setActionTarget("cancel");
+  };
 
   /* ── Derived display values ────────────────────────────────────── */
 
@@ -628,8 +634,34 @@ export default function BookingConfirmation() {
     );
   }
 
-  const isCancelled = ["cancelled", "rejected"].includes(appt.status);
-  const canCancel = !isCancelled && appt.status !== "completed";
+  const seriesAppointments: any[] = Array.isArray((appt as any)?.seriesAppointments)
+    ? (appt as any).seriesAppointments
+    : [];
+  const isMultiSession = seriesAppointments.length > 1;
+  const CANCELLED_STATUSES = [
+    "cancelled",
+    "cancelled_by_patient",
+    "cancelled_by_provider",
+    "rejected",
+  ];
+  const CANCELLABLE_STATUSES = [
+    "pending",
+    "approved",
+    "confirmed",
+    "rescheduled",
+    "reschedule_proposed",
+  ];
+  const cancellableSeriesSessions = seriesAppointments.filter((s) =>
+    CANCELLABLE_STATUSES.includes(String(s.status)),
+  );
+  const activeSeriesCount = seriesAppointments.filter(
+    (s) => !CANCELLED_STATUSES.includes(String(s.status)) && s.status !== "expired",
+  ).length;
+  const isCancelled = isMultiSession
+    ? activeSeriesCount === 0
+    : CANCELLED_STATUSES.includes(String(appt.status));
+  const canCancel = CANCELLABLE_STATUSES.includes(String(appt.status));
+  const canCancelAny = isMultiSession ? cancellableSeriesSessions.length > 0 : canCancel;
   const canReschedule = canCancel;
 
   /* ── Render ────────────────────────────────────────────────────── */
@@ -804,10 +836,26 @@ export default function BookingConfirmation() {
               <DetailRow icon={UserIcon} label={t("booking_confirmation.practitioner_label", "Practitioner")} value={providerName} testId="row-practitioner" />
               <DetailRow icon={FileText} label={t("booking_confirmation.service_label", "Service")} value={serviceName} testId="row-service" />
               <DetailRow icon={VisitIcon} label={t("booking_confirmation.visit_type_label", "Visit type")} value={visitTypeLabel} testId="row-visit-type" />
-              <DetailRow icon={CalendarIcon} label={t("booking_confirmation.date_label", "Date")} value={prettyDate} testId="row-date" />
+              {isMultiSession && (
+                <DetailRow
+                  icon={CalendarIcon}
+                  label={t("booking_confirmation.sessions_count_label", "Booked sessions")}
+                  value={t("booking_confirmation.sessions_count_value", "{{count}} sessions ({{active}} active)", {
+                    count: seriesAppointments.length,
+                    active: activeSeriesCount,
+                  })}
+                  testId="row-sessions-count"
+                />
+              )}
+              <DetailRow
+                icon={CalendarIcon}
+                label={isMultiSession ? t("booking_confirmation.session_1_date", "Session 1 date") : t("booking_confirmation.date_label", "Date")}
+                value={prettyDate}
+                testId="row-date"
+              />
               <DetailRow
                 icon={Clock}
-                label={t("booking_confirmation.time_label", "Time")}
+                label={isMultiSession ? t("booking_confirmation.session_1_time", "Session 1 time") : t("booking_confirmation.time_label", "Time")}
                 value={`${appt.startTime}${appt.endTime ? ` – ${appt.endTime}` : ""}`}
                 testId="row-time"
               />
@@ -927,6 +975,173 @@ export default function BookingConfirmation() {
           </Card>
         </div>
 
+        {/* All booked sessions (multi-session breakdown) */}
+        {isMultiSession && (
+          <Card className="mt-5 sm:mt-6 rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-booked-sessions">
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <CalendarIcon className="h-4 w-4 text-primary shrink-0" />
+                  {t("booking_confirmation.all_booked_sessions", "All booked sessions ({{count}})", {
+                    count: seriesAppointments.length,
+                  })}
+                </CardTitle>
+                {cancellableSeriesSessions.length > 1 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                    onClick={() => openCancelDialog(cancellableSeriesSessions.map((s) => s.id))}
+                    data-testid="button-cancel-multiple-sessions"
+                  >
+                    <X className="h-3.5 w-3.5 me-1.5" />
+                    {t("booking_confirmation.cancel_selected_or_all", "Cancel selected / all")}
+                  </Button>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {seriesAppointments.map((sess: any) => {
+                const sessPrettyDate =
+                  formatDate(`${sess.date}T12:00:00`, {
+                    weekday: "short",
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                  }) || sess.date;
+                const sessCancelled = CANCELLED_STATUSES.includes(String(sess.status));
+                const sessCancellable = CANCELLABLE_STATUSES.includes(String(sess.status));
+                const sessGoogleUrl = buildGoogleCalendarUrl({
+                  title: `${calendarTitle} (${t("appt_action.session_n", "Session {{number}}", { number: sess.sessionIndex })})`,
+                  date: sess.date,
+                  startTime: sess.startTime,
+                  endTime: sess.endTime ?? sess.startTime,
+                  startAtUtc: sess.startAt ?? null,
+                  endAtUtc: sess.endAt ?? null,
+                  location: calendarLocation,
+                  details: calendarDescription,
+                });
+                const sessRefundedAmt = Number(sess.refundAmount ?? 0);
+
+                return (
+                  <div
+                    key={sess.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/20 p-3.5"
+                    data-testid={`series-session-row-${sess.sessionIndex}`}
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-sm">
+                          {t("appt_action.session_n", "Session {{number}}", { number: sess.sessionIndex })}
+                        </span>
+                        {sess.appointmentNumber && (
+                          <span className="text-xs font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                            {sess.appointmentNumber}
+                          </span>
+                        )}
+                        <Badge
+                          variant={
+                            sess.status === "confirmed"
+                              ? "default"
+                              : sessCancelled
+                                ? "destructive"
+                                : "secondary"
+                          }
+                          className="capitalize text-[11px]"
+                        >
+                          {reportStatusLabel(t, sess.status, String(sess.status).replace(/_/g, " "))}
+                        </Badge>
+                        {sess.paymentStatus && (
+                          <StatusBadge
+                            status={sess.paymentStatus}
+                            domain="payment"
+                            className="text-[11px]"
+                            data-testid={`confirmation-session-payment-badge-${sess.sessionIndex}`}
+                          />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                          <CalendarIcon className="h-3.5 w-3.5 shrink-0" />
+                          {sessPrettyDate}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 tabular-nums">
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          {sess.startTime}{sess.endTime ? ` – ${sess.endTime}` : ""}
+                        </span>
+                        {typeof sess.shareLocal === "number" && sess.shareLocal > 0 && (
+                          <span className="tabular-nums font-medium text-foreground">
+                            {fmtAmt(sess.shareLocal)}
+                          </span>
+                        )}
+                      </div>
+                      {sess.refundStatus === "processed" && sessRefundedAmt > 0 && (
+                        <div className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                          {t("booking_confirmation.session_refunded", "Refunded: {{amount}}", {
+                            amount: fmtAmt(sessRefundedAmt),
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {!sessCancelled && (
+                        <>
+                          <Button asChild size="sm" variant="ghost" className="h-8 px-2.5 text-xs">
+                            <a href={sessGoogleUrl} target="_blank" rel="noopener noreferrer">
+                              <CalendarPlus className="h-3.5 w-3.5 me-1" />
+                              {t("booking_confirmation.google_calendar_short", "Calendar")}
+                            </a>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 px-2.5 text-xs"
+                            onClick={() => {
+                              const ics = buildIcsContent({
+                                uid: sess.id,
+                                title: `${calendarTitle} (${t("appt_action.session_n", "Session {{number}}", { number: sess.sessionIndex })})`,
+                                date: sess.date,
+                                startTime: sess.startTime,
+                                endTime: sess.endTime ?? sess.startTime,
+                                startAtUtc: sess.startAt ?? null,
+                                endAtUtc: sess.endAt ?? null,
+                                location: calendarLocation,
+                                description: calendarDescription,
+                              });
+                              downloadIcs(`appointment-${sess.appointmentNumber || sess.id}.ics`, ics);
+                            }}
+                          >
+                            <Download className="h-3.5 w-3.5 me-1" />
+                            .ics
+                          </Button>
+                        </>
+                      )}
+                      <Button asChild size="sm" variant="outline" className="h-8 px-2.5 text-xs">
+                        <Link href={`/appointments/${sess.id}`}>
+                          {t("booking_confirmation.view_session", "Details")}
+                        </Link>
+                      </Button>
+                      {sessCancellable && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 px-2.5 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+                          onClick={() => openCancelDialog([sess.id])}
+                          data-testid={`button-cancel-session-${sess.sessionIndex}`}
+                        >
+                          <X className="h-3.5 w-3.5 me-1" />
+                          {t("common.cancel", "Cancel")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </CardContent>
+          </Card>
+        )}
+
         {/* Calendar integration */}
         <Card className="mt-5 sm:mt-6 rounded-2xl border border-border/80 bg-card shadow-sm" data-testid="card-calendar">
           <CardHeader>
@@ -964,14 +1179,17 @@ export default function BookingConfirmation() {
                 <RefreshCw className="h-4 w-4 me-2 shrink-0" /> {t("common.reschedule", "Reschedule")}
               </Button>
             )}
-            {canCancel && (
+            {canCancelAny && (
               <Button
                 variant="ghost"
                 className="min-h-[40px] text-destructive hover:text-destructive whitespace-nowrap"
-                onClick={() => setActionTarget("cancel")}
+                onClick={() => openCancelDialog(isMultiSession ? cancellableSeriesSessions.map((s) => s.id) : [appt.id])}
                 data-testid="button-cancel-appointment"
               >
-                <X className="h-4 w-4 me-2 shrink-0" /> {t("common.cancel", "Cancel")}
+                <X className="h-4 w-4 me-2 shrink-0" />{" "}
+                {isMultiSession
+                  ? t("booking_confirmation.cancel_sessions_btn", "Cancel sessions")
+                  : t("common.cancel", "Cancel")}
               </Button>
             )}
             {!["cancelled", "rejected", "expired"].includes(String(appt.status)) && (
@@ -1076,7 +1294,13 @@ export default function BookingConfirmation() {
         appointmentId={appointmentId ?? null}
         action={actionTarget ?? "cancel"}
         open={!!actionTarget}
-        onOpenChange={(open) => !open && setActionTarget(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setActionTarget(null);
+            setCancelDefaultSessionIds(undefined);
+          }
+        }}
+        defaultSelectedSessionIds={cancelDefaultSessionIds}
         invalidateKeys={[
           ["/api/appointments", appointmentId],
           ["/api/appointments/patient"],

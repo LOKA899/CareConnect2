@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar, Users, Loader2, Video } from "lucide-react";
+import { Calendar, Users, Loader2, Video, AlertTriangle } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -86,6 +86,12 @@ function BrowseList() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { formatConverted } = useCurrency();
+  const { data: breakerStatus } = useQuery<{ frozen: boolean; frozenAt: string | null }>({
+    queryKey: ["/api/system/circuit-breaker"],
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+  const platformFrozen = breakerStatus?.frozen === true;
   const list = useQuery<GroupSession[]>({ queryKey: QK.groupSessions() });
   const book = useMutation({
     mutationFn: async (id: string) => {
@@ -117,8 +123,25 @@ function BrowseList() {
     );
   }
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      {list.data.map((s) => {
+    <div className="space-y-4">
+      {platformFrozen && (
+        <div
+          className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300 flex items-start gap-3"
+          data-testid="banner-platform-frozen-group-sessions"
+        >
+          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+          <div>
+            <p className="font-semibold">
+              {t("booking.wizard.platform_frozen_title", "Bookings temporarily paused")}
+            </p>
+            <p className="text-xs mt-0.5 opacity-90">
+              {t("booking.wizard.platform_frozen_desc", "Bookings and financial transactions are temporarily paused while platform maintenance is underway. Please try again shortly.")}
+            </p>
+          </div>
+        </div>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {list.data.map((s) => {
         const sb = statusBadge[s.status];
         const seatsLeft = Math.max(0, s.maxParticipants - s.participantCount);
         const full = seatsLeft <= 0;
@@ -150,7 +173,7 @@ function BrowseList() {
                 </div>
                 <Button
                   data-testid={`button-book-group-${s.id}`}
-                  disabled={full || book.isPending}
+                  disabled={platformFrozen || full || book.isPending}
                   onClick={() => book.mutate(s.id)}
                 >
                   {book.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
@@ -161,6 +184,7 @@ function BrowseList() {
           </Card>
         );
       })}
+      </div>
     </div>
   );
 }

@@ -135,6 +135,35 @@ async function cancelUnpaidStripeAppointment(
     );
   }
 
+  // Also cancel any pending child appointments in a multi-session booking and release their slots.
+  try {
+    const childRows = await pool.query(
+      `SELECT id, status, time_slot_id FROM appointments WHERE parent_appointment_id = $1 AND status = 'pending'`,
+      [appointment.id],
+    );
+    for (const child of childRows.rows) {
+      await storage.transitionAppointment(
+        child.id,
+        { status: "cancelled" } as any,
+        {
+          action: "cancel" as any,
+          actorUserId: null,
+          actorRole: null,
+          fromStatus: child.status as any,
+          toStatus: "cancelled" as any,
+          reason,
+          reasonCode,
+        },
+        { allowNoop: true },
+      ).catch(() => {});
+      if (child.time_slot_id) {
+        await storage.updateTimeSlot(child.time_slot_id, { isBooked: false }).catch(() => {});
+      }
+    }
+  } catch (childErr: any) {
+    console.warn("[stripe webhook] child cancellation cleanup failed:", childErr?.message);
+  }
+
   // A wallet + Stripe booking may already have a paid wallet allocation.
   // Return that allocation when Stripe never completes.
   const payment = await storage.getPaymentByAppointment(appointment.id);
@@ -419,6 +448,30 @@ export async function handleStripeWebhook(req: Request, res: Response) {
           );
           if (!transition.ok) {
             throw new Error(transition.message || "Unable to confirm appointment after Stripe payment");
+          }
+          try {
+            const childRows = await pool.query(
+              `SELECT id, status FROM appointments WHERE parent_appointment_id = $1 AND status = 'pending'`,
+              [appointmentId],
+            );
+            for (const child of childRows.rows) {
+              await storage.transitionAppointment(
+                child.id,
+                { status: "confirmed" } as any,
+                {
+                  action: "confirm" as any,
+                  actorUserId: null,
+                  actorRole: null,
+                  fromStatus: child.status as any,
+                  toStatus: "confirmed" as any,
+                  reason: `Stripe payment ${payment.status}`,
+                  reasonCode: "stripe_payment_completed",
+                },
+                { allowNoop: true },
+              ).catch(() => {});
+            }
+          } catch (childConfirmErr: any) {
+            console.warn("[stripe webhook] child appointment confirmation failed:", childConfirmErr?.message);
           }
           logPayment({ event: "charge_completed", appointmentId });
           console.log(

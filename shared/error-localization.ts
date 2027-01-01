@@ -231,6 +231,10 @@ const EXACT_ERRORS: Record<string, [string, string]> = {
   "reschedule limit reached": ["Elérte az átütemezési limitet", "به سقف مجاز تغییر زمان رسیده‌اید"],
   "cancellation window passed": ["A lemondási határidő lejárt", "مهلت لغو نوبت گذشته است"],
   "already accepted": ["Már elfogadva", "قبلاً تأیید شده است"],
+  "bookings and financial transactions are temporarily paused while platform maintenance is underway. please try again shortly.": [
+    "A foglalások és a pénzügyi tranzakciók átmenetileg szünetelnek platformkarbantartás miatt. Kérjük, próbálja újra később.",
+    "رزرو نوبت و تراکنش‌های مالی به دلیل نگهداری پلتفرم به‌طور موقت متوقف شده‌اند. لطفاً کمی بعد دوباره تلاش کنید.",
+  ],
   "request failed": ["A kérelem sikertelen", "درخواست ناموفق بود"],
   "permission denied": ["Hozzáférés megtagadva", "اجازه دسترسی ندارید"],
   "not allowed": ["Nem engedélyezett", "مجاز نیست"],
