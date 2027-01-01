@@ -944,8 +944,15 @@ export function registerProviderRoutes(app: Express): void {
       if (!userId) return res.status(401).json({ message: "Not authenticated" });
       const provider = await storage.getProviderByUserId(userId);
       if (!provider) return res.status(404).json({ message: "Provider profile not found" });
-      const providerWithServices = await storage.getProviderWithServices(provider.id);
-      res.json(providerWithServices || provider);
+      const [providerWithServices, officeHours] = await Promise.all([
+        storage.getProviderWithServices(provider.id),
+        storage.getProviderOfficeHours(userId),
+      ]);
+      const base = providerWithServices || provider;
+      res.json({
+        ...base,
+        timezone: (base as any)?.user?.timezone || officeHours?.timezone || (req.user as any)?.timezone || "UTC",
+      });
     } catch (error) {
       console.error("Error fetching providers/me:", error);
       res.status(500).json({ message: "Internal server error" });
@@ -976,7 +983,12 @@ export function registerProviderRoutes(app: Express): void {
           return res.status(404).json({ message: "Provider not found" });
         }
       }
-      res.json(sanitizeProviderWithUser(provider));
+      const packages = (await storage.getPackagesByProvider(provider.id, { activeOnly: true }))
+        .filter((pkg) => isServicePackageBookable(pkg));
+      res.json({
+        ...sanitizeProviderWithUser(provider),
+        packages,
+      });
     } catch (error) {
       console.error("Get provider error:", error);
       res.status(500).json({ message: "Failed to get provider" });
@@ -1167,7 +1179,10 @@ export function registerProviderRoutes(app: Express): void {
       const provider = await storage.getProviderByUserId(userId);
       if (!provider) return res.status(404).json({ message: "Provider profile not found" });
       
-      const providerWithServices = await storage.getProviderWithServices(provider.id);
+      const [providerWithServices, officeHours] = await Promise.all([
+        storage.getProviderWithServices(provider.id),
+        storage.getProviderOfficeHours(userId),
+      ]);
       const base = providerWithServices || provider;
 
       // Supplement with Phase-14/15 columns not yet in the Drizzle schema
@@ -1183,6 +1198,7 @@ export function registerProviderRoutes(app: Express): void {
 
       res.json({
         ...base,
+        timezone: (base as any)?.user?.timezone || officeHours?.timezone || (req.user as any)?.timezone || "UTC",
         pendingProviderType: extRow.pending_provider_type ?? null,
         typeChangeReason: extRow.type_change_reason ?? null,
         typeChangeRequestedAt: extRow.type_change_requested_at ?? null,
@@ -3673,6 +3689,7 @@ export function registerProviderRoutes(app: Express): void {
   app.get("/api/providers/:providerId/packages", async (req: Request, res: Response) => {
     try {
       const packages = await storage.getPackagesByProvider(req.params.providerId, { activeOnly: true });
+      res.set("Cache-Control", "no-store");
       res.json(packages.filter((pkg) => isServicePackageBookable(pkg)));
     } catch (error) {
       console.error("Error fetching provider packages:", error);

@@ -122,12 +122,12 @@ export function DashboardMobileNav({
             >
               <span className="relative inline-flex items-center justify-center">
                 {item.icon}
-                {item.alert ? (
-                  <span className="absolute -top-0.5 -end-1 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-background" />
-                ) : item.badge && item.badge > 0 ? (
-                  <span className="absolute -top-1.5 -end-2.5 min-w-[16px] h-4 px-1 rounded-full bg-primary text-primary-foreground text-[9px] font-bold flex items-center justify-center leading-none">
+                {item.badge && item.badge > 0 ? (
+                  <span className="absolute -top-1.5 -end-2.5 h-4 min-w-[1rem] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center leading-none tabular-nums">
                     {item.badge > 99 ? "99+" : item.badge}
                   </span>
+                ) : item.alert ? (
+                  <span className="absolute -top-0.5 -end-1 h-2 w-2 rounded-full bg-red-500 ring-2 ring-background" />
                 ) : null}
               </span>
               <span className="truncate max-w-full leading-tight">{item.label}</span>
@@ -215,18 +215,16 @@ export function DashboardMobileNav({
                           <Lock className="h-3.5 w-3.5 shrink-0 opacity-60" />
                         ) : item.badge && item.badge > 0 ? (
                           <span
-                            className={`shrink-0 rounded-full text-[11px] px-2 py-0.5 min-w-[22px] text-center font-semibold ${
+                            className={`shrink-0 inline-flex items-center justify-center rounded-full h-4 min-w-[1rem] px-1 text-[10px] font-bold leading-none tabular-nums ${
                               isActive
-                                ? "bg-white/20 text-white"
-                                : item.alert
-                                  ? "bg-rose-500 text-white"
-                                  : "bg-background text-foreground border border-border"
+                                ? "bg-red-600 text-white ring-1 ring-white/40"
+                                : "bg-red-500 text-white"
                             }`}
                           >
-                            {item.badge}
+                            {item.badge > 99 ? "99+" : item.badge}
                           </span>
                         ) : item.alert ? (
-                          <span className="h-2.5 w-2.5 rounded-full bg-rose-500 shrink-0" />
+                          <span className="h-2.5 w-2.5 rounded-full bg-red-500 shrink-0" />
                         ) : null}
                       </button>
                     );

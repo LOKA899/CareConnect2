@@ -176,107 +176,102 @@ type NavGroup = { label: string; icon: React.ElementType; items: NavItem[] };
 function buildNavGroups(
   isGlobalAdmin: boolean,
   t: (k: string, d?: string) => string,
-  alertCount = 0,
-  openDisputeCount = 0
+  badges: Record<string, number> = {}
 ): NavGroup[] {
+  const b = (key: string) => (badges[key] && badges[key] > 0 ? badges[key] : undefined);
   return [
     {
       label: t("admin.nav_overview", "Overview"),
       icon: BarChart3,
       items: [
-        { value: "ai-agent", label: t("ai_chat.admin_agent_badge", "AI Agent"), icon: Bot },
-        { value: "reports", label: t("admin.reports", "Reports"), icon: BarChart3 },
-        { value: "custom-reports", label: t("admin.custom_reports", "Custom Reports"), icon: FileText },
-        { value: "monitoring", label: t("admin.tab_monitoring", "Monitoring"), icon: Activity },
-        { value: "db-health", label: t("admin.db_health", "DB Health"), icon: Database },
+        { value: "ai-agent", label: t("ai_chat.admin_agent_badge", "AI Agent"), icon: Bot, badge: b("ai-agent") },
+        { value: "reports", label: t("admin.reports", "Reports"), icon: BarChart3, badge: b("reports") },
+        { value: "custom-reports", label: t("admin.custom_reports", "Custom Reports"), icon: FileText, badge: b("custom-reports") },
+        { value: "monitoring", label: t("admin.tab_monitoring", "Monitoring"), icon: Activity, badge: b("monitoring") },
+        { value: "db-health", label: t("admin.db_health", "DB Health"), icon: Database, badge: b("db-health") },
       ],
     },
     {
       label: t("admin.nav_people", "People"),
       icon: Users,
       items: [
-        { value: "providers", label: t("admin.providers", "Providers"), icon: Building },
-        { value: "doc-expiry", label: t("admin.expiry_monitor", "Expiry Monitor"), icon: AlertTriangle },
-        { value: "verification-queue", label: t("admin.provider_review", "Provider Review"), icon: UserCheck },
-        { value: "review-moderation", label: t("admin.patient_reviews", "Member Reviews"), icon: Star },
-        { value: "users", label: t("admin.clients", "Members"), icon: Users },
-        { value: "staff", label: t("admin.staff", "Staff"), icon: UserCheck },
-        { value: "category-requests", label: t("admin.nav_category_requests", "Category Requests"), icon: Layers },
+        { value: "providers", label: t("admin.providers", "Providers"), icon: Building, badge: b("providers") },
+        { value: "doc-expiry", label: t("admin.expiry_monitor", "Expiry Monitor"), icon: AlertTriangle, badge: b("doc-expiry") },
+        { value: "verification-queue", label: t("admin.provider_review", "Provider Review"), icon: UserCheck, badge: b("verification-queue") },
+        { value: "review-moderation", label: t("admin.patient_reviews", "Member Reviews"), icon: Star, badge: b("review-moderation") },
+        { value: "users", label: t("admin.clients", "Members"), icon: Users, badge: b("users") },
+        { value: "staff", label: t("admin.staff", "Staff"), icon: UserCheck, badge: b("staff") },
+        { value: "category-requests", label: t("admin.nav_category_requests", "Category Requests"), icon: Layers, badge: b("category-requests") },
       ],
     },
     {
       label: t("admin.nav_operations", "Operations"),
       icon: Calendar,
       items: [
-        { value: "bookings", label: t("admin.bookings", "Bookings"), icon: Calendar },
-        { value: "calendar", label: t("admin.nav_calendar", "Calendar"), icon: Calendar },
-        { value: "support", label: t("admin.support_tickets", "Support"), icon: MessageSquare },
-        {
-          value: "disputes",
-          label: t("admin.disputes", "Disputes"),
-          icon: Scale,
-          badge: openDisputeCount > 0 ? openDisputeCount : undefined,
-        },
-        { value: "referrals", label: t("admin.referrals", "Referrals"), icon: Share2 },
+        { value: "bookings", label: t("admin.bookings", "Bookings"), icon: Calendar, badge: b("bookings") },
+        { value: "calendar", label: t("admin.nav_calendar", "Calendar"), icon: Calendar, badge: b("calendar") },
+        { value: "support", label: t("admin.support_tickets", "Support"), icon: MessageSquare, badge: b("support") },
+        { value: "disputes", label: t("admin.disputes", "Disputes"), icon: Scale, badge: b("disputes") },
+        { value: "referrals", label: t("admin.referrals", "Referrals"), icon: Share2, badge: b("referrals") },
       ],
     },
     {
       label: t("admin.nav_finance", "Finance"),
       icon: DollarSign,
       items: [
-        { value: "financial-alerts", label: t("admin.financial_alerts", "Financial Alerts"), icon: AlertTriangle, badge: alertCount > 0 ? alertCount : undefined },
-        { value: "wallets", label: t("admin.wallets", "Wallets"), icon: WalletIcon },
-        { value: "payouts", label: t("admin.nav_payouts", "Payouts"), icon: Banknote },
-        { value: "bank-accounts", label: t("admin.nav_bank_accounts", "Bank Accounts"), icon: Building },
-        { value: "provider-wallets", label: t("admin.nav_provider_wallets", "Provider Wallets"), icon: Wallet },
-        { value: "invoices", label: t("admin.invoices", "Invoices"), icon: FileText },
-        { value: "financial-reports", label: t("admin.nav_provider_financials", "Provider Financials"), icon: BarChart3 },
-        { value: "platform-revenue", label: t("admin.platform_revenue", "Platform Revenue"), icon: Percent },
-        { value: "cash-fee-settlements", label: t("admin.cash_fee_settlements", "Cash Fee Settlements"), icon: Banknote },
-        { value: "ledger-overrides", label: t("admin.ledger_overrides", "Ledger Overrides"), icon: BookOpen },
-        { value: "refunds", label: t("admin.refunds", "Refunds"), icon: RotateCcw },
+        { value: "financial-alerts", label: t("admin.financial_alerts", "Financial Alerts"), icon: AlertTriangle, badge: b("financial-alerts") },
+        { value: "wallets", label: t("admin.wallets", "Wallets"), icon: WalletIcon, badge: b("wallets") },
+        { value: "payouts", label: t("admin.nav_payouts", "Payouts"), icon: Banknote, badge: b("payouts") },
+        { value: "bank-accounts", label: t("admin.nav_bank_accounts", "Bank Accounts"), icon: Building, badge: b("bank-accounts") },
+        { value: "provider-wallets", label: t("admin.nav_provider_wallets", "Provider Wallets"), icon: Wallet, badge: b("provider-wallets") },
+        { value: "invoices", label: t("admin.invoices", "Invoices"), icon: FileText, badge: b("invoices") },
+        { value: "financial-reports", label: t("admin.nav_provider_financials", "Provider Financials"), icon: BarChart3, badge: b("financial-reports") },
+        { value: "platform-revenue", label: t("admin.platform_revenue", "Platform Revenue"), icon: Percent, badge: b("platform-revenue") },
+        { value: "cash-fee-settlements", label: t("admin.cash_fee_settlements", "Cash Fee Settlements"), icon: Banknote, badge: b("cash-fee-settlements") },
+        { value: "ledger-overrides", label: t("admin.ledger_overrides", "Ledger Overrides"), icon: BookOpen, badge: b("ledger-overrides") },
+        { value: "refunds", label: t("admin.refunds", "Refunds"), icon: RotateCcw, badge: b("refunds") },
       ],
     },
     {
       label: t("admin.nav_revenue_billing", "Revenue & Billing"),
       icon: Layers,
       items: [
-        { value: "revenue-billing", label: t("admin.revenue_billing_center", "Revenue & Billing Center"), icon: DollarSign },
-        { value: "promos", label: t("admin.promo_codes", "Promo Codes"), icon: Tag },
-        { value: "packages", label: t("admin.packages", "Packages"), icon: Gift },
-        { value: "payment-providers", label: t("admin.payment_providers", "Payment Providers"), icon: CreditCard },
-        { value: "currency-rates", label: t("admin.exchange_rates", "Exchange Rates"), icon: TrendingUp },
+        { value: "revenue-billing", label: t("admin.revenue_billing_center", "Revenue & Billing Center"), icon: DollarSign, badge: b("revenue-billing") },
+        { value: "promos", label: t("admin.promo_codes", "Promo Codes"), icon: Tag, badge: b("promos") },
+        { value: "packages", label: t("admin.packages", "Packages"), icon: Gift, badge: b("packages") },
+        { value: "payment-providers", label: t("admin.payment_providers", "Payment Providers"), icon: CreditCard, badge: b("payment-providers") },
+        { value: "currency-rates", label: t("admin.exchange_rates", "Exchange Rates"), icon: TrendingUp, badge: b("currency-rates") },
       ],
     },
     {
       label: t("admin.nav_catalog", "Catalog"),
       icon: ListTree,
       items: [
-        { value: "catalog", label: t("admin.service_catalog", "Provider Types & Catalog"), icon: ListTree },
-        { value: "service-requests", label: t("admin.service_requests_nav", "Service Requests"), icon: ListTree },
+        { value: "catalog", label: t("admin.service_catalog", "Provider Types & Catalog"), icon: ListTree, badge: b("catalog") },
+        { value: "service-requests", label: t("admin.service_requests_nav", "Service Requests"), icon: ListTree, badge: b("service-requests") },
       ],
     },
     {
       label: t("admin.nav_config", "Config"),
       icon: Settings,
       items: [
-        { value: "branding", label: t("admin.site_branding", "Site Branding"), icon: Palette },
-        { value: "messaging-rules", label: t("admin.messaging_rules", "SMS & WhatsApp"), icon: MessageSquare },
-        { value: "legal-compliance", label: t("admin.legal_compliance", "Legal & Compliance"), icon: BookOpen },
-        { value: "circuit-breaker", label: t("admin.circuit_breaker", "Circuit Breaker"), icon: Zap },
-        { value: "admin-access", label: t("admin.admin_access", "Admin Access"), icon: Shield },
-        { value: "security-mfa", label: t("admin_mfa.nav_label", "Security & MFA"), icon: ShieldCheck },
-        { value: "rbac-matrix", label: t("admin.tab_permissions", "Permissions"), icon: Lock },
-        { value: "integrations", label: t("admin.external_services", "External Services"), icon: Globe },
-        { value: "audit-enhanced", label: t("admin.audit_logs", "Audit Logs"), icon: Activity },
-        ...(isGlobalAdmin ? [{ value: "migrations", label: t("admin.migrations_tab", "Migrations"), icon: Globe }] : []),
+        { value: "branding", label: t("admin.site_branding", "Site Branding"), icon: Palette, badge: b("branding") },
+        { value: "messaging-rules", label: t("admin.messaging_rules", "SMS & WhatsApp"), icon: MessageSquare, badge: b("messaging-rules") },
+        { value: "legal-compliance", label: t("admin.legal_compliance", "Legal & Compliance"), icon: BookOpen, badge: b("legal-compliance") },
+        { value: "circuit-breaker", label: t("admin.circuit_breaker", "Circuit Breaker"), icon: Zap, badge: b("circuit-breaker") },
+        { value: "admin-access", label: t("admin.admin_access", "Admin Access"), icon: Shield, badge: b("admin-access") },
+        { value: "security-mfa", label: t("admin_mfa.nav_label", "Security & MFA"), icon: ShieldCheck, badge: b("security-mfa") },
+        { value: "rbac-matrix", label: t("admin.tab_permissions", "Permissions"), icon: Lock, badge: b("rbac-matrix") },
+        { value: "integrations", label: t("admin.external_services", "External Services"), icon: Globe, badge: b("integrations") },
+        { value: "audit-enhanced", label: t("admin.audit_logs", "Audit Logs"), icon: Activity, badge: b("audit-enhanced") },
+        ...(isGlobalAdmin ? [{ value: "migrations", label: t("admin.migrations_tab", "Migrations"), icon: Globe, badge: b("migrations") }] : []),
       ],
     },
     ...(isGlobalAdmin ? [{
       label: t("admin.nav_development", "Development"),
       icon: Database,
       items: [
-        { value: "env-management", label: t("admin.environment_management", "Environment Management"), icon: Database },
+        { value: "env-management", label: t("admin.environment_management", "Environment Management"), icon: Database, badge: b("env-management") },
       ],
     }] : []),
   ];
@@ -331,8 +326,24 @@ export default function AdminDashboard() {
     [adminDisputes]
   );
 
+  const { data: navBadgesData } = useQuery<{ badges: Record<string, number> }>({
+    queryKey: ["/api/admin/nav-badges"],
+    enabled: isAdminRole(user?.role),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+
+  const navBadges = useMemo(() => {
+    const raw = navBadgesData?.badges ?? {};
+    return {
+      ...raw,
+      "financial-alerts": Math.max(raw["financial-alerts"] ?? 0, unresolvedAlerts),
+      disputes: Math.max(raw["disputes"] ?? 0, openDisputeCount),
+    };
+  }, [navBadgesData, unresolvedAlerts, openDisputeCount]);
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const navGroups = buildNavGroups(isGlobalAdmin, t as any, unresolvedAlerts, openDisputeCount);
+  const navGroups = buildNavGroups(isGlobalAdmin, t as any, navBadges);
 
   if (!isAdminRole(user?.role)) {
     return (
@@ -481,7 +492,7 @@ export default function AdminDashboard() {
                       <item.icon className="h-3.5 w-3.5 flex-shrink-0" />
                       {!sidebarCollapsed && <span className="truncate flex-1">{item.label}</span>}
                       {item.badge != null && item.badge > 0 && (
-                        <span className={cn("inline-flex items-center justify-center h-4 min-w-[1rem] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none flex-shrink-0", sidebarCollapsed && "absolute -top-1 -end-1")}>
+                        <span className={cn("inline-flex items-center justify-center h-4 min-w-[1rem] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none tabular-nums flex-shrink-0", sidebarCollapsed && "absolute -top-1 -end-1")}>
                           {item.badge > 99 ? "99+" : item.badge}
                         </span>
                       )}
@@ -539,7 +550,7 @@ export default function AdminDashboard() {
                              <item.icon className="h-3.5 w-3.5 flex-shrink-0" />
                              <span className="truncate">{item.label}</span>
                              {item.badge != null && item.badge > 0 && (
-                               <span className="ms-auto inline-flex min-w-[1rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-4 text-white">
+                               <span className="ms-auto inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none tabular-nums text-white">
                                  {item.badge > 99 ? "99+" : item.badge}
                                </span>
                              )}

@@ -270,6 +270,220 @@ export function registerAdminComplianceRoutes(app: Express): void {
     }
   });
 
+  app.get("/api/admin/nav-badges", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const isGlobal = req.user?.role === "global_admin";
+      const countryCode = isGlobal
+        ? (req.query.country as string | undefined)?.trim().toUpperCase() || undefined
+        : req.user?.countryCode || undefined;
+
+      const safeCount = async (query: string, params: any[] = []): Promise<number> => {
+        try {
+          const { rows } = await pool.query(query, params);
+          return Number(rows[0]?.cnt ?? rows[0]?.count ?? 0) || 0;
+        } catch {
+          return 0;
+        }
+      };
+
+      const notifUnreadByType = async (): Promise<Record<string, number>> => {
+        try {
+          const { rows } = await pool.query(
+            `SELECT type, COUNT(*)::int AS cnt
+             FROM admin_notifications
+             WHERE is_read = false${countryCode ? " AND country_code::text = $1" : ""}
+             GROUP BY type`,
+            countryCode ? [countryCode] : [],
+          );
+          const map: Record<string, number> = {};
+          for (const r of rows) {
+            map[String(r.type)] = Number(r.cnt) || 0;
+          }
+          return map;
+        } catch {
+          return {};
+        }
+      };
+
+      const ccParams = countryCode ? [countryCode] : [];
+
+      const [
+        notifMap,
+        pendingProviders,
+        pendingReviewProviders,
+        pendingDocs,
+        expiringDocs,
+        pendingReviews,
+        categoryRequests,
+        pendingBookings,
+        todayBookings,
+        openSupport,
+        openDisputes,
+        pendingReferrals,
+        openFinancialAlerts,
+        frozenWallets,
+        pendingPayouts,
+        pendingBankAccounts,
+        overdueInvoices,
+        pendingCashSettlements,
+        pendingRefunds,
+        pendingServiceRequests,
+        openBugReports,
+      ] = await Promise.all([
+        notifUnreadByType(),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM providers WHERE status IN ('pending', 'pending_approval', 'submitted', 'under_review', 'documents_verified', 'action_required')${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM providers WHERE status IN ('draft', 'submitted', 'under_review', 'action_required', 'pending_approval', 'documents_verified')${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM provider_documents pd
+           JOIN providers p ON p.id = pd.provider_id
+           WHERE pd.verification_status IN ('pending', 'reupload_requested')${countryCode ? " AND p.country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM provider_documents pd
+           JOIN providers p ON p.id = pd.provider_id
+           WHERE pd.expiry_date IS NOT NULL
+             AND TRIM(pd.expiry_date) ~ '^\\d{4}-\\d{2}-\\d{2}'
+             AND SUBSTRING(TRIM(pd.expiry_date) FROM 1 FOR 10)::date <= CURRENT_DATE + INTERVAL '30 days'${countryCode ? " AND p.country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM reviews r
+           JOIN providers p ON p.id = r.provider_id
+           WHERE r.status = 'pending'${countryCode ? " AND p.country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM providers
+           WHERE (pending_provider_category IS NOT NULL OR pending_provider_subcategory IS NOT NULL OR pending_specialization IS NOT NULL OR pending_display_title IS NOT NULL)${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM appointments WHERE status = 'pending'${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM appointments WHERE date = CURRENT_DATE::text AND status IN ('pending', 'confirmed', 'in_progress')${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(`SELECT COUNT(*)::int AS cnt FROM support_tickets WHERE status IN ('open', 'in_progress')`),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM disputes WHERE status IN ('open', 'under_review')${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(`SELECT COUNT(*)::int AS cnt FROM referrals WHERE status = 'pending'`),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM financial_alerts WHERE status = 'open'${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(`SELECT COUNT(*)::int AS cnt FROM wallets WHERE is_frozen = true`),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM payout_requests pr
+           JOIN providers p ON p.id = pr.provider_id
+           WHERE pr.status = 'pending'${countryCode ? " AND p.country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM provider_bank_accounts WHERE status = 'pending'${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM invoices WHERE status IN ('due', 'overdue')${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM provider_earnings pe
+           JOIN providers p ON p.id = pe.provider_id
+           WHERE pe.payment_method = 'cash'
+             AND COALESCE(pe.cash_wallet_debit_applied_usd, 0) < COALESCE(pe.cash_platform_fee_deduction_usd, 0) + COALESCE(pe.cash_platform_tax_deduction_usd, 0) + COALESCE(pe.cash_commission_deduction_usd, 0)${countryCode ? " AND p.country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM payment_refunds pr
+           JOIN payments pay ON pay.id = pr.payment_id
+           WHERE pr.status IN ('pending', 'processing')${countryCode ? " AND pay.country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM service_requests WHERE status IN ('pending', 'pending_review')${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+        safeCount(
+          `SELECT COUNT(*)::int AS cnt FROM bug_reports WHERE status IN ('new', 'open', 'in_progress') AND COALESCE(soft_deleted, false) = false${countryCode ? " AND country_code::text = $1" : ""}`,
+          ccParams,
+        ),
+      ]);
+
+      const sumNotif = (...types: string[]) =>
+        types.reduce((acc, tp) => acc + (notifMap[tp] || 0), 0);
+
+      const notifDocs = sumNotif(
+        "document_uploaded",
+        "document_reupload_required",
+        "credential_uploaded",
+        "credential_updated",
+        "kyc_submitted",
+        "kyc_resubmitted",
+      );
+      const notifProviders = sumNotif(
+        "provider_registered",
+        "profile_updated",
+        "provider_resubmitted",
+      );
+      const notifUsers = sumNotif(
+        "patient_registered",
+        "privacy_request",
+        "account_deletion_request",
+        "user_flagged",
+      );
+      const notifCategories = sumNotif("category_change_request", "title_request", "type_change_request");
+      const notifServices = sumNotif("service_request", "service_added", "service_edit_submitted");
+      const notifPayouts = sumNotif("payout_requested", "payout_overdue");
+      const notifRefunds = sumNotif("refund_requested");
+      const notifSupport = sumNotif("support_ticket");
+      const notifDisputes = sumNotif("dispute_opened");
+      const notifReferrals = sumNotif("referral_qualified");
+      const notifBugs = sumNotif("bug_report");
+      const notifExpiring = sumNotif("document_expiring_soon");
+
+      const badges: Record<string, number> = {
+        monitoring: Math.max(openBugReports, notifBugs),
+        providers: Math.max(pendingProviders, notifProviders),
+        "doc-expiry": Math.max(expiringDocs, notifExpiring),
+        "verification-queue": Math.max(pendingReviewProviders + pendingDocs, notifDocs),
+        "review-moderation": pendingReviews,
+        users: notifUsers,
+        "category-requests": Math.max(categoryRequests, notifCategories),
+        bookings: pendingBookings,
+        calendar: todayBookings,
+        support: Math.max(openSupport, notifSupport),
+        disputes: Math.max(openDisputes, notifDisputes),
+        referrals: Math.max(pendingReferrals, notifReferrals),
+        "financial-alerts": openFinancialAlerts,
+        wallets: frozenWallets,
+        payouts: Math.max(pendingPayouts, notifPayouts),
+        "bank-accounts": pendingBankAccounts,
+        "provider-wallets": pendingCashSettlements,
+        invoices: overdueInvoices,
+        "cash-fee-settlements": pendingCashSettlements,
+        refunds: Math.max(pendingRefunds, notifRefunds),
+        "revenue-billing": Math.max(pendingPayouts, notifPayouts) + overdueInvoices,
+        "service-requests": Math.max(pendingServiceRequests, notifServices),
+      };
+
+      res.json({ badges });
+    } catch (err: any) {
+      console.error("[admin/nav-badges]", err);
+      res.status(500).json({ message: "Failed to load navigation badges" });
+    }
+  });
+
   app.patch("/api/admin/notifications/mark-all-read", authenticateToken, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const isGlobal = req.user?.role === "global_admin";

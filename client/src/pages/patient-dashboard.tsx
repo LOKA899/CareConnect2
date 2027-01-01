@@ -269,12 +269,20 @@ export default function PatientDashboard() {
 
   const { data: invoices, isLoading: isLoadingInvoices } = useQuery<any[]>({
     queryKey: QK.myInvoices(),
-    enabled: !!user && (activeTab === "invoices" || activeTab === "completed" || activeTab === "past"),
+    enabled: !!user,
+    staleTime: 60_000,
   });
 
   const { data: savedProviders, isLoading: isLoadingSaved } = useQuery<ProviderWithUser[]>({
     queryKey: QK.savedProviders(),
-    enabled: user?.role === "patient" && activeTab === "saved",
+    enabled: user?.role === "patient",
+    staleTime: 60_000,
+  });
+
+  const { data: patientGalleryItems } = useQuery<any[]>({
+    queryKey: QK.patientGallery(),
+    enabled: !!user,
+    staleTime: 60_000,
   });
 
   // Family members count — loaded eagerly to drive the sidebar badge
@@ -326,11 +334,11 @@ export default function PatientDashboard() {
   });
   const unreadNotifCount = unreadCountData?.count ?? 0;
 
-  // Recent notifications (for notifications-hub AND engage hub)
+  // Recent notifications (loaded eagerly so per-tab badges stay accurate across tabs)
   const { data: notificationsData, isLoading: isLoadingNotifications, isError: isErrorNotifications } = useQuery<any[]>({
     queryKey: QK.notifications(),
-    enabled: !!user && (activeTab === "notifications-hub" || activeTab === "engage"),
-    staleTime: 30 * 1000,
+    enabled: !!user,
+    staleTime: 60 * 1000,
   });
 
   // Gift cards
@@ -798,6 +806,51 @@ export default function PatientDashboard() {
     </Card>
   );
 
+  const memberNotifCounts = useMemo(() => {
+    const unread = (notificationsData ?? []).filter((n: any) => !n.isRead);
+    let medical = 0;
+    let finance = 0;
+    let invoicesN = 0;
+    let insightsN = 0;
+    for (const n of unread) {
+      const tp = String(n.type || "").toLowerCase();
+      if (/medical|record|prescription|document|medication/.test(tp)) medical++;
+      else if (/invoice/.test(tp)) invoicesN++;
+      else if (/payment|refund|wallet|package|membership/.test(tp)) finance++;
+      else if (/insight|reminder/.test(tp)) insightsN++;
+    }
+    return { medical, finance, invoicesN, insightsN };
+  }, [notificationsData]);
+
+  const missingProfileFieldsCount = useMemo(() => {
+    if (!user) return 0;
+    const checks = [
+      !!user.firstName,
+      !!user.lastName,
+      !!user.email,
+      !!(user as any).mobileNumber,
+      !!(user as any).address,
+      !!(user as any).emergencyContactName,
+      !!(user as any).languagePreference,
+    ];
+    return checks.filter((ok) => !ok).length;
+  }, [user]);
+
+  const activePackageSessionsReady = (activePkgs ?? []).filter(
+    (p) => p.sessionsTotal != null && p.sessionsUsed < p.sessionsTotal,
+  ).length;
+  const dueOrOverdueInvoicesCount = (invoices ?? []).filter(
+    (inv: any) => inv.status === "due" || inv.status === "overdue",
+  ).length;
+  const uninvoicedCompletedCount = completedAppointments.filter((a) => !(a as any).invoiceGenerated).length;
+  const pendingCashBookingCount = (appointments ?? []).filter((a) => {
+    const p = (a as any).payment;
+    return p?.status === "pending" && !["cancelled", "cancelled_by_patient", "cancelled_by_provider", "rejected", "no_show", "expired"].includes(a.status);
+  }).length;
+  const invoicesBadgeCount = dueOrOverdueInvoicesCount + uninvoicedCompletedCount + memberNotifCounts.invoicesN;
+  const financeBadgeCount = pendingCashBookingCount + dueOrOverdueInvoicesCount + memberNotifCounts.finance;
+  const healthAggregateCount = memberNotifCounts.medical + healthMetricsCount + familyMemberCount + (medicationsData?.length ?? 0);
+
   const memberNavGroups: DashboardNavGroup[] = [
     { group: t("dashboard.my_appointments_group", "MY APPOINTMENTS"), items: [
       { id: "upcoming", label: t("dashboard.upcoming", "Upcoming"), value: "upcoming", icon: <Calendar className="h-4 w-4" />, badge: upcomingAppointments.length },
@@ -806,7 +859,7 @@ export default function PatientDashboard() {
       { id: "past", label: t("dashboard.all_history", "All History"), value: "past", icon: <Clock className="h-4 w-4" />, badge: pastAppointments.length },
     ]},
     { group: t("dashboard.my_health_group", "MY HEALTH"), items: [
-      { id: "medical", label: t("dashboard.medical_records", "Medical Records"), value: "medical", icon: <FileText className="h-4 w-4" />, badge: 0 },
+      { id: "medical", label: t("dashboard.medical_records", "Medical Records"), value: "medical", icon: <FileText className="h-4 w-4" />, badge: memberNotifCounts.medical },
       { id: "health-metrics", label: t("dashboard.health_metrics", "Health Metrics"), value: "health-metrics", icon: <Activity className="h-4 w-4" />, badge: healthMetricsCount },
       { id: "family", label: t("dashboard.family", "Family Members"), value: "family", icon: <Users className="h-4 w-4" />, badge: familyMemberCount },
       { id: "medications", label: t("dashboard.medications", "Medications"), value: "medications", icon: <Pill className="h-4 w-4" />, badge: medicationsData?.length ?? 0 },
@@ -815,22 +868,22 @@ export default function PatientDashboard() {
       { id: "saved", label: t("dashboard.saved", "Saved Providers"), value: "saved", icon: <Heart className="h-4 w-4" />, badge: savedProviders?.length ?? 0 },
     ]},
     { group: t("dashboard.book_care_group", "BOOK CARE"), items: [
-      { id: "book-care", label: t("dashboard.book_care", "Book Care"), value: "book-care", icon: <Plus className="h-4 w-4" />, badge: 0 },
+      { id: "book-care", label: t("dashboard.book_care", "Book Care"), value: "book-care", icon: <Plus className="h-4 w-4" />, badge: activePackageSessionsReady },
     ]},
     { group: t("dashboard.finance_group", "FINANCE"), items: [
-      { id: "finance-hub", label: t("dashboard.finance_overview", "Finance Overview"), value: "finance-hub", icon: <TrendingUp className="h-4 w-4" />, badge: 0 },
-      { id: "invoices", label: t("dashboard.invoices", "Invoices"), value: "invoices", icon: <Banknote className="h-4 w-4" />, badge: 0 },
-      { id: "insights", label: t("dashboard.my_insights", "My Insights"), value: "insights", icon: <BarChart2 className="h-4 w-4" />, badge: 0 },
+      { id: "finance-hub", label: t("dashboard.finance_overview", "Finance Overview"), value: "finance-hub", icon: <TrendingUp className="h-4 w-4" />, badge: financeBadgeCount },
+      { id: "invoices", label: t("dashboard.invoices", "Invoices"), value: "invoices", icon: <Banknote className="h-4 w-4" />, badge: invoicesBadgeCount },
+      { id: "insights", label: t("dashboard.my_insights", "My Insights"), value: "insights", icon: <BarChart2 className="h-4 w-4" />, badge: memberNotifCounts.insightsN },
     ]},
     { group: t("dashboard.engage_group", "ENGAGE"), items: [
       { id: "engage", label: t("dashboard.reviews_referrals", "Reviews & Referrals"), value: "engage", icon: <Star className="h-4 w-4" />, badge: pendingReviews.length },
       { id: "notifications-hub", label: t("dashboard.notifications", "Notifications"), value: "notifications-hub", icon: <Bell className="h-4 w-4" />, badge: unreadNotifCount },
     ]},
     { group: t("dashboard.my_profile_group", "MY PROFILE"), items: [
-      { id: "profile-hub", label: t("dashboard.my_profile", "My Profile"), value: "profile-hub", icon: <UserCircle className="h-4 w-4" />, badge: profileCompletion < 100 ? 1 : 0 },
+      { id: "profile-hub", label: t("dashboard.my_profile", "My Profile"), value: "profile-hub", icon: <UserCircle className="h-4 w-4" />, badge: missingProfileFieldsCount },
     ]},
     { group: t("dashboard.gallery_group", "GALLERY"), items: [
-      { id: "gallery", label: t("dashboard.gallery", "My Gallery"), value: "gallery", icon: <GalleryIcon className="h-4 w-4" />, badge: 0 },
+      { id: "gallery", label: t("dashboard.gallery", "My Gallery"), value: "gallery", icon: <GalleryIcon className="h-4 w-4" />, badge: patientGalleryItems?.length ?? 0 },
     ]},
   ];
 
@@ -873,7 +926,7 @@ export default function PatientDashboard() {
                   className={`relative w-full flex items-center rounded-lg text-sm transition-colors text-start ${sidebarCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"} ${activeTab === value ? "bg-white/15 text-white font-medium" : "text-white/60 hover:bg-white/10 hover:text-white/90"}`}>
                   <span className="shrink-0 text-white/50">{icon}</span>
                   {!sidebarCollapsed && <span className="flex-1 truncate">{label}</span>}
-                  {badge > 0 ? <span className={`shrink-0 rounded-full bg-white/20 text-white/90 text-[10px] px-1.5 py-0.5 min-w-[18px] text-center leading-tight ${sidebarCollapsed ? "absolute -top-1 -end-1" : ""}`}>{badge}</span> : null}
+                  {badge > 0 ? <span className={`shrink-0 inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold h-4 min-w-[1rem] px-1 leading-none tabular-nums ${sidebarCollapsed ? "absolute -top-1 -end-1" : ""}`}>{badge > 99 ? "99+" : badge}</span> : null}
                 </button>
               ))}
             </div>
@@ -930,6 +983,7 @@ export default function PatientDashboard() {
                 id: "book-care",
                 label: t("dashboard.book_care", "Book"),
                 icon: <Plus className="h-4 w-4" />,
+                badge: activePackageSessionsReady,
                 active: activeTab === "book-care",
                 onClick: () => setActiveTab("book-care"),
               },
@@ -937,6 +991,7 @@ export default function PatientDashboard() {
                 id: "medical",
                 label: t("dashboard.my_health_short", "Health"),
                 icon: <Activity className="h-4 w-4" />,
+                badge: healthAggregateCount,
                 active: activeTab === "medical" || activeTab === "health-metrics" || activeTab === "medications" || activeTab === "family",
                 onClick: () => setActiveTab("medical"),
               },
@@ -944,6 +999,7 @@ export default function PatientDashboard() {
                 id: "finance-hub",
                 label: t("dashboard.finance", "Finance"),
                 icon: <Wallet className="h-4 w-4" />,
+                badge: financeBadgeCount,
                 active: activeTab === "finance-hub" || activeTab === "invoices" || activeTab === "insights",
                 onClick: () => setActiveTab("finance-hub"),
               },

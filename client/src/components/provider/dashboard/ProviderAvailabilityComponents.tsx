@@ -12,6 +12,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient, invalidateProviderProfile } from "@/lib/queryClient";
+import { useAuth } from "@/lib/auth";
 import { QK } from "@/lib/query-keys";
 import { WeeklyScheduleGrid, type WeeklySchedule } from "@/components/weekly-schedule-grid";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -376,7 +377,7 @@ export function StructuredScheduleEditor({
                    <span className="text-xs text-muted-foreground">{t("provider_dashboard.unavailable", "Unavailable")}</span>
                 )}
                 {day.enabled && (
-                  <div className="flex items-center gap-1 ml-0 sm:ml-auto w-full sm:w-auto flex-wrap">
+                  <div className="flex items-center gap-1 ms-0 sm:ms-auto w-full sm:w-auto flex-wrap">
                     {SE_PRESETS.map(p => (
                       <button key={p.label} type="button"
                         className="min-h-[32px] sm:min-h-0 text-[10px] px-2 py-1 sm:px-1.5 sm:py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
@@ -399,7 +400,7 @@ export function StructuredScheduleEditor({
               </div>
 
               {day.enabled && (
-                <div className="mt-3 space-y-2 pl-0 sm:pl-9">
+                <div className="mt-3 space-y-2 ps-0 sm:ps-9">
                   {day.windows.map((w, wi) => (
                     <div key={wi} className="flex items-center gap-2 flex-wrap" data-testid={`window-${d}-${wi}`}>
                       <Input type="time" value={w.start}
@@ -451,7 +452,7 @@ export function StructuredScheduleEditor({
 
       <div className="rounded-xl border border-border overflow-hidden">
         <button type="button"
-          className="w-full flex items-center justify-between gap-2 px-4 py-3 text-left hover:bg-muted/40 transition-colors"
+          className="w-full flex items-center justify-between gap-2 px-4 py-3 text-start hover:bg-muted/40 transition-colors"
           onClick={() => setPreviewOpen(v => !v)}
           data-testid="button-toggle-preview">
            <span className="text-sm font-medium">{t("provider_dashboard.visual_preview", "Visual preview")}</span>
@@ -488,7 +489,7 @@ export function StructuredScheduleEditor({
               data-testid="button-prev-week"
                aria-label={t("provider_dashboard.previous_week", "Previous week")}
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
             </button>
             <div className="text-center flex-1 min-w-0">
               <p className="text-xs font-semibold text-foreground break-words sm:truncate">{fmtWeekRange(selectedWeekStart)}</p>
@@ -510,7 +511,7 @@ export function StructuredScheduleEditor({
               data-testid="button-next-week"
                aria-label={t("provider_dashboard.next_week", "Next week")}
             >
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="h-4 w-4 rtl:rotate-180" />
             </button>
           </div>
 
@@ -689,7 +690,7 @@ export function StructuredScheduleEditor({
               onClick={() => { clearWeekMut.mutate(selectedWeekStart); setClearWeekDialogOpen(false); }}
               data-testid="button-clear-week-confirm"
             >
-              {clearWeekMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              {clearWeekMut.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : null}
               {t("provider_dashboard.clear_week_confirm", "Yes, clear week")}
             </Button>
           </DialogFooter>
@@ -734,7 +735,7 @@ export function StructuredScheduleEditor({
               onClick={() => pasteTargetDate && cloneWeekMut.mutate(pasteTargetDate)}
               data-testid="button-paste-confirm"
             >
-              {cloneWeekMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              {cloneWeekMut.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : null}
               {t("provider_dashboard.paste_schedule", "Paste schedule")}
             </Button>
           </DialogFooter>
@@ -950,7 +951,7 @@ export function AvailabilityExceptionsCard() {
             disabled={!date || addMut.isPending}
             data-testid="button-add-exception"
           >
-            {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+            {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : null}
             {t("provider_dashboard.block_date", "Block date")}
           </Button>
         </div>
@@ -964,7 +965,7 @@ export function AvailabilityExceptionsCard() {
               <div key={ex.id} className="flex items-center justify-between gap-2 p-2.5 sm:p-2 rounded-md border" data-testid={`row-exception-${ex.date}`}>
                 <div className="min-w-0">
                   <span className="text-sm font-medium">{formatDate(ex.date) || ex.date}</span>
-                  {ex.reason && <span className="text-xs text-muted-foreground ml-2 break-words">{ex.reason}</span>}
+                  {ex.reason && <span className="text-xs text-muted-foreground ms-2 break-words">{ex.reason}</span>}
                 </div>
                 <Button
                   size="sm"
@@ -1057,7 +1058,7 @@ export function CancellationPolicyCard() {
           disabled={saveMut.isPending}
           data-testid="button-save-cancellation-policy"
         >
-          {saveMut.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+          {saveMut.isPending ? <Loader2 className="h-4 w-4 me-2 animate-spin" /> : null}
            {t("provider_dashboard.save_policy", "Save policy")}
         </Button>
       </CardContent>
@@ -1069,6 +1070,8 @@ export function CancellationPolicyCard() {
 export function WorkloadControlsCard({ provider }: { provider: any }) {
   const { toast } = useToast();
   const { t } = useTranslation();
+  const { refreshUser } = useAuth();
+  const { data: officeHours } = useQuery<any>({ queryKey: ["/api/provider/office-hours"] });
   const [maxDaily, setMaxDaily] = useState<string>("");
   const [minGap, setMinGap] = useState<string>("0");
   const [minNotice, setMinNotice] = useState<string>("60");
@@ -1076,6 +1079,12 @@ export function WorkloadControlsCard({ provider }: { provider: any }) {
   const [waitlistEnabled, setWaitlistEnabled] = useState(false);
   const [waitlistMaxSize, setWaitlistMaxSize] = useState<string>("10");
   const [timezone, setTimezone] = useState("UTC");
+
+  const resolvedTz =
+    provider?.timezone ||
+    provider?.user?.timezone ||
+    officeHours?.timezone ||
+    "UTC";
 
   useEffect(() => {
     if (provider) {
@@ -1085,13 +1094,15 @@ export function WorkloadControlsCard({ provider }: { provider: any }) {
       setMaxDays(String(provider.maximumBookingDays ?? 90));
       setWaitlistEnabled(!!provider.waitlistEnabled);
       setWaitlistMaxSize(String(provider.waitlistMaxSize ?? 10));
-      setTimezone(provider.timezone || "UTC");
+      setTimezone(resolvedTz);
+    } else if (officeHours?.timezone) {
+      setTimezone(officeHours.timezone);
     }
-  }, [provider]);
+  }, [provider, officeHours?.timezone, resolvedTz]);
 
   const saveMut = useMutation({
-    mutationFn: () =>
-      apiRequest("PATCH", "/api/provider/office-hours", {
+    mutationFn: async () => {
+      const res = await apiRequest("PATCH", "/api/provider/office-hours", {
         maxPatientsPerDay: maxDaily === "" ? null : Number(maxDaily),
         minGapMinutes: Number(minGap),
         minimumNoticeMinutes: Number(minNotice),
@@ -1099,19 +1110,29 @@ export function WorkloadControlsCard({ provider }: { provider: any }) {
         waitlistEnabled,
         waitlistMaxSize: Number(waitlistMaxSize),
         timezone,
-      }),
-    onSuccess: () => {
+      });
+      return res.json();
+    },
+    onSuccess: async (saved: any) => {
+      if (saved?.timezone) setTimezone(saved.timezone);
       toast({ title: t("provider_dashboard.workload_saved", "Workload settings saved") });
-      void invalidateProviderProfile();
+      queryClient.invalidateQueries({ queryKey: ["/api/provider/office-hours"] });
+      await Promise.all([
+        invalidateProviderProfile(),
+        refreshUser(),
+      ]);
     },
     onError: () => toast({ title: t("provider_dashboard.failed_save_workload", "Failed to save workload settings"), variant: "destructive" }),
   });
 
-  const commonTimezones = [
+  const baseTimezones = [
     "UTC", "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Budapest",
     "Europe/Istanbul", "Asia/Tehran", "Asia/Dubai", "Asia/Kolkata", "Asia/Tokyo",
     "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
   ];
+  const commonTimezones = timezone && !baseTimezones.includes(timezone)
+    ? [timezone, ...baseTimezones]
+    : baseTimezones;
 
   return (
     <Card data-testid="card-workload-controls">
@@ -1229,7 +1250,7 @@ export function WorkloadControlsCard({ provider }: { provider: any }) {
           disabled={saveMut.isPending}
           data-testid="button-save-workload-settings"
         >
-          {saveMut.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
+          {saveMut.isPending ? <Loader2 className="h-4 w-4 me-2 animate-spin" /> : <Save className="h-4 w-4 me-2" />}
           {t("provider_dashboard.save_settings", "Save settings")}
         </Button>
       </CardContent>
@@ -1270,7 +1291,7 @@ export function ProviderTimeOffCard() {
     onError: (err: any) => {
       toast({
         title: t("provider_dashboard.time_off_failed", "Could not add time off"),
-        description: err?.message || "Please try again.",
+        description: err?.message || t("provider_dashboard.please_try_again", "Please try again."),
         variant: "destructive",
       });
     },
@@ -1285,7 +1306,7 @@ export function ProviderTimeOffCard() {
     onError: (err: any) => {
       toast({
         title: t("provider_dashboard.time_off_remove_failed", "Could not remove time off"),
-        description: err?.message || "Please try again.",
+        description: err?.message || t("provider_dashboard.please_try_again", "Please try again."),
         variant: "destructive",
       });
     },
@@ -1296,7 +1317,11 @@ export function ProviderTimeOffCard() {
   const fmtRange = (s: string, e: string) => {
     const fs = formatDate(s) || s;
     const fe = formatDate(e) || e;
-    return s === e ? fs : `${fs} → ${fe}`;
+    return s === e ? fs : (
+      <>
+        {fs} <span className="inline-block rtl:rotate-180">→</span> {fe}
+      </>
+    );
   };
 
   return (
@@ -1351,7 +1376,7 @@ export function ProviderTimeOffCard() {
           disabled={!startDate || !endDate || addMut.isPending}
           data-testid="button-add-time-off"
         >
-          {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+          {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : null}
           {t("provider_dashboard.time_off_add_btn", "Add time off")}
         </Button>
 

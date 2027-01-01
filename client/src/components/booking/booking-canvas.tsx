@@ -199,6 +199,10 @@ interface Props {
   serviceLocationMode?: string | null;
   /** explicit list of supported visit types (e.g. intersection across a bundled package) */
   supportedVisitTypes?: Array<"clinic" | "home" | "online"> | null;
+  /** Total booked sessions (1 for single, 2..6 for multi-session) */
+  sessionsCount?: number;
+  /** Scheduled slots for sessions 2..N */
+  additionalSlots?: BookingCanvasSlot[];
 }
 
 const BLANK_NEW_MEMBER: NewMemberForm = {
@@ -339,6 +343,8 @@ export function BookingCanvas({
   onPromoCodeChange,
   serviceLocationMode,
   supportedVisitTypes,
+  sessionsCount = 1,
+  additionalSlots = [],
 }: Props) {
   const { t } = useTranslation();
   const localize = (value: unknown) => localizeMedicalTerm(value, t);
@@ -748,6 +754,23 @@ export function BookingCanvas({
           </>
         )}
 
+        {sessionsCount > 1 && (
+          <>
+            <span className="text-muted-foreground">{t("booking.wizard.sidebar_sessions", "Sessions")}</span>
+            <span className="text-foreground font-medium text-end tabular-nums">
+              {sessionsCount} {t("booking.wizard.session_plural", "sessions")}
+            </span>
+            {additionalSlots.map((extra, idx) => (
+              <span key={`${extra.date}-${extra.startTime}-${idx}`} className="col-span-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground ps-2 border-s-2 border-primary/30">
+                <span>{t("booking.wizard.session_label", "Session {{n}}", { n: idx + 2 })}</span>
+                <span className="tabular-nums text-foreground font-medium">
+                  {formatDate(`${extra.date}T12:00:00`, { weekday: "short", month: "short", day: "numeric" })} · {extra.startTime}
+                </span>
+              </span>
+            ))}
+          </>
+        )}
+
         <span className="text-muted-foreground">{t("patient_sweep.booking_visit_type", "Visit type")}</span>
         <span className="text-foreground font-medium text-end">{localizeBookingEnum(values.visitType, t)}</span>
 
@@ -810,6 +833,11 @@ export function BookingCanvas({
             <MapPin className="h-3 w-3 shrink-0" />
             <span>{localizeBookingEnum(values.visitType, t)}</span>
           </span>
+          {sessionsCount > 1 && (
+            <span className="flex items-center gap-1 font-medium text-primary tabular-nums">
+              · {sessionsCount} {t("booking.wizard.session_plural", "sessions")}
+            </span>
+          )}
         </div>
       )}
 

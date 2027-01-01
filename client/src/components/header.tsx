@@ -195,7 +195,7 @@ export function Header() {
         </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="sm" className="h-9 gap-1.5 rounded-full bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 px-2.5" data-testid="button-language">
                 <Languages className="h-4 w-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
@@ -204,7 +204,7 @@ export function Header() {
                 </span>
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[150px]">
+            <DropdownMenuContent align="end" collisionPadding={8} className="min-w-[150px]">
               {[
                 { code: "en", label: "English", native: "English" },
                 { code: "hu", label: "Hungarian", native: "Magyar" },
@@ -234,7 +234,7 @@ export function Header() {
           {authLoading ? (
             <div className="h-9 w-9 rounded-full bg-muted animate-pulse" data-testid="auth-loading" />
           ) : isAuthenticated ? (
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="relative h-9 w-9 rounded-full p-0" data-testid="button-user-menu">
                   <AvatarSM
@@ -244,7 +244,7 @@ export function Header() {
                   />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-60 max-h-[78dvh] overflow-y-auto" align="end" forceMount>
+              <DropdownMenuContent className="w-60 max-h-[78dvh] overflow-y-auto" align="end" collisionPadding={8} forceMount>
                 <div className="flex items-center gap-2.5 p-2">
                   <AvatarSM
                     src={user?.avatarUrl}

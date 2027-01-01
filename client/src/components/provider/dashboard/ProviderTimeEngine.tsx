@@ -633,12 +633,12 @@ function SurgePricingTab() {
       <div>
         <span className="block md:hidden text-[11px] text-amber-600 font-medium mb-0.5">{t("provider_dashboard.time_peak", "Peak (+20%)")}</span>
         <span className="text-sm text-amber-600 font-mono" data-testid={`text-peak-${testPrefix}`}>{formatInCurrency(derived(base, "peak"), localCurrency)}</span>
-        <span className="text-xs text-muted-foreground ml-1">(+20%)</span>
+        <span className="text-xs text-muted-foreground ms-1">(+20%)</span>
       </div>
       <div>
         <span className="block md:hidden text-[11px] text-emerald-600 font-medium mb-0.5">{t("provider_dashboard.time_off_peak", "Off-Peak (−15%)")}</span>
         <span className="text-sm text-emerald-600 font-mono" data-testid={`text-offpeak-${testPrefix}`}>{formatInCurrency(derived(base, "off_peak"), localCurrency)}</span>
-        <span className="text-xs text-muted-foreground ml-1">(−15%)</span>
+        <span className="text-xs text-muted-foreground ms-1">(−15%)</span>
       </div>
     </div>
   );
@@ -715,9 +715,10 @@ function SurgePricingTab() {
 
 // ── Root export ───────────────────────────────────────────────────────────────
 export function ProviderTimeEngine() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.language?.startsWith("fa") || (typeof document !== "undefined" && document.dir === "rtl");
   return (
-    <div className="space-y-4">
+    <div dir={isRtl ? "rtl" : "ltr"} className="space-y-4">
       <div>
         <h2 className="text-xl font-bold">{t("provider_dashboard.time_title", "Time & Revenue Command Center")}</h2>
         <p className="text-sm text-muted-foreground">
@@ -725,7 +726,7 @@ export function ProviderTimeEngine() {
         </p>
       </div>
 
-      <Tabs defaultValue="template">
+      <Tabs dir={isRtl ? "rtl" : "ltr"} defaultValue="template">
         <TabsList className="mb-4 flex w-full overflow-x-auto no-scrollbar justify-start sm:inline-flex sm:w-auto h-auto p-1 gap-1">
           <TabsTrigger value="template" className="shrink-0 min-h-[38px]" data-testid="tab-time-engine-template">{t("provider_dashboard.time_tab_template", "Weekly Template")}</TabsTrigger>
           <TabsTrigger value="leaves" className="shrink-0 min-h-[38px]" data-testid="tab-time-engine-leaves">{t("provider_dashboard.time_tab_leaves", "Leaves & Exceptions")}</TabsTrigger>

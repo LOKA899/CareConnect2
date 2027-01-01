@@ -317,9 +317,17 @@ interface BookingAwarenessPanelProps {
   slot: { date: string; startTime: string; endTime: string };
   onBeginCheckout?: () => void;
   isLoading?: boolean;
+  sessionsCount?: number;
+  allSessionsSelected?: boolean;
 }
 
-export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false }: BookingAwarenessPanelProps) {
+export function BookingAwarenessPanel({
+  slot,
+  onBeginCheckout,
+  isLoading = false,
+  sessionsCount = 1,
+  allSessionsSelected = true,
+}: BookingAwarenessPanelProps) {
   const { t } = useTranslation();
   const translate: TimingTranslator = (key, fallback, options) => String(t(key, fallback, options));
   const [tick, setTick] = useState(0);
@@ -333,6 +341,7 @@ export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false
   const dur      = slot.endTime ? durMins(slot.startTime, slot.endTime) : 0;
   const conf     = arrivalConfidence(minsAway);
   const confStyle = conf ? CONF_STYLES[conf] : null;
+  const needsMoreSessions = sessionsCount > 1 && !allSessionsSelected;
 
   const urgencyBg =
     minsAway <= 10 ? "border-orange-400 bg-orange-50 dark:bg-orange-950/30" :
@@ -347,7 +356,11 @@ export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false
       {/* Slot headline */}
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs uppercase font-semibold tracking-wide text-muted-foreground mb-0.5">{t("member_time.selected_time", "Selected time")}</p>
+          <p className="text-xs uppercase font-semibold tracking-wide text-muted-foreground mb-0.5">
+            {sessionsCount > 1
+              ? t("booking.wizard.session_1_label", "Session 1")
+              : t("member_time.selected_time", "Selected time")}
+          </p>
           <p className="text-2xl font-bold tabular-nums leading-none">
             {slot.startTime}
             {slot.endTime && <span className="text-base font-normal text-muted-foreground"> – {slot.endTime}</span>}
@@ -356,7 +369,7 @@ export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false
             <p className="text-xs text-muted-foreground mt-1">{fmtDur(dur, translate)}</p>
           )}
         </div>
-        <div className="text-right shrink-0">
+        <div className="text-end shrink-0">
           <p className="text-xs text-muted-foreground mb-0.5">{t("member_time.current_time", "Current time")}</p>
           <p className="font-mono font-semibold tabular-nums">{localTimeStr()}</p>
         </div>
@@ -391,12 +404,23 @@ export function BookingAwarenessPanel({ slot, onBeginCheckout, isLoading = false
         </div>
       )}
 
+      {sessionsCount > 1 && (
+        <p className={cn(
+          "text-xs font-medium",
+          needsMoreSessions ? "text-amber-700 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-400",
+        )}>
+          {needsMoreSessions
+            ? t("booking.wizard.multi_session_note", "Pricing reflects all {{n}} sessions. Pick a date and time for each additional session below — they're all booked together with one payment.", { n: sessionsCount })
+            : `${sessionsCount} ${t("booking.wizard.session_plural", "sessions")}`}
+        </p>
+      )}
+
       {/* Optional CTA */}
       {onBeginCheckout && (
         <button
           type="button"
           onClick={onBeginCheckout}
-          disabled={isLoading}
+          disabled={isLoading || needsMoreSessions}
           data-testid="button-begin-checkout"
           className="w-full min-h-[44px] rounded-lg bg-primary text-primary-foreground text-sm font-semibold py-2.5 hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >

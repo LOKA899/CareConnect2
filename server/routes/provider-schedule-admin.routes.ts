@@ -82,7 +82,15 @@ export function registerProviderScheduleAdminRoutes(app: Express): void {
   app.get("/api/provider/office-hours", authenticateToken, async (req: AuthRequest, res: Response) => {
     try {
       const cfg = await storage.getProviderOfficeHours(req.user!.id);
-      res.json(cfg || null);
+      if (!cfg) {
+        const userRow = await storage.getUser(req.user!.id);
+        return res.json(userRow?.timezone ? { timezone: userRow.timezone } : null);
+      }
+      if (!cfg.timezone) {
+        const userRow = await storage.getUser(req.user!.id);
+        if (userRow?.timezone) return res.json({ ...cfg, timezone: userRow.timezone });
+      }
+      res.json(cfg);
     } catch { res.status(500).json({ message: "Failed" }); }
   });
   app.patch("/api/provider/office-hours", authenticateToken, async (req: AuthRequest, res: Response) => {
@@ -143,9 +151,12 @@ export function registerProviderScheduleAdminRoutes(app: Express): void {
       if (body.waitlistMaxSize !== undefined) {
         scheduleConstraints.waitlistMaxSize = body.waitlistMaxSize;
       }
-      // Phase 7 — provider timezone
+      // Phase 7 — provider timezone (stored on users.timezone and provider_office_hours.timezone)
+      let savedTimezone: string | undefined;
       if (body.timezone !== undefined) {
-        scheduleConstraints.timezone = body.timezone || "UTC";
+        savedTimezone = body.timezone || "UTC";
+        await storage.updateUser(req.user!.id, { timezone: savedTimezone });
+        invalidateAuthCache(req.user!.id);
       }
       if (Object.keys(scheduleConstraints).length > 0 || scheduleChanged) {
         const provider = await storage.getProviderByUserId(req.user!.id);
@@ -158,7 +169,11 @@ export function registerProviderScheduleAdminRoutes(app: Express): void {
         }
       }
 
-      res.json(updated);
+      res.json(
+        savedTimezone !== undefined
+          ? { ...(updated || {}), timezone: savedTimezone }
+          : updated,
+      );
     } catch { res.status(500).json({ message: "Failed to save" }); }
   });
   app.get("/api/provider/availability-exceptions", authenticateToken, async (req: AuthRequest, res: Response) => {

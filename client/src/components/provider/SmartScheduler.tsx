@@ -158,11 +158,13 @@ function carveBreakFromWindows(
   windows: TimeWindow[],
   breakStart: string,
   breakEnd: string,
+  tr?: (key: string, fallback: string) => string,
 ): { windows: TimeWindow[]; changed: boolean; error?: string } {
+  const tx = tr ?? ((_k: string, f: string) => f);
   const bS = toMinutes(breakStart);
   const bE = toMinutes(breakEnd);
   if (!Number.isFinite(bS) || !Number.isFinite(bE) || bE <= bS) {
-    return { windows, changed: false, error: "Break end time must be after start time." };
+    return { windows, changed: false, error: tx("provider_dashboard.scheduler_break_end_after_start", "Break end time must be after start time.") };
   }
   const result: TimeWindow[] = [];
   let affected = false;
@@ -193,14 +195,14 @@ function carveBreakFromWindows(
     return {
       windows,
       changed: false,
-      error: "Break covers all working hours on this day. Toggle the day off instead.",
+      error: tx("provider_dashboard.scheduler_break_covers_all", "Break covers all working hours on this day. Toggle the day off instead."),
     };
   }
   if (!affected) {
     return {
       windows,
       changed: false,
-      error: "Break time is outside this day's working windows.",
+      error: tx("provider_dashboard.scheduler_break_outside", "Break time is outside this day's working windows."),
     };
   }
   result.sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
@@ -232,12 +234,16 @@ function suggestDefaultBreak(windows: TimeWindow[]): { start: string; end: strin
   return { start: widest.start, end: widest.end };
 }
 
-function validateDayWindows(windows: TimeWindow[]): {
+function validateDayWindows(
+  windows: TimeWindow[],
+  tr?: (key: string, fallback: string) => string,
+): {
   invalidIdx: Set<number>;
   overlapIdx: Set<number>;
   hasError: boolean;
   errorMsg: string | null;
 } {
+  const tx = tr ?? ((_k: string, f: string) => f);
   const invalidIdx = new Set<number>();
   const overlapIdx = new Set<number>();
   for (let i = 0; i < windows.length; i++) {
@@ -255,9 +261,9 @@ function validateDayWindows(windows: TimeWindow[]): {
   }
   let errorMsg: string | null = null;
   if (invalidIdx.size > 0) {
-    errorMsg = "End time must be after start time.";
+    errorMsg = tx("provider_dashboard.scheduler_end_after_start", "End time must be after start time.");
   } else if (overlapIdx.size > 0) {
-    errorMsg = "Windows overlap — use '+ Add break' or adjust times so working blocks don't overlap.";
+    errorMsg = tx("provider_dashboard.scheduler_windows_overlap", "Windows overlap — use '+ Add break' or adjust times so working blocks don't overlap.");
   }
   return {
     invalidIdx,
@@ -391,7 +397,7 @@ function TimeOffManagerPanel() {
           </div>
           <Button size="sm" className="w-full sm:w-auto min-h-[40px] sm:min-h-0" onClick={() => addMut.mutate()} disabled={!canAdd || addMut.isPending}
             data-testid="btn-add-timeoff">
-            {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Plus className="h-4 w-4 mr-1" />}
+            {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Plus className="h-4 w-4 me-1" />}
             {t("provider_dashboard.scheduler_add_block", "Add Block")}
           </Button>
         </div>
@@ -418,7 +424,13 @@ function TimeOffManagerPanel() {
                     <span className="text-xs text-muted-foreground break-words sm:truncate">
                       {sameDay
                         ? (formatDate(b.startDate) || b.startDate)
-                        : `${formatDate(b.startDate) || b.startDate} → ${formatDate(b.endDate) || b.endDate}`}
+                        : (
+                          <>
+                            {formatDate(b.startDate) || b.startDate}{" "}
+                            <span className="inline-block rtl:rotate-180">→</span>{" "}
+                            {formatDate(b.endDate) || b.endDate}
+                          </>
+                        )}
                     </span>
                   </div>
                   <button
@@ -521,12 +533,12 @@ function TimedBreakBlocksPanel({ providerId }: { providerId?: string }) {
           </div>
           <div className="sm:flex-1 sm:min-w-[140px]">
             <Label className="text-xs">{t("provider_dashboard.reason_optional", "Note (optional)")}</Label>
-            <Input value={reason} onChange={e => setReason(e.target.value)} placeholder="Lunch, errand..."
+            <Input value={reason} onChange={e => setReason(e.target.value)} placeholder={t("provider_dashboard.scheduler_break_note_placeholder", "Lunch, errand...")}
               className="h-10 sm:h-8 text-sm" data-testid="input-break-block-reason" />
           </div>
           <Button size="sm" className="w-full sm:w-auto min-h-[40px] sm:min-h-0" onClick={() => addMut.mutate()} disabled={!validRange || addMut.isPending}
             data-testid="btn-add-break-block">
-            {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Plus className="h-4 w-4 mr-1" />}
+            {addMut.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Plus className="h-4 w-4 me-1" />}
             {t("provider_dashboard.scheduler_add_break", "Add break")}
           </Button>
         </div>
@@ -542,9 +554,9 @@ function TimedBreakBlocksPanel({ providerId }: { providerId?: string }) {
               return (
                 <div key={b.id} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2">
                   <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                    <Badge variant="secondary" className="text-[10px] shrink-0">Break</Badge>
+                    <Badge variant="secondary" className="text-[10px] shrink-0">{t("provider_dashboard.scheduler_break_badge", "Break")}</Badge>
                     <span className="text-xs font-medium">
-                      {formatDate(sDt)} · {fmtTime(sDt)} → {fmtTime(eDt)}
+                      {formatDate(sDt)} · {fmtTime(sDt)} <span className="inline-block rtl:rotate-180">→</span> {fmtTime(eDt)}
                     </span>
                     {b.reason && <span className="text-xs text-muted-foreground break-words sm:truncate">({b.reason})</span>}
                   </div>
@@ -722,16 +734,16 @@ function SlotSettingsPanel({
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="rounded-lg border p-3 space-y-2">
-                <p className="text-xs font-semibold flex items-center gap-1.5"><Stethoscope className="h-3.5 w-3.5 text-primary" /> Clinic</p>
+                <p className="text-xs font-semibold flex items-center gap-1.5"><Stethoscope className="h-3.5 w-3.5 text-primary" /> {t("provider_dashboard.scheduler_clinic", "Clinic")}</p>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <Label className="text-[11px]">Before (min)</Label>
+                    <Label className="text-[11px]">{t("provider_dashboard.scheduler_before_min", "Before (min)")}</Label>
                     <Input type="number" min={0} max={120} className="h-10 sm:h-8 text-xs" value={clinicBufBefore}
                       onChange={e => setClinicBufBefore(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
                       data-testid="input-clinic-buf-before" />
                   </div>
                   <div>
-                    <Label className="text-[11px]">After (min)</Label>
+                    <Label className="text-[11px]">{t("provider_dashboard.scheduler_after_min", "After (min)")}</Label>
                     <Input type="number" min={0} max={120} className="h-10 sm:h-8 text-xs" value={clinicBufAfter}
                       onChange={e => setClinicBufAfter(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
                       data-testid="input-clinic-buf-after" />
@@ -739,16 +751,16 @@ function SlotSettingsPanel({
                 </div>
               </div>
               <div className="rounded-lg border p-3 space-y-2">
-                <p className="text-xs font-semibold flex items-center gap-1.5"><Home className="h-3.5 w-3.5 text-primary" /> Home Visit</p>
+                <p className="text-xs font-semibold flex items-center gap-1.5"><Home className="h-3.5 w-3.5 text-primary" /> {t("provider_dashboard.scheduler_home_visit", "Home Visit")}</p>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <Label className="text-[11px]">Travel Before (min)</Label>
+                    <Label className="text-[11px]">{t("provider_dashboard.scheduler_travel_before_min", "Travel Before (min)")}</Label>
                     <Input type="number" min={0} max={120} className="h-10 sm:h-8 text-xs" value={homeBufBefore}
                       onChange={e => setHomeBufBefore(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
                       data-testid="input-home-buf-before" />
                   </div>
                   <div>
-                    <Label className="text-[11px]">Travel After (min)</Label>
+                    <Label className="text-[11px]">{t("provider_dashboard.scheduler_travel_after_min", "Travel After (min)")}</Label>
                     <Input type="number" min={0} max={120} className="h-10 sm:h-8 text-xs" value={homeBufAfter}
                       onChange={e => setHomeBufAfter(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
                       data-testid="input-home-buf-after" />
@@ -756,16 +768,16 @@ function SlotSettingsPanel({
                 </div>
               </div>
               <div className="rounded-lg border p-3 space-y-2">
-                <p className="text-xs font-semibold flex items-center gap-1.5"><Video className="h-3.5 w-3.5 text-primary" /> Video / Online</p>
+                <p className="text-xs font-semibold flex items-center gap-1.5"><Video className="h-3.5 w-3.5 text-primary" /> {t("provider_dashboard.scheduler_video_online", "Video / Online")}</p>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <Label className="text-[11px]">Before (min)</Label>
+                    <Label className="text-[11px]">{t("provider_dashboard.scheduler_before_min", "Before (min)")}</Label>
                     <Input type="number" min={0} max={120} className="h-10 sm:h-8 text-xs" value={onlineBufBefore}
                       onChange={e => setOnlineBufBefore(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
                       data-testid="input-online-buf-before" />
                   </div>
                   <div>
-                    <Label className="text-[11px]">After (min)</Label>
+                    <Label className="text-[11px]">{t("provider_dashboard.scheduler_after_min", "After (min)")}</Label>
                     <Input type="number" min={0} max={120} className="h-10 sm:h-8 text-xs" value={onlineBufAfter}
                       onChange={e => setOnlineBufAfter(Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
                       data-testid="input-online-buf-after" />
@@ -781,7 +793,7 @@ function SlotSettingsPanel({
               disabled={saveBuffersMut.isPending}
               data-testid="btn-save-modality-buffers"
             >
-              {saveBuffersMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
+              {saveBuffersMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin me-1.5" /> : <Save className="h-3.5 w-3.5 me-1.5" />}
               {t("provider_dashboard.scheduler_save_buffers", "Save Modality Buffers")}
             </Button>
           </CardContent>
@@ -880,7 +892,7 @@ function InsightsPanel({ weekMatrix, weekSummary, totalHours, enabledDays }: Ins
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <span className="text-xs text-muted-foreground min-w-[68px] shrink-0 text-right">
+                    <span className="text-xs text-muted-foreground min-w-[68px] shrink-0 text-end tabular-nums">
                       {d.booked}/{d.total} ({pct}%)
                     </span>
                   </div>
@@ -909,7 +921,7 @@ function InsightsPanel({ weekMatrix, weekSummary, totalHours, enabledDays }: Ins
                         />
                       )}
                     </div>
-                    <span className="text-xs text-muted-foreground min-w-[68px] shrink-0 text-right">
+                    <span className="text-xs text-muted-foreground min-w-[68px] shrink-0 text-end">
                       {isActive ? formatHm(hrs) : t("provider_dashboard.scheduler_day_off", "Day off")}
                     </span>
                   </div>
@@ -928,6 +940,7 @@ function InsightsPanel({ weekMatrix, weekSummary, totalHours, enabledDays }: Ins
 export function SmartScheduler({ provider }: { provider?: any }) {
   const { t, i18n } = useTranslation();
   const useIranian = isIranianLocale(i18n.language);
+  const isRtl = useIranian || (typeof document !== "undefined" && document.dir === "rtl");
   const orderedDays = useIranian ? IRANIAN_ORDERED_DAYS : ORDERED_DAYS;
   const { toast } = useToast();
 
@@ -1060,7 +1073,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
     const draft = breakDraft[dow];
     const day = matrix[dow];
     if (!draft || !day) return;
-    const carved = carveBreakFromWindows(day.windows, draft.start, draft.end);
+    const carved = carveBreakFromWindows(day.windows, draft.start, draft.end, (k, f) => t(k, f));
     if (!carved.changed) {
       toast({
         title: t("provider_dashboard.scheduler_break_invalid", "Break could not be applied"),
@@ -1155,7 +1168,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
     if (toMinutes(bulkEnd) <= toMinutes(bulkStart)) {
       toast({
         title: t("provider_dashboard.scheduler_invalid_hours", "Invalid hours"),
-        description: "End time must be after start time.",
+        description: t("provider_dashboard.scheduler_end_after_start", "End time must be after start time."),
         variant: "destructive",
       });
       return;
@@ -1188,11 +1201,11 @@ export function SmartScheduler({ provider }: { provider?: any }) {
     for (const dow of days) {
       const day = matrix[dow];
       if (day?.enabled) {
-        const v = validateDayWindows(day.windows);
+        const v = validateDayWindows(day.windows, (k, f) => t(k, f));
         if (v.hasError) {
           toast({
             title: t("provider_sweep.schedule.save_failed", "Save failed"),
-            description: `${DOW_FALLBACK[dow]}: ${v.errorMsg}`,
+            description: `${t(`provider_sweep.days.${DOW_SHORT[dow]}`, DOW_FALLBACK[dow])}: ${v.errorMsg}`,
             variant: "destructive",
           });
           return;
@@ -1258,7 +1271,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div dir={isRtl ? "rtl" : "ltr"} className="space-y-4">
       {/* Overview bar */}
       <Card>
         <CardContent className="py-3.5">
@@ -1277,12 +1290,12 @@ export function SmartScheduler({ provider }: { provider?: any }) {
             <div className="flex items-center gap-2 flex-wrap">
               {hasChanges && (
                 <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50 text-xs">
-                  <AlertCircle className="h-3 w-3 mr-1" /> {t("provider_dashboard.scheduler_unsaved", "Unsaved changes")}
+                  <AlertCircle className="h-3 w-3 me-1" /> {t("provider_dashboard.scheduler_unsaved", "Unsaved changes")}
                 </Badge>
               )}
               {insightUtilPct !== null && (
                 <Badge variant="outline" className="border-emerald-300 text-emerald-700 bg-emerald-50 text-xs">
-                  <TrendingUp className="h-3 w-3 mr-1" /> {t("provider_dashboard.scheduler_utilised_week", "{{percent}}% utilised this week", { percent: insightUtilPct })}
+                  <TrendingUp className="h-3 w-3 me-1" /> {t("provider_dashboard.scheduler_utilised_week", "{{percent}}% utilised this week", { percent: insightUtilPct })}
                 </Badge>
               )}
             </div>
@@ -1290,7 +1303,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
         </CardContent>
       </Card>
 
-      <Tabs defaultValue="schedule" className="space-y-4">
+      <Tabs dir={isRtl ? "rtl" : "ltr"} defaultValue="schedule" className="space-y-4">
         <TabsList className="flex w-full overflow-x-auto no-scrollbar justify-start sm:inline-flex sm:w-auto h-auto p-1 gap-1">
           <TabsTrigger value="schedule" data-testid="tab-scheduler-schedule" className="gap-1.5 shrink-0 min-h-[38px]">
             <Calendar className="h-3.5 w-3.5" /> {t("provider_dashboard.scheduler_tab_schedule", "Schedule")}
@@ -1362,7 +1375,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
                       key={tpl.id}
                       onClick={() => applyQuickTemplate(tpl)}
                       data-testid={`btn-tpl-${tpl.id}`}
-                      className={`flex-shrink-0 flex flex-col items-start gap-1 border rounded-lg px-3 py-2.5 text-left transition-colors ${tpl.cls}`}
+                      className={`flex-shrink-0 flex flex-col items-start gap-1 border rounded-lg px-3 py-2.5 text-start transition-colors ${tpl.cls}`}
                     >
                       <div className="flex items-center gap-1.5">
                         <Icon className="h-3.5 w-3.5" />
@@ -1380,7 +1393,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
           {/* Bulk apply */}
           <Card>
             <button
-              className="w-full text-left"
+              className="w-full text-start"
               onClick={() => setBulkOpen(o => !o)}
               data-testid="btn-bulk-toggle"
             >
@@ -1458,7 +1471,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
               {orderedDays.map(dow => {
                 const day = matrix[dow] ?? { enabled: false, windows: [makeDefaultWindow(slotDuration, bufferBefore, bufferAfter)] };
                 const sortedForView = [...day.windows].sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
-                const validation = day.enabled ? validateDayWindows(day.windows) : { invalidIdx: new Set<number>(), overlapIdx: new Set<number>(), hasError: false, errorMsg: null };
+                const validation = day.enabled ? validateDayWindows(day.windows, (k, f) => t(k, f)) : { invalidIdx: new Set<number>(), overlapIdx: new Set<number>(), hasError: false, errorMsg: null };
                 const draft = breakDraft[dow] ?? null;
 
                 return (
@@ -1534,7 +1547,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
                                     className={`w-[116px] sm:w-28 h-9 sm:h-7 text-sm px-2 ${isBadRow ? "border-destructive" : ""}`}
                                     data-testid={`input-start-${dow}-${idx}`}
                                   />
-                                  <span className="text-xs text-muted-foreground shrink-0">→</span>
+                                  <span className="text-xs text-muted-foreground shrink-0 inline-block rtl:rotate-180">→</span>
                                   <Input
                                     type="time"
                                     value={w.end}
@@ -1626,7 +1639,7 @@ export function SmartScheduler({ provider }: { provider?: any }) {
                                 className="w-[110px] sm:w-28 h-9 sm:h-7 text-xs px-2"
                                 data-testid={`input-break-start-${dow}`}
                               />
-                              <span className="text-xs text-muted-foreground">→</span>
+                              <span className="text-xs text-muted-foreground inline-block rtl:rotate-180">→</span>
                               <Input
                                 type="time"
                                 value={draft.end}
@@ -1697,8 +1710,8 @@ export function SmartScheduler({ provider }: { provider?: any }) {
               className="w-full sm:w-auto min-h-[44px] sm:min-h-0 min-w-[130px]"
             >
               {isSaving
-                ? <><Loader2 className="h-4 w-4 animate-spin mr-2" /> {t("provider_dashboard.scheduler_saving", "Saving…")}</>
-                : <><Save className="h-4 w-4 mr-2" /> {t("provider_dashboard.scheduler_save", "Save Schedule")}</>}
+                ? <><Loader2 className="h-4 w-4 animate-spin me-2" /> {t("provider_dashboard.scheduler_saving", "Saving…")}</>
+                : <><Save className="h-4 w-4 me-2" /> {t("provider_dashboard.scheduler_save", "Save Schedule")}</>}
             </Button>
           </div>
         </TabsContent>

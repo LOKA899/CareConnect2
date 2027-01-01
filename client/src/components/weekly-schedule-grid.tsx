@@ -332,8 +332,10 @@ export function WeeklyScheduleGrid({
     return time.endsWith(":00") ? time : null;
   });
 
+  const isRtl = i18n.language?.startsWith("fa") || (typeof document !== "undefined" && document.dir === "rtl");
+
   return (
-    <div className="space-y-4" data-testid={readOnly ? "weekly-schedule-grid-preview" : "weekly-schedule-grid"}>
+    <div dir={isRtl ? "rtl" : "ltr"} className="space-y-4" data-testid={readOnly ? "weekly-schedule-grid-preview" : "weekly-schedule-grid"}>
       {readOnly && (
         <p className="text-xs text-muted-foreground">{t("schedule_grid.visual_preview", "Visual preview of your weekly schedule")}</p>
       )}
@@ -382,7 +384,7 @@ export function WeeklyScheduleGrid({
                 return (
                   <th
                     key={d}
-                    className="border-b border-l border-border bg-muted/40 py-2 px-1 text-center"
+                    className="border-b border-s border-border bg-muted/40 py-2 px-1 text-center"
                   >
                     <div className="flex flex-col items-center gap-0.5">
                       <span className="text-xs font-semibold text-foreground">
@@ -408,7 +410,7 @@ export function WeeklyScheduleGrid({
               return (
                 <tr key={blockIdx} className={isHourStart ? "border-t border-border/40" : ""}>
                   {/* Time label */}
-                  <td className="w-14 text-right pr-2 text-[10px] text-muted-foreground font-mono leading-none py-0 bg-muted/20">
+                  <td className="w-14 text-end pe-2 text-[10px] text-muted-foreground font-mono leading-none py-0 bg-muted/20">
                     {label ?? ""}
                   </td>
                   {orderedDayKeys.map((d) => {
@@ -416,7 +418,7 @@ export function WeeklyScheduleGrid({
                     return (
                       <td
                         key={d}
-                        className={`border-l border-border/20 p-0 transition-colors duration-75 ${
+                        className={`border-s border-border/20 p-0 transition-colors duration-75 ${
                           readOnly ? "cursor-default" : "cursor-pointer"
                         } ${
                           on
